@@ -1064,6 +1064,22 @@ class TypedStatisticsImpl : public TypedStatistics<DType> {
             update_counts);
         return;
       } else if (logical_type_ == LogicalType::Type::FLOAT16) {
+        if (values.type_id() == ::arrow::Type::FIXED_SIZE_BINARY) {
+          const auto& array = checked_cast<const ::arrow::FixedSizeBinaryArray&>(values);
+          if (array.byte_width() != descr_->type_length()) {
+            throw ParquetException(
+                "Unexpected fixed-size binary width: ", array.byte_width(), ", expected ",
+                descr_->type_length());
+          }
+          UpdateFloatingBounds(
+              [&](auto&& visit) {
+                visit_valid_indices([&](int64_t value_index) {
+                  visit(Float16::FromLittleEndian(array.GetValue(value_index)));
+                });
+              },
+              update_counts);
+          return;
+        }
         DCHECK_EQ(values.type_id(), ::arrow::Type::HALF_FLOAT);
         const auto& array = checked_cast<const ::arrow::HalfFloatArray&>(values);
         UpdateFloatingBounds(
