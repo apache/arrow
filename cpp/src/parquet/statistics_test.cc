@@ -397,7 +397,7 @@ class TestStatistics : public PrimitiveTypedTest<TestType> {
 
     auto statistics2 = MakeStatistics<TestType>(
         this->schema_.Column(0), encoded_min, encoded_max, this->values_.size(),
-        /*null_count=*/0, /*distinct_count=*/0, /*nan_count=*/std::nullopt,
+        /*null_count=*/0, /*distinct_count=*/0,
         /*has_min_max=*/true, /*has_null_count=*/true, /*has_distinct_count=*/true,
         /*is_min_value_exact=*/true, /*is_max_value_exact=*/true);
 
@@ -412,7 +412,7 @@ class TestStatistics : public PrimitiveTypedTest<TestType> {
     // Use old API without is_{min/max}_value_exact
     auto statistics4 = MakeStatistics<TestType>(
         this->schema_.Column(0), encoded_min, encoded_max, this->values_.size(),
-        /*null_count=*/0, /*distinct_count=*/0, /*nan_count=*/std::nullopt,
+        /*null_count=*/0, /*distinct_count=*/0,
         /*has_min_max=*/true, /*has_null_count=*/true,
         /*has_distinct_count=*/true, /*is_min_value_exact=*/std::nullopt,
         /*is_max_value_exact=*/std::nullopt);
@@ -649,7 +649,7 @@ void TestStatistics<ByteArrayType>::TestMinMaxEncode() {
   auto statistics2 = MakeStatistics<ByteArrayType>(
       this->schema_.Column(0), encoded_min, encoded_max, this->values_.size(),
       /*null_count=*/0,
-      /*distinct_count=*/0, /*nan_count=*/std::nullopt, /*has_min_max=*/true,
+      /*distinct_count=*/0, /*has_min_max=*/true,
       /*has_null_count=*/true, /*has_distinct_count=*/true,
       /*is_min_value_exact=*/true,
       /*is_max_value_exact=*/true);
@@ -1667,7 +1667,7 @@ class TestFloatStatistics : public ::testing::Test {
 
     auto missing_nan_count = MakeStatistics<ParquetType>(
         descr, /*encoded_min=*/{}, /*encoded_max=*/{}, /*num_values=*/0,
-        /*null_count=*/0, /*distinct_count=*/0, /*nan_count=*/std::nullopt,
+        /*null_count=*/0, /*distinct_count=*/0,
         /*has_min_max=*/false, /*has_null_count=*/true,
         /*has_distinct_count=*/false, /*is_min_value_exact=*/std::nullopt,
         /*is_max_value_exact=*/std::nullopt);
@@ -1676,7 +1676,7 @@ class TestFloatStatistics : public ::testing::Test {
 
     auto missing_spaced_nan_count = MakeStatistics<ParquetType>(
         descr, /*encoded_min=*/{}, /*encoded_max=*/{}, /*num_values=*/0,
-        /*null_count=*/0, /*distinct_count=*/0, /*nan_count=*/std::nullopt,
+        /*null_count=*/0, /*distinct_count=*/0,
         /*has_min_max=*/false, /*has_null_count=*/true,
         /*has_distinct_count=*/false, /*is_min_value_exact=*/std::nullopt,
         /*is_max_value_exact=*/std::nullopt);
