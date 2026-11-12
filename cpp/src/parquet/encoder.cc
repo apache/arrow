@@ -1070,10 +1070,10 @@ class AlpEncoder : public EncoderImpl, virtual public TypedEncoder<DType> {
     PARQUET_ASSIGN_OR_THROW(
         auto compressed_buffer,
         ::arrow::AllocateResizableBuffer(max_comp_size, this->memory_pool()));
-    PARQUET_ASSIGN_OR_THROW(const int64_t compressed_size,
-                            Codec::Encode(input, preset, alp_options_.vector_size,
-                                          {compressed_buffer->mutable_data(),
-                                           static_cast<size_t>(max_comp_size)}));
+    PARQUET_ASSIGN_OR_THROW(
+        const int64_t compressed_size,
+        Codec::Encode(input, preset, alp_options_.vector_size,
+                      compressed_buffer->template mutable_span_as<uint8_t>()));
     PARQUET_THROW_NOT_OK(compressed_buffer->Resize(compressed_size));
     sink_.Reset();
 
