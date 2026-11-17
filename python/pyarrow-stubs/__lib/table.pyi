@@ -33,10 +33,9 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
-# Placeholders (Any) until ipc.pyi and scalar.pyi are annotated; mypy
-# rejects them as types when imported through pyarrow.lib.
+# Placeholder (Any) until ipc.pyi is annotated; mypy rejects it as a type
+# when imported through pyarrow.lib.
 from pyarrow.__lib.ipc import RecordBatchReader
-from pyarrow.__lib.scalar import Int64Scalar, Scalar
 from pyarrow._compute import (
     CastOptions,
     CountOptions,
@@ -65,8 +64,10 @@ from pyarrow.lib import (
     Device,
     DeviceAllocationType,
     Field,
+    Int64Scalar,
     MemoryManager,
     MemoryPool,
+    Scalar,
     Schema,
     StructArray,
     Tensor,
