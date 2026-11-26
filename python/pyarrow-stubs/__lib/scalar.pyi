@@ -281,8 +281,9 @@ class StructScalar(Scalar, Mapping[str, Scalar]):
         self, *, maps_as_pydicts: MapsAsPydicts | None = None
     ) -> dict[str, Any] | None: ...
 
-# A MapScalar is a list of key-item structs. Unlike a ListScalar, it iterates
-# over the (key, item) pairs as Python objects, and can be indexed by key.
+# MapScalar iterates over (key, item) pairs rather than keys. It inherits
+# Mapping, but Mapping protocol conflicts with ListScalar, so Mapping and its
+# methods are omitted (see GH-55866).
 class MapScalar(ListScalar):
     @overload  # type: ignore[override]
     def __getitem__(self, i: SupportsIndex) -> tuple[Scalar, Scalar]: ...
