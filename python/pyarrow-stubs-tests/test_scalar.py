@@ -58,18 +58,19 @@ def test_scalar_operators() -> None:
     s = pa.scalar(6)
     check(assert_type(-s, pa.Scalar), pa.Int64Scalar)
     check(assert_type(abs(s), pa.Scalar), pa.Int64Scalar)
-    # The result is a scalar, or an array if the other operand is one
-    check(assert_type(s + 1, Any), pa.Int64Scalar)
-    check(assert_type(s + pa.scalar(1), Any), pa.Int64Scalar)
-    check(assert_type(s - pa.array([1]), Any), pa.Int64Array)
-    check(assert_type(s * pa.chunked_array([[1]]), Any), pa.ChunkedArray)
-    check(assert_type(s / 4, Any), pa.Int64Scalar)
-    check(assert_type(s ** 2, Any), pa.Int64Scalar)
-    check(assert_type(s & 3, Any), pa.Int64Scalar)
-    check(assert_type(s | 3, Any), pa.Int64Scalar)
-    check(assert_type(s ^ 3, Any), pa.Int64Scalar)
-    check(assert_type(s << 1, Any), pa.Int64Scalar)
-    check(assert_type(s >> 1, Any), pa.Int64Scalar)
+    # A scalar or a number gives a scalar, an array operand gives an array
+    check(assert_type(s + 1, pa.Scalar), pa.Int64Scalar)
+    check(assert_type(s + pa.scalar(1), pa.Scalar), pa.Int64Scalar)
+    check(assert_type(s - pa.array([1]), pa.Array), pa.Int64Array)
+    check(assert_type(s * pa.chunked_array([[1]]), pa.ChunkedArray), pa.ChunkedArray)
+    check(assert_type(s / 4, pa.Scalar), pa.Int64Scalar)
+    check(assert_type(s ** 2, pa.Scalar), pa.Int64Scalar)
+    check(assert_type(s ** pa.array([2]), pa.Array), pa.Int64Array)
+    check(assert_type(s & 3, pa.Scalar), pa.Int64Scalar)
+    check(assert_type(s | 3, pa.Scalar), pa.Int64Scalar)
+    check(assert_type(s ^ 3, pa.Scalar), pa.Int64Scalar)
+    check(assert_type(s << 1, pa.Scalar), pa.Int64Scalar)
+    check(assert_type(s >> 1, pa.Scalar), pa.Int64Scalar)
 
     if TYPE_CHECKING:
         # Scalars don't implement the reflected operators
