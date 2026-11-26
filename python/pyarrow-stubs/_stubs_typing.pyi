@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from collections.abc import Mapping, Sequence
 import datetime as dt
 from collections.abc import Sequence
 from decimal import Decimal
@@ -108,6 +109,14 @@ Indices: TypeAlias = (
 NumericLiteral: TypeAlias = float | Decimal | np.number[Any]
 TemporalLiteral: TypeAlias = (
     dt.date | dt.time | dt.timedelta | np.datetime64 | np.timedelta64
+)
+
+# Key-value metadata. Mapping is invariant in its key type, so mappings with
+# only str or only bytes keys are listed next to the mixed one.
+MetadataMapping: TypeAlias = (
+    Mapping[str, str | bytes]
+    | Mapping[bytes, str | bytes]
+    | Mapping[str | bytes, str | bytes]
 )
 
 class SupportsArrowStream(Protocol):
