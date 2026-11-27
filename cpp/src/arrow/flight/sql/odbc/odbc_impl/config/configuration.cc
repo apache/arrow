@@ -172,6 +172,17 @@ void Configuration::LoadDsn(const std::string& dsn) {
                     DEFAULT_DISABLE_CERT_VERIFICATION));
 #endif  // __APPLE__
 
+  Set(FlightSqlConnection::STRING_COLUMN_LENGTH,
+      ReadDsnString(dsn, FlightSqlConnection::STRING_COLUMN_LENGTH));
+  Set(FlightSqlConnection::USE_WIDE_CHAR,
+      ReadDsnString(dsn, FlightSqlConnection::USE_WIDE_CHAR));
+  Set(FlightSqlConnection::CHUNK_BUFFER_CAPACITY,
+      ReadDsnString(dsn, FlightSqlConnection::CHUNK_BUFFER_CAPACITY));
+
+  // "User ID" is the alias of UID that the Microsoft OLE DB to ODBC bridge (MSDASQL)
+  // writes.
+  Set(FlightSqlConnection::USER_ID, ReadDsnString(dsn, FlightSqlConnection::USER_ID));
+
   RemoveAllKnownKeys(customKeys);
   for (auto key : customKeys) {
     std::string_view key_sv(key);
@@ -219,7 +230,7 @@ const Connection::ConnPropertyMap& Configuration::GetProperties() const {
 
 std::vector<std::string> Configuration::GetCustomKeys() const {
   Connection::ConnPropertyMap copy_props(properties_);
-  for (auto& key : FlightSqlConnection::ALL_KEYS) {
+  for (auto& key : FlightSqlConnection::DSN_DIALOG_KEYS) {
     copy_props.erase(std::string(key));
   }
   std::vector<std::string> keys;

@@ -62,6 +62,9 @@ class Configuration {
    */
   const Connection::ConnPropertyMap& GetProperties() const;
 
+  /**
+   * Get the keys shown in "Advanced properties" table from Windows DSN Window.
+   */
   std::vector<std::string> GetCustomKeys() const;
 
  private:
