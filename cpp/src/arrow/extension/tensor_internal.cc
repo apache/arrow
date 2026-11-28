@@ -121,16 +121,23 @@ Result<std::shared_ptr<Buffer>> SliceTensorBuffer(const Array& data_array,
     return Status::Invalid("Expected data array of length ", size, ", got ",
                            data_array.length());
   }
-
-  const auto& raw_buffer = data_array.data()->buffers[1];
-  if (raw_buffer == nullptr) {
-    if (size == 0) {
-      return Buffer::FromString("");
-    }
-    return Status::Invalid("Values buffer is null");
+  if (data_array.offset() < 0) {
+    return Status::IndexError("Negative data array offset");
   }
 
+  const auto& raw_buffer = data_array.data()->buffers[1];
   int64_t start_position = 0;
+  if (size == 0) {
+    if (raw_buffer == nullptr ||
+        MultiplyWithOverflow(data_array.offset(), byte_width, &start_position) ||
+        start_position > raw_buffer->size()) {
+      return Buffer::FromString("");
+    }
+    return SliceBufferSafe(raw_buffer, start_position, 0);
+  }
+  if (raw_buffer == nullptr) {
+    return Status::Invalid("Values buffer is null");
+  }
   if (MultiplyWithOverflow(data_array.offset(), byte_width, &start_position)) {
     return Status::Invalid("Data offset in bytes would not fit in 64-bit integer");
   }

@@ -542,25 +542,27 @@ TEST_F(TestFixedShapeTensorType, ToTensorNullValuesBuffer) {
   struct TestCase {
     std::vector<int64_t> shape;
     int64_t length;
-    int64_t value_offset;
   };
-  for (const auto& test_case :
-       {TestCase{{2, 2}, 0, 0}, TestCase{{0, 2}, 2, 0}, TestCase{{0, 2}, 2, 3}}) {
+  for (const auto& test_case : {TestCase{{2, 2}, 0}, TestCase{{0, 2}, 2}}) {
     auto type = internal::checked_pointer_cast<ExtensionType>(
         fixed_shape_tensor(int64(), test_case.shape));
-    auto values =
-        std::make_shared<Int64Array>(0, nullptr, nullptr, 0, test_case.value_offset);
-    auto storage = std::make_shared<FixedSizeListArray>(type->storage_type(),
-                                                        test_case.length, values);
-    auto array = internal::checked_pointer_cast<FixedShapeTensorArray>(
-        ExtensionType::WrapArray(type, storage));
-    ASSERT_OK(array->ValidateFull());
-    ASSERT_OK_AND_ASSIGN(auto tensor, array->ToTensor());
-    ASSERT_OK(tensor->Validate());
-    ASSERT_NE(tensor->data()->data(), nullptr);
-    ASSERT_EQ(tensor->size(), 0);
-    ASSERT_EQ(tensor->data()->size(), 0);
-    ASSERT_FALSE(tensor->is_mutable());
+    for (const auto& buffer : std::vector<std::shared_ptr<Buffer>>{
+             nullptr, Buffer::FromString(""), Buffer::FromString("short")}) {
+      for (int64_t value_offset : {0, 3}) {
+        auto values = std::make_shared<Int64Array>(0, buffer, nullptr, 0, value_offset);
+        auto storage = std::make_shared<FixedSizeListArray>(type->storage_type(),
+                                                            test_case.length, values);
+        auto array = internal::checked_pointer_cast<FixedShapeTensorArray>(
+            ExtensionType::WrapArray(type, storage));
+        ASSERT_OK(array->ValidateFull());
+        ASSERT_OK_AND_ASSIGN(auto tensor, array->ToTensor());
+        ASSERT_OK(tensor->Validate());
+        ASSERT_NE(tensor->data()->data(), nullptr);
+        ASSERT_EQ(tensor->size(), 0);
+        ASSERT_EQ(tensor->data()->size(), 0);
+        ASSERT_FALSE(tensor->is_mutable());
+      }
+    }
   }
 }
 
@@ -799,17 +801,22 @@ TEST_F(TestFixedShapeTensorType, GetTensor) {
 
 TEST_F(TestFixedShapeTensorType, MakeTensorNullValuesBuffer) {
   for (const auto& shape : std::vector<std::vector<int64_t>>{{0, 2}, {2, 0, 3}}) {
-    auto values = std::make_shared<Int64Array>(0, nullptr, nullptr, 0);
-    auto scalar =
-        std::make_shared<ExtensionScalar>(std::make_shared<FixedSizeListScalar>(values),
-                                          fixed_shape_tensor(int64(), shape));
-    ASSERT_OK(scalar->ValidateFull());
-    ASSERT_OK_AND_ASSIGN(auto tensor, FixedShapeTensorType::MakeTensor(scalar));
-    ASSERT_OK(tensor->Validate());
-    ASSERT_NE(tensor->data()->data(), nullptr);
-    ASSERT_EQ(tensor->size(), 0);
-    ASSERT_EQ(tensor->data()->size(), 0);
-    ASSERT_FALSE(tensor->is_mutable());
+    for (const auto& buffer : std::vector<std::shared_ptr<Buffer>>{
+             nullptr, Buffer::FromString(""), Buffer::FromString("short")}) {
+      for (int64_t value_offset : {0, 3}) {
+        auto values = std::make_shared<Int64Array>(0, buffer, nullptr, 0, value_offset);
+        auto scalar = std::make_shared<ExtensionScalar>(
+            std::make_shared<FixedSizeListScalar>(values),
+            fixed_shape_tensor(int64(), shape));
+        ASSERT_OK(scalar->ValidateFull());
+        ASSERT_OK_AND_ASSIGN(auto tensor, FixedShapeTensorType::MakeTensor(scalar));
+        ASSERT_OK(tensor->Validate());
+        ASSERT_NE(tensor->data()->data(), nullptr);
+        ASSERT_EQ(tensor->size(), 0);
+        ASSERT_EQ(tensor->data()->size(), 0);
+        ASSERT_FALSE(tensor->is_mutable());
+      }
+    }
   }
 
   auto values = std::make_shared<Int64Array>(4, nullptr, nullptr, 0);
@@ -1099,11 +1106,12 @@ TEST_F(TestVariableShapeTensorType, ComputeStrides) {
 }
 
 TEST_F(TestVariableShapeTensorType, MakeTensorNullValuesBuffer) {
-  auto make_scalar = [](const char* shape_json, int64_t length) {
+  auto make_scalar = [](const char* shape_json, int64_t length,
+                        const std::shared_ptr<Buffer>& buffer, int64_t value_offset) {
     auto shape = ArrayFromJSON(int32(), shape_json);
     auto type = internal::checked_pointer_cast<ExtensionType>(
         variable_shape_tensor(int64(), static_cast<int32_t>(shape->length())));
-    auto values = std::make_shared<Int64Array>(length, nullptr, nullptr, 0);
+    auto values = std::make_shared<Int64Array>(length, buffer, nullptr, 0, value_offset);
     auto storage = std::make_shared<StructScalar>(
         ScalarVector{std::make_shared<ListScalar>(values),
                      std::make_shared<FixedSizeListScalar>(shape)},
@@ -1112,19 +1120,24 @@ TEST_F(TestVariableShapeTensorType, MakeTensorNullValuesBuffer) {
   };
 
   for (const auto& shape_json : {"[0, 2]", "[2, 0, 3]"}) {
-    auto scalar = make_scalar(shape_json, 0);
-    ASSERT_OK(scalar->ValidateFull());
-    ASSERT_OK_AND_ASSIGN(auto tensor, VariableShapeTensorType::MakeTensor(scalar));
-    ASSERT_OK(tensor->Validate());
-    ASSERT_NE(tensor->data()->data(), nullptr);
-    ASSERT_EQ(tensor->size(), 0);
-    ASSERT_EQ(tensor->data()->size(), 0);
-    ASSERT_FALSE(tensor->is_mutable());
+    for (const auto& buffer : std::vector<std::shared_ptr<Buffer>>{
+             nullptr, Buffer::FromString(""), Buffer::FromString("short")}) {
+      for (int64_t value_offset : {0, 3}) {
+        auto scalar = make_scalar(shape_json, 0, buffer, value_offset);
+        ASSERT_OK(scalar->ValidateFull());
+        ASSERT_OK_AND_ASSIGN(auto tensor, VariableShapeTensorType::MakeTensor(scalar));
+        ASSERT_OK(tensor->Validate());
+        ASSERT_NE(tensor->data()->data(), nullptr);
+        ASSERT_EQ(tensor->size(), 0);
+        ASSERT_EQ(tensor->data()->size(), 0);
+        ASSERT_FALSE(tensor->is_mutable());
+      }
+    }
   }
 
   EXPECT_RAISES_WITH_MESSAGE_THAT(
       Invalid, testing::HasSubstr("Values buffer is null"),
-      VariableShapeTensorType::MakeTensor(make_scalar("[2, 2]", 4)));
+      VariableShapeTensorType::MakeTensor(make_scalar("[2, 2]", 4, nullptr, 0)));
 }
 
 TEST_F(TestVariableShapeTensorType, ToString) {
