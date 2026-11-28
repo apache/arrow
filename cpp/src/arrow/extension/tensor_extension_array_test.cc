@@ -496,6 +496,74 @@ TEST_F(TestFixedShapeTensorType, ToTensor) {
   }
 }
 
+TEST_F(TestFixedShapeTensorType, ToTensorSlicedValues) {
+  auto buffer = Buffer::Wrap(values_);
+  auto values = std::make_shared<Int64Array>(values_.size(), buffer)->Slice(3, 24);
+  ASSERT_OK_AND_ASSIGN(auto storage, FixedSizeListArray::FromArrays(values, 6));
+  auto type = fixed_shape_tensor(int64(), {2, 3}, {1, 0}, {"x", "y"});
+  auto array = ExtensionType::WrapArray(type, storage);
+
+  for (int64_t offset : {0, 1}) {
+    const int64_t length = offset == 0 ? 4 : 2;
+    auto sliced = internal::checked_pointer_cast<FixedShapeTensorArray>(
+        array->Slice(offset, length));
+    ASSERT_OK(sliced->ValidateFull());
+    ASSERT_OK_AND_ASSIGN(auto tensor, sliced->ToTensor());
+    ASSERT_OK(tensor->Validate());
+    ASSERT_EQ(tensor->shape(), (std::vector<int64_t>{length, 3, 2}));
+    ASSERT_EQ(tensor->strides(), (std::vector<int64_t>{48, 8, 24}));
+    ASSERT_EQ(tensor->dim_names(), (std::vector<std::string>{"", "y", "x"}));
+
+    const int64_t value_offset = 3 + offset * 6;
+    std::vector<int64_t> expected_values(values_.begin() + value_offset,
+                                         values_.begin() + value_offset + length * 6);
+    ASSERT_TRUE(tensor->data()->Equals(*Buffer::Wrap(expected_values)));
+    ASSERT_EQ(tensor->data()->data(), buffer->data() + value_offset * sizeof(int64_t));
+    ASSERT_EQ(tensor->data()->size(), length * 6 * sizeof(int64_t));
+  }
+}
+
+TEST_F(TestFixedShapeTensorType, ToTensorEmptyValues) {
+  auto values = ArrayFromJSON(int64(), "[0, 1]")->Slice(1, 0);
+  auto storage =
+      std::make_shared<FixedSizeListArray>(fixed_size_list(int64(), 0), 20, values);
+  auto array = internal::checked_pointer_cast<FixedShapeTensorArray>(
+      ExtensionType::WrapArray(fixed_shape_tensor(int64(), {0, 2}), storage));
+  ASSERT_OK(array->ValidateFull());
+  ASSERT_OK_AND_ASSIGN(auto tensor, array->ToTensor());
+  ASSERT_OK(tensor->Validate());
+  ASSERT_EQ(tensor->shape(), (std::vector<int64_t>{20, 0, 2}));
+  ASSERT_EQ(tensor->size(), 0);
+  ASSERT_EQ(tensor->data()->size(), 0);
+  ASSERT_EQ(tensor->data()->data(), values->data()->buffers[1]->data() + sizeof(int64_t));
+}
+
+TEST_F(TestFixedShapeTensorType, ToTensorNullValuesBuffer) {
+  struct TestCase {
+    std::vector<int64_t> shape;
+    int64_t length;
+    int64_t value_offset;
+  };
+  for (const auto& test_case :
+       {TestCase{{2, 2}, 0, 0}, TestCase{{0, 2}, 2, 0}, TestCase{{0, 2}, 2, 3}}) {
+    auto type = internal::checked_pointer_cast<ExtensionType>(
+        fixed_shape_tensor(int64(), test_case.shape));
+    auto values =
+        std::make_shared<Int64Array>(0, nullptr, nullptr, 0, test_case.value_offset);
+    auto storage = std::make_shared<FixedSizeListArray>(type->storage_type(),
+                                                        test_case.length, values);
+    auto array = internal::checked_pointer_cast<FixedShapeTensorArray>(
+        ExtensionType::WrapArray(type, storage));
+    ASSERT_OK(array->ValidateFull());
+    ASSERT_OK_AND_ASSIGN(auto tensor, array->ToTensor());
+    ASSERT_OK(tensor->Validate());
+    ASSERT_NE(tensor->data()->data(), nullptr);
+    ASSERT_EQ(tensor->size(), 0);
+    ASSERT_EQ(tensor->data()->size(), 0);
+    ASSERT_FALSE(tensor->is_mutable());
+  }
+}
+
 void CheckTensorRoundtrip(const std::shared_ptr<Tensor>& tensor) {
   ASSERT_OK_AND_ASSIGN(auto ext_arr, FixedShapeTensorArray::FromTensor(tensor));
   ASSERT_OK_AND_ASSIGN(auto tensor_from_array, ext_arr->ToTensor());
@@ -727,6 +795,34 @@ TEST_F(TestFixedShapeTensorType, GetTensor) {
       TypeError,
       testing::HasSubstr("Type error: Cannot convert non-fixed-width values to Tensor."),
       exact_ext_type->MakeTensor(ext_scalar));
+}
+
+TEST_F(TestFixedShapeTensorType, MakeTensorNullValuesBuffer) {
+  for (const auto& shape : std::vector<std::vector<int64_t>>{{0, 2}, {2, 0, 3}}) {
+    auto values = std::make_shared<Int64Array>(0, nullptr, nullptr, 0);
+    auto scalar =
+        std::make_shared<ExtensionScalar>(std::make_shared<FixedSizeListScalar>(values),
+                                          fixed_shape_tensor(int64(), shape));
+    ASSERT_OK(scalar->ValidateFull());
+    ASSERT_OK_AND_ASSIGN(auto tensor, FixedShapeTensorType::MakeTensor(scalar));
+    ASSERT_OK(tensor->Validate());
+    ASSERT_NE(tensor->data()->data(), nullptr);
+    ASSERT_EQ(tensor->size(), 0);
+    ASSERT_EQ(tensor->data()->size(), 0);
+    ASSERT_FALSE(tensor->is_mutable());
+  }
+
+  auto values = std::make_shared<Int64Array>(4, nullptr, nullptr, 0);
+  auto type = fixed_shape_tensor(int64(), {2, 2});
+  auto scalar = std::make_shared<ExtensionScalar>(
+      std::make_shared<FixedSizeListScalar>(values), type);
+  EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid, testing::HasSubstr("Values buffer is null"),
+                                  FixedShapeTensorType::MakeTensor(scalar));
+  ASSERT_OK_AND_ASSIGN(auto storage, FixedSizeListArray::FromArrays(values, 4));
+  auto array = internal::checked_pointer_cast<FixedShapeTensorArray>(
+      ExtensionType::WrapArray(type, storage));
+  EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid, testing::HasSubstr("Values buffer is null"),
+                                  array->ToTensor());
 }
 
 class TestVariableShapeTensorType : public ::testing::Test {
@@ -1000,6 +1096,35 @@ TEST_F(TestVariableShapeTensorType, ComputeStrides) {
   ASSERT_EQ(tensor->is_contiguous(), t->is_contiguous());
   ASSERT_EQ(tensor->is_column_major(), t->is_column_major());
   ASSERT_TRUE(tensor->Equals(*t));
+}
+
+TEST_F(TestVariableShapeTensorType, MakeTensorNullValuesBuffer) {
+  auto make_scalar = [](const char* shape_json, int64_t length) {
+    auto shape = ArrayFromJSON(int32(), shape_json);
+    auto type = internal::checked_pointer_cast<ExtensionType>(
+        variable_shape_tensor(int64(), static_cast<int32_t>(shape->length())));
+    auto values = std::make_shared<Int64Array>(length, nullptr, nullptr, 0);
+    auto storage = std::make_shared<StructScalar>(
+        ScalarVector{std::make_shared<ListScalar>(values),
+                     std::make_shared<FixedSizeListScalar>(shape)},
+        type->storage_type());
+    return std::make_shared<ExtensionScalar>(storage, type);
+  };
+
+  for (const auto& shape_json : {"[0, 2]", "[2, 0, 3]"}) {
+    auto scalar = make_scalar(shape_json, 0);
+    ASSERT_OK(scalar->ValidateFull());
+    ASSERT_OK_AND_ASSIGN(auto tensor, VariableShapeTensorType::MakeTensor(scalar));
+    ASSERT_OK(tensor->Validate());
+    ASSERT_NE(tensor->data()->data(), nullptr);
+    ASSERT_EQ(tensor->size(), 0);
+    ASSERT_EQ(tensor->data()->size(), 0);
+    ASSERT_FALSE(tensor->is_mutable());
+  }
+
+  EXPECT_RAISES_WITH_MESSAGE_THAT(
+      Invalid, testing::HasSubstr("Values buffer is null"),
+      VariableShapeTensorType::MakeTensor(make_scalar("[2, 2]", 4)));
 }
 
 TEST_F(TestVariableShapeTensorType, ToString) {

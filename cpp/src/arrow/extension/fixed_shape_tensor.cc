@@ -28,6 +28,7 @@
 #include "arrow/array/array_nested.h"
 #include "arrow/array/array_primitive.h"
 #include "arrow/tensor.h"
+#include "arrow/util/int_util_overflow.h"
 #include "arrow/util/logging_internal.h"
 #include "arrow/util/print_internal.h"
 #include "arrow/util/simdjson_internal.h"
@@ -345,10 +346,19 @@ Result<std::shared_ptr<Tensor>> FixedShapeTensorArray::ToTensorWithNulls() const
   ARROW_ASSIGN_OR_RAISE(auto tensor_strides,
                         internal::ComputeStrides(value_type, shape, permutation));
 
-  const auto& raw_buffer = this->storage()->data()->child_data[0]->buffers[1];
-  ARROW_ASSIGN_OR_RAISE(
-      const auto buffer,
-      SliceBufferSafe(raw_buffer, this->offset() * cell_size * value_type->byte_width()));
+  const auto& fsl = internal::checked_cast<const FixedSizeListArray&>(*this->storage());
+  int64_t value_offset = 0;
+  if (internal::MultiplyWithOverflow(this->offset(), cell_size, &value_offset)) {
+    return Status::Invalid("Tensor values offset would not fit in 64-bit integer");
+  }
+  int64_t value_length = 0;
+  if (internal::MultiplyWithOverflow(this->length(), cell_size, &value_length)) {
+    return Status::Invalid("Tensor values length would not fit in 64-bit integer");
+  }
+  ARROW_ASSIGN_OR_RAISE(const auto sliced_values,
+                        fsl.values()->SliceSafe(value_offset, value_length));
+  ARROW_ASSIGN_OR_RAISE(const auto buffer,
+                        internal::SliceTensorBuffer(*sliced_values, *value_type, shape));
 
   return Tensor::Make(value_type, buffer, shape, tensor_strides, dim_names);
 }

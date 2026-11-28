@@ -122,6 +122,14 @@ Result<std::shared_ptr<Buffer>> SliceTensorBuffer(const Array& data_array,
                            data_array.length());
   }
 
+  const auto& raw_buffer = data_array.data()->buffers[1];
+  if (raw_buffer == nullptr) {
+    if (size == 0) {
+      return Buffer::FromString("");
+    }
+    return Status::Invalid("Values buffer is null");
+  }
+
   int64_t start_position = 0;
   if (MultiplyWithOverflow(data_array.offset(), byte_width, &start_position)) {
     return Status::Invalid("Data offset in bytes would not fit in 64-bit integer");
@@ -131,7 +139,7 @@ Result<std::shared_ptr<Buffer>> SliceTensorBuffer(const Array& data_array,
     return Status::Invalid("Tensor byte size would not fit in 64-bit integer");
   }
 
-  return SliceBufferSafe(data_array.data()->buffers[1], start_position, size_bytes);
+  return SliceBufferSafe(raw_buffer, start_position, size_bytes);
 }
 
 }  // namespace arrow::internal
