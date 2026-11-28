@@ -3747,6 +3747,17 @@ def test_cumulative_max_min_negative_default_start():
 
 
 @pytest.mark.numpy
+@pytest.mark.parametrize('ty', [pa.float32(), pa.float64()])
+def test_cumulative_max_min_leading_nan(ty):
+    # GH-55769: leading NaNs were replaced by the default start (-inf / inf)
+    arr = pa.chunked_array([[np.nan], [np.nan, 1.0, np.nan, 2.0]], type=ty)
+    np.testing.assert_array_equal(pc.cumulative_max(arr),
+                                  [np.nan, np.nan, 1.0, 1.0, 2.0])
+    np.testing.assert_array_equal(pc.cumulative_min(arr),
+                                  [np.nan, np.nan, 1.0, 1.0, 1.0])
+
+
+@pytest.mark.numpy
 @pytest.mark.parametrize('start', (0.5, 3.5, 6.5))
 @pytest.mark.parametrize('skip_nulls', (True, False))
 def test_cumulative_min(start, skip_nulls):
