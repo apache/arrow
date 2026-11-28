@@ -532,6 +532,29 @@ test_that("thrift string and container size can be specified when reading Parque
   expect_identical(collect.ArrowTabular(data), example_data)
 })
 
+test_that("page checksum verification can be enabled when reading Parquet files", {
+  reader_props <- ParquetReaderProperties$create()
+  expect_false(reader_props$page_checksum_verification())
+  reader_props$set_page_checksum_verification(TRUE)
+  expect_true(reader_props$page_checksum_verification())
+
+  # See "Can read parquet with nested lists and maps" for how this path is found
+  base_path <- Sys.getenv("ARROW_SOURCE_HOME", "..")
+  if (base_path != "..") {
+    base_path <- file.path("", base_path)
+  }
+  parquet_test_data <- file.path(base_path, "cpp", "submodules", "parquet-testing", "data")
+  skip_if_not(dir.exists(parquet_test_data) | force_tests(), "Parquet test data missing")
+
+  corrupt_file <- file.path(parquet_test_data, "datapage_v1-corrupt-checksum.parquet")
+
+  # Without verification the corrupt page is read without error
+  expect_identical(ParquetFileReader$create(corrupt_file)$ReadTable()$num_rows, 5120L)
+
+  reader <- ParquetFileReader$create(corrupt_file, reader_props = reader_props)
+  expect_error(reader$ReadTable(), "CRC checksum verification failed")
+})
+
 test_that("We can use WriteBatch on ParquetFileWriter", {
   tf <- tempfile()
   on.exit(unlink(tf))
