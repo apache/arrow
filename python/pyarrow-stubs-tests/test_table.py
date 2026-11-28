@@ -208,9 +208,8 @@ def test_to_pandas_return_type() -> None:
     check(assert_type(table.to_pandas(), pd.DataFrame), pd.DataFrame)
     check(assert_type(pa.record_batch({"a": [1]}).to_pandas(), pd.DataFrame),
           pd.DataFrame)
-    check(assert_type(table.column("a").to_pandas(), "pd.Series[Any]"),
-          pd.Series)
-    check(assert_type(pa.array([1]).to_pandas(), "pd.Series[Any]"), pd.Series)
+    check(assert_type(table.column("a").to_pandas(), pd.Series), pd.Series)
+    check(assert_type(pa.array([1]).to_pandas(), pd.Series), pd.Series)
 
 
 def test_chunked_array() -> None:

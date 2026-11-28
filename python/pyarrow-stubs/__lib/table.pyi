@@ -158,7 +158,7 @@ _NullarySelector: TypeAlias = tuple[()]
 _NarySelector: TypeAlias = list[str] | tuple[str, ...]
 _ColumnSelector: TypeAlias = _UnarySelector | _NullarySelector | _NarySelector
 
-class ChunkedArray(_PandasConvertible[pd.Series[Any]]):
+class ChunkedArray(_PandasConvertible[pd.Series]):
     @property
     def type(self) -> DataType: ...
     def length(self) -> int: ...

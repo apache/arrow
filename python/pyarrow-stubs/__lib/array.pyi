@@ -127,7 +127,7 @@ class ArrayStatistics(_Weakrefable):
     def is_max_exact(self) -> bool | None: ...
 
 # to_pandas() arrays return Series, tables return DataFrame
-_PandasT = TypeVar("_PandasT", pd.Series[Any], pd.DataFrame)
+_PandasT = TypeVar("_PandasT", pd.Series, pd.DataFrame)
 
 class _PandasConvertible(_Weakrefable, Generic[_PandasT]):
     def to_pandas(
@@ -150,7 +150,7 @@ class _PandasConvertible(_Weakrefable, Generic[_PandasT]):
         coerce_temporal_nanoseconds: bool = False,
     ) -> _PandasT: ...
 
-class Array(_PandasConvertible[pd.Series[Any]]):
+class Array(_PandasConvertible[pd.Series]):
     __hash__: ClassVar[None]  # type: ignore[assignment]
     def diff(self, other: Array) -> str: ...
     def cast(
