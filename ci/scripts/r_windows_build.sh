@@ -32,8 +32,27 @@ ARROW_HOME="$(cd "${ARROW_HOME}" && pwd)"
 export ARROW_HOME
 
 : "${RTOOLS_VERSION:=45}"
-: "${RTOOLS_HOME:=/c/rtools${RTOOLS_VERSION}}"
-TOOLCHAIN="${RTOOLS_HOME}/x86_64-w64-mingw32.static.posix"
+# x86_64 or aarch64
+: "${RTOOLS_ARCH:=x86_64}"
+case "${RTOOLS_ARCH}" in
+  x86_64)
+    : "${RTOOLS_HOME:=/c/rtools${RTOOLS_VERSION}}"
+    LIB_SUBDIR="x64-ucrt"
+    ;;
+  aarch64)
+    : "${RTOOLS_HOME:=/c/rtools${RTOOLS_VERSION}-aarch64}"
+    LIB_SUBDIR="aarch64-ucrt"
+    # The aarch64 toolchain is LLVM. Without this CMake tries gcc first and
+    # could find one for another architecture elsewhere on PATH.
+    export CC="${CC:-clang}"
+    export CXX="${CXX:-clang++}"
+    ;;
+  *)
+    echo "Unknown RTOOLS_ARCH: ${RTOOLS_ARCH}" >&2
+    exit 1
+    ;;
+esac
+TOOLCHAIN="${RTOOLS_HOME}/${RTOOLS_ARCH}-w64-mingw32.static.posix"
 export PATH="${TOOLCHAIN}/bin:${RTOOLS_HOME}/usr/bin:${PATH}"
 
 # CMake is a native Windows program, so give it Windows-style paths
@@ -44,8 +63,8 @@ INSTALL_DIR="${BUILD_DIR}/install"
 INSTALL_DIR_WIN="$(cygpath -am "${INSTALL_DIR}")"
 
 printenv
-gcc --version
-g++ --version
+"${CC:-gcc}" --version
+"${CXX:-g++}" --version
 cmake --version
 make --version | head -n 1
 ls "${TOOLCHAIN}/lib"
@@ -126,18 +145,19 @@ popd
 ccache --show-stats || echo "ccache not found"
 
 VERSION="$(grep Version "${ARROW_HOME}/r/DESCRIPTION" | cut -d " " -f 2)"
-DST_DIR="r-libarrow-windows-x86_64-rtools${RTOOLS_VERSION}-${VERSION}"
+DST_DIR="r-libarrow-windows-${RTOOLS_ARCH}-rtools${RTOOLS_VERSION}-${VERSION}"
 
 # Make the zip layout r/configure.win expects: include/ and lib/x64-ucrt/
+# (lib/aarch64-ucrt/ for aarch64)
 pushd "${BUILD_DIR}"
 rm -rf "${DST_DIR}"
-mkdir -p "${DST_DIR}/lib/x64-ucrt"
+mkdir -p "${DST_DIR}/lib/${LIB_SUBDIR}"
 cp -r install/include "${DST_DIR}/include"
-cp install/lib/*.a "${DST_DIR}/lib/x64-ucrt/"
+cp install/lib/*.a "${DST_DIR}/lib/${LIB_SUBDIR}/"
 
 # Rtools libraries in PKG_LIBS in r/configure.win; keep in sync
 for lib in z zstd lz4 bz2 crypto ssl curl; do
-  cp "${TOOLCHAIN}/lib/lib${lib}.a" "${DST_DIR}/lib/x64-ucrt/"
+  cp "${TOOLCHAIN}/lib/lib${lib}.a" "${DST_DIR}/lib/${LIB_SUBDIR}/"
 done
 
 # cURL's link dependencies vary by Rtools version, so read them from
@@ -159,7 +179,7 @@ while read -r flag; do
     curl | z | zstd | ssl | crypto) ;; # already copied above
     *)
       if [ -f "${TOOLCHAIN}/lib/lib${lib}.a" ]; then
-        cp "${TOOLCHAIN}/lib/lib${lib}.a" "${DST_DIR}/lib/x64-ucrt/"
+        cp "${TOOLCHAIN}/lib/lib${lib}.a" "${DST_DIR}/lib/${LIB_SUBDIR}/"
       fi
       ;;
   esac
@@ -175,9 +195,9 @@ case " ${CURL_LIBS} " in
     exit 1
     ;;
 esac
-echo "${CURL_LIBS}${CURL_SYS_LIBS}" >"${DST_DIR}/lib/x64-ucrt/libcurl.libs"
-cat "${DST_DIR}/lib/x64-ucrt/libcurl.libs"
-ls -la "${DST_DIR}/lib/x64-ucrt"
+echo "${CURL_LIBS}${CURL_SYS_LIBS}" >"${DST_DIR}/lib/${LIB_SUBDIR}/libcurl.libs"
+cat "${DST_DIR}/lib/${LIB_SUBDIR}/libcurl.libs"
+ls -la "${DST_DIR}/lib/${LIB_SUBDIR}"
 
 # Create build artifact
 zip -r "${DST_DIR}.zip" "${DST_DIR}"

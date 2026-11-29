@@ -252,6 +252,78 @@ jobs:
           name: libarrow-rtools${{ matrix.config.rtools }}-${{ matrix.config.arch }}.zip
           path: libarrow-rtools${{ matrix.config.rtools }}-${{ matrix.config.arch }}.zip
 
+  # TEMPORARY (GH-50612): find out whether libarrow builds with the Rtools45
+  # aarch64 toolchain. Remove before the PR.
+  windows-arm64-cpp:
+    name: ARM64 Windows C++ RTools 45
+    runs-on: windows-11-arm
+    timeout-minutes: 180
+    steps:
+      - run: git config --global core.autocrlf false
+      - name: Checkout Arrow
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: "4.5"
+          Ncpus: 2
+      - name: Report toolchain
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -x
+          uname -a || true
+          env | grep -i -E "rtools|^R_|MSYSTEM|PROCESSOR|^PATH=" || true
+          ls -d /c/rtools* || true
+          for d in /c/rtools*; do ls "$d" || true; done
+          which bash gcc g++ clang clang++ cmake make pkg-config zip || true
+          gcc --version || true
+          clang --version || true
+          cmake --version || true
+          for t in /c/rtools*/*-w64-mingw32.static.posix; do
+            ls "$t" "$t/bin" "$t/lib" || true
+            "$t/bin/clang" --version || true
+            "$t/bin/gcc" --version || true
+            "$t/bin/cmake" --version || true
+            cat "$t/lib/pkgconfig/libcurl.pc" || true
+          done
+      - name: Report R
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: Rscript {0}
+        run: |
+          print(R.version)
+          print(Sys.info())
+          print(.Platform)
+          print(Sys.getenv(c("R_HOME", "R_ARCH", "R_ARCH_BIN", "RTOOLS45_HOME", "RTOOLS45_AARCH64_HOME")))
+          print(Sys.which(c("gcc", "clang", "make", "cmake", "pkg-config")))
+          for (v in c("CXX20", "CXX20STD", "CXX20FLAGS", "CC", "LOCAL_SOFT")) {
+            cat(v, ": ", sep = "")
+            system2(file.path(R.home("bin"), "R"), c("CMD", "config", v))
+          }
+          for (f in list.files(R.home("etc"), "Makeconf", recursive = TRUE, full.names = TRUE)) {
+            cat("==", f, "==\n")
+            lines <- readLines(f)
+            writeLines(grep("R_ARCH|LOCAL_SOFT|COMPILED_BY|CRT|^CXX|^CC |WIN ?=|BINPREF", lines, value = TRUE))
+          }
+      - name: Build Arrow C++
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          RTOOLS_VERSION: 45
+          RTOOLS_ARCH: aarch64
+        run: ci/scripts/r_windows_build.sh
+      - name: Rename libarrow.zip
+        shell: bash
+        run: mv libarrow.zip libarrow-rtools45-aarch64.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: libarrow-rtools45-aarch64.zip
+          path: libarrow-rtools45-aarch64.zip
+
   windows-r:
     needs: [windows-cpp]
     name: AMD64 Windows R ${{ matrix.config.rversion }}
