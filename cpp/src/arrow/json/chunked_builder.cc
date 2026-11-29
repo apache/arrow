@@ -17,7 +17,9 @@
 
 #include "arrow/json/chunked_builder.h"
 
+#include <algorithm>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -26,6 +28,7 @@
 #include "arrow/array.h"
 #include "arrow/buffer.h"
 #include "arrow/json/converter.h"
+#include "arrow/json/parser.h"
 #include "arrow/table.h"
 #include "arrow/util/checked_cast.h"
 #include "arrow/util/logging_internal.h"
@@ -44,6 +47,29 @@ Status MakeChunkedArrayBuilder(const std::shared_ptr<TaskGroup>& task_group,
                                const std::shared_ptr<DataType>& type,
                                bool allow_promotion,
                                std::shared_ptr<ChunkedArrayBuilder>* out);
+
+// The parser checks JSON kinds only inside one block. Each field it emits carries the
+// kind it saw, which is how a builder spots a kind change between blocks.
+std::optional<Kind::type> TaggedKind(const Field& field) {
+  const auto& tag = field.metadata();
+  if (tag == nullptr || tag->FindKey("json_kind") == -1) {
+    return std::nullopt;
+  }
+  return Kind::FromTag(tag);
+}
+
+// With threads any block can reach a builder first, so the message names the two kinds
+// in a fixed order rather than guess which one came first in the file.
+Status MixedKindsError(Kind::type kind, const Field& field, const Array& other) {
+  auto other_kind = TaggedKind(field);
+  if (!other_kind) {
+    return Status::Invalid("JSON parse error: Column mixes ", Kind::Name(kind), " and ",
+                           *other.type(), " values across blocks");
+  }
+  auto [first, second] = std::minmax(kind, *other_kind);
+  return Status::Invalid("JSON parse error: Column mixes ", Kind::Name(first), " and ",
+                         Kind::Name(second), " values across blocks");
+}
 
 class NonNestedChunkedArrayBuilder : public ChunkedArrayBuilder {
  public:
@@ -135,6 +161,15 @@ class InferringChunkedArrayBuilder
     std::shared_ptr<Array> converted;
 
     lock.unlock();
+    // Promotion stays inside one kind (int64 to double, timestamp to string), so a
+    // different kind is an error rather than a reason to promote.
+    Kind::type expected;
+    RETURN_NOT_OK(Kind::ForType(*converter->out_type(), &expected));
+    auto actual = TaggedKind(*unconverted_field);
+    if (expected != Kind::kNull && unconverted->type_id() != Type::NA && actual &&
+        *actual != expected) {
+      return MixedKindsError(expected, *unconverted_field, *unconverted);
+    }
     Status st = converter->Convert(unconverted, &converted);
     lock.lock();
 
@@ -204,7 +239,7 @@ class ChunkedListArrayBuilder : public ChunkedArrayBuilder {
     return Status::OK();
   }
 
-  void Insert(int64_t block_index, const std::shared_ptr<Field>&,
+  void Insert(int64_t block_index, const std::shared_ptr<Field>& unconverted_field,
               const std::shared_ptr<Array>& unconverted) override {
     std::unique_lock<std::mutex> lock(mutex_);
 
@@ -221,7 +256,11 @@ class ChunkedListArrayBuilder : public ChunkedArrayBuilder {
       return;
     }
 
-    DCHECK_EQ(unconverted->type_id(), Type::LIST);
+    if (unconverted->type_id() != Type::LIST) {
+      auto st = MixedKindsError(Kind::kArray, *unconverted_field, *unconverted);
+      task_group_->Append([st] { return st; });
+      return;
+    }
     const auto& list_array = checked_cast<const ListArray&>(*unconverted);
 
     null_bitmap_chunks_[block_index] = unconverted->null_bitmap();
@@ -288,7 +327,7 @@ class ChunkedStructArrayBuilder : public ChunkedArrayBuilder {
     }
   }
 
-  void Insert(int64_t block_index, const std::shared_ptr<Field>&,
+  void Insert(int64_t block_index, const std::shared_ptr<Field>& unconverted_field,
               const std::shared_ptr<Array>& unconverted) override {
     std::unique_lock<std::mutex> lock(mutex_);
 
@@ -315,6 +354,11 @@ class ChunkedStructArrayBuilder : public ChunkedArrayBuilder {
       return;
     }
 
+    if (unconverted->type_id() != Type::STRUCT) {
+      auto st = MixedKindsError(Kind::kObject, *unconverted_field, *unconverted);
+      task_group_->Append([st] { return st; });
+      return;
+    }
     const auto& struct_array = checked_cast<const StructArray&>(*unconverted);
     if (promotion_graph_ == nullptr) {
       // If unexpected fields are ignored or result in an error then all parsers will emit
