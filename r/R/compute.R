@@ -301,8 +301,9 @@ value_counts <- function(x) {
 #' Cast options
 #'
 #' @param safe logical: enforce safe conversion? Default `TRUE`
-#' @param ... additional cast options, such as `allow_int_overflow`,
-#' `allow_time_truncate`, and `allow_float_truncate`, which are set to `!safe`
+#' @param ... additional cast options: `allow_int_overflow`,
+#' `allow_time_truncate`, `allow_time_overflow`, `allow_decimal_truncate`,
+#' `allow_float_truncate`, and `allow_invalid_utf8`, which are set to `!safe`
 #' by default
 #' @return A list
 #' @export
@@ -311,7 +312,10 @@ cast_options <- function(safe = TRUE, ...) {
   opts <- list(
     allow_int_overflow = !safe,
     allow_time_truncate = !safe,
-    allow_float_truncate = !safe
+    allow_time_overflow = !safe,
+    allow_decimal_truncate = !safe,
+    allow_float_truncate = !safe,
+    allow_invalid_utf8 = !safe
   )
   modifyList(opts, list(...))
 }

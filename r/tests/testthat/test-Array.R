@@ -432,6 +432,43 @@ test_that("integer types cast safety (ARROW-3741, ARROW-5541)", {
   }
 })
 
+test_that("all cast options are passed through to C++ (GH-20395)", {
+  # allow_decimal_truncate
+  dec <- arrow_array(c(1.5, 2.25))$cast(decimal128(10, 2))
+  expect_error(dec$cast(int32()))
+  expect_equal(
+    as.vector(dec$cast(int32(), allow_decimal_truncate = TRUE)),
+    c(1L, 2L)
+  )
+  expect_error(dec$cast(int32(), safe = FALSE), NA)
+  expect_error(dec$cast(int32(), safe = FALSE, allow_decimal_truncate = FALSE))
+
+  # allow_invalid_utf8
+  bin <- arrow_array(list(as.raw(c(0xff, 0xfe))))
+  expect_error(bin$cast(utf8()))
+  expect_error(bin$cast(utf8(), allow_invalid_utf8 = TRUE), NA)
+  expect_error(bin$cast(utf8(), safe = FALSE), NA)
+
+  # allow_time_overflow
+  ts <- arrow_array(1e11)$cast(int64())$cast(timestamp("s"))
+  expect_error(ts$cast(timestamp("ns")))
+  expect_error(ts$cast(timestamp("ns"), allow_time_overflow = TRUE), NA)
+  expect_error(ts$cast(timestamp("ns"), safe = FALSE), NA)
+})
+
+test_that("cast_options() sets all options from safe", {
+  opts <- cast_options(safe = FALSE)
+  expect_true(all(unlist(opts)))
+  expect_named(
+    opts,
+    c(
+      "allow_int_overflow", "allow_time_truncate", "allow_time_overflow",
+      "allow_decimal_truncate", "allow_float_truncate", "allow_invalid_utf8"
+    )
+  )
+  expect_false(any(unlist(cast_options(safe = TRUE))))
+})
+
 test_that("float types casts (ARROW-3741)", {
   x <- c(1, 2, 3, NA)
   a <- arrow_array(x)
