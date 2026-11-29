@@ -87,7 +87,13 @@ function configure_binaries() {
   # (GH-55165).
   UTF8PROC_SNAPPY_LIBS="-lutf8proc -lsnappy"
   RE2_LIBS="-lre2"
-  CURL_LIBS_FILE="${RWINLIB#../}/lib/x64-ucrt/libcurl.libs"
+  # The zip's lib dir is lib/x64-ucrt, or lib/aarch64-ucrt in the aarch64 zip.
+  # It isn't built from $(R_ARCH) because that is empty in aarch64 R.
+  case "$("${R_HOME}/bin${R_ARCH_BIN}/Rscript.exe" -e 'cat(R.version$arch)')" in
+    aarch64) RWINLIB_ARCH_DIR="aarch64-ucrt" ;;
+    *) RWINLIB_ARCH_DIR="x64-ucrt" ;;
+  esac
+  CURL_LIBS_FILE="${RWINLIB#../}/lib/${RWINLIB_ARCH_DIR}/libcurl.libs"
   if [ -f "${CURL_LIBS_FILE}" ]; then
     UTF8PROC_SNAPPY_LIBS=""
     RE2_LIBS=""
@@ -100,11 +106,11 @@ function configure_binaries() {
               -DARROW_R_WITH_DATASET -DARROW_R_WITH_JSON \
               -DARROW_R_WITH_S3 -DARROW_R_WITH_GCS" # -DARROW_R_WITH_AZURE
   PKG_LIBS="-L${RWINLIB}/lib"'$(subst gcc,,$(COMPILED_BY))$(R_ARCH) '
-  PKG_LIBS="$PKG_LIBS -L${RWINLIB}/lib"'$(R_ARCH)$(CRT) '
+  PKG_LIBS="$PKG_LIBS -L${RWINLIB}/lib/${RWINLIB_ARCH_DIR} "
   PKG_LIBS="$PKG_LIBS -larrow_dataset -larrow_acero -lparquet -larrow_compute -larrow_s3 \
             -larrow_gcs \$(if \$(wildcard \
               ${RWINLIB}/lib\$(subst gcc,,\$(COMPILED_BY))\$(R_ARCH)/libarrow_gcs_bundled_dependencies.a \
-              ${RWINLIB}/lib\$(R_ARCH)\$(CRT)/libarrow_gcs_bundled_dependencies.a),-larrow_gcs_bundled_dependencies) -larrow \
+              ${RWINLIB}/lib/${RWINLIB_ARCH_DIR}/libarrow_gcs_bundled_dependencies.a),-larrow_gcs_bundled_dependencies) -larrow \
             -larrow_bundled_dependencies \
             ${UTF8PROC_SNAPPY_LIBS} -lz -lzstd -llz4 -lbz2 -lole32 \
             ${MIMALLOC_LIBS} ${OPENSSL_LIBS} ${RE2_LIBS} ${AWS_LIBS} ${GCS_LIBS}" # ${AZURE_LIBS}
