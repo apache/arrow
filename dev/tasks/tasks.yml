@@ -243,6 +243,7 @@ tasks:
     artifacts:
       - r-libarrow-windows-x86_64-rtools40-{no_rc_r_version}\.zip
       - r-libarrow-windows-x86_64-rtools45-{no_rc_r_version}\.zip
+      - r-libarrow-windows-aarch64-rtools45-{no_rc_r_version}\.zip
       - r-libarrow-linux-x86_64-{no_rc_r_version}\.zip
       - r-libarrow-linux-arm64-{no_rc_r_version}\.zip
       - r-libarrow-darwin-arm64-{no_rc_r_version}\.zip
