@@ -327,10 +327,10 @@ jobs:
   # TEMPORARY (GH-50612): link the R package against the aarch64 libarrow and
   # run R CMD check. Remove before the PR. Differences from windows-r: no
   # MinIO (ci/scripts/install_minio.sh has no windows-arm64 checksum), no
-  # -Werror, R 4.5 rather than release.
+  # -Werror.
   windows-arm64-r:
     needs: [windows-arm64-cpp]
-    name: ARM64 Windows R 4.5
+    name: ARM64 Windows R release
     runs-on: windows-11-arm
     timeout-minutes: 180
     env:
@@ -359,8 +359,22 @@ jobs:
           rm -rf *.zip
       - uses: r-lib/actions/setup-r@v2
         with:
-          r-version: "4.5"
+          r-version: "release"
           Ncpus: 2
+      - name: Install duckdb binary
+        shell: Rscript {0}
+        run: |
+          # CRAN has no Windows aarch64 binaries, and duckdb 2.0.1 takes 40
+          # minutes to compile on this runner. r-universe builds aarch64
+          # binaries for R 4.6, in a separate index from its x86_64 ones.
+          r_minor <- paste(R.version$major, sub("\\..*", "", R.version$minor), sep = ".")
+          install.packages(
+            "duckdb",
+            contriburl = paste0("https://cran.r-universe.dev/bin/windows/aarch64/contrib/", r_minor),
+            type = "win.binary"
+          )
+          print(packageDescription("duckdb")$Built)
+          library(duckdb)
       - uses: r-lib/actions/setup-r-dependencies@v2
         env:
           GITHUB_PAT: "${{ github.token }}"
