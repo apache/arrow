@@ -335,6 +335,10 @@ jobs:
     timeout-minutes: 180
     env:
       _R_CHECK_TESTS_NLINES_: 0
+      # setup-r makes https://cran.r-universe.dev the CRAN repository on
+      # Windows aarch64 with R 4.6.2. It has no src/contrib/PACKAGES.in, so
+      # the CRAN incoming feasibility check of --as-cran stops R CMD check.
+      _R_CHECK_CRAN_INCOMING_: false
     steps:
       - run: git config --global core.autocrlf false
       - name: Checkout Arrow
@@ -361,20 +365,6 @@ jobs:
         with:
           r-version: "release"
           Ncpus: 2
-      - name: Install duckdb binary
-        shell: Rscript {0}
-        run: |
-          # CRAN has no Windows aarch64 binaries, and duckdb 2.0.1 takes 40
-          # minutes to compile on this runner. r-universe builds aarch64
-          # binaries for R 4.6, in a separate index from its x86_64 ones.
-          r_minor <- paste(R.version$major, sub("\\..*", "", R.version$minor), sep = ".")
-          install.packages(
-            "duckdb",
-            contriburl = paste0("https://cran.r-universe.dev/bin/windows/aarch64/contrib/", r_minor),
-            type = "win.binary"
-          )
-          print(packageDescription("duckdb")$Built)
-          library(duckdb)
       - uses: r-lib/actions/setup-r-dependencies@v2
         env:
           GITHUB_PAT: "${{ github.token }}"
