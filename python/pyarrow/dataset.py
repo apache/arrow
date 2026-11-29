@@ -48,6 +48,8 @@ try:
         Scanner,
         TaggedRecordBatch,
         UnionDataset,
+        FilteredDataset,
+        FilteredFragment,
         UnionDatasetFactory,
         WrittenFile,
         get_partition_keys,
@@ -500,16 +502,10 @@ def _union_dataset(children, schema=None, **kwargs):
         # unify the children datasets' schemas
         schema = pa.unify_schemas([child.schema for child in children])
 
-    for child in children:
-        if getattr(child, "_scan_options", None):
-            raise ValueError(
-                "Creating an UnionDataset from filtered or projected Datasets "
-                "is currently not supported. Union the unfiltered datasets "
-                "and apply the filter to the resulting union."
-            )
-
-    # create datasets with the requested schema
-    children = [child.replace_schema(schema) for child in children]
+    # create datasets with the requested schema, attaching any filter first so
+    # it's resolved against the child's own schema
+    children = [child._with_filter_attached().replace_schema(schema)
+                for child in children]
 
     return UnionDataset(schema, children)
 
@@ -538,7 +534,7 @@ def parquet_dataset(metadata_path, schema=None, filesystem=None, format=None,
     format : ParquetFileFormat
         An instance of a ParquetFileFormat if special options needs to be
         passed.
-    partitioning : Partitioning, PartitioningFactory, str, list of str
+    partitioning : Partitioning, PartitioningFactory, str, list of str, optional
         The partitioning scheme specified with the ``partitioning()``
         function. A flavor string can be used as shortcut, and with a list of
         field names a DirectoryPartitioning will be inferred.
@@ -634,7 +630,7 @@ RecordBatch or Table, iterable of RecordBatch, RecordBatchReader, or URI
         examples below.
         Note that the URIs on Windows must follow 'file:///C:...' or
         'file:/C:...' patterns.
-    partitioning : Partitioning, PartitioningFactory, str, list of str
+    partitioning : Partitioning, PartitioningFactory, str, list of str, optional
         The partitioning scheme specified with the ``partitioning()``
         function. A flavor string can be used as shortcut, and with a list of
         field names a DirectoryPartitioning will be inferred.

@@ -60,7 +60,6 @@ function configure_binaries() {
 
   OPENSSL_LIBS="-lcrypto -lcrypt32"
   MIMALLOC_LIBS="-lbcrypt -lpsapi"
-  BROTLI_LIBS="-lbrotlienc -lbrotlidec -lbrotlicommon" # Common goes last since dec and enc depend on it
   # We build aws-sdk-cpp bundled now, so the AWS libs are included in arrow_bundled_dependencies
   # but we also need to include these Windows system libraries
   AWS_LIBS="-luserenv -lversion -lws2_32 -lbcrypt -lwininet -lwinhttp -lsecur32 -lshlwapi -lncrypt"
@@ -70,37 +69,45 @@ function configure_binaries() {
   # AZURE_LIBS="-lcurl -lssl -lxml2"
 
   # Set the right flags to point to and enable arrow/parquet
-  if [ -d "windows/r-libarrow-windows-x86_64-$VERSION" ]; then
-    RWINLIB="../windows/r-libarrow-windows-x86_64-$VERSION"
-  else
+  # The directory is named after the Rtools version that built the libarrow
+  # binary, so find what the dir is actually called.
+  RWINLIB_DIR="$(ls windows/ | grep "^r-libarrow-.*-${VERSION}\$" | tail -n 1)"
+  if [ -z "${RWINLIB_DIR}" ]; then
     # It's possible that the version of the libarrow binary is not identical to the
-    # R version, e.g. if the R build is a patch release, so find what the dir is
-    # actually called. If there is more than one version present, use the one
-    # with the highest version:
-    RWINLIB="../windows/$(ls windows/ | grep ^r-libarrow- | tail -n 1)"
+    # R version, e.g. if the R build is a patch release. If there is more than
+    # one version present, use the one with the highest version:
+    RWINLIB_DIR="$(ls windows/ | grep ^r-libarrow- | tail -n 1)"
+  fi
+  RWINLIB="../windows/${RWINLIB_DIR}"
+
+  # A libarrow zip built with Rtools42+ contains libcurl.libs. In that zip
+  # snappy, utf8proc and re2 are in arrow_bundled_dependencies, and
+  # libcurl.libs has cURL's link flags. -ldbghelp is for google-cloud-cpp.
+  # The Rtools Brotli is never linked: cURL uses the bundled Brotli
+  # (GH-55165).
+  UTF8PROC_SNAPPY_LIBS="-lutf8proc -lsnappy"
+  RE2_LIBS="-lre2"
+  CURL_LIBS_FILE="${RWINLIB#../}/lib/x64-ucrt/libcurl.libs"
+  if [ -f "${CURL_LIBS_FILE}" ]; then
+    UTF8PROC_SNAPPY_LIBS=""
+    RE2_LIBS=""
+    GCS_LIBS="$(cat "${CURL_LIBS_FILE}") -ldbghelp"
   fi
 
-  # NOTE: If you make changes to the libraries below, you should also change
-  # ci/scripts/r_windows_build.sh and ci/scripts/PKGBUILD
   PKG_CFLAGS="-I${RWINLIB}/include -DARROW_STATIC -DARROW_COMPUTE_STATIC -DPARQUET_STATIC \
-              -DARROW_DS_STATIC -DARROW_ACERO_STATIC -DARROW_R_WITH_PARQUET \
-              -DARROW_R_WITH_COMPUTE -DARROW_R_WITH_ACERO \
-              -DARROW_R_WITH_DATASET -DARROW_R_WITH_JSON"
+              -DARROW_DS_STATIC -DARROW_ACERO_STATIC -DARROW_S3_STATIC -DARROW_GCS_STATIC \
+              -DARROW_R_WITH_PARQUET -DARROW_R_WITH_COMPUTE -DARROW_R_WITH_ACERO \
+              -DARROW_R_WITH_DATASET -DARROW_R_WITH_JSON \
+              -DARROW_R_WITH_S3 -DARROW_R_WITH_GCS" # -DARROW_R_WITH_AZURE
   PKG_LIBS="-L${RWINLIB}/lib"'$(subst gcc,,$(COMPILED_BY))$(R_ARCH) '
   PKG_LIBS="$PKG_LIBS -L${RWINLIB}/lib"'$(R_ARCH)$(CRT) '
-  PKG_LIBS="$PKG_LIBS -larrow_dataset -larrow_acero -lparquet -larrow_compute -larrow -larrow_bundled_dependencies \
-            -lutf8proc -lsnappy -lz -lzstd -llz4 -lbz2 ${BROTLI_LIBS} -lole32 \
-            ${MIMALLOC_LIBS} ${OPENSSL_LIBS}"
-
-  # S3, GCS, and re2 support only for Rtools40 (i.e. R >= 4.0)
-  "${R_HOME}/bin${R_ARCH_BIN}/Rscript.exe" -e 'R.version$major >= 4' | grep TRUE >/dev/null 2>&1
-  if [ $? -eq 0 ]; then
-    PKG_CFLAGS="${PKG_CFLAGS} -DARROW_R_WITH_S3 -DARROW_R_WITH_GCS" # -DARROW_R_WITH_AZURE
-    PKG_LIBS="${PKG_LIBS} -lre2 ${AWS_LIBS} ${GCS_LIBS}" # ${AZURE_LIBS}
-  else
-    # It seems that order matters
-    PKG_LIBS="${PKG_LIBS} -lws2_32"
-  fi
+  PKG_LIBS="$PKG_LIBS -larrow_dataset -larrow_acero -lparquet -larrow_compute -larrow_s3 \
+            -larrow_gcs \$(if \$(wildcard \
+              ${RWINLIB}/lib\$(subst gcc,,\$(COMPILED_BY))\$(R_ARCH)/libarrow_gcs_bundled_dependencies.a \
+              ${RWINLIB}/lib\$(R_ARCH)\$(CRT)/libarrow_gcs_bundled_dependencies.a),-larrow_gcs_bundled_dependencies) -larrow \
+            -larrow_bundled_dependencies \
+            ${UTF8PROC_SNAPPY_LIBS} -lz -lzstd -llz4 -lbz2 -lole32 \
+            ${MIMALLOC_LIBS} ${OPENSSL_LIBS} ${RE2_LIBS} ${AWS_LIBS} ${GCS_LIBS}" # ${AZURE_LIBS}
 
 }
 
@@ -187,6 +194,10 @@ add_feature_flags () {
     fi
     if arrow_built_with ARROW_S3; then
       PKG_CFLAGS_FEATURES="$PKG_CFLAGS_FEATURES -DARROW_R_WITH_S3"
+      PKG_CONFIG_NAMES_FEATURES="$PKG_CONFIG_NAMES_FEATURES arrow-s3"
+      PKG_LIBS_FEATURES_WITHOUT_PC="-larrow_s3 $PKG_LIBS_FEATURES_WITHOUT_PC"
+      # NOTE: arrow_s3 is assumed to have the same -L flag as arrow
+      # so there is no need to add its location to PKG_DIRS
     fi
     # if arrow_built_with ARROW_AZURE; then
     #   PKG_CFLAGS_FEATURES="$PKG_CFLAGS_FEATURES -DARROW_R_WITH_AZURE"
@@ -194,6 +205,10 @@ add_feature_flags () {
     # fi
     if arrow_built_with ARROW_GCS; then
       PKG_CFLAGS_FEATURES="$PKG_CFLAGS_FEATURES -DARROW_R_WITH_GCS"
+      PKG_CONFIG_NAMES_FEATURES="$PKG_CONFIG_NAMES_FEATURES arrow-gcs"
+      PKG_LIBS_FEATURES_WITHOUT_PC="-larrow_gcs $PKG_LIBS_FEATURES_WITHOUT_PC"
+      # NOTE: arrow_gcs is assumed to have the same -L flag as arrow
+      # so there is no need to add its location to PKG_DIRS
     fi
     if arrow_built_with ARROW_GCS || arrow_built_with ARROW_S3; then
       # If pkg-config is available it will handle this for us automatically
@@ -291,10 +306,12 @@ function configure_dev() {
 
   if [ $(cmake_option ARROW_S3) -eq 1 ]; then
     PKG_CFLAGS="$PKG_CFLAGS -DARROW_R_WITH_S3"
+    PKG_CONFIG_PACKAGES="$PKG_CONFIG_PACKAGES arrow-s3"
   fi
 
   if [ $(cmake_option ARROW_GCS) -eq 1 ]; then
     PKG_CFLAGS="$PKG_CFLAGS -DARROW_R_WITH_GCS"
+    PKG_CONFIG_PACKAGES="$PKG_CONFIG_PACKAGES arrow-gcs"
   fi
 
   # if [ $(cmake_option ARROW_AZURE) -eq 1 ]; then

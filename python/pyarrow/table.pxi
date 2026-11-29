@@ -75,14 +75,6 @@ cdef class ChunkedArray(_PandasConvertible):
         return chunked_array, (self.chunks, self.type)
 
     @property
-    def data(self):
-        import warnings
-        warnings.warn("Calling .data on ChunkedArray is provided for "
-                      "compatibility after Column was removed, simply drop "
-                      "this attribute", FutureWarning)
-        return self
-
-    @property
     def type(self):
         """
         Return data type of a ChunkedArray.
@@ -166,23 +158,6 @@ cdef class ChunkedArray(_PandasConvertible):
             )
 
         return frombytes(result, safe=True)
-
-    def format(self, **kwargs):
-        """
-        DEPRECATED, use pyarrow.ChunkedArray.to_string
-
-        Parameters
-        ----------
-        **kwargs : dict
-
-        Returns
-        -------
-        str
-        """
-        import warnings
-        warnings.warn('ChunkedArray.format is deprecated, '
-                      'use ChunkedArray.to_string')
-        return self.to_string(**kwargs)
 
     def __str__(self):
         return self.to_string()
@@ -870,11 +845,13 @@ cdef class ChunkedArray(_PandasConvertible):
 
         Parameters
         ----------
-        offset : int, default 0
-            Offset from start of array to slice
-        length : int, default None
+        offset : int or pyarrow.Scalar, default 0
+            Offset from start of array to slice.
+            Arrow scalars must be non-null integers.
+        length : int or pyarrow.Scalar, default None
             Length of slice (default is until end of batch starting from
-            offset)
+            offset).
+            Arrow scalars must be non-null integers.
 
         Returns
         -------
@@ -911,6 +888,7 @@ cdef class ChunkedArray(_PandasConvertible):
         """
         cdef shared_ptr[CChunkedArray] result
 
+        offset = operator.index(offset)
         if offset < 0:
             raise IndexError('Offset must be non-negative')
 
@@ -918,6 +896,7 @@ cdef class ChunkedArray(_PandasConvertible):
         if length is None:
             result = self.chunked_array.Slice(offset)
         else:
+            length = operator.index(length)
             result = self.chunked_array.Slice(offset, length)
 
         return pyarrow_wrap_chunked_array(result)
@@ -3132,11 +3111,13 @@ cdef class RecordBatch(_Tabular):
 
         Parameters
         ----------
-        offset : int, default 0
-            Offset from start of record batch to slice
-        length : int, default None
+        offset : int or pyarrow.Scalar, default 0
+            Offset from start of record batch to slice.
+            Arrow scalars must be non-null integers.
+        length : int or pyarrow.Scalar, default None
             Length of slice (default is until end of batch starting from
-            offset)
+            offset).
+            Arrow scalars must be non-null integers.
 
         Returns
         -------
@@ -3172,6 +3153,7 @@ cdef class RecordBatch(_Tabular):
         """
         cdef shared_ptr[CRecordBatch] result
 
+        offset = operator.index(offset)
         if offset < 0:
             raise IndexError('Offset must be non-negative')
 
@@ -3179,6 +3161,7 @@ cdef class RecordBatch(_Tabular):
         if length is None:
             result = self.batch.Slice(offset)
         else:
+            length = operator.index(length)
             result = self.batch.Slice(offset, length)
 
         return pyarrow_wrap_batch(result)
@@ -3519,14 +3502,6 @@ cdef class RecordBatch(_Tabular):
             num_rows = len(arrays[0])
         else:
             num_rows = 0
-
-        if isinstance(names, Schema):
-            import warnings
-            warnings.warn("Schema passed to names= option, please "
-                          "pass schema= explicitly. "
-                          "Will raise exception in future", FutureWarning)
-            schema = names
-            names = None
 
         converted_arrays = _sanitize_arrays(arrays, names, schema, metadata,
                                             &c_schema)
@@ -4246,11 +4221,13 @@ cdef class Table(_Tabular):
 
         Parameters
         ----------
-        offset : int, default 0
+        offset : int or pyarrow.Scalar, default 0
             Offset from start of table to slice.
-        length : int, default None
+            Arrow scalars must be non-null integers.
+        length : int or pyarrow.Scalar, default None
             Length of slice (default is until end of table starting from
             offset).
+            Arrow scalars must be non-null integers.
 
         Returns
         -------
@@ -4292,6 +4269,7 @@ cdef class Table(_Tabular):
         """
         cdef shared_ptr[CTable] result
 
+        offset = operator.index(offset)
         if offset < 0:
             raise IndexError('Offset must be non-negative')
 
@@ -4299,6 +4277,7 @@ cdef class Table(_Tabular):
         if length is None:
             result = self.table.Slice(offset)
         else:
+            length = operator.index(length)
             result = self.table.Slice(offset, length)
 
         return pyarrow_wrap_table(result)
@@ -6266,7 +6245,7 @@ def table(data, names=None, schema=None, metadata=None, nthreads=None):
             "Expected pandas DataFrame, python dictionary or list of arrays")
 
 
-def concat_tables(tables, MemoryPool memory_pool=None, str promote_options="none", **kwargs):
+def concat_tables(tables, MemoryPool memory_pool=None, str promote_options="none"):
     """
     Concatenate pyarrow.Table objects.
 
@@ -6294,7 +6273,6 @@ def concat_tables(tables, MemoryPool memory_pool=None, str promote_options="none
         For memory allocations, if required, otherwise use default pool.
     promote_options : str, default none
         Accepts strings "none", "default" and "permissive".
-    **kwargs : dict, optional
 
     Examples
     --------
@@ -6323,13 +6301,6 @@ def concat_tables(tables, MemoryPool memory_pool=None, str promote_options="none
         Table table
         CConcatenateTablesOptions options = (
             CConcatenateTablesOptions.Defaults())
-
-    if "promote" in kwargs:
-        warnings.warn(
-            "promote has been superseded by promote_options='default'.",
-            FutureWarning, stacklevel=2)
-        if kwargs['promote'] is True:
-            promote_options = "default"
 
     for table in tables:
         c_tables.push_back(table.sp_table)

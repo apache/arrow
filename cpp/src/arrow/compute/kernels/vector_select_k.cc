@@ -274,6 +274,9 @@ class ChunkedArraySelector : public TypeVisitor {
 
     const auto num_chunks = chunked_array_.num_chunks();
     if (num_chunks == 0) {
+      ARROW_ASSIGN_OR_RAISE(auto take_indices,
+                            MakeMutableUInt64Array(0, ctx_->memory_pool()));
+      *output_ = Datum(take_indices);
       return Status::OK();
     }
     if (k_ > chunked_array_.length()) {
@@ -478,12 +481,12 @@ class RecordBatchSelector {
                                            first_remaining_sort_key.order,
                                            output.non_null_like_range);
         }
-        if (output.nan_range.size() > 0) {
+        if (!output.nan_range.empty()) {
           // We have the last sort_key, can just copy over the null values
           std::copy(p.nan_begin(), p.nan_begin() + output.nan_range.size(),
                     output.nan_begin());
         }
-        if (output.null_range.size() > 0) {
+        if (!output.null_range.empty()) {
           // We have the last sort_key, can just copy over the null values
           std::copy(p.null_begin(), p.null_begin() + output.null_range.size(),
                     output.null_begin());
@@ -496,11 +499,11 @@ class RecordBatchSelector {
           HeapSortNonNullsToOutput(p.non_null_like_range, cmp,
                                    output.non_null_like_range);
         }
-        if (output.nan_range.size() > 0) {
+        if (!output.nan_range.empty()) {
           ARROW_RETURN_NOT_OK(selector_->DoSelectKForKey(start_sort_key_index_ + 1,
                                                          p.nan_range, output.nan_range));
         }
-        if (output.null_range.size() > 0) {
+        if (!output.null_range.empty()) {
           ARROW_RETURN_NOT_OK(selector_->DoSelectKForKey(
               start_sort_key_index_ + 1, p.null_range, output.null_range));
         }
@@ -624,6 +627,9 @@ class TableSelector : public TypeVisitor {
 
     const auto num_rows = table_.num_rows();
     if (num_rows == 0) {
+      ARROW_ASSIGN_OR_RAISE(auto take_indices,
+                            MakeMutableUInt64Array(0, ctx_->memory_pool()));
+      *output_ = Datum(take_indices);
       return Status::OK();
     }
     if (k_ > table_.num_rows()) {

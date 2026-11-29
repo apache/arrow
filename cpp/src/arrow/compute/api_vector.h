@@ -103,6 +103,21 @@ class ARROW_EXPORT ArraySortOptions : public FunctionOptions {
   NullPlacement null_placement;
 };
 
+class ARROW_EXPORT SearchSortedOptions : public FunctionOptions {
+ public:
+  enum Side {
+    Left,
+    Right,
+  };
+
+  explicit SearchSortedOptions(Side side = Side::Left);
+  static constexpr const char kTypeName[] = "SearchSortedOptions";
+  static SearchSortedOptions Defaults() { return SearchSortedOptions(); }
+
+  /// Whether to return the leftmost or rightmost insertion point.
+  Side side;
+};
+
 class ARROW_EXPORT SortOptions : public FunctionOptions {
  public:
   explicit SortOptions(std::vector<SortKey> sort_keys = {});
@@ -393,7 +408,7 @@ class ARROW_EXPORT InversePermutationOptions : public FunctionOptions {
   /// length of the input indices.
   int64_t max_index = -1;
   /// \brief The data type for the output array of inverse permutation. Defaults to the
-  /// type of the input indices when `nullopt`. Must be a signed integer type. An
+  /// type of the input indices when `nullopt`. Must be an integer type. An
   /// invalid error will be reported if this type is not able to store the length of the
   /// input indices.
   std::optional<std::shared_ptr<DataType>> output_type;
@@ -597,6 +612,29 @@ ARROW_EXPORT
 Result<std::shared_ptr<Array>> SelectKUnstable(const Datum& datum,
                                                const SelectKOptions& options,
                                                ExecContext* ctx = NULLPTR);
+
+/// \brief Find insertion indices that preserve sorted order.
+///
+/// The `values` datum must be a plain array, chunked array, or run-end encoded
+/// array (including chunked run-end encoded) sorted in ascending order.
+/// `needles` may be a scalar, plain array, chunked array, or run-end encoded
+/// array (including chunked run-end encoded) whose logical value type matches
+/// `values`.
+///
+/// Nulls in `values` are supported when clustered entirely at the start or the
+/// end of the sorted array. Non-null needles are matched only against the
+/// non-null portion of `values`. Null needles yield null outputs.
+///
+/// \param[in] values sorted array to search within
+/// \param[in] needles scalar or array-like values to search for
+/// \param[in] options selects left or right insertion semantics
+/// \param[in] ctx the function execution context, optional
+/// \return insertion indices as uint64 scalar or array
+ARROW_EXPORT
+Result<Datum> SearchSorted(
+    const Datum& values, const Datum& needles,
+    const SearchSortedOptions& options = SearchSortedOptions::Defaults(),
+    ExecContext* ctx = NULLPTR);
 
 /// \brief Return the indices that would sort an array.
 ///
@@ -874,7 +912,7 @@ Result<std::shared_ptr<Array>> PairwiseDiff(const Array& array,
 ///   [1, 6, 3, null, 4, null, null]
 /// if max_index = 6.
 ///
-/// \param[in] indices array-like indices
+/// \param[in] indices array-like signed or unsigned integer indices
 /// \param[in] options configures the max index and the output type
 /// \param[in] ctx the function execution context, optional
 /// \return the resulting inverse permutation
@@ -902,7 +940,7 @@ Result<Datum> InversePermutation(
 /// if max_index = 6.
 ///
 /// \param[in] values datum to scatter
-/// \param[in] indices array-like indices
+/// \param[in] indices array-like signed or unsigned integer indices
 /// \param[in] options configures the max index of to scatter
 /// \param[in] ctx the function execution context, optional
 /// \return the resulting datum

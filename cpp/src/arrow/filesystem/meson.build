@@ -18,14 +18,17 @@
 install_headers(
     [
         'api.h',
+        'azure_visibility.h',
         'azurefs.h',
         'filesystem.h',
         'filesystem_library.h',
+        'gcs_visibility.h',
         'gcsfs.h',
         'hdfs.h',
         'localfs.h',
         'mockfs.h',
         'path_util.h',
+        's3_visibility.h',
         's3fs.h',
         's3_test_util.h',
         'test_util.h',
