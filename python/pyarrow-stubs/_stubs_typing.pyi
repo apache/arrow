@@ -36,6 +36,9 @@ from pyarrow.lib import (
     UInt8Scalar,
 )
 
+Compression: TypeAlias = Literal[
+    "gzip", "bz2", "brotli", "lz4", "lz4_frame", "lz4_raw", "zstd", "snappy"
+]
 Order: TypeAlias = Literal["ascending", "descending"]
 MapsAsPydicts: TypeAlias = Literal["lossy", "strict"]
 NullEncoding: TypeAlias = Literal["mask", "encode"]
@@ -132,6 +135,9 @@ MetadataMapping: TypeAlias = (
 KeyValueMetadataInput: TypeAlias = (
     MetadataMapping | Iterable[tuple[str | bytes, str | bytes]]
 )
+
+class SupportPyBuffer(Protocol):
+    def __buffer__(self, flags: int, /) -> memoryview: ...
 
 class SupportsArrowStream(Protocol):
     def __arrow_c_stream__(self, requested_schema: Any = None, /) -> Any: ...
