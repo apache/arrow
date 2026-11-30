@@ -26,6 +26,7 @@
 #include "arrow/compute/api.h"
 #include "arrow/type.h"
 #include "arrow/type_fwd.h"
+#include "arrow/util/checked_cast.h"
 
 #include "arrow/flight/sql/odbc/odbc_impl/json_converter.h"
 
@@ -906,6 +907,42 @@ std::shared_ptr<Array> CheckConversion(const arrow::Result<Datum>& result) {
   }
 }
 
+namespace {
+int64_t UnitsPerSecond(TimeUnit::type unit) {
+  switch (unit) {
+    case TimeUnit::SECOND:
+      return 1;
+    case TimeUnit::MILLI:
+      return 1000;
+    case TimeUnit::MICRO:
+      return 1000000;
+    case TimeUnit::NANO:
+      return 1000000000;
+  }
+  throw DriverException("Unrecognized time unit");
+}
+
+// Converts a time32/time64 array to a timestamp array of the same unit, holding
+// today's date plus the time of day.
+std::shared_ptr<Array> ConvertTimeToTodayTimestamp(
+    const std::shared_ptr<Array>& original_array) {
+  const auto unit =
+      arrow::internal::checked_cast<const TimeType&>(*original_array->type()).unit();
+
+  std::shared_ptr<Array> as_int = original_array;
+  if (original_array->type_id() == Type::TIME32) {
+    as_int = CheckConversion(arrow::compute::Cast(as_int, arrow::int32()));
+  }
+  as_int = CheckConversion(arrow::compute::Cast(as_int, arrow::int64()));
+
+  auto shifted = CheckConversion(arrow::compute::Add(
+      as_int,
+      std::make_shared<Int64Scalar>(GetTodayTimeFromEpoch() * UnitsPerSecond(unit))));
+
+  return CheckConversion(arrow::compute::Cast(shifted, arrow::timestamp(unit)));
+}
+}  // namespace
+
 ArrayConvertTask GetConverter(Type::type original_type_id, CDataType target_type) {
   // The else statement has a convert the works for the most case of array
   // conversion. In case, we find conversion that the default one can't handle
@@ -923,50 +960,9 @@ ArrayConvertTask GetConverter(Type::type original_type_id, CDataType target_type
       return CheckConversion(
           arrow::compute::CallFunction("cast", {first_converted_array}, &cast_options));
     };
-  } else if (original_type_id == Type::TIME32 && target_type == CDataType_TIMESTAMP) {
-    return [=](const std::shared_ptr<Array>& original_array) {
-      arrow::compute::CastOptions cast_options;
-      cast_options.to_type = arrow::int32();
-
-      auto first_converted_array =
-          CheckConversion(arrow::compute::Cast(original_array, cast_options));
-
-      cast_options.to_type = arrow::int64();
-
-      auto second_converted_array =
-          CheckConversion(arrow::compute::Cast(first_converted_array, cast_options));
-
-      auto seconds_from_epoch = GetTodayTimeFromEpoch();
-
-      auto third_converted_array = CheckConversion(
-          arrow::compute::Add(second_converted_array,
-                              std::make_shared<Int64Scalar>(seconds_from_epoch * 1000)));
-
-      arrow::compute::CastOptions cast_options_2;
-      cast_options_2.to_type = arrow::timestamp(TimeUnit::MILLI);
-
-      return CheckConversion(arrow::compute::Cast(third_converted_array, cast_options_2));
-    };
-  } else if (original_type_id == Type::TIME64 && target_type == CDataType_TIMESTAMP) {
-    return [=](const std::shared_ptr<Array>& original_array) {
-      arrow::compute::CastOptions cast_options;
-      cast_options.to_type = arrow::int64();
-
-      auto first_converted_array =
-          CheckConversion(arrow::compute::Cast(original_array, cast_options));
-
-      auto seconds_from_epoch = GetTodayTimeFromEpoch();
-
-      auto second_converted_array = CheckConversion(arrow::compute::Add(
-          first_converted_array,
-          std::make_shared<Int64Scalar>(seconds_from_epoch * 1000000000)));
-
-      arrow::compute::CastOptions cast_options_2;
-      cast_options_2.to_type = arrow::timestamp(TimeUnit::NANO);
-
-      return CheckConversion(
-          arrow::compute::Cast(second_converted_array, cast_options_2));
-    };
+  } else if ((original_type_id == Type::TIME32 || original_type_id == Type::TIME64) &&
+             target_type == CDataType_TIMESTAMP) {
+    return ConvertTimeToTodayTimestamp;
   } else if (original_type_id == Type::STRING && target_type == CDataType_DATE) {
     return [=](const std::shared_ptr<Array>& original_array) {
       // The Strptime requires a date format. Using the ISO 8601 format

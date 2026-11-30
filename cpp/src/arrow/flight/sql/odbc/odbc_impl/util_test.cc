@@ -23,6 +23,7 @@
 #include "arrow/testing/builder.h"
 #include "arrow/testing/gtest_util.h"
 #include "arrow/testing/util.h"
+#include "arrow/util/checked_cast.h"
 #include "gtest/gtest.h"
 
 namespace arrow::flight::sql::odbc {
@@ -65,64 +66,67 @@ void TestArrayConversion(const std::vector<std::string>& input,
   AssertConvertedArray(expected_array, converted_array, input.size(), arrow_type);
 }
 
-void TestTime32ArrayConversion(const std::vector<int32_t>& input,
-                               const std::shared_ptr<Array>& expected_array,
-                               CDataType c_type, Type::type arrow_type) {
-  std::shared_ptr<Array> original_array;
-  ArrayFromVector<Time32Type, int32_t>(time32(TimeUnit::MILLI), input, &original_array);
-
-  auto converted_array = convertArray(original_array, c_type);
-
-  AssertConvertedArray(expected_array, converted_array, input.size(), arrow_type);
+int64_t UnitsPerSecond(TimeUnit::type unit) {
+  switch (unit) {
+    case TimeUnit::SECOND:
+      return 1;
+    case TimeUnit::MILLI:
+      return 1000;
+    case TimeUnit::MICRO:
+      return 1000000;
+    case TimeUnit::NANO:
+      return 1000000000;
+  }
+  return 0;
 }
 
-void TestTime64ArrayConversion(const std::vector<int64_t>& input,
-                               const std::shared_ptr<Array>& expected_array,
-                               CDataType c_type, Type::type arrow_type) {
+// The converted timestamp must keep the unit of the time array: today's date plus
+// the time of day, with the input values otherwise untouched.
+template <typename TimeArrowType>
+void TestTimeToTimestampConversion(
+    const std::shared_ptr<DataType>& time_type,
+    const std::vector<typename TimeArrowType::c_type>& input) {
+  const auto unit = arrow::internal::checked_cast<const TimeType&>(*time_type).unit();
+
   std::shared_ptr<Array> original_array;
-  ArrayFromVector<Time64Type, int64_t>(time64(TimeUnit::NANO), input, &original_array);
-
-  auto converted_array = convertArray(original_array, c_type);
-
-  AssertConvertedArray(expected_array, converted_array, input.size(), arrow_type);
-}
-
-TEST(Utils, Time32ToTimeStampArray) {
-  std::vector<int32_t> input_data = {14896, 17820};
+  ArrayFromVector<TimeArrowType, typename TimeArrowType::c_type>(time_type, input,
+                                                                 &original_array);
 
   const auto seconds_from_epoch = GetTodayTimeFromEpoch();
   std::vector<int64_t> expected_data;
-  expected_data.reserve(2);
-
-  for (const auto& item : input_data) {
-    expected_data.emplace_back(item + seconds_from_epoch * 1000);
+  expected_data.reserve(input.size());
+  for (const auto& item : input) {
+    expected_data.emplace_back(item + seconds_from_epoch * UnitsPerSecond(unit));
   }
 
   std::shared_ptr<Array> expected;
-  auto timestamp_field = field("timestamp_field", timestamp(TimeUnit::MILLI));
-  ArrayFromVector<TimestampType, int64_t>(timestamp_field->type(), expected_data,
-                                          &expected);
+  ArrayFromVector<TimestampType, int64_t>(timestamp(unit), expected_data, &expected);
 
-  TestTime32ArrayConversion(input_data, expected, CDataType_TIMESTAMP, Type::TIMESTAMP);
+  auto converted_array = convertArray(original_array, CDataType_TIMESTAMP);
+
+  ASSERT_TRUE(converted_array->type()->Equals(*timestamp(unit)))
+      << converted_array->type()->ToString();
+  AssertConvertedArray(expected, converted_array, input.size(), Type::TIMESTAMP);
 }
 
-TEST(Utils, Time64ToTimeStampArray) {
-  std::vector<int64_t> input_data = {1579489200000, 1646881200000};
+// 12:34:56 and 23:59:59, with as many fractional digits as the unit allows.
+TEST(Utils, Time32SecondsToTimeStampArray) {
+  TestTimeToTimestampConversion<Time32Type>(time32(TimeUnit::SECOND), {45296, 86399});
+}
 
-  const auto seconds_from_epoch = GetTodayTimeFromEpoch();
-  std::vector<int64_t> expected_data;
-  expected_data.reserve(2);
+TEST(Utils, Time32MillisToTimeStampArray) {
+  TestTimeToTimestampConversion<Time32Type>(time32(TimeUnit::MILLI),
+                                            {45296123, 86399999});
+}
 
-  for (const auto& item : input_data) {
-    expected_data.emplace_back(item + seconds_from_epoch * 1000000000);
-  }
+TEST(Utils, Time64MicrosToTimeStampArray) {
+  TestTimeToTimestampConversion<Time64Type>(time64(TimeUnit::MICRO),
+                                            {45296123456, 86399999999});
+}
 
-  std::shared_ptr<Array> expected;
-  auto timestamp_field = field("timestamp_field", timestamp(TimeUnit::NANO));
-  ArrayFromVector<TimestampType, int64_t>(timestamp_field->type(), expected_data,
-                                          &expected);
-
-  TestTime64ArrayConversion(input_data, expected, CDataType_TIMESTAMP, Type::TIMESTAMP);
+TEST(Utils, Time64NanosToTimeStampArray) {
+  TestTimeToTimestampConversion<Time64Type>(time64(TimeUnit::NANO),
+                                            {45296123456789, 86399999999999});
 }
 
 TEST(Utils, StringToDateArray) {
