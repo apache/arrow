@@ -158,6 +158,11 @@ class ARROW_DS_EXPORT ParquetFileFormat : public FileFormat {
 class ARROW_DS_EXPORT ParquetFileFragment : public FileFragment {
  public:
   Result<FragmentVector> SplitByRowGroup(compute::Expression predicate);
+  /// Resolve field references using the schema against which predicate was bound.
+  /// A null schema uses the physical schema. The schema is borrowed for this
+  /// synchronous call; the fragment does not retain the pointer.
+  Result<FragmentVector> SplitByRowGroup(compute::Expression predicate,
+                                         const Schema* dataset_schema);
 
   /// \brief Return the RowGroups selected by this fragment.
   const std::vector<int>& row_groups() const {
@@ -179,6 +184,11 @@ class ARROW_DS_EXPORT ParquetFileFragment : public FileFragment {
 
   /// \brief Return fragment which selects a filtered subset of this fragment's RowGroups.
   Result<std::shared_ptr<Fragment>> Subset(compute::Expression predicate);
+  /// Resolve field references using the schema against which predicate was bound.
+  /// A null schema uses the physical schema. The schema is borrowed for this
+  /// synchronous call; the fragment does not retain the pointer.
+  Result<std::shared_ptr<Fragment>> Subset(compute::Expression predicate,
+                                           const Schema* dataset_schema);
   Result<std::shared_ptr<Fragment>> Subset(std::vector<int> row_group_ids);
 
   static std::optional<compute::Expression> EvaluateStatisticsAsExpression(
@@ -205,13 +215,16 @@ class ARROW_DS_EXPORT ParquetFileFragment : public FileFragment {
   }
 
   /// Return a filtered subset of row group indices.
-  Result<std::vector<int>> FilterRowGroups(compute::Expression predicate);
+  Result<std::vector<int>> FilterRowGroups(compute::Expression predicate,
+                                           const Schema* dataset_schema = nullptr);
   /// Simplify the predicate against the statistics of each row group.
-  Result<std::vector<compute::Expression>> TestRowGroups(compute::Expression predicate);
+  Result<std::vector<compute::Expression>> TestRowGroups(compute::Expression predicate,
+                                                         const Schema* dataset_schema);
   /// Try to count rows matching the predicate using metadata. Expects
   /// metadata to be present, and expects the predicate to have been
   /// simplified against the partition expression already.
-  Result<std::optional<int64_t>> TryCountRows(compute::Expression predicate);
+  Result<std::optional<int64_t>> TryCountRows(compute::Expression predicate,
+                                              const Schema* dataset_schema);
 
   ParquetFileFormat& parquet_format_;
 
