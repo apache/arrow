@@ -34,7 +34,8 @@ Source0:	@PACKAGE@-%{version}.tar.gz
 BuildArch:	noarch
 
 %if %{use_epel}
-Requires:	epel-release
+# GH-55867: oracle-epel-release-el10 doesn't provide epel-release
+Requires:	(epel-release or oracle-epel-release-el%{_rhel})
 %endif
 Requires:	dnf-command(config-manager)
 
