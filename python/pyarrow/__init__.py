@@ -57,8 +57,8 @@ except ImportError:
         __version__ = None
 
 from pyarrow.lib import (BuildInfo, CppBuildInfo, RuntimeInfo, set_timezone_db_path,
-                         MonthDayNano, VersionInfo, build_info, cpp_build_info,
-                         cpp_version, cpp_version_info, runtime_info,
+                         Month, DayTime, MonthDayNano, VersionInfo, build_info,
+                         cpp_build_info, cpp_version, cpp_version_info, runtime_info,
                          cpu_count, set_cpu_count, enable_signal_handlers,
                          io_thread_count, is_opentelemetry_enabled, set_io_thread_count)
 

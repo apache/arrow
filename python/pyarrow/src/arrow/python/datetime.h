@@ -53,6 +53,12 @@ ARROW_PYTHON_EXPORT
 void InitDatetime();
 #endif
 
+ARROW_PYTHON_EXPORT
+PyObject* NewMonthTupleType();
+
+ARROW_PYTHON_EXPORT
+PyObject* NewDayTimeTupleType();
+
 // Returns the MonthDayNano namedtuple type (increments the reference count).
 ARROW_PYTHON_EXPORT
 PyObject* NewMonthDayNanoTupleType();
@@ -202,6 +208,44 @@ Result<PyObject*> StringToTzinfo(const std::string& tz, bool prefer_zoneinfo = t
 /// GIL must be held when calling this method.
 ARROW_PYTHON_EXPORT
 Result<std::string> TzinfoToString(PyObject* pytzinfo);
+
+/// \brief Convert Month to a python namedtuple.
+///
+/// Return a named tuple (pyarrow.Month) containing "months".
+///
+/// GIL must be held when calling this method.
+ARROW_PYTHON_EXPORT
+PyObject* MonthIntervalToNamedTuple(MonthIntervalType::c_type interval);
+
+/// \brief Convert the given Array to a PyList object containing
+/// pyarrow.Month objects.
+ARROW_PYTHON_EXPORT
+Result<PyObject*> MonthIntervalArrayToPyList(const MonthIntervalArray& array);
+
+/// \brief Convert the Scalar object to a pyarrow.Month (or None if
+/// is isn't valid).
+ARROW_PYTHON_EXPORT
+Result<PyObject*> MonthIntervalScalarToPyObject(const MonthIntervalScalar& scalar);
+
+/// \brief Convert DayTime to a python namedtuple.
+///
+/// Return a named tuple (pyarrow.DayTime) containing attributes
+/// "days", "milliseconds" in the given order.
+///
+/// GIL must be held when calling this method.
+ARROW_PYTHON_EXPORT
+PyObject* DayTimeIntervalToNamedTuple(
+    const DayTimeIntervalType::DayMilliseconds& interval);
+
+/// \brief Convert the given Array to a PyList object containing
+/// pyarrow.DayTime objects.
+ARROW_PYTHON_EXPORT
+Result<PyObject*> DayTimeIntervalArrayToPyList(const DayTimeIntervalArray& array);
+
+/// \brief Convert the Scalar object to a pyarrow.DayTime (or None if
+/// is isn't valid).
+ARROW_PYTHON_EXPORT
+Result<PyObject*> DayTimeIntervalScalarToPyObject(const DayTimeIntervalScalar& scalar);
 
 /// \brief Convert MonthDayNano to a python namedtuple.
 ///

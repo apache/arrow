@@ -52,23 +52,36 @@ bool MatchFixedOffset(const std::string& tz, std::string_view* sign,
   return RegexMatch(regex, tz, {sign, hour, minute});
 }
 
-constexpr char* NonConst(const char* st) {
-  // Hack for python versions < 3.7 where members of PyStruct members
-  // where non-const (C++ doesn't like assigning string literals to these types)
-  return const_cast<char*>(st);
-}
+static PyTypeObject MonthTupleType = {};
+
+static PyStructSequence_Field MonthField[] = {
+    {"months", "The number of months in the interval"}, {nullptr, nullptr}};
+
+static PyStructSequence_Desc MonthTupleDesc = {
+    "Month", "A calendar interval consisting of months.", MonthField,
+    /*n_in_sequence=*/1};
+
+static PyTypeObject DayTimeTupleType = {};
+
+static PyStructSequence_Field DayTimeField[] = {
+    {"days", "The number days in the interval"},
+    {"milliseconds", "The number of milliseconds in the interval"},
+    {nullptr, nullptr}};
+
+static PyStructSequence_Desc DayTimeTupleDesc = {
+    "DayTime", "A calendar interval consisting of days and milliseconds.", DayTimeField,
+    /*n_in_sequence=*/2};
 
 static PyTypeObject MonthDayNanoTupleType = {};
 
 static PyStructSequence_Field MonthDayNanoField[] = {
-    {NonConst("months"), NonConst("The number of months in the interval")},
-    {NonConst("days"), NonConst("The number days in the interval")},
-    {NonConst("nanoseconds"), NonConst("The number of nanoseconds in the interval")},
+    {"months", "The number of months in the interval"},
+    {"days", "The number days in the interval"},
+    {"nanoseconds", "The number of nanoseconds in the interval"},
     {nullptr, nullptr}};
 
 static PyStructSequence_Desc MonthDayNanoTupleDesc = {
-    NonConst("MonthDayNano"),
-    NonConst("A calendar interval consisting of months, days and nanoseconds."),
+    "MonthDayNano", "A calendar interval consisting of months, days and nanoseconds.",
     MonthDayNanoField,
     /*n_in_sequence=*/3};
 
@@ -271,6 +284,26 @@ static inline Status PyDate_convert_int(int64_t val, const DateUnit unit, int64_
       break;
   }
   return Status::OK();
+}
+
+PyObject* NewMonthTupleType() {
+  if (MonthTupleType.tp_name == nullptr) {
+    if (PyStructSequence_InitType2(&MonthTupleType, &MonthTupleDesc) != 0) {
+      Py_FatalError("Could not initialize MonthTuple");
+    }
+  }
+  Py_INCREF(&MonthTupleType);
+  return (PyObject*)&MonthTupleType;
+}
+
+PyObject* NewDayTimeTupleType() {
+  if (DayTimeTupleType.tp_name == nullptr) {
+    if (PyStructSequence_InitType2(&DayTimeTupleType, &DayTimeTupleDesc) != 0) {
+      Py_FatalError("Could not initialize DayTimeTuple");
+    }
+  }
+  Py_INCREF(&DayTimeTupleType);
+  return (PyObject*)&DayTimeTupleType;
 }
 
 PyObject* NewMonthDayNanoTupleType() {
@@ -594,6 +627,27 @@ Result<std::string> TzinfoToString(PyObject* tzinfo) {
   return PyTZInfo_utcoffset_hhmm(tzinfo);
 }
 
+PyObject* MonthIntervalToNamedTuple(MonthIntervalType::c_type interval) {
+  OwnedRef tuple(PyStructSequence_New(&MonthTupleType));
+  if (ARROW_PREDICT_FALSE(tuple.obj() == nullptr)) {
+    return nullptr;
+  }
+  PyStructSequence_SetItem(tuple.obj(), /*pos=*/0, PyLong_FromLong(interval));
+  return tuple.detach();
+}
+
+PyObject* DayTimeIntervalToNamedTuple(
+    const DayTimeIntervalType::DayMilliseconds& interval) {
+  OwnedRef tuple(PyStructSequence_New(&DayTimeTupleType));
+  if (ARROW_PREDICT_FALSE(tuple.obj() == nullptr)) {
+    return nullptr;
+  }
+  PyStructSequence_SetItem(tuple.obj(), /*pos=*/0, PyLong_FromLong(interval.days));
+  PyStructSequence_SetItem(tuple.obj(), /*pos=*/1,
+                           PyLong_FromLong(interval.milliseconds));
+  return tuple.detach();
+}
+
 PyObject* MonthDayNanoIntervalToNamedTuple(
     const MonthDayNanoIntervalType::MonthDayNanos& interval) {
   OwnedRef tuple(PyStructSequence_New(&MonthDayNanoTupleType));
@@ -642,6 +696,47 @@ struct PyListAssigner {
 
 }  // namespace
 
+Result<PyObject*> MonthIntervalArrayToPyList(const MonthIntervalArray& array) {
+  OwnedRef out_list(PyList_New(array.length()));
+  RETURN_IF_PYERROR();
+  PyListAssigner out_objects(out_list.obj());
+  auto& interval_array = arrow::internal::checked_cast<const MonthIntervalArray&>(array);
+  RETURN_NOT_OK(internal::WriteArrayObjects(
+      interval_array,
+      [&](MonthIntervalType::c_type interval, PyListAssigner& out) {
+        PyObject* tuple = internal::MonthIntervalToNamedTuple(interval);
+        if (ARROW_PREDICT_FALSE(tuple == nullptr)) {
+          RETURN_IF_PYERROR();
+        }
+
+        *out = tuple;
+        return Status::OK();
+      },
+      out_objects));
+  return out_list.detach();
+}
+
+Result<PyObject*> DayTimeIntervalArrayToPyList(const DayTimeIntervalArray& array) {
+  OwnedRef out_list(PyList_New(array.length()));
+  RETURN_IF_PYERROR();
+  PyListAssigner out_objects(out_list.obj());
+  auto& interval_array =
+      arrow::internal::checked_cast<const DayTimeIntervalArray&>(array);
+  RETURN_NOT_OK(internal::WriteArrayObjects(
+      interval_array,
+      [&](const DayTimeIntervalType::DayMilliseconds& interval, PyListAssigner& out) {
+        PyObject* tuple = internal::DayTimeIntervalToNamedTuple(interval);
+        if (ARROW_PREDICT_FALSE(tuple == nullptr)) {
+          RETURN_IF_PYERROR();
+        }
+
+        *out = tuple;
+        return Status::OK();
+      },
+      out_objects));
+  return out_list.detach();
+}
+
 Result<PyObject*> MonthDayNanoIntervalArrayToPyList(
     const MonthDayNanoIntervalArray& array) {
   OwnedRef out_list(PyList_New(array.length()));
@@ -662,6 +757,24 @@ Result<PyObject*> MonthDayNanoIntervalArrayToPyList(
       },
       out_objects));
   return out_list.detach();
+}
+
+Result<PyObject*> MonthIntervalScalarToPyObject(const MonthIntervalScalar& scalar) {
+  if (scalar.is_valid) {
+    return internal::MonthIntervalToNamedTuple(scalar.value);
+  } else {
+    Py_INCREF(Py_None);
+    return Py_None;
+  }
+}
+
+Result<PyObject*> DayTimeIntervalScalarToPyObject(const DayTimeIntervalScalar& scalar) {
+  if (scalar.is_valid) {
+    return internal::DayTimeIntervalToNamedTuple(scalar.value);
+  } else {
+    Py_INCREF(Py_None);
+    return Py_None;
+  }
 }
 
 Result<PyObject*> MonthDayNanoIntervalScalarToPyObject(

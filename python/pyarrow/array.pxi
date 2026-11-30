@@ -2722,11 +2722,61 @@ cdef class MonthIntervalArray(Array):
     Concrete class for Arrow arrays of interval[month] data type.
     """
 
+    def to_pylist(self, *, maps_as_pydicts=None):
+        """
+        Convert to a list of native Python objects.
+
+        pyarrow.Month is used as the native representation.
+
+        Parameters
+        ----------
+        maps_as_pydicts : str, optional, default `None`
+            Valid values are `None`, 'lossy', or 'strict'.
+            This parameter is ignored for non-nested Scalars.
+
+        Returns
+        -------
+        lst : list
+        """
+        cdef:
+            CResult[PyObject*] maybe_py_list
+            PyObject* py_list
+            CMonthIntervalArray* array
+        array = <CMonthIntervalArray*>self.sp_array.get()
+        maybe_py_list = MonthIntervalArrayToPyList(deref(array))
+        py_list = GetResultValue(maybe_py_list)
+        return PyObject_to_object(py_list)
+
 
 cdef class DayTimeIntervalArray(Array):
     """
     Concrete class for Arrow arrays of interval[day_time] data type.
     """
+
+    def to_pylist(self, *, maps_as_pydicts=None):
+        """
+        Convert to a list of native Python objects.
+
+        pyarrow.DayTime is used as the native representation.
+
+        Parameters
+        ----------
+        maps_as_pydicts : str, optional, default `None`
+            Valid values are `None`, 'lossy', or 'strict'.
+            This parameter is ignored for non-nested Scalars.
+
+        Returns
+        -------
+        lst : list
+        """
+        cdef:
+            CResult[PyObject*] maybe_py_list
+            PyObject* py_list
+            CDayTimeIntervalArray* array
+        array = <CDayTimeIntervalArray*>self.sp_array.get()
+        maybe_py_list = DayTimeIntervalArrayToPyList(deref(array))
+        py_list = GetResultValue(maybe_py_list)
+        return PyObject_to_object(py_list)
 
 
 cdef class MonthDayNanoIntervalArray(Array):

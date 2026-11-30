@@ -49,6 +49,8 @@ if np is not None:
 import_pyarrow()
 
 
+Month = NewMonthTupleType()
+DayTime = NewDayTimeTupleType()
 MonthDayNano = NewMonthDayNanoTupleType()
 
 

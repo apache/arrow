@@ -727,6 +727,14 @@ cdef extern from "arrow/api.h" namespace "arrow" nogil:
     cdef cppclass CDurationArray" arrow::DurationArray"(CArray):
         int64_t Value(int64_t i)
 
+    cdef cppclass CMonthIntervalArray \
+            "arrow::MonthIntervalArray"(CArray):
+        pass
+
+    cdef cppclass CDayTimeIntervalArray \
+            "arrow::DayTimeIntervalArray"(CArray):
+        pass
+
     cdef cppclass CMonthDayNanoIntervalArray \
             "arrow::MonthDayNanoIntervalArray"(CArray):
         pass

@@ -919,7 +919,7 @@ cdef class MonthIntervalScalar(Scalar):
 
     def as_py(self, *, maps_as_pydicts=None):
         """
-        Return this value as a Python integer.
+        Return this value as a pyarrow.Month.
 
         Parameters
         ----------
@@ -929,16 +929,15 @@ cdef class MonthIntervalScalar(Scalar):
 
         Returns
         -------
-        int
+        pyarrow.Month
         """
         cdef:
+            PyObject* val
             CMonthIntervalScalar* scalar
         scalar = <CMonthIntervalScalar*>self.wrapped.get()
-
-        if not scalar.is_valid:
-            return None
-
-        return scalar.value
+        val = GetResultValue(MonthIntervalScalarToPyObject(
+            deref(scalar)))
+        return PyObject_to_object(val)
 
 
 cdef class DayTimeIntervalScalar(Scalar):
@@ -956,7 +955,7 @@ cdef class DayTimeIntervalScalar(Scalar):
 
     def as_py(self, *, maps_as_pydicts=None):
         """
-        Return this value as a tuple of Python integers.
+        Return this value as a pyarrow.DayTime.
 
         Parameters
         ----------
@@ -966,16 +965,15 @@ cdef class DayTimeIntervalScalar(Scalar):
 
         Returns
         -------
-        tuple
+        pyarrow.DayTime
         """
         cdef:
+            PyObject* val
             CDayTimeIntervalScalar* scalar
         scalar = <CDayTimeIntervalScalar*>self.wrapped.get()
-
-        if not scalar.is_valid:
-            return None
-
-        return (scalar.value.days, scalar.value.milliseconds)
+        val = GetResultValue(DayTimeIntervalScalarToPyObject(
+            deref(scalar)))
+        return PyObject_to_object(val)
 
 
 cdef class MonthDayNanoIntervalScalar(Scalar):

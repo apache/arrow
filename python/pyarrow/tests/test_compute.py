@@ -4651,10 +4651,12 @@ def test_interval_between():
     assert isinstance(result, pa.MonthIntervalArray)
     assert isinstance(result[0], pa.MonthIntervalScalar)
     assert str(result[0]) == "4M"
-    assert result.to_pylist() == [4, None, 1429]
+    assert result.to_pylist() == [pa.Month([4]), None, pa.Month([1429])]
 
     result = pc.day_time_interval_between(arr1, arr2)
     assert isinstance(result, pa.DayTimeIntervalArray)
     assert isinstance(result[0], pa.DayTimeIntervalScalar)
     assert str(result[0]) == "125d0ms"
-    assert result.to_pylist() == [(125, 0), None, (43483, 0)]
+    assert result.to_pylist() == [pa.DayTime([125, 0]),
+                                  None,
+                                  pa.DayTime([43483, 0])]
