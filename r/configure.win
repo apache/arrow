@@ -87,8 +87,7 @@ function configure_binaries() {
   # (GH-55165).
   UTF8PROC_SNAPPY_LIBS="-lutf8proc -lsnappy"
   RE2_LIBS="-lre2"
-  # The zip's lib dir is lib/x64-ucrt, or lib/aarch64-ucrt in the aarch64 zip.
-  # It isn't built from $(R_ARCH) because that is empty in aarch64 R.
+  # $(R_ARCH) is empty in aarch64 R, so ask R for its architecture.
   case "$("${R_HOME}/bin${R_ARCH_BIN}/Rscript.exe" -e 'cat(R.version$arch)')" in
     aarch64) RWINLIB_ARCH_DIR="aarch64-ucrt" ;;
     *) RWINLIB_ARCH_DIR="x64-ucrt" ;;
