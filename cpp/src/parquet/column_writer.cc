@@ -1068,9 +1068,10 @@ void ColumnWriterImpl::BuildDataPageV2(int64_t definition_levels_rle_size,
   }
   std::shared_ptr<Buffer> page_buffer =
       page_is_compressed ? compressor_temp_buffer_ : values;
+  // Write the page to OutputStream eagerly if there is no dictionary or
+  // if dictionary encoding has fallen back to PLAIN.
   const bool buffer_page = has_dictionary_ && !fallback_;
   const int64_t levels_size = definition_levels_rle_size + repetition_levels_rle_size;
-  // Buffered pages need their own payload since the compression buffer is reused.
   if (levels_size > 0 || buffer_page) {
     auto combined = AllocateBuffer(allocator_, levels_size + page_buffer->size());
     ConcatenateBuffers(definition_levels_rle_size, repetition_levels_rle_size,
