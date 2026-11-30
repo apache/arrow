@@ -32,9 +32,9 @@ from _check import assert_type, check
 
 
 def test_scalar() -> None:
-    # pa.scalar() return type is Scalar. Tell the type checker which subclass
-    # to expect.
-    s = check(assert_type(pa.scalar(1), pa.Scalar), pa.Int64Scalar)
+    # With a type, pa.scalar() return type is Scalar. Tell the type checker
+    # which subclass to expect.
+    s = check(assert_type(pa.scalar(1, pa.int64()), pa.Scalar), pa.Int64Scalar)
     check(assert_type(s.type, pa.DataType), pa.DataType)
     check(assert_type(s.is_valid, bool), bool)
     check(assert_type(s.as_py(), Any), int)
@@ -46,6 +46,16 @@ def test_scalar() -> None:
     check(assert_type(pa.scalar(1, pa.int8(), from_pandas=True), pa.Scalar),
           pa.Int8Scalar)
     assert_type(s.validate(full=True), None)
+
+    # Without a type, the class is inferred from a plain Python value
+    check(assert_type(pa.scalar(None), pa.NullScalar), pa.NullScalar)
+    check(assert_type(pa.scalar(True), pa.BooleanScalar), pa.BooleanScalar)
+    check(assert_type(pa.scalar("a"), pa.StringScalar), pa.StringScalar)
+    check(assert_type(pa.scalar(b"a"), pa.BinaryScalar), pa.BinaryScalar)
+    # Check values that still return Scalar
+    check(assert_type(pa.scalar(1), pa.Scalar), pa.Int64Scalar)
+    check(assert_type(pa.scalar(1.5), pa.Scalar), pa.DoubleScalar)
+    check(assert_type(pa.scalar([1]), pa.Scalar), pa.ListScalar)
     # Scalars, unlike arrays, are hashable
     _: Hashable = s
 
@@ -91,7 +101,7 @@ def test_array_items() -> None:
 
 
 def test_primitive_scalars() -> None:
-    boolean = cast(pa.BooleanScalar, pa.scalar(True))
+    boolean = pa.scalar(True)
     check(assert_type(boolean.as_py(), bool | None), bool)
     check(assert_type(bool(boolean), bool), bool)
 
@@ -145,14 +155,14 @@ def test_temporal_scalars() -> None:
 
 
 def test_binary_scalars() -> None:
-    binary = cast(pa.BinaryScalar, pa.scalar(b"abc"))
+    binary = pa.scalar(b"abc")
     check(assert_type(binary.as_py(), bytes | None), bytes)
     check(assert_type(binary.as_buffer(), Buffer | None), pa.Buffer)
     check(assert_type(bytes(binary), bytes), bytes)
     check(assert_type(memoryview(binary), memoryview), memoryview)
 
     # String scalars are binary scalars at runtime
-    string = cast(pa.StringScalar, pa.scalar("abc"))
+    string = pa.scalar("abc")
     check(assert_type(string.as_py(), str | None), str)
     check(assert_type(string.as_buffer(), Buffer | None), pa.Buffer)
     check(string, pa.BinaryScalar)
@@ -312,6 +322,6 @@ def test_invalid_usage() -> None:
         s.equals(1)  # type: ignore[arg-type]
         s.cast(1)  # type: ignore[arg-type]
         s.as_py(maps_as_pydicts="loose")  # type: ignore[arg-type]
-        pa.scalar(1, type=1)  # type: ignore[arg-type]
+        pa.scalar(1, type=1)  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
         # Scalars don't have the methods of their subclasses
         s.value  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]

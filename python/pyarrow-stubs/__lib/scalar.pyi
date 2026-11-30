@@ -346,6 +346,41 @@ class OpaqueScalar(ExtensionScalar): ...
 class Bool8Scalar(ExtensionScalar):
     def as_py(self, *, maps_as_pydicts: MapsAsPydicts | None = None) -> bool | None: ...
 
+# Leave int and float on the Scalar fallback: bool is an int subtype,
+# and a float annotation also accepts integers.
+@overload
+def scalar(
+    value: None,
+    type: None = None,
+    *,
+    from_pandas: bool | None = None,
+    memory_pool: MemoryPool | None = None,
+) -> NullScalar: ...
+@overload
+def scalar(
+    value: bool,
+    type: None = None,
+    *,
+    from_pandas: bool | None = None,
+    memory_pool: MemoryPool | None = None,
+) -> BooleanScalar: ...
+@overload
+def scalar(
+    value: str,
+    type: None = None,
+    *,
+    from_pandas: bool | None = None,
+    memory_pool: MemoryPool | None = None,
+) -> StringScalar: ...
+@overload
+def scalar(
+    value: bytes,
+    type: None = None,
+    *,
+    from_pandas: bool | None = None,
+    memory_pool: MemoryPool | None = None,
+) -> BinaryScalar: ...
+@overload
 def scalar(
     value: Any,
     type: DataType | str | None = None,
