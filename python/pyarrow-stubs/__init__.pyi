@@ -211,6 +211,7 @@ from pyarrow.lib import (
     UuidType as UuidType,
     VersionInfo as VersionInfo,
     allocate_buffer as allocate_buffer,
+    arange as arange,
     array as array,
     binary as binary,
     binary_view as binary_view,
@@ -225,6 +226,7 @@ from pyarrow.lib import (
     cpp_build_info as cpp_build_info,
     cpp_version as cpp_version,
     cpp_version_info as cpp_version_info,
+    cpu_count as cpu_count,
     create_memory_map as create_memory_map,
     date32 as date32,
     date64 as date64,
@@ -254,6 +256,7 @@ from pyarrow.lib import (
     int64 as int64,
     int8 as int8,
     io_thread_count as io_thread_count,
+    is_opentelemetry_enabled as is_opentelemetry_enabled,
     jemalloc_memory_pool as jemalloc_memory_pool,
     jemalloc_set_decay_ms as jemalloc_set_decay_ms,
     json_ as json_,
@@ -284,6 +287,7 @@ from pyarrow.lib import (
     runtime_info as runtime_info,
     scalar as scalar,
     schema as schema,
+    set_cpu_count as set_cpu_count,
     set_io_thread_count as set_io_thread_count,
     set_memory_pool as set_memory_pool,
     set_timezone_db_path as set_timezone_db_path,
@@ -327,8 +331,17 @@ from pyarrow.ipc import (
 
 # pyarrow/__init__.py imports pyarrow.lib._NULL as NULL
 NULL: NullScalar
+__version__: str | None
 
-# TODO(GH-48970): remove __getattr__ before release as this
-# will annotate non-existing attributes as Any.
+def show_versions() -> None: ...
+def show_info() -> None: ...
+def have_libhdfs() -> bool: ...
+def get_include() -> str: ...
+def get_libraries() -> list[str]: ...
+def create_library_symlinks() -> None: ...
+def get_library_dirs() -> list[str]: ...
+
+# TODO(GH-48970): remove __getattr__ once all remaining modules (e.g. io/ipc)
+# are annotated.
 # https://github.com/apache/arrow/issues/48970
 def __getattr__(name: str) -> Any: ...
