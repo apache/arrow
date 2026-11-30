@@ -1790,6 +1790,74 @@ def test_fragments_parquet_row_groups_predicate(tempdir):
 
 
 @pytest.mark.parquet
+@pytest.mark.parametrize("physical_first", [False, True])
+@pytest.mark.parametrize("nulls", [False, True])
+def test_parquet_cast_null_statistics(physical_first, nulls):
+    import io
+
+    class TrackedBuffer(io.BytesIO):
+        bytes_read = 0
+
+        def read(self, size=-1):
+            result = super().read(size)
+            self.bytes_read += len(result)
+            return result
+
+    table = pa.table({"x": [None, None, "2009-01-01", "2009-01-03", "2009-01-04"]})
+    sink = pa.BufferOutputStream()
+    pq.write_table(table, sink, row_group_size=2, compression=None)
+    stream = TrackedBuffer(sink.getvalue().to_pybytes())
+    fragment = ds.ParquetFileFormat().make_fragment(pa.PythonFile(stream, mode="r"))
+    fragment.ensure_complete_metadata()
+    if physical_first:
+        assert [f.row_groups[0].id for f in fragment.split_by_row_group(
+            ds.field("x") < "2010")] == [1, 2]
+    schema = pa.schema([("x", pa.timestamp("s"))])
+    expression = ds.field("x").is_null() if nulls else ds.field("x").is_valid()
+    expected_groups = [0] if nulls else [1, 2]
+    assert [f.row_groups[0].id for f in fragment.split_by_row_group(
+        expression, schema=schema)] == expected_groups
+    scanner = ds.Scanner.from_fragment(fragment, schema=schema, filter=expression)
+    before = stream.bytes_read
+    assert scanner.count_rows() == (2 if nulls else 3)
+    assert stream.bytes_read == before
+    assert scanner.to_table().num_rows == (2 if nulls else 3)
+    assert [f.row_groups[0].id for f in fragment.split_by_row_group(
+        ds.field("x") < "2010")] == [1, 2]
+
+
+@pytest.mark.parquet
+@pytest.mark.parametrize("nan_is_null", [False, True])
+@pytest.mark.parametrize("negate", [False, True])
+@pytest.mark.parametrize("ref", ["x", 0])
+def test_parquet_cast_null_options(nan_is_null, negate, ref):
+    table = pa.table({"x": ["NaN", "NaN", "1", "1"]})
+    sink = pa.BufferOutputStream()
+    pq.write_table(table, sink, row_group_size=2, compression=None)
+    fragment = ds.ParquetFileFormat().make_fragment(
+        pa.BufferReader(sink.getvalue()))
+    schema = pa.schema([("x", pa.float64())])
+    expression = ds.field(ref).is_null(nan_is_null=nan_is_null)
+    if negate:
+        expression = ~expression
+    expected_rows = 2 if nan_is_null else (4 if negate else 0)
+    expected_groups = [0, 1] if nan_is_null or negate else []
+    for _ in range(2):
+        assert [g.id for f in fragment.split_by_row_group(
+            expression, schema=schema) for g in f.row_groups] == expected_groups
+        assert [g.id for g in fragment.subset(
+            filter=expression, schema=schema).row_groups] == expected_groups
+        scanner = ds.Scanner.from_fragment(
+            fragment, schema=schema, filter=expression)
+        assert scanner.count_rows() == expected_rows
+        actual = scanner.to_table()
+        expected = fragment.to_table(schema=schema).filter(expression)
+        assert actual.num_rows == expected_rows
+        assert actual.column("x").is_null(nan_is_null=True).to_pylist() == (
+            expected.column("x").is_null(nan_is_null=True).to_pylist())
+
+
+@pytest.mark.parquet
 def test_fragments_parquet_row_groups_reconstruct(tempdir, dataset_reader,
                                                   pickle_module):
     table, dataset = _create_dataset_for_fragments(tempdir, chunk_size=2)
