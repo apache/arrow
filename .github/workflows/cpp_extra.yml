@@ -139,6 +139,12 @@ jobs:
 
           # We want to use bundled Boost for static linking.
           brew uninstall boost
+
+          # We want to use bundled simdjson. Homebrew's simdjson is
+          # installed as a dependency of node and its headers in
+          # /usr/local/include are picked up instead of the bundled
+          # ones on Intel macOS, which mixes simdjson versions.
+          brew uninstall --ignore-dependencies simdjson || :
       - name: Debug Homebrew simdjson
         run: |
           brew list --versions simdjson || true
@@ -184,6 +190,19 @@ jobs:
           cmd=$(ninja -C build/cpp -t commands | grep -m1 'json/from_string.cc' | sed -e 's/ -o [^ ]*//' -e 's/ -MD -MT [^ ]* -MF [^ ]*//' -e 's/ -c / -E -H -c /')
           (cd build/cpp && eval "${cmd#*ccache }" -o /dev/null) 2>&1 | grep -i simdjson | head -20 || true
           otool -L build/cpp/${{ matrix.build-type }}/libarrow.dylib | grep -i simdjson || echo "libarrow does not link a simdjson dylib"
+          # Where does /usr/local/include come from? Env vars and the real search order.
+          env | grep -iE 'CPATH|INCLUDE|SDKROOT|CFLAGS|CXXFLAGS|CPPFLAGS' || echo "no include-related env vars"
+          (cd build/cpp && eval "${cmd#*ccache }" -v -o /dev/null) 2>&1 | sed -n '/search starts here/,/End of search list/p'
+          # Scan every object's recorded header deps for simdjson.h origins
+          ninja -C build/cpp -t deps > ninja-deps.txt || true
+          echo "== Objects depending on bundled simdjson: $(awk '/^[^ ].*: #deps/{t=$1} /_deps\/simdjson-src\/include\/simdjson.h$/{print t}' ninja-deps.txt | sort -u | wc -l)"
+          echo "== Objects depending on a non-bundled simdjson.h:"
+          awk '/^[^ ].*: #deps/{t=$1} /simdjson\.h$/ && !/_deps\/simdjson-src/{print t, $1}' ninja-deps.txt | sort -u | tee bad-objs.txt
+          # Print the compile command of each offending object
+          cut -d: -f1 bad-objs.txt | sort -u | while read -r obj; do
+            echo "== Command for ${obj}"
+            ninja -C build/cpp -t commands | grep -F -- "-o ${obj} " | head -1
+          done
       - name: Save ccache
         if: ${{ !cancelled() }}
         continue-on-error: true
