@@ -168,6 +168,7 @@ include = [
     "pyarrow-stubs/__lib/array.pyi",
     "pyarrow-stubs/__lib/scalar.pyi",
     "pyarrow-stubs/_compute.pyi",
+    "pyarrow-stubs/_hdfs.pyi",
 ]
 [tool.ty.overrides.rules]
 # Some array and scalar classes override methods with a different signature at
