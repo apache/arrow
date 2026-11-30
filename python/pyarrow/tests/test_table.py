@@ -152,10 +152,35 @@ def test_chunked_array_array_copy_true_is_writable():
     assert result.flags.writeable
     result[0] = 99
     assert result.tolist() == [99, 2, 3]
+    assert data.to_pylist() == [1, 2, 3]
 
     result = data.__array__(dtype=np.dtype("float64"), copy=True)
     assert result.dtype == "float64"
     assert result.flags.writeable
+
+
+@pytest.mark.numpy
+@pytest.mark.parametrize("chunks", [[[1, 2], [3]], [[1, None, 3]]])
+@pytest.mark.parametrize("dtype", [None, "float64"])
+def test_chunked_array_array_copy_true_avoids_extra_copy(chunks, dtype, monkeypatch):
+    data = pa.chunked_array(chunks)
+    original = data.to_pylist()
+    numpy_array = np.array
+
+    def no_extra_copy(*args, **kwargs):
+        raise AssertionError("unnecessary np.array copy")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(np, "array", no_extra_copy)
+        result = data.__array__(dtype=dtype, copy=True)
+
+    expected = numpy_array(original, dtype=dtype or result.dtype)
+    np.testing.assert_equal(result, expected)
+    assert result.flags.writeable
+    if dtype is not None:
+        assert result.dtype == dtype
+    result[0] = 99
+    assert data.to_pylist() == original
 
 
 def test_chunked_array_mismatch_types():

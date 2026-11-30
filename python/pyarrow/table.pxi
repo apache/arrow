@@ -493,7 +493,11 @@ cdef class ChunkedArray(_PandasConvertible):
 
     def to_numpy(self, zero_copy_only=False):
         """
-        Return a NumPy copy of this array (experimental).
+        Return a NumPy view or copy of this array (experimental).
+
+        A single chunk may be returned as a zero-copy, read-only view.
+        Multiple chunks or null values require a copy. This method does not
+        provide an option to force a copy.
 
         Parameters
         ----------
@@ -556,7 +560,7 @@ cdef class ChunkedArray(_PandasConvertible):
                 "`np.asarray(obj)` to allow a copy when needed"
             )
         values = self.to_numpy()
-        if copy is True:
+        if copy is True and not values.flags.writeable:
             return np.array(values, dtype=dtype, copy=True)
         if dtype is None:
             return values
