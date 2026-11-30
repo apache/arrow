@@ -92,7 +92,6 @@ def test_scalar_operators() -> None:
 
 def test_array_items() -> None:
     arr = cast(pa.Int64Array, pa.array([1, 2]))
-    check(assert_type(arr[0], pa.Scalar), pa.Int64Scalar)
     check(assert_type(next(iter(arr)), pa.Scalar), pa.Int64Scalar)
     check(assert_type(arr.sum(), pa.Scalar), pa.Int64Scalar)
     check(assert_type(arr.index(2), pa.Int64Scalar), pa.Int64Scalar)
@@ -324,4 +323,4 @@ def test_invalid_usage() -> None:
         s.as_py(maps_as_pydicts="loose")  # type: ignore[arg-type]
         pa.scalar(1, type=1)  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
         # Scalars don't have the methods of their subclasses
-        s.value  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
+        s.value  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]

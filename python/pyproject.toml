@@ -170,8 +170,6 @@ include = ["pyarrow-stubs/__lib/array.pyi", "pyarrow-stubs/__lib/scalar.pyi"]
 [tool.ty.overrides.rules]
 # Some array and scalar classes override methods with a different signature at
 # runtime.
-invalid-method-override = "ignore"
-# Some array classes override methods with a different signature at runtime.
 incompatible-method-override = "ignore"
 
 [[tool.ty.overrides]]
