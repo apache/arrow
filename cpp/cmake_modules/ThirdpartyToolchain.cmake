@@ -24,6 +24,7 @@ processorcount(NPROC)
 # including allocators like jemalloc and mimalloc
 set(ARROW_BUNDLED_STATIC_LIBS)
 set(ARROW_GCS_BUNDLED_STATIC_LIBS)
+set(ARROW_AZURE_BUNDLED_STATIC_LIBS)
 
 # Accumulate all system dependencies to provide suitable static link
 # parameters to the third party libraries.
@@ -468,6 +469,12 @@ foreach(_VERSION_ENTRY ${TOOLCHAIN_VERSIONS_TXT})
   # Skip blank or malformed lines
   if(_VARIABLE_VALUE STREQUAL "")
     continue()
+  endif()
+
+  # Allow overriding checksums by environment variables, e.g. for a source
+  # archive given by ARROW_$LIBRARY_URL that differs from the upstream one
+  if(_VARIABLE_NAME MATCHES "_CHECKSUM$" AND DEFINED ENV{${_VARIABLE_NAME}})
+    set(_VARIABLE_VALUE "$ENV{${_VARIABLE_NAME}}")
   endif()
 
   # For debugging
@@ -1090,8 +1097,22 @@ function(build_boost)
   list(APPEND CMAKE_MESSAGE_INDENT "Boost: ")
   message(STATUS "Building from source")
 
+  # Boost.Locale 1.92.0 fails to configure with CMake 4.5.0.
+  #
+  # TODO: Once we use a Boost release that includes
+  # https://github.com/boostorg/locale/pull/273,
+  # remove this workaround and boost-locale-source-group.patch.
+  # https://github.com/boostorg/boost/issues/1162
+  find_program(PATCH patch)
+  set(BOOST_PATCH_COMMAND)
+  if(PATCH)
+    set(BOOST_PATCH_COMMAND ${PATCH} -p1 -i
+                            ${CMAKE_CURRENT_LIST_DIR}/boost-locale-source-group.patch)
+  endif()
+
   fetchcontent_declare(boost
                        ${FC_DECLARE_COMMON_OPTIONS} OVERRIDE_FIND_PACKAGE
+                       PATCH_COMMAND ${BOOST_PATCH_COMMAND}
                        URL ${BOOST_SOURCE_URL}
                        URL_HASH "SHA256=${ARROW_BOOST_BUILD_SHA256_CHECKSUM}")
 
@@ -3745,12 +3766,25 @@ function(build_google_cloud_cpp_storage)
       TRUE
       PARENT_SCOPE)
 
-  # Workaround missing BCRYPT_RSA_ALG_HANDLE macro in older MinGW-w64 headers.
-  # google-cloud-cpp v3+ uses it without guards in sign_using_sha256.cc.
+  # Workaround missing BCRYPT_RSA_ALG_HANDLE and BCRYPT_MD5_ALG_HANDLE macros
+  # in the MinGW-w64 headers of RTools 40 to 45 (MinGW-w64 11.0 in RTools 45).
+  # google-cloud-cpp v3+ uses them without guards.
   set(GOOGLE_CLOUD_CPP_PATCH_COMMAND)
   find_program(PATCH patch)
-  if(MINGW AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS "11")
-    # This is for RTools 40.
+  if(MINGW)
+    include(CheckCXXSymbolExists)
+    include(CMakePushCheckState)
+    cmake_push_check_state()
+    # The macros are Windows 10+ only, so match google-cloud-cpp's _WIN32_WINNT
+    list(APPEND CMAKE_REQUIRED_DEFINITIONS -D_WIN32_WINNT=0x0A01)
+    check_cxx_symbol_exists(BCRYPT_RSA_ALG_HANDLE "windows.h;bcrypt.h"
+                            ARROW_HAVE_BCRYPT_RSA_HANDLE)
+    check_cxx_symbol_exists(BCRYPT_MD5_ALG_HANDLE "windows.h;bcrypt.h"
+                            ARROW_HAVE_BCRYPT_MD5_HANDLE)
+    cmake_pop_check_state()
+  endif()
+  if(MINGW AND NOT (ARROW_HAVE_BCRYPT_RSA_HANDLE AND ARROW_HAVE_BCRYPT_MD5_HANDLE))
+    # This is for the MinGW-w64 headers in RTools 40 to 45.
     if(PATCH)
       set(GOOGLE_CLOUD_CPP_PATCH_COMMAND
           ${PATCH} -p1 -i ${CMAKE_CURRENT_LIST_DIR}/google-cloud-cpp-bcrypt-mingw.patch)
@@ -4428,28 +4462,31 @@ function(build_azure_sdk)
   set(AZURE_SDK_VENDORED
       TRUE
       PARENT_SCOPE)
-  list(PREPEND
-       ARROW_BUNDLED_STATIC_LIBS
-       Azure::azure-core
-       Azure::azure-identity
-       Azure::azure-storage-blobs
-       Azure::azure-storage-common
-       Azure::azure-storage-files-datalake)
-  set(ARROW_BUNDLED_STATIC_LIBS
-      ${ARROW_BUNDLED_STATIC_LIBS}
+  set(ARROW_AZURE_BUNDLED_STATIC_LIBS
+      Azure::azure-storage-files-datalake
+      Azure::azure-storage-blobs
+      Azure::azure-storage-common
+      Azure::azure-identity
+      Azure::azure-core
       PARENT_SCOPE)
 
   list(POP_BACK CMAKE_MESSAGE_INDENT)
 endfunction()
 
 if(ARROW_WITH_AZURE_SDK)
-  resolve_dependency(Azure REQUIRED_VERSION 1.10.2)
+  resolve_dependency(Azure
+                     ARROW_CMAKE_PACKAGE_NAME
+                     ArrowAzure
+                     ARROW_PC_PACKAGE_NAME
+                     arrow-azure
+                     REQUIRED_VERSION
+                     1.10.2)
   set(AZURE_SDK_LINK_LIBRARIES Azure::azure-storage-files-datalake
                                Azure::azure-storage-blobs Azure::azure-identity)
   if(AZURE_SDK_VENDORED AND NOT WIN32)
-    find_curl(ARROW)
+    find_curl(ARROW_AZURE)
     find_package(LibXml2 REQUIRED)
-    list(APPEND ARROW_SYSTEM_DEPENDENCIES LibXml2)
+    list(APPEND ARROW_AZURE_SYSTEM_DEPENDENCIES LibXml2)
   endif()
 endif()
 
@@ -4464,12 +4501,15 @@ if(ARROW_BUILD_STATIC)
   if(ARROW_AZURE
      AND AZURE_SDK_VENDORED
      AND NOT WIN32)
-    arrow_append_pc_system_library("libcurl" ARROW_CURL_PC "-lcurl" ARROW)
+    arrow_append_pc_system_library("libcurl" ARROW_AZURE_CURL_PC "-lcurl" ARROW_AZURE)
+    arrow_append_pc_system_library("openssl" ARROW_AZURE_OPENSSL_PC "-lssl -lcrypto"
+                                   ARROW_AZURE)
   endif()
   if(ARROW_AZURE
      AND AZURE_SDK_VENDORED
      AND NOT WIN32)
-    arrow_append_pc_system_library("libxml-2.0" ARROW_LIBXML2_PC "-lxml2" ARROW)
+    arrow_append_pc_system_library("libxml-2.0" ARROW_AZURE_LIBXML2_PC "-lxml2"
+                                   ARROW_AZURE)
   endif()
   if(ARROW_GCS
      AND google_cloud_cpp_storage_SOURCE STREQUAL "BUNDLED"
@@ -4517,3 +4557,4 @@ endif()
 
 message(STATUS "All bundled static libraries: ${ARROW_BUNDLED_STATIC_LIBS}")
 message(STATUS "GCS bundled static libraries: ${ARROW_GCS_BUNDLED_STATIC_LIBS}")
+message(STATUS "Azure bundled static libraries: ${ARROW_AZURE_BUNDLED_STATIC_LIBS}")
