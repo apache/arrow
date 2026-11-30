@@ -928,6 +928,62 @@ BENCHMARK(BM_DeltaLengthEncodingByteArray)->Apply(ByteArrayCustomArguments);
 BENCHMARK(BM_PlainDecodingByteArray)->Apply(ByteArrayCustomArguments);
 BENCHMARK(BM_DeltaLengthDecodingByteArray)->Apply(ByteArrayCustomArguments);
 
+void EncodingArrowByteArrayBenchmark(benchmark::State& state, Encoding::type encoding,
+                                     double null_probability, bool use_string_view) {
+  ::arrow::random::RandomArrayGenerator rag(0);
+  const int32_t max_length = static_cast<int32_t>(state.range(0));
+  const int32_t array_size = static_cast<int32_t>(state.range(1));
+  std::shared_ptr<::arrow::Array> array =
+      use_string_view
+          ? rag.StringView(array_size, /*min_length=*/0, max_length, null_probability)
+          : rag.String(array_size, /*min_length=*/0, max_length, null_probability);
+
+  int64_t bytes_processed = 0;
+  if (use_string_view) {
+    const auto view_array =
+        ::arrow::internal::checked_pointer_cast<::arrow::StringViewArray>(array);
+    for (int64_t i = 0; i < view_array->length(); ++i) {
+      if (!view_array->IsNull(i)) {
+        bytes_processed += view_array->GetView(i).size();
+      }
+    }
+    bytes_processed += view_array->data()->buffers[1]->size();
+  } else {
+    const auto str_array =
+        ::arrow::internal::checked_pointer_cast<::arrow::StringArray>(array);
+    bytes_processed =
+        str_array->value_data()->size() + str_array->value_offsets()->size();
+  }
+
+  auto encoder = MakeTypedEncoder<ByteArrayType>(encoding);
+  for (auto _ : state) {
+    encoder->Put(*array);
+    auto buf = encoder->FlushValues();
+    ::benchmark::DoNotOptimize(buf);
+  }
+  state.SetItemsProcessed(state.iterations() * array->length());
+  state.SetBytesProcessed(state.iterations() * bytes_processed);
+}
+
+static void BM_DeltaLengthEncodingArrowString(benchmark::State& state) {
+  EncodingArrowByteArrayBenchmark(state, Encoding::DELTA_LENGTH_BYTE_ARRAY,
+                                  /*null_probability=*/0.0, /*use_string_view=*/false);
+}
+
+static void BM_DeltaLengthEncodingArrowStringNullable(benchmark::State& state) {
+  EncodingArrowByteArrayBenchmark(state, Encoding::DELTA_LENGTH_BYTE_ARRAY,
+                                  /*null_probability=*/0.1, /*use_string_view=*/false);
+}
+
+static void BM_DeltaLengthEncodingArrowStringView(benchmark::State& state) {
+  EncodingArrowByteArrayBenchmark(state, Encoding::DELTA_LENGTH_BYTE_ARRAY,
+                                  /*null_probability=*/0.0, /*use_string_view=*/true);
+}
+
+BENCHMARK(BM_DeltaLengthEncodingArrowString)->Apply(ByteArrayCustomArguments);
+BENCHMARK(BM_DeltaLengthEncodingArrowStringNullable)->Apply(ByteArrayCustomArguments);
+BENCHMARK(BM_DeltaLengthEncodingArrowStringView)->Apply(ByteArrayCustomArguments);
+
 static void BM_DecodingByteArraySpaced(benchmark::State& state, Encoding::type encoding) {
   const double null_percent = 0.02;
 
