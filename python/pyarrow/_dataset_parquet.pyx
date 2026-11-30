@@ -438,7 +438,8 @@ cdef class ParquetFileFragment(FileFragment):
         c_filter = _bind(filter, schema)
         with nogil:
             c_fragments = move(GetResultValue(
-                self.parquet_file_fragment.SplitByRowGroup(move(c_filter))))
+                self.parquet_file_fragment.SplitByRowGroup(
+                    move(c_filter), schema.sp_schema.get())))
 
         return [Fragment.wrap(c_fragment) for c_fragment in c_fragments]
 
@@ -483,7 +484,7 @@ cdef class ParquetFileFragment(FileFragment):
             with nogil:
                 c_fragment = move(GetResultValue(
                     self.parquet_file_fragment.SubsetWithFilter(
-                        move(c_filter))))
+                        move(c_filter), schema.sp_schema.get())))
         elif row_group_ids is not None:
             c_row_group_ids = [
                 <int> row_group for row_group in sorted(set(row_group_ids))

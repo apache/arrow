@@ -53,8 +53,12 @@ cdef extern from "arrow/dataset/api.h" namespace "arrow::dataset" nogil:
         shared_ptr[CFileMetaData] metadata() const
         CResult[vector[shared_ptr[CFragment]]] SplitByRowGroup(
             CExpression predicate)
+        CResult[vector[shared_ptr[CFragment]]] SplitByRowGroup(
+            CExpression predicate, const CSchema* dataset_schema)
         CResult[shared_ptr[CFragment]] SubsetWithFilter "Subset"(
             CExpression predicate)
+        CResult[shared_ptr[CFragment]] SubsetWithFilter "Subset"(
+            CExpression predicate, const CSchema* dataset_schema)
         CResult[shared_ptr[CFragment]] SubsetWithIds "Subset"(
             vector[int] row_group_ids)
         CStatus EnsureCompleteMetadata()

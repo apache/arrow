@@ -785,6 +785,229 @@ TEST_F(TestParquetFileFormat, CountRowsPredicatePushdown) {
   }
 }
 
+TEST_F(TestParquetFileFormat, PredicatePushdownWithReorderedSchemaAndFieldIndex) {
+  auto time_type = timestamp(TimeUnit::MILLI);
+  auto physical_schema = schema({field("other", int32()), field("x", time_type)});
+  auto logical_schema = schema({field("x", time_type), field("other", int32())});
+  auto batch = RecordBatchFromJSON(physical_schema, "[[3000, 1000], [4000, 2000]]");
+  ASSERT_OK_AND_ASSIGN(auto reader, RecordBatchReader::Make({batch}, physical_schema));
+  auto source = GetFileSource(reader.get());
+  auto expected = TableFromJSON(logical_schema, {"[[1000, 3000]]"});
+  for (bool index_first : {false, true}) {
+    SCOPED_TRACE(index_first);
+    ASSERT_OK_AND_ASSIGN(auto fragment, format_->MakeFragment(*source));
+    for (bool by_index : {index_first, !index_first}) {
+      SCOPED_TRACE(by_index);
+      auto ref = by_index ? FieldRef(0) : FieldRef("x");
+      ScannerBuilder builder(logical_schema, fragment, std::make_shared<ScanOptions>());
+      ASSERT_OK(builder.Filter(less_equal(
+          field_ref(ref), literal(std::make_shared<TimestampScalar>(1000, time_type)))));
+      ASSERT_OK_AND_ASSIGN(auto scanner, builder.Finish());
+      ASSERT_OK_AND_ASSIGN(auto actual, scanner->ToTable());
+      AssertTablesEqual(*expected, *actual, /*same_chunk_layout=*/false);
+    }
+  }
+}
+
+TEST_F(TestParquetFileFormat, PredicatePushdownWithReorderedIntegerFields) {
+  auto physical_schema = schema({field("other", int32()), field("x", int32())});
+  auto logical_schema = schema({field("x", int32()), field("other", int32())});
+  auto table = TableFromJSON(physical_schema,
+                             {"[[100, 1], [100, 2], [100, 3]]", "[[0, 20], [0, 21]]"});
+  TableBatchReader reader(*table);
+  auto source = GetFileSource(&reader);
+  auto expected = TableFromJSON(logical_schema, {"[[1, 100], [2, 100], [3, 100]]"});
+  for (bool index_first : {false, true}) {
+    ASSERT_OK_AND_ASSIGN(auto fragment, format_->MakeFragment(*source));
+    for (bool by_index : {index_first, !index_first}) {
+      auto options = std::make_shared<ScanOptions>();
+      options->dataset_schema = logical_schema;
+      auto filter = less(field_ref(by_index ? FieldRef(0) : FieldRef("x")), literal(10));
+      ASSERT_OK_AND_ASSIGN(auto bound, filter.Bind(*logical_schema));
+      ASSERT_FINISHES_OK_AND_EQ(std::make_optional<int64_t>(3),
+                                fragment->CountRows(bound, options));
+      ScannerBuilder builder(logical_schema, fragment, options);
+      ASSERT_OK(builder.Filter(filter));
+      ASSERT_OK_AND_ASSIGN(auto scanner, builder.Finish());
+      ASSERT_OK_AND_ASSIGN(auto actual, scanner->ToTable());
+      AssertTablesEqual(*expected, *actual, /*same_chunk_layout=*/false);
+    }
+  }
+}
+
+TEST_F(TestParquetFileFormat, AmbiguousFieldReferenceDoesNotCacheStatistics) {
+  auto physical_schema = schema({field("x", int32()), field("other", int32())});
+  auto ambiguous_schema = schema({field("x", int32()), field("x", int32())});
+  auto table =
+      TableFromJSON(physical_schema, {"[[1, 100], [2, 100]]", "[[20, 0], [21, 0]]"});
+  TableBatchReader reader(*table);
+  auto source = GetFileSource(&reader);
+  ASSERT_OK_AND_ASSIGN(auto named,
+                       less(field_ref("x"), literal(10)).Bind(*physical_schema));
+  ASSERT_OK_AND_ASSIGN(auto positional,
+                       less(field_ref(0), literal(10)).Bind(*ambiguous_schema));
+  auto named_options = std::make_shared<ScanOptions>();
+  named_options->dataset_schema = physical_schema;
+  auto ambiguous_options = std::make_shared<ScanOptions>();
+  ambiguous_options->dataset_schema = ambiguous_schema;
+  for (bool ambiguous_first : {false, true}) {
+    SCOPED_TRACE(ambiguous_first);
+    ASSERT_OK_AND_ASSIGN(auto fragment, format_->MakeFragment(*source));
+    if (!ambiguous_first) {
+      ASSERT_FINISHES_OK_AND_EQ(std::make_optional<int64_t>(2),
+                                fragment->CountRows(named, named_options));
+    }
+    ASSERT_FINISHES_OK_AND_EQ(std::optional<int64_t>{},
+                              fragment->CountRows(positional, ambiguous_options));
+    ASSERT_FINISHES_OK_AND_EQ(std::make_optional<int64_t>(2),
+                              fragment->CountRows(named, named_options));
+  }
+}
+
+TEST_F(TestParquetFileFormat, MissingStatisticsFieldReference) {
+  auto physical_schema = schema({field("x", int32())});
+  auto table = TableFromJSON(physical_schema, {"[[1], [2]]", "[[20], [21]]"});
+  TableBatchReader reader(*table);
+  auto source = GetFileSource(&reader);
+  for (bool nested : {false, true}) {
+    auto extra_type = nested ? struct_({field("value", int32())}) : int32();
+    auto bound_schema = schema({field("x", int32()), field("extra", extra_type)});
+    auto ref = nested ? FieldRef(1, 0) : FieldRef(1);
+    ASSERT_OK_AND_ASSIGN(auto predicate,
+                         less(field_ref(ref), literal(10)).Bind(*bound_schema));
+    auto options = std::make_shared<ScanOptions>();
+    options->dataset_schema = physical_schema;
+    ASSERT_OK_AND_ASSIGN(auto fragment, format_->MakeFragment(*source));
+    ASSERT_FINISHES_OK_AND_EQ(std::optional<int64_t>{},
+                              fragment->CountRows(predicate, options));
+    ASSERT_OK_AND_ASSIGN(auto named,
+                         less(field_ref("x"), literal(10)).Bind(*physical_schema));
+    ASSERT_FINISHES_OK_AND_EQ(std::make_optional<int64_t>(2),
+                              fragment->CountRows(named, options));
+  }
+}
+
+TEST_F(TestParquetFileFormat, PartitionPruningWithFieldIndices) {
+  auto physical = schema({field("y", int32())});
+  auto logical = schema({field("y", int32()), field("part", int32())});
+  auto table = TableFromJSON(physical, {"[[1], [2]]", "[[3], [4], [5]]"});
+  TableBatchReader reader(*table);
+  auto source = GetFileSource(&reader);
+  for (bool partition_by_index : {false, true}) {
+    auto partition =
+        equal(field_ref(partition_by_index ? FieldRef(1) : FieldRef("part")), literal(1));
+    for (bool filter_by_index : {false, true}) {
+      ASSERT_OK_AND_ASSIGN(auto fragment, format_->MakeFragment(*source, partition));
+      auto parquet = checked_pointer_cast<ParquetFileFragment>(fragment);
+      auto filter =
+          equal(field_ref(filter_by_index ? FieldRef(1) : FieldRef("part")), literal(2));
+      ASSERT_OK_AND_ASSIGN(auto bound, filter.Bind(*logical));
+      auto options = std::make_shared<ScanOptions>();
+      options->dataset_schema = logical;
+      // Count first: this used to index an empty vector after canonicalization.
+      ASSERT_FINISHES_OK_AND_EQ(std::make_optional<int64_t>(0),
+                                fragment->CountRows(bound, options));
+      ASSERT_OK_AND_ASSIGN(auto groups, parquet->SplitByRowGroup(bound, logical.get()));
+      EXPECT_TRUE(groups.empty());
+      ASSERT_OK_AND_ASSIGN(auto subset, parquet->Subset(bound, logical.get()));
+      EXPECT_TRUE(
+          checked_pointer_cast<ParquetFileFragment>(subset)->row_groups().empty());
+      ScannerBuilder builder(logical, fragment, options);
+      ASSERT_OK(builder.Filter(filter));
+      ASSERT_OK_AND_ASSIGN(auto scanner, builder.Finish());
+      ASSERT_OK_AND_ASSIGN(auto actual, scanner->ToTable());
+      EXPECT_EQ(actual->num_rows(), 0);
+    }
+  }
+}
+
+TEST_F(TestParquetFileFormat, DuplicatePhysicalParentNamesSkipStatistics) {
+  auto physical =
+      schema({field("s", struct_({field("u", int32())})),
+              field("s", struct_({field("x", int32())})), field("y", int32())});
+  auto logical =
+      schema({field("s", struct_({field("x", int32())})), field("y", int32())});
+  auto table =
+      TableFromJSON(physical, {R"([[{"u":null},{"x":1},1],[{"u":null},{"x":2},1]])",
+                               R"([[{"u":null},{"x":3},2]])"});
+  TableBatchReader reader(*table);
+  auto source = GetFileSource(&reader);
+  ASSERT_OK_AND_ASSIGN(auto fragment, format_->MakeFragment(*source));
+  auto parquet = checked_pointer_cast<ParquetFileFragment>(fragment);
+  auto options = std::make_shared<ScanOptions>();
+  options->dataset_schema = logical;
+  for (bool nulls : {true, false}) {
+    auto x = field_ref(FieldRef(0, 0));
+    auto filter = nulls ? is_null(x) : is_valid(x);
+    ASSERT_OK_AND_ASSIGN(auto bound, filter.Bind(*logical));
+    ASSERT_OK_AND_ASSIGN(auto groups, parquet->SplitByRowGroup(bound, logical.get()));
+    EXPECT_EQ(groups.size(), 2);
+    ASSERT_OK_AND_ASSIGN(auto subset, parquet->Subset(bound, logical.get()));
+    EXPECT_EQ(checked_pointer_cast<ParquetFileFragment>(subset)->row_groups(),
+              (std::vector<int>{0, 1}));
+    ASSERT_FINISHES_OK_AND_EQ(std::optional<int64_t>{},
+                              fragment->CountRows(bound, options));
+    ScannerBuilder builder(logical, fragment, options);
+    ASSERT_OK(builder.Filter(filter));
+    ASSERT_OK_AND_ASSIGN(auto scanner, builder.Finish());
+    ASSERT_OK_AND_ASSIGN(auto count, scanner->CountRows());
+    EXPECT_EQ(count, nulls ? 3 : 0);
+    ASSERT_OK_AND_ASSIGN(auto actual, scanner->ToTable());
+    EXPECT_EQ(actual->num_rows(), nulls ? 3 : 0);
+  }
+  ASSERT_OK_AND_ASSIGN(auto y, less(field_ref("y"), literal(2)).Bind(*logical));
+  ASSERT_FINISHES_OK_AND_EQ(std::make_optional<int64_t>(2),
+                            fragment->CountRows(y, options));
+}
+
+TEST_F(TestParquetFileFormat, DuplicatePhysicalNamesSkipStatistics) {
+  auto physical = schema({field("x", int32()), field("x", int32()), field("y", int32())});
+  auto logical = schema({field("x", int32()), field("y", int32())});
+  auto table = TableFromJSON(
+      physical, {"[[1, 1, 1], [2, 2, 2]]", "[[20, 20, 20], [21, 21, 21], [22, 22, 22]]"});
+  TableBatchReader reader(*table);
+  auto source = GetFileSource(&reader);
+  auto options = std::make_shared<ScanOptions>();
+  options->dataset_schema = logical;
+  ASSERT_OK_AND_ASSIGN(auto x, less(field_ref(0), literal(10)).Bind(*logical));
+  ASSERT_OK_AND_ASSIGN(auto y, less(field_ref("y"), literal(10)).Bind(*logical));
+  for (bool unique_first : {false, true}) {
+    ASSERT_OK_AND_ASSIGN(auto fragment, format_->MakeFragment(*source));
+    auto parquet = checked_pointer_cast<ParquetFileFragment>(fragment);
+    if (unique_first) {
+      ASSERT_FINISHES_OK_AND_EQ(std::make_optional<int64_t>(2),
+                                fragment->CountRows(y, options));
+    }
+    ASSERT_FINISHES_OK_AND_EQ(std::optional<int64_t>{}, fragment->CountRows(x, options));
+    ASSERT_OK_AND_ASSIGN(auto groups, parquet->SplitByRowGroup(x, logical.get()));
+    EXPECT_EQ(groups.size(), 2);
+    ASSERT_OK_AND_ASSIGN(auto subset, parquet->Subset(x, logical.get()));
+    EXPECT_EQ(checked_pointer_cast<ParquetFileFragment>(subset)->row_groups(),
+              (std::vector<int>{0, 1}));
+    ASSERT_FINISHES_OK_AND_EQ(std::make_optional<int64_t>(2),
+                              fragment->CountRows(y, options));
+    ScannerBuilder builder(logical, fragment, options);
+    ASSERT_OK(builder.Filter(less(field_ref(0), literal(10))));
+    ASSERT_OK_AND_ASSIGN(auto scanner, builder.Finish());
+    ASSERT_OK_AND_ASSIGN(auto actual, scanner->ToTable());
+    auto expected = TableFromJSON(logical, {"[[1, 1], [2, 2]]"});
+    AssertTablesEqual(*expected, *actual, false);
+  }
+}
+
+TEST_F(TestParquetFileFormat, UnboundPredicateWithSchema) {
+  auto physical = schema({field("x", int32())});
+  auto table = TableFromJSON(physical, {"[[1], [2]]"});
+  TableBatchReader reader(*table);
+  auto source = GetFileSource(&reader);
+  ASSERT_OK_AND_ASSIGN(auto fragment, format_->MakeFragment(*source));
+  auto parquet = checked_pointer_cast<ParquetFileFragment>(fragment);
+  ASSERT_RAISES(
+      Invalid, parquet->SplitByRowGroup(less(field_ref(0), literal(10)), physical.get()));
+  ASSERT_RAISES(Invalid,
+                parquet->Subset(less(field_ref("x"), literal(10)), physical.get()));
+}
+
 TEST_F(TestParquetFileFormat, CachedMetadata) {
   // Create a test file
   auto mock_fs = std::make_shared<fs::internal::MockFileSystem>(fs::kNoTime);
