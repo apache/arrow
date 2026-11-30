@@ -4356,6 +4356,16 @@ def test_run_end_encoded_to_pandas():
         ree_array.to_pandas(zero_copy_only=True)
 
 
+@pytest.mark.pandas
+def test_run_end_encoded_timestamp_tz_table_to_pandas():
+    # GH-55837: the pandas writer must see the decoded type
+    import pandas as pd
+    arr = pa.array([0, 0, 3600, None], pa.timestamp('s', tz='Europe/Brussels'))
+    result = pa.table({'c': pc.run_end_encode(arr)}).to_pandas()
+    expected = pa.table({'c': arr}).to_pandas()
+    pd.testing.assert_frame_equal(result, expected)
+
+
 @pytest.mark.parametrize(('list_array_type', 'list_type_factory'),
                          [(pa.ListViewArray, pa.list_view),
                           (pa.LargeListViewArray, pa.large_list_view)])
