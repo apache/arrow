@@ -796,7 +796,7 @@ tasks:
         NUMPY: "{{ numpy_version }}"
         JDK: "{{ jdk_version }}"
       fetch_depth: 0
-      # use the branch-3.0 of spark, so prevent reusing any layers
+      # Fetch the latest Spark master instead of reusing a cached checkout
       flags: --no-leaf-cache
       image: conda-python-spark
       timeout: 90
