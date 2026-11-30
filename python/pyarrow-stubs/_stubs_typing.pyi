@@ -15,8 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import Sequence
-from typing import Any, Literal, Protocol, TypeAlias
+from collections.abc import Collection, Sequence
+from typing import Any, Literal, Protocol, TypeAlias, TypeVar
 
 import numpy as np
 from numpy.typing import NDArray
@@ -24,9 +24,26 @@ from pyarrow.lib import Array, ChunkedArray
 
 from pyarrow import lib
 
+_T = TypeVar("_T")
+SingleOrList: TypeAlias = list[_T] | _T
+
 Compression: TypeAlias = Literal[
     "gzip", "bz2", "brotli", "lz4", "lz4_frame", "lz4_raw", "zstd", "snappy"
 ]
+JoinType: TypeAlias = Literal[
+    "left semi",
+    "right semi",
+    "left anti",
+    "right anti",
+    "inner",
+    "left outer",
+    "right outer",
+    "full outer",
+]
+FilterTuple: TypeAlias = (
+    tuple[str, Literal["=", "==", "!=", "<", ">", "<=", ">="], Any]
+    | tuple[str, Literal["in", "not in"], Collection[Any]]
+)
 Order: TypeAlias = Literal["ascending", "descending"]
 MapsAsPydicts: TypeAlias = Literal["lossy", "strict"]
 NullEncoding: TypeAlias = Literal["mask", "encode"]
