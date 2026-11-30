@@ -15,11 +15,260 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# Placeholder stub - complete annotations in future PR.
-# At runtime, these symbols are provided by the pyarrow.lib C extension.
+import enum
+from collections.abc import Iterable, Iterator, Mapping
+from io import IOBase
+from typing import Any, Literal, NamedTuple, Self
 
-from typing import Any, TypeAlias
+import pandas as pd
+from pyarrow._stubs_typing import SupportPyBuffer
+from pyarrow.lib import (
+    Buffer,
+    BufferReader,
+    Codec,
+    DictionaryMemo,
+    KeyValueMetadata,
+    MemoryPool,
+    NativeFile,
+    RecordBatch,
+    Schema,
+    Table,
+    Tensor,
+    _Weakrefable,
+)
+from typing_extensions import CapsuleType
 
-RecordBatchReader: TypeAlias = Any
+class MetadataVersion(enum.IntEnum):
+    V1 = 0
+    V2 = 1
+    V3 = 2
+    V4 = 3
+    V5 = 4
 
-def __getattr__(name: str) -> Any: ...
+class Alignment(enum.IntEnum):
+    Any = 0
+    At64Byte = 64
+    DataTypeSpecific = -3
+
+class WriteStats(NamedTuple):
+    num_messages: int
+    num_record_batches: int
+    num_dictionary_batches: int
+    num_dictionary_deltas: int
+    num_replaced_dictionaries: int
+
+class ReadStats(NamedTuple):
+    num_messages: int
+    num_record_batches: int
+    num_dictionary_batches: int
+    num_dictionary_deltas: int
+    num_replaced_dictionaries: int
+
+class IpcReadOptions(_Weakrefable):
+    ensure_native_endian: bool
+    use_threads: bool
+    ensure_alignment: Alignment
+    included_fields: list[int] | None
+
+    def __init__(
+        self,
+        *,
+        ensure_native_endian: bool = True,
+        use_threads: bool = True,
+        ensure_alignment: Alignment = ...,
+        included_fields: list[int] | None = None,
+    ) -> None: ...
+
+class IpcWriteOptions(_Weakrefable):
+    metadata_version: Any
+    allow_64bit: bool
+    use_legacy_format: bool
+    compression: Any
+    use_threads: bool
+    emit_dictionary_deltas: bool
+    unify_dictionaries: bool
+
+    def __init__(
+        self,
+        *,
+        metadata_version: MetadataVersion = ...,
+        allow_64bit: bool = False,
+        use_legacy_format: bool = False,
+        compression: Codec | Literal["lz4", "zstd"] | None = None,
+        use_threads: bool = True,
+        emit_dictionary_deltas: bool = False,
+        unify_dictionaries: bool = False,
+    ) -> None: ...
+
+class Message(_Weakrefable):
+    @property
+    def type(self) -> str: ...
+    @property
+    def metadata(self) -> Buffer: ...
+    @property
+    def metadata_version(self) -> MetadataVersion: ...
+    @property
+    def body(self) -> Buffer | None: ...
+    def equals(self, other: Message) -> bool: ...
+    def serialize_to(
+        self,
+        sink: NativeFile,
+        alignment: int = 8,
+        memory_pool: MemoryPool | None = None,
+    ) -> None: ...
+    def serialize(
+        self, alignment: int = 8, memory_pool: MemoryPool | None = None
+    ) -> Buffer: ...
+
+class MessageReader(_Weakrefable):
+    @staticmethod
+    def open_stream(
+        source: bytes | NativeFile | IOBase | SupportPyBuffer,
+    ) -> MessageReader: ...
+    def __iter__(self) -> Self: ...
+    def read_next_message(self) -> Message: ...
+
+    __next__ = read_next_message
+
+# ----------------------------------------------------------------------
+# File and stream readers and writers
+
+class _CRecordBatchWriter(_Weakrefable):
+    def write(self, table_or_batch: Table | RecordBatch) -> None: ...
+    def write_batch(
+        self,
+        batch: RecordBatch,
+        custom_metadata: Mapping[bytes, bytes] | KeyValueMetadata | None = None,
+    ) -> None: ...
+    def write_table(self, table: Table, max_chunksize: int | None = None) -> None: ...
+    def close(self) -> None: ...
+    def __enter__(self) -> Self: ...
+    def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None: ...
+    @property
+    def stats(self) -> WriteStats: ...
+
+class _RecordBatchStreamWriter(_CRecordBatchWriter):
+    @property
+    def _use_legacy_format(self) -> bool: ...
+    @property
+    def _metadata_version(self) -> MetadataVersion: ...
+    def _open(
+        self,
+        sink: Any,
+        schema: Schema,
+        options: IpcWriteOptions = ...,
+    ) -> None: ...
+
+class _ReadPandasMixin:
+    def read_pandas(self, **options: Any) -> pd.DataFrame: ...
+
+class RecordBatchReader(_ReadPandasMixin, _Weakrefable):
+    def __iter__(self) -> Self: ...
+    def read_next_batch(self) -> RecordBatch: ...
+
+    __next__ = read_next_batch
+    @property
+    def schema(self) -> Schema: ...
+    def read_next_batch_with_custom_metadata(self) -> RecordBatchWithMetadata: ...
+    def iter_batches_with_custom_metadata(
+        self,
+    ) -> Iterator[RecordBatchWithMetadata]: ...
+    def read_all(self) -> Table: ...
+    def close(self) -> None: ...
+    def __enter__(self) -> Self: ...
+    def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None: ...
+    def cast(self, target_schema: Schema) -> Self: ...
+    def _export_to_c(self, out_ptr: int) -> None: ...
+    @staticmethod
+    def _import_from_c(in_ptr: int) -> RecordBatchReader: ...
+    def __arrow_c_stream__(
+        self, requested_schema: CapsuleType | None = None
+    ) -> CapsuleType: ...
+    @staticmethod
+    def _import_from_c_capsule(stream: CapsuleType) -> RecordBatchReader: ...
+    @staticmethod
+    def from_stream(data: Any, schema: Schema | None = None) -> RecordBatchReader: ...
+    @staticmethod
+    def from_batches(
+        schema: Schema, batches: Iterable[RecordBatch]
+    ) -> RecordBatchReader: ...
+
+class _RecordBatchStreamReader(RecordBatchReader):
+    @property
+    def stats(self) -> ReadStats: ...
+    def _open(
+        self,
+        source: Any,
+        options: IpcReadOptions | None = ...,
+        memory_pool: MemoryPool | None = None,
+    ) -> Self: ...
+
+class _RecordBatchFileWriter(_RecordBatchStreamWriter): ...
+
+class RecordBatchWithMetadata(NamedTuple):
+    batch: RecordBatch
+    custom_metadata: KeyValueMetadata
+
+class _RecordBatchFileReader(_ReadPandasMixin, _Weakrefable):
+    @property
+    def num_record_batches(self) -> int: ...
+    def get_batch(self, i: int) -> RecordBatch: ...
+
+    get_record_batch = get_batch
+    def get_batch_with_custom_metadata(self, i: int) -> RecordBatchWithMetadata: ...
+    def read_all(self) -> Table: ...
+    def __enter__(self) -> Self: ...
+    def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None: ...
+    @property
+    def schema(self) -> Schema: ...
+    @property
+    def stats(self) -> ReadStats: ...
+    @property
+    def metadata(self) -> KeyValueMetadata | None: ...
+    def _open(
+        self,
+        source: Any,
+        footer_offset: int | None = None,
+        options: IpcReadOptions | None = ...,
+        memory_pool: MemoryPool | None = None,
+    ) -> Self: ...
+
+def get_tensor_size(tensor: Tensor) -> int: ...
+def get_record_batch_size(batch: RecordBatch) -> int: ...
+def write_tensor(tensor: Tensor, dest: NativeFile) -> int: ...
+def read_tensor(source: NativeFile) -> Tensor: ...
+def read_message(source: NativeFile | IOBase | SupportPyBuffer) -> Message: ...
+def read_schema(
+    obj: Buffer | Message | BufferReader, dictionary_memo: DictionaryMemo | None = None
+) -> Schema: ...
+def read_record_batch(
+    obj: Message | SupportPyBuffer,
+    schema: Schema,
+    dictionary_memo: DictionaryMemo | None = None,
+) -> RecordBatch: ...
+
+__all__ = [
+    "MetadataVersion",
+    "Alignment",
+    "WriteStats",
+    "ReadStats",
+    "IpcReadOptions",
+    "IpcWriteOptions",
+    "Message",
+    "MessageReader",
+    "_CRecordBatchWriter",
+    "_RecordBatchStreamWriter",
+    "_ReadPandasMixin",
+    "RecordBatchReader",
+    "_RecordBatchStreamReader",
+    "_RecordBatchFileWriter",
+    "RecordBatchWithMetadata",
+    "_RecordBatchFileReader",
+    "get_tensor_size",
+    "get_record_batch_size",
+    "write_tensor",
+    "read_tensor",
+    "read_message",
+    "read_schema",
+    "read_record_batch",
+]
