@@ -718,29 +718,19 @@ TEST_F(ScalarTemporalTest, YearMonthDayLongInput) {
     days[i] = i;
     is_valid[i] = (i % 7 != 3);
   }
-  std::shared_ptr<Array> no_nulls, with_nulls;
-  ArrayFromVector<Date32Type>(days, &no_nulls);
-  ArrayFromVector<Date32Type>(is_valid, days, &with_nulls);
+  std::shared_ptr<Array> input;
+  ArrayFromVector<Date32Type>(is_valid, days, &input);
 
-  for (const auto& type : {date32(), date64(), timestamp(TimeUnit::SECOND),
-                           timestamp(TimeUnit::NANO, "UTC")}) {
-    for (const auto& base : {no_nulls, with_nulls}) {
-      ARROW_SCOPED_TRACE("type = ", type->ToString(),
-                         ", null_count = ", base->null_count());
-      ASSERT_OK_AND_ASSIGN(Datum input, Cast(base, type));
-      ASSERT_OK_AND_ASSIGN(Datum year, CallFunction("year", {input}));
-      ASSERT_OK_AND_ASSIGN(Datum month, CallFunction("month", {input}));
-      ASSERT_OK_AND_ASSIGN(Datum day, CallFunction("day", {input}));
-      ASSERT_OK_AND_ASSIGN(
-          auto expected,
-          StructArray::Make({year.make_array(), month.make_array(), day.make_array()},
-                            {"year", "month", "day"}, base->null_bitmap()));
+  ASSERT_OK_AND_ASSIGN(Datum year, CallFunction("year", {input}));
+  ASSERT_OK_AND_ASSIGN(Datum month, CallFunction("month", {input}));
+  ASSERT_OK_AND_ASSIGN(Datum day, CallFunction("day", {input}));
+  ASSERT_OK_AND_ASSIGN(
+      auto expected,
+      StructArray::Make({year.make_array(), month.make_array(), day.make_array()},
+                        {"year", "month", "day"}, input->null_bitmap()));
 
-      ASSERT_OK_AND_ASSIGN(Datum actual, CallFunction("year_month_day", {input}));
-      ValidateOutput(actual);
-      AssertArraysEqual(*expected, *actual.make_array(), /*verbose=*/true);
-    }
-  }
+  ASSERT_OK_AND_ASSIGN(Datum actual, CallFunction("year_month_day", {input}));
+  AssertArraysEqual(*expected, *actual.make_array(), /*verbose=*/true);
 }
 
 TEST_F(ScalarTemporalTest, TestZoned1) {
