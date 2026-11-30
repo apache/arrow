@@ -21,6 +21,7 @@ from typing import IO, Any, Literal, Self
 from _typeshed import StrPath
 
 from . import _orc
+from ._fs import _SupportedFileSystem
 from .lib import KeyValueMetadata, NativeFile, RecordBatch, Schema, Table
 
 class ORCFile:
@@ -95,7 +96,7 @@ class ORCWriter:
 def read_table(
     source: StrPath | NativeFile | IO[Any],
     columns: Sequence[str | int] | None = None,
-    filesystem: Any = None,
+    filesystem: _SupportedFileSystem | str | None = None,
 ) -> Table: ...
 def write_table(
     table: Table,
