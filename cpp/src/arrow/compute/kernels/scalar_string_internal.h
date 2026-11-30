@@ -321,15 +321,27 @@ struct StringSplitExec {
   // Keep the temporary storage across individual values, to minimize reallocations
   std::vector<std::string_view> parts;
   Options options;
+  bool is_utf8 = false;
 
   explicit StringSplitExec(const Options& options) : options(options) {}
+
+  // Advance by one codepoint for UTF-8 input, by one byte otherwise.
+  const uint8_t* NextCharacter(const uint8_t* p, const uint8_t* end) const {
+    ++p;
+    if (is_utf8) {
+      while (p < end && (*p & 0xC0) == 0x80) {
+        ++p;
+      }
+    }
+    return p;
+  }
 
   static Status Exec(KernelContext* ctx, const ExecSpan& batch, ExecResult* out) {
     return StringSplitExec{State::Get(ctx)}.Execute(ctx, batch, out);
   }
 
   Status Execute(KernelContext* ctx, const ExecSpan& batch, ExecResult* out) {
-    const bool is_utf8 = is_string_or_string_view(batch[0].type()->id());
+    is_utf8 = is_string_or_string_view(batch[0].type()->id());
     SplitFinder finder;
     RETURN_NOT_OK(finder.PreExec(options, is_utf8));
     // TODO(wesm): refactor to not require creating ArrayData
@@ -401,14 +413,30 @@ struct StringSplitExec {
       }
     } else {
       const uint8_t* i = begin;
+      // Where to search for the next separator. This is ahead of `i` only after
+      // an empty separator was skipped (only possible with regex patterns).
+      const uint8_t* search_from = begin;
+      bool last_separator_empty = false;
       while (max_splits != 0) {
         const uint8_t *separator_begin, *separator_end;
         // find with whatever algo the part we will 'cut out'
-        if (finder->Find(i, end, &separator_begin, &separator_end, options)) {
+        if (finder->Find(search_from, end, &separator_begin, &separator_end, options)) {
+          if (separator_begin == separator_end && separator_begin == i &&
+              last_separator_empty) {
+            // Like Python's re.split, an empty separator is not allowed right
+            // after another empty separator: search again from the next character.
+            if (search_from == end) {
+              break;
+            }
+            search_from = NextCharacter(search_from, end);
+            continue;
+          }
           // the part till the beginning of the 'cut'
           RETURN_NOT_OK(
               builder->Append(i, static_cast<string_offset_type>(separator_begin - i)));
           i = separator_end;
+          search_from = separator_end;
+          last_separator_empty = separator_begin == separator_end;
           max_splits--;
         } else {
           // if we cannot find a separator, we're done

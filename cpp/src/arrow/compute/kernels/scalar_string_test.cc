@@ -2031,6 +2031,36 @@ TYPED_TEST(TestBaseBinaryKernels, SplitRegex) {
       &options);
 }
 
+TYPED_TEST(TestBaseBinaryKernels, SplitRegexEmptyMatch) {
+  // GH-55842: patterns that can match the empty string used to loop forever
+  SplitPatternOptions options{""};
+  this->CheckUnary("split_pattern_regex", R"(["abc", "", null])", list(this->type()),
+                   R"([["", "a", "b", "c", ""], ["", ""], null])", &options);
+
+  options.pattern = "a*";
+  this->CheckUnary("split_pattern_regex", R"(["bbb", "axbc", "baab"])",
+                   list(this->type()),
+                   R"([["", "b", "b", "b", ""], ["", "", "x", "b", "c", ""],
+                       ["", "b", "", "b", ""]])",
+                   &options);
+
+  options.pattern = "x*";
+  this->CheckUnary("split_pattern_regex", R"(["axbc"])", list(this->type()),
+                   R"([["", "a", "", "b", "c", ""]])", &options);
+
+  options.pattern = "";
+  options.max_splits = 2;
+  this->CheckUnary("split_pattern_regex", R"(["abc"])", list(this->type()),
+                   R"([["", "a", "bc"]])", &options);
+}
+
+TYPED_TEST(TestStringKernels, SplitRegexEmptyMatchUtf8) {
+  // An empty match must advance by a whole codepoint, not a single byte
+  SplitPatternOptions options{""};
+  this->CheckUnary("split_pattern_regex", R"(["πaθ"])", list(this->type()),
+                   R"([["", "π", "a", "θ", ""]])", &options);
+}
+
 TYPED_TEST(TestBaseBinaryKernels, SplitRegexReverse) {
   SplitPatternOptions options{"a+|b", /*max_splits=*/1, /*reverse=*/true};
   Datum input = ArrayFromJSON(this->type(), R"(["a"])");

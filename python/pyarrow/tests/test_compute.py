@@ -768,6 +768,18 @@ def test_split_pattern_regex():
         result = pc.split_pattern_regex(
             arr, pattern="---", max_splits=1, reverse=True)
 
+    # GH-55842: patterns matching the empty string used to hang
+    arr = pa.array(["abc", "axbc", ""])
+    result = pc.split_pattern_regex(arr, pattern="")
+    expected = pa.array([["", "a", "b", "c", ""],
+                         ["", "a", "x", "b", "c", ""], ["", ""]])
+    assert expected.equals(result)
+
+    result = pc.split_pattern_regex(arr, pattern="x*")
+    expected = pa.array([["", "a", "b", "c", ""],
+                         ["", "a", "", "b", "c", ""], ["", ""]])
+    assert expected.equals(result)
+
 
 def test_min_max():
     # An example generated function wrapper with possible options
