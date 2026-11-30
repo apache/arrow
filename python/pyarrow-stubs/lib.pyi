@@ -15,11 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# Stub for the pyarrow.lib C extension module. Re-exports the modules that
-# have been annotated so far; everything else falls back to Any via
-# __getattr__ until it gets annotated in subsequent PRs.
+# Stub for the pyarrow.lib C extension module.
 
-from typing import Any, Self, final
+from typing import Self, final
 
 from pyarrow.__lib.array import *  # noqa: F401,F403
 from pyarrow.__lib.builder import *  # noqa: F401,F403
@@ -44,4 +42,6 @@ class MonthDayNano(tuple[int, int, int]):
 
     def __new__(cls, sequence: tuple[int, int, int] | list[int]) -> Self: ...
 
-def __getattr__(name: str) -> Any: ...
+def cpu_count() -> int: ...
+def set_cpu_count(count: int) -> None: ...
+def is_opentelemetry_enabled() -> bool: ...

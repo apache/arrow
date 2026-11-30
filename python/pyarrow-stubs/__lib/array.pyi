@@ -89,6 +89,13 @@ def asarray(
     values: _ArrayConstructorInput,
     type: Any | None = None,
 ) -> Array: ...
+def arange(
+    start: int,
+    stop: int,
+    step: int = 1,
+    *,
+    memory_pool: MemoryPool | None = None,
+) -> Int64Array: ...
 def nulls(
     size: int,
     type: Any | None = None,
@@ -622,6 +629,7 @@ def concat_arrays(
 def _empty_array(type: DataType) -> Array: ...
 
 __all__ = [
+    "arange",
     "array",
     "asarray",
     "nulls",
