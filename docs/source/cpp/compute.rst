@@ -1794,20 +1794,27 @@ Statistical functions
 Associative transforms
 ~~~~~~~~~~~~~~~~~~~~~~
 
-+-------------------+-------+-----------------------------------+-------------+------------------------------------+-------+
-| Function name     | Arity | Input types                       | Output type | Options class                      | Notes |
-+===================+=======+===================================+=============+====================================+=======+
-| dictionary_encode | Unary | Boolean, Null, Numeric,           | Dictionary  | :struct:`DictionaryEncodeOptions`  | \(1)  |
-|                   |       | Temporal, Binary- and String-like |             |                                    |       |
-+-------------------+-------+-----------------------------------+-------------+------------------------------------+-------+
-| dictionary_decode | Unary | Dictionary                        | Input type  |                                    | \(4)  |
-+-------------------+-------+-----------------------------------+-------------+------------------------------------+-------+
-| unique            | Unary | Boolean, Null, Numeric,           | Input type  |                                    | \(2)  |
-|                   |       | Temporal, Binary- and String-like |             |                                    |       |
-+-------------------+-------+-----------------------------------+-------------+------------------------------------+-------+
-| value_counts      | Unary | Boolean, Null, Numeric,           | Input type  |                                    | \(3)  |
-|                   |       | Temporal, Binary- and String-like |             |                                    |       |
-+-------------------+-------+-----------------------------------+-------------+------------------------------------+-------+
++-------------------+-------+--------------------------------------+--------------------+-----------------------------------+-------+
+| Function name     | Arity | Input types                          | Output type        | Options class                     | Notes |
++===================+=======+======================================+====================+===================================+=======+
+| dictionary_encode | Unary | Boolean, Null, Numeric,              | Dictionary         | :struct:`DictionaryEncodeOptions` | \(1)  |
+|                   |       | Temporal, Binary- and String-like    |                    |                                   |       |
++-------------------+-------+--------------------------------------+--------------------+-----------------------------------+-------+
+| dictionary_decode | Unary | Dictionary                           | Value type         |                                   | \(4)  |
++-------------------+-------+--------------------------------------+--------------------+-----------------------------------+-------+
+| run_end_encode    | Unary | Boolean, Null, Numeric,              | Run-end encoded    | :struct:`RunEndEncodeOptions`     |       |
+|                   |       | Temporal, Binary- and String-like,   |                    |                                   |       |
+|                   |       | FixedSizeList, List, LargeList,      |                    |                                   |       |
+|                   |       | ListView, LargeListView, Map, Struct |                    |                                   |       |
++-------------------+-------+--------------------------------------+--------------------+-----------------------------------+-------+
+| run_end_decode    | Unary | Run-end encoded                      | Encoded value type |                                   |       |
++-------------------+-------+--------------------------------------+--------------------+-----------------------------------+-------+
+| unique            | Unary | Boolean, Null, Numeric,              | Input type         |                                   | \(2)  |
+|                   |       | Temporal, Binary- and String-like    |                    |                                   |       |
++-------------------+-------+--------------------------------------+--------------------+-----------------------------------+-------+
+| value_counts      | Unary | Boolean, Null, Numeric,              | Input type         |                                   | \(3)  |
+|                   |       | Temporal, Binary- and String-like    |                    |                                   |       |
++-------------------+-------+--------------------------------------+--------------------+-----------------------------------+-------+
 
 * \(1) Output is ``Dictionary(Int32, input type)``. It is a no-op if input is
   already a Dictionary array.
