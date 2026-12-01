@@ -18,47 +18,16 @@
 name: PR Triage
 
 on:
-  pull_request_target:
-    types:
-      - opened
   schedule:
-    - cron: "15 */6 * * *"
+    - cron: "15 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  label:
-    name: Label First-Time PRs
-    if: github.event_name == 'pull_request_target'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      issues: write
-      pull-requests: write
-    steps:
-      - uses: actions/github-script@v9
-        with:
-          script: |
-            const TRUSTED = new Set(['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR']);
-            const EXEMPT_USERS = new Set(['dependabot[bot]', 'github-actions[bot]']);
-
-            const pr = context.payload.pull_request;
-            if (TRUSTED.has(pr.author_association) || EXEMPT_USERS.has(pr.user?.login)) {
-              return;
-            }
-
-            await github.rest.issues.addLabels({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: pr.number,
-              labels: ['Status: Needs triage'],
-            });
-
-  close:
-    name: Close Untriaged PRs
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+  triage:
+    name: Label and Close Untriaged PRs
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -69,12 +38,59 @@ jobs:
         with:
           script: |
             const LABEL = 'Status: Needs triage';
-            const WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+            const TRUSTED = new Set(['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR']);
+            const EXEMPT_USERS = new Set(['dependabot[bot]', 'github-actions[bot]']);
+            const DAY_MS = 24 * 60 * 60 * 1000;
             const now = Date.now();
+            const repo = context.repo;
 
+            const lastLabeledAt = async (issue_number) => {
+              const events = await github.paginate(github.rest.issues.listEvents, {
+                ...repo,
+                issue_number,
+                per_page: 100,
+              });
+              let ts = null;
+              for (const e of events) {
+                if (e.event === 'labeled' && e.label?.name === LABEL) {
+                  const t = Date.parse(e.created_at);
+                  if (ts === null || t > ts) ts = t;
+                }
+              }
+              return ts;
+            };
+
+            // 1. Label recent PRs opened by first-time contributors
+            let done = false;
+            for await (const { data: prs } of github.paginate.iterator(
+              github.rest.pulls.list,
+              { ...repo, state: 'open', sort: 'created', direction: 'desc', per_page: 100 }
+            )) {
+              for (const pr of prs) {
+                if (now - Date.parse(pr.created_at) > DAY_MS) {
+                  done = true;
+                  break;
+                }
+                if (
+                  TRUSTED.has(pr.author_association) ||
+                  EXEMPT_USERS.has(pr.user?.login) ||
+                  pr.labels.some((l) => l.name === LABEL) ||
+                  (await lastLabeledAt(pr.number)) !== null
+                ) {
+                  continue;
+                }
+                await github.rest.issues.addLabels({
+                  ...repo,
+                  issue_number: pr.number,
+                  labels: [LABEL],
+                });
+              }
+              if (done) break;
+            }
+
+            // 2. Close PRs still in 'Status: Needs triage' after 3 days
             const items = await github.paginate(github.rest.issues.listForRepo, {
-              owner: context.repo.owner,
-              repo: context.repo.repo,
+              ...repo,
               state: 'open',
               labels: LABEL,
               per_page: 100,
@@ -82,37 +98,17 @@ jobs:
 
             for (const item of items) {
               if (!item.pull_request) continue;
-
               const createdAt = Date.parse(item.created_at);
-              if (now - createdAt < WINDOW_MS) continue;
-
-              const events = await github.paginate(github.rest.issues.listEvents, {
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: item.number,
-                per_page: 100,
-              });
-
-              let labeledAt = null;
-              for (const event of events) {
-                if (event.event === 'labeled' && event.label?.name === LABEL) {
-                  const ts = Date.parse(event.created_at);
-                  if (labeledAt === null || ts > labeledAt) labeledAt = ts;
-                }
-              }
-
-              if (now - (labeledAt ?? createdAt) < WINDOW_MS) continue;
+              if (now - createdAt < 3 * DAY_MS) continue;
+              if (now - ((await lastLabeledAt(item.number)) ?? createdAt) < 3 * DAY_MS) continue;
 
               await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
+                ...repo,
                 issue_number: item.number,
                 body: `This pull request has been automatically closed because it remained in \`${LABEL}\` for more than 3 days without being triaged by a maintainer. If you believe this was closed in error, please leave a comment so a maintainer can review and reopen it.`,
               });
-
               await github.rest.pulls.update({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
+                ...repo,
                 pull_number: item.number,
                 state: 'closed',
               });
