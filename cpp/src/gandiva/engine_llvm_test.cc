@@ -19,6 +19,7 @@
 
 #include <gtest/gtest.h>
 #include <functional>
+#include "gandiva/configuration.h"
 #include "gandiva/llvm_types.h"
 #include "gandiva/tests/test_util.h"
 
@@ -135,7 +136,7 @@ TEST_F(TestEngine, TestAddOptimised) {
 
 TEST_F(TestEngine, TestAddWithoutHostCpu) {
   // target_host_cpu=false compiles for the generic CPU of the host triple
-  auto conf = TestConfiguration();
+  auto conf = ConfigurationBuilder().build();
   conf->target_host_cpu(false);
   ASSERT_OK_AND_ASSIGN(engine, Engine::Make(conf, false));
 
