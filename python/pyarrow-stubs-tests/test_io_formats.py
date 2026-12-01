@@ -147,7 +147,5 @@ def test_invalid_usage() -> None:
         pa.BufferOutputStream().write("text")  # type: ignore[arg-type]
         pa.BufferReader(b"abc").readinto("text")  # type: ignore[arg-type]
         pa.BufferOutputStream().writelines(["text"])  # type: ignore[list-item]
-        # type: ignore[call-overload]  # ty: ignore[no-matching-overload]
-        pa.allocate_buffer("not an int")
-        # type: ignore[call-overload]  # ty: ignore[no-matching-overload]
-        pa.compress(b"abc", codec="invalid")
+        pa.allocate_buffer("not an int")  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
+        pa.compress(b"abc", codec="invalid")  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
