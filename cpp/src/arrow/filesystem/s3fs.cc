@@ -226,6 +226,14 @@ std::shared_ptr<S3RetryStrategy> S3RetryStrategy::GetAwsStandardRetryStrategy(
           static_cast<long>(max_attempts)));  // NOLINT: runtime/int
 }
 
+namespace {
+
+// Defined below, next to S3ClientFinalizer.
+std::shared_ptr<Aws::Auth::AWSCredentialsProvider> MakeFinalizableCredentialsProvider(
+    std::shared_ptr<Aws::Auth::AWSCredentialsProvider> provider);
+
+}  // namespace
+
 // -----------------------------------------------------------------------
 // S3Options implementation
 
@@ -234,8 +242,8 @@ S3Options::S3Options() {
 }
 
 void S3Options::ConfigureDefaultCredentials() {
-  credentials_provider =
-      std::make_shared<Aws::Auth::DefaultAWSCredentialsProviderChain>();
+  credentials_provider = MakeFinalizableCredentialsProvider(
+      std::make_shared<Aws::Auth::DefaultAWSCredentialsProviderChain>());
   credentials_kind = S3CredentialsKind::Default;
 }
 
@@ -266,8 +274,8 @@ void S3Options::ConfigureAssumeRoleWithWebIdentityCredentials() {
   // The AWS SDK uses environment variables AWS_DEFAULT_REGION,
   // AWS_ROLE_ARN, AWS_WEB_IDENTITY_TOKEN_FILE and AWS_ROLE_SESSION_NAME
   // to configure the required credentials
-  credentials_provider =
-      std::make_shared<Aws::Auth::STSAssumeRoleWebIdentityCredentialsProvider>();
+  credentials_provider = MakeFinalizableCredentialsProvider(
+      std::make_shared<Aws::Auth::STSAssumeRoleWebIdentityCredentialsProvider>());
   credentials_kind = S3CredentialsKind::WebIdentity;
 }
 
@@ -900,8 +908,47 @@ class S3ClientHolder {
   std::shared_ptr<S3Client> client_;
 };
 
+// Credentials provider wrapper whose underlying provider is released by
+// FinalizeS3(), even if S3Options copies outlive it. CRT-based providers
+// (e.g. STS web identity) hold a reference to the default ClientBootstrap
+// and would otherwise make Aws::ShutdownAPI() block forever (GH-50188).
+class FinalizableCredentialsProvider : public Aws::Auth::AWSCredentialsProvider {
+ public:
+  explicit FinalizableCredentialsProvider(
+      std::shared_ptr<Aws::Auth::AWSCredentialsProvider> provider)
+      : provider_(std::move(provider)) {}
+
+  Aws::Auth::AWSCredentials GetAWSCredentials() override {
+    std::shared_ptr<Aws::Auth::AWSCredentialsProvider> provider;
+    {
+      std::unique_lock lock(mutex_);
+      provider = provider_;
+    }
+    if (!provider) {
+      // S3 was finalized
+      return {};
+    }
+    return provider->GetAWSCredentials();
+  }
+
+  void Finalize() {
+    std::shared_ptr<Aws::Auth::AWSCredentialsProvider> provider;
+    {
+      std::unique_lock lock(mutex_);
+      provider = std::move(provider_);
+    }
+    // Do not hold mutex while the provider destructor potentially runs
+  }
+
+ private:
+  std::mutex mutex_;
+  std::shared_ptr<Aws::Auth::AWSCredentialsProvider> provider_;
+};
+
 class S3ClientFinalizer : public std::enable_shared_from_this<S3ClientFinalizer> {
   using ClientHolderList = std::vector<std::weak_ptr<S3ClientHolder>>;
+  using CredentialsProviderList =
+      std::vector<std::weak_ptr<FinalizableCredentialsProvider>>;
 
  public:
   Result<std::shared_ptr<S3ClientHolder>> AddClient(std::shared_ptr<S3Client> client) {
@@ -921,11 +968,27 @@ class S3ClientFinalizer : public std::enable_shared_from_this<S3ClientFinalizer>
     return holder;
   }
 
+  void AddCredentialsProvider(
+      const std::shared_ptr<FinalizableCredentialsProvider>& provider) {
+    std::unique_lock lock(mutex_);
+    if (finalized_) {
+      lock.unlock();
+      provider->Finalize();
+      return;
+    }
+    auto end = std::remove_if(
+        providers_.begin(), providers_.end(),
+        [](std::weak_ptr<FinalizableCredentialsProvider> p) { return p.expired(); });
+    providers_.erase(end, providers_.end());
+    providers_.emplace_back(provider);
+  }
+
   void Finalize() {
     std::unique_lock lock(mutex_);
     finalized_ = true;
 
     ClientHolderList finalizing = std::move(holders_);
+    CredentialsProviderList finalizing_providers = std::move(providers_);
     lock.unlock();  // avoid lock ordering issue with S3ClientHolder::Finalize
 
     // Finalize all client holders, such that no S3Client remains alive
@@ -934,6 +997,14 @@ class S3ClientFinalizer : public std::enable_shared_from_this<S3ClientFinalizer>
       auto holder = weak_holder.lock();
       if (holder) {
         holder->Finalize();
+      }
+    }
+    // Then release the credentials providers, which S3Options instances
+    // may still reference (GH-50188).
+    for (auto&& weak_provider : finalizing_providers) {
+      auto provider = weak_provider.lock();
+      if (provider) {
+        provider->Finalize();
       }
     }
   }
@@ -945,6 +1016,7 @@ class S3ClientFinalizer : public std::enable_shared_from_this<S3ClientFinalizer>
 
   std::shared_mutex mutex_;
   ClientHolderList holders_;
+  CredentialsProviderList providers_;
   bool finalized_ = false;
 };
 
@@ -1000,6 +1072,13 @@ std::shared_ptr<S3ClientFinalizer> GetClientFinalizer() {
 Result<std::shared_ptr<S3ClientHolder>> GetClientHolder(
     std::shared_ptr<S3Client> client) {
   return GetClientFinalizer()->AddClient(std::move(client));
+}
+
+std::shared_ptr<Aws::Auth::AWSCredentialsProvider> MakeFinalizableCredentialsProvider(
+    std::shared_ptr<Aws::Auth::AWSCredentialsProvider> provider) {
+  auto wrapped = std::make_shared<FinalizableCredentialsProvider>(std::move(provider));
+  GetClientFinalizer()->AddCredentialsProvider(wrapped);
+  return wrapped;
 }
 
 // -----------------------------------------------------------------------

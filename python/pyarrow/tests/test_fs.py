@@ -2158,6 +2158,28 @@ def test_s3_finalize_region_resolver():
     subprocess.check_call([sys.executable, "-c", code])
 
 
+@pytest.mark.s3
+@pytest.mark.parametrize("explicit_finalize", [False, True])
+def test_s3_finalize_with_live_web_identity_fs(tmp_path, explicit_finalize):
+    # GH-50188: finalize_s3() (or exit) used to hang if a filesystem using
+    # web identity credentials was still alive. No network access needed.
+    token_file = tmp_path / "token"
+    token_file.write_text("dummy-token")
+    env = dict(os.environ,
+               AWS_WEB_IDENTITY_TOKEN_FILE=str(token_file),
+               AWS_ROLE_ARN="arn:aws:iam::123456789012:role/dummy",
+               AWS_REGION="us-east-1")
+    code = f"""if 1:
+        from pyarrow.fs import S3FileSystem, finalize_s3
+
+        # Keep the filesystem alive until after S3 finalization
+        fs = S3FileSystem(region='us-east-1')
+        if {explicit_finalize}:
+            finalize_s3()
+        """
+    subprocess.run([sys.executable, "-c", code], env=env, check=True, timeout=60)
+
+
 @pytest.mark.processes
 @pytest.mark.threading
 @pytest.mark.s3
