@@ -1,0 +1,48 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pyarrow as pa
+import pyarrow.dataset as ds
+import pyarrow.parquet as pq
+
+from _check import assert_type, check
+
+
+def test_parquet_and_dataset(tmp_path: Path) -> None:
+    table = pa.table({"a": [1, 2, 3], "b": ["x", "y", "z"]})
+    path = tmp_path / "data.parquet"
+    pq.write_table(table, path)
+
+    read_back = pq.read_table(path)
+    check(assert_type(read_back, pa.Table), pa.Table)
+
+    pf = pq.ParquetFile(path)
+    check(assert_type(pf.metadata, pq.FileMetaData), pq.FileMetaData)
+    check(assert_type(pf.num_row_groups, int), int)
+    check(assert_type(pf.read(), pa.Table), pa.Table)
+
+    dset = ds.dataset(path, format="parquet")
+    check(assert_type(dset.schema, pa.Schema), pa.Schema)
+    check(assert_type(dset.to_table(), pa.Table), pa.Table)
+
+
+def test_invalid_usage() -> None:
+    if TYPE_CHECKING:
+        ds.partitioning(flavor="invalid")  # type: ignore[arg-type]
