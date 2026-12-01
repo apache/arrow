@@ -5845,7 +5845,7 @@ def variable_shape_tensor(DataType value_type, ndim, dim_names=None, permutation
         of the logical layout corresponds to which dimension of the physical tensor.
         For more information on this parameter see
         :ref:`variable_shape_tensor_extension`.
-    uniform_shape : tuple or list of integers, default None
+    uniform_shape : tuple or list of integers or None, default None
         Shape of dimensions that are guaranteed to stay constant over all tensors
         in the array if all their non-uniform sizes were replaced by None.
 

@@ -29,6 +29,7 @@ try:
     import numpy as np
 except ImportError:
     np = None
+
 import pyarrow as pa
 
 
@@ -2521,6 +2522,121 @@ def test_variable_shape_tensor_from_numpy_dim_names_validation():
     with pytest.raises(TypeError, match="Each element of dim_names must be a string"):
         pa.VariableShapeTensorArray.from_numpy_ndarray(
             arrays, dim_names=[1, 2])
+
+    # String passed as dim_names/permutation/uniform_shape must be rejected
+    with pytest.raises(TypeError, match="dim_names must be a tuple or list"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray(arrays, dim_names="HW")
+    with pytest.raises(TypeError, match="permutation must be a tuple or list"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray(arrays, permutation="01")
+    with pytest.raises(TypeError, match="uniform_shape must be a tuple or list"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray(arrays, uniform_shape="23")
+
+    # Bool / float rejected in permutation and uniform_shape
+    with pytest.raises(TypeError, match="Each element of permutation must be an integer"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray(arrays, permutation=[False, True])
+    with pytest.raises(TypeError, match="Each element of permutation must be an integer"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray(arrays, permutation=[0.0, 1.0])
+    with pytest.raises(TypeError, match="Each non-None element of uniform_shape must be an integer"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray(arrays, uniform_shape=[True, None])
+
+
+def test_variable_shape_tensor_type_validation_and_equality():
+    with pytest.raises(TypeError, match="value_type must not be None"):
+        pa.variable_shape_tensor(None, 2)
+    with pytest.raises(TypeError, match="ndim must not be None"):
+        pa.variable_shape_tensor(pa.int32(), None)
+    with pytest.raises(pa.ArrowInvalid, match="ndim must be non-negative"):
+        pa.variable_shape_tensor(pa.int32(), -1)
+    with pytest.raises(pa.ArrowInvalid, match="non-fixed-width"):
+        pa.variable_shape_tensor(pa.string(), 2)
+    with pytest.raises(pa.ArrowInvalid, match="dim_names size must match ndim"):
+        pa.variable_shape_tensor(pa.int32(), 2, dim_names=["H"])
+    with pytest.raises(pa.ArrowInvalid, match="permutation size must match ndim"):
+        pa.variable_shape_tensor(pa.int32(), 2, permutation=[0])
+    with pytest.raises(pa.ArrowInvalid, match="uniform_shape size must match ndim"):
+        pa.variable_shape_tensor(pa.int32(), 2, uniform_shape=[2])
+    with pytest.raises(pa.ArrowInvalid, match="uniform_shape must have non-negative"):
+        pa.variable_shape_tensor(pa.int32(), 2, uniform_shape=[-1, None])
+
+    # Trivial permutation equals omitted permutation
+    t_none = pa.variable_shape_tensor(pa.int32(), 2)
+    t_trivial = pa.variable_shape_tensor(pa.int32(), 2, permutation=[0, 1])
+    t_perm = pa.variable_shape_tensor(pa.int32(), 2, permutation=[1, 0])
+    assert t_none == t_trivial
+    assert t_none != t_perm
+
+    # dim_names and uniform_shape affect equality
+    assert t_none != pa.variable_shape_tensor(pa.int32(), 2, dim_names=["H", "W"])
+    assert t_none != pa.variable_shape_tensor(pa.int32(), 2, uniform_shape=[None, None])
+    assert (
+        pa.variable_shape_tensor(pa.int32(), 2, uniform_shape=[2, None])
+        != pa.variable_shape_tensor(pa.int32(), 2, uniform_shape=[3, None])
+    )
+
+
+@pytest.mark.numpy
+def test_variable_shape_tensor_from_numpy_edge_cases():
+    # NaN values must round-trip cleanly
+    nan_arr = np.array([[1.0, np.nan, 3.0], [4.0, 5.0, np.nan]], dtype=np.float64)
+    res_nan = pa.VariableShapeTensorArray.from_numpy_ndarray([nan_arr])
+    np.testing.assert_array_equal(res_nan[0].to_numpy(), nan_arr)
+
+    # Non-contiguous strided slice must round-trip cleanly
+    base = np.arange(24, dtype=np.int32).reshape(4, 6)
+    sliced = base[:, ::2]
+    res_sliced = pa.VariableShapeTensorArray.from_numpy_ndarray([sliced])
+    np.testing.assert_array_equal(res_sliced[0].to_numpy(), sliced)
+
+    # Negative strides must be rejected (including when not the first element)
+    valid = np.array([[1, 2], [3, 4]], dtype=np.int32)
+    neg_stride = valid[::-1]
+    with pytest.raises(ValueError, match="non-positive stride"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray([neg_stride])
+    with pytest.raises(ValueError, match="non-positive stride"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray([valid, neg_stride])
+
+    # Zero (broadcast) strides must be rejected
+    broadcast = np.broadcast_to(np.array([1, 2], dtype=np.int32), (3, 2))
+    with pytest.raises(ValueError, match="non-positive stride"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray([broadcast])
+
+    # Mixed size-1 C-order and F-order arrays must be rejected rather than corrupted
+    c_with_one = np.arange(6, dtype=np.int32).reshape(1, 2, 3)
+    f_arr = np.asfortranarray(np.arange(24, dtype=np.int32).reshape(2, 3, 4))
+    with pytest.raises(ValueError, match=r"obj\[0\] has permutation"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray([c_with_one, f_arr])
+
+    # Explicit F-order permutation with matching arrays
+    f_arr_1 = np.asfortranarray(np.arange(6, dtype=np.int32).reshape(2, 3))
+    f_arr_2 = np.asfortranarray(np.arange(8, dtype=np.int32).reshape(4, 2))
+    res_f = pa.VariableShapeTensorArray.from_numpy_ndarray(
+        [f_arr_1, f_arr_2], permutation=[1, 0])
+    assert res_f.type.permutation == [1, 0]
+    np.testing.assert_array_equal(res_f[0].to_numpy(), f_arr_1)
+    np.testing.assert_array_equal(res_f[1].to_numpy(), f_arr_2)
+
+
+@pytest.mark.numpy
+def test_variable_shape_tensor_slice_and_inner_nulls():
+    arrays = [
+        np.array([[1, 2, 3], [4, 5, 6]], dtype=np.int32),
+        np.array([[7, 8]], dtype=np.int32),
+        np.array([[9], [10], [11]], dtype=np.int32),
+    ]
+    arr = pa.VariableShapeTensorArray.from_numpy_ndarray(arrays)
+    sliced = arr.slice(1, 2)
+    assert len(sliced) == 2
+    np.testing.assert_array_equal(sliced[0].to_numpy(), arrays[1])
+    np.testing.assert_array_equal(sliced[1].to_numpy(), arrays[2])
+
+    # Inner data list containing nulls cannot be converted to Tensor
+    tensor_type = pa.variable_shape_tensor(pa.int32(), 2)
+    values = pa.array([[1, None, 3, 4]], pa.list_(pa.int32()))
+    shapes = pa.array([[2, 2]], pa.list_(pa.int32(), 2))
+    storage = pa.StructArray.from_arrays([values, shapes], names=["data", "shape"])
+    arr_inner_null = pa.ExtensionArray.from_storage(tensor_type, storage)
+    with pytest.raises(pa.ArrowInvalid, match="Cannot convert data with nulls"):
+        arr_inner_null[0].to_tensor()
 
 
 @pytest.mark.parametrize(("tensor_type", "text"), [

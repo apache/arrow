@@ -608,6 +608,16 @@ class FixedShapeTensorArray(ExtensionArray):
     @staticmethod
     def from_tensor(tensor: Tensor) -> FixedShapeTensorArray: ...
 
+class VariableShapeTensorArray(ExtensionArray):
+    @staticmethod
+    def from_numpy_ndarray(
+        obj: Sequence[NDArray[Any]],
+        dim_names: Sequence[str] | None = None,
+        permutation: Sequence[int] | None = None,
+        uniform_shape: Sequence[int | None] | None = None,
+    ) -> VariableShapeTensorArray: ...
+    def to_numpy_ndarray_list(self) -> list[NDArray[Any] | None]: ...
+
 class OpaqueArray(ExtensionArray): ...
 
 class Bool8Array(ExtensionArray):
@@ -684,6 +694,7 @@ __all__ = [
     "JsonArray",
     "OpaqueArray",
     "FixedShapeTensorArray",
+    "VariableShapeTensorArray",
     "concat_arrays",
     "_empty_array",
 ]

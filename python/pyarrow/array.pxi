@@ -5293,7 +5293,7 @@ cdef class Bool8Array(ExtensionArray):
 def _check_sequence_param(value, ndim, name):
     if value is None:
         return False
-    if not isinstance(value, Sequence):
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
         raise TypeError(f"{name} must be a tuple or list")
     if len(value) != ndim:
         raise ValueError(
@@ -5312,6 +5312,10 @@ def _validate_dim_names(dim_names, ndim):
 def _validate_permutation(permutation, ndim):
     if not _check_sequence_param(permutation, ndim, "permutation"):
         return None
+    int_types = (int, np.integer) if np is not None else (int,)
+    for x in permutation:
+        if isinstance(x, bool) or not isinstance(x, int_types):
+            raise TypeError("Each element of permutation must be an integer")
     normalized = [int(x) for x in permutation]
     if sorted(normalized) != list(range(ndim)):
         raise ValueError(
@@ -5322,8 +5326,14 @@ def _validate_permutation(permutation, ndim):
 def _validate_uniform_shape(uniform_shape, ndim):
     if not _check_sequence_param(uniform_shape, ndim, "uniform_shape"):
         return
+    int_types = (int, np.integer) if np is not None else (int,)
     for value in uniform_shape:
-        if value is not None and value < 0:
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int_types):
+            raise TypeError(
+                "Each non-None element of uniform_shape must be an integer")
+        if value < 0:
             raise ValueError(
                 "uniform_shape must contain non-negative values")
 
@@ -5418,7 +5428,7 @@ cdef class VariableShapeTensorArray(ExtensionArray):
             Non-empty sequence of ndarrays with matching dtype, ndim, and
             memory permutation.
         dim_names : tuple or list of strings, default None
-            Explicit names to tensor dimensions.
+            Explicit names to tensor dimensions in physical order.
         permutation : tuple or list of integers, default None
             Logical-to-physical permutation for all input arrays. If None,
             inferred from strides.
@@ -5453,6 +5463,10 @@ cdef class VariableShapeTensorArray(ExtensionArray):
             StructArray struct_arr
             VariableShapeTensorType ext_type
 
+        if np is None:
+            raise ImportError(
+                "Cannot convert numpy.ndarray if NumPy is not present")
+
         if not isinstance(obj, Sequence) or isinstance(obj, (str, bytes)):
             raise TypeError("obj must be a sequence of numpy arrays")
         arrays = list(obj)
@@ -5465,6 +5479,13 @@ cdef class VariableShapeTensorArray(ExtensionArray):
                 raise TypeError(f"obj[{i}] must be a numpy.ndarray")
             if arr.ndim == 0:
                 raise ValueError("Cannot convert scalar to variable shape tensor array")
+            if arr.size > 0:
+                for axis, (size, stride) in enumerate(zip(arr.shape, arr.strides)):
+                    if size > 1 and stride <= 0:
+                        raise ValueError(
+                            f"obj[{i}] has non-positive stride {stride} along "
+                            f"axis {axis}. Consider making the array contiguous "
+                            f"first with np.ascontiguousarray().")
 
         base_dtype = arrays[0].dtype
         ndim = arrays[0].ndim
@@ -5491,18 +5512,25 @@ cdef class VariableShapeTensorArray(ExtensionArray):
                 # All arrays have size-1 dims; use first array's strides
                 normalized_permutation = _permutation_from_strides(arrays[0])
 
-        # Validate permutation consistency for arrays without size-1
-        # dims (size-1 strides are unconstrained, so skip those).
-        for i, arr in enumerate(arrays):
-            if any(s <= 1 for s in arr.shape):
-                continue
-            ndarray_permutation_list = _permutation_from_strides(arr)
-            if ndarray_permutation_list != normalized_permutation:
-                raise ValueError(
-                    (f"obj[{i}] has permutation {ndarray_permutation_list}; "
-                     f"expected {list(normalized_permutation)}"))
-
         physical_to_logical = _invert_permutation(normalized_permutation)
+
+        # Validate that every non-empty array's strides along non-trivial
+        # dimensions (size > 1) are consistent with physical_to_logical order.
+        for i, arr in enumerate(arrays):
+            if arr.size == 0:
+                continue
+            prev_stride = None
+            for axis in physical_to_logical:
+                if arr.shape[axis] <= 1:
+                    continue
+                stride = arr.strides[axis]
+                if prev_stride is not None and stride > prev_stride:
+                    ndarray_permutation_list = _permutation_from_strides(arr)
+                    raise ValueError(
+                        (f"obj[{i}] has permutation {ndarray_permutation_list}; "
+                         f"expected {list(normalized_permutation)}"))
+                prev_stride = stride
+
         shape_rows = [
             [int(x) for x in np.take(arr.shape, physical_to_logical)]
             for arr in arrays
@@ -5519,24 +5547,10 @@ cdef class VariableShapeTensorArray(ExtensionArray):
         else:
             uniform_shape = _infer_uniform_shape(shape_rows, ndim)
 
-        # Verify that ravel(order="K") + inferred permutation are consistent
-        # by round-tripping the first non-empty array.
-        for arr in arrays:
-            if arr.size > 0:
-                raveled = np.ravel(arr, order="K")
-                physical_shape = tuple(
-                    np.take(arr.shape, physical_to_logical))
-                reconstructed = raveled.reshape(physical_shape)
-                reconstructed_logical = np.transpose(reconstructed,
-                                                     normalized_permutation)
-                if not np.array_equal(reconstructed_logical, arr):
-                    raise ValueError(
-                        "Array memory layout is incompatible with variable "
-                        "shape tensor representation. Consider making the "
-                        "array contiguous first with np.ascontiguousarray().")
-                break
-
-        values = array([np.ravel(arr, order="K") for arr in arrays], list_(arrow_type))
+        values = array(
+            [np.transpose(arr, physical_to_logical).ravel(order="C")
+             for arr in arrays],
+            list_(arrow_type))
         shapes = array(shape_rows, list_(int32(), list_size=ndim))
         struct_arr = StructArray.from_arrays([values, shapes], names=["data", "shape"])
 

@@ -1556,7 +1556,7 @@ cdef class FixedShapeTensorScalar(ExtensionScalar):
 
         The resulting ndarray's shape matches the permuted shape of the
         fixed shape tensor scalar.
-        The conversion is zero-copy if data is primitive numeric and without nulls.
+        The conversion is zero-copy.
 
         Returns
         -------
@@ -1654,7 +1654,7 @@ cdef class VariableShapeTensorScalar(ExtensionScalar):
         """
         Convert variable shape tensor extension scalar to a numpy.ndarray.
 
-        The conversion is zero-copy if data is primitive numeric and without nulls.
+        The conversion is zero-copy.
 
         Returns
         -------
@@ -1668,6 +1668,8 @@ cdef class VariableShapeTensorScalar(ExtensionScalar):
         """
         Convert variable shape tensor extension scalar to a pyarrow.Tensor.
 
+        The conversion is zero-copy.
+
         Returns
         -------
         tensor : pyarrow.Tensor
@@ -1675,13 +1677,11 @@ cdef class VariableShapeTensorScalar(ExtensionScalar):
         if not self.is_valid:
             raise ValueError("Cannot convert null scalar to Tensor")
         cdef:
-            CVariableShapeTensorType* c_type = static_pointer_cast[CVariableShapeTensorType, CDataType](
-                self.wrapped.get().type).get()
             shared_ptr[CExtensionScalar] scalar = static_pointer_cast[CExtensionScalar, CScalar](self.wrapped)
             shared_ptr[CTensor] ctensor
 
         with nogil:
-            ctensor = GetResultValue(c_type.MakeTensor(scalar))
+            ctensor = GetResultValue(CVariableShapeTensorType.MakeTensor(scalar))
         return pyarrow_wrap_tensor(ctensor)
 
 

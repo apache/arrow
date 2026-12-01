@@ -263,6 +263,18 @@ class FixedShapeTensorType(BaseExtensionType):
     @property
     def permutation(self) -> list[int] | None: ...
 
+class VariableShapeTensorType(BaseExtensionType):
+    @property
+    def value_type(self) -> DataType: ...
+    @property
+    def ndim(self) -> int: ...
+    @property
+    def dim_names(self) -> list[str] | None: ...
+    @property
+    def permutation(self) -> list[int] | None: ...
+    @property
+    def uniform_shape(self) -> list[int | None] | None: ...
+
 class Bool8Type(BaseExtensionType): ...
 class UuidType(BaseExtensionType): ...
 class JsonType(BaseExtensionType): ...
@@ -562,6 +574,13 @@ def fixed_shape_tensor(
     dim_names: Sequence[str] | None = None,
     permutation: Sequence[int] | None = None,
 ) -> FixedShapeTensorType: ...
+def variable_shape_tensor(
+    value_type: DataType,
+    ndim: int,
+    dim_names: Sequence[str] | None = None,
+    permutation: Sequence[int] | None = None,
+    uniform_shape: Sequence[int | None] | None = None,
+) -> VariableShapeTensorType: ...
 def bool8() -> Bool8Type: ...
 def opaque(storage_type: DataType, type_name: str, vendor_name: str) -> OpaqueType: ...
 def type_for_alias(name: str) -> DataType: ...
@@ -600,6 +619,7 @@ __all__ = [
     "BaseExtensionType",
     "ExtensionType",
     "FixedShapeTensorType",
+    "VariableShapeTensorType",
     "Bool8Type",
     "UuidType",
     "JsonType",
@@ -658,6 +678,7 @@ __all__ = [
     "json_",
     "uuid",
     "fixed_shape_tensor",
+    "variable_shape_tensor",
     "bool8",
     "opaque",
     "type_for_alias",
