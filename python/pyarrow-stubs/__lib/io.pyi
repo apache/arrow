@@ -91,16 +91,12 @@ class PythonFile(NativeFile):
 class MemoryMappedFile(NativeFile):
     @staticmethod
     def create(path: str, size: int) -> MemoryMappedFile: ...
-    def _open(
-        self, path: str, mode: Literal["r", "rb", "w", "wb", "r+", "r+b", "rb+"] = "r"
-    ) -> None: ...
     def resize(self, new_size: int) -> None: ...
 
 def memory_map(
     path: str, mode: Literal["r", "rb", "w", "wb", "r+", "r+b", "rb+"] = "r"
 ) -> MemoryMappedFile: ...
-
-create_memory_map = MemoryMappedFile.create
+def create_memory_map(path: str, size: int) -> MemoryMappedFile: ...
 
 class OSFile(NativeFile):
     def __init__(
