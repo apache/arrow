@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import io
 from typing import TYPE_CHECKING
 
 import pyarrow as pa
@@ -54,6 +55,52 @@ def test_io_buffers_and_streams() -> None:
         compressed_bytes, decompressed_size=11, codec="gzip", asbytes=True
     )
     check(assert_type(decompressed, bytes), bytes)
+
+
+def test_buffer_protocol_inputs() -> None:
+    sink = pa.BufferOutputStream()
+    check(assert_type(sink.write(memoryview(b"ab")), int), int)
+    check(assert_type(sink.write(pa.py_buffer(b"cd")), int), int)
+
+    reader = pa.BufferReader(b"hello world")
+    check(assert_type(reader.readinto(bytearray(2)), int), int)
+    check(assert_type(reader.readinto(memoryview(bytearray(2))), int), int)
+    check(assert_type(reader.readinto(pa.allocate_buffer(2)), int), int)
+
+    sink = pa.BufferOutputStream()
+    assert_type(sink.writelines(
+        [b"ab", bytearray(b"cd"), memoryview(b"ef"), pa.py_buffer(b"gh")]
+    ), None)
+    assert sink.getvalue().to_pybytes() == b"abcdefgh"
+
+
+class _BytesStream:
+    def __init__(self, data: bytes = b"") -> None:
+        self.data = data
+
+    def read(self, size: int = -1, /) -> bytes:
+        data, self.data = self.data, b""
+        return data
+
+    def write(self, data: bytes, /) -> int:
+        self.data += data
+        return len(data)
+
+
+def test_download_upload() -> None:
+    # File objects
+    dest = io.BytesIO()
+    assert_type(pa.BufferReader(b"abc").download(dest), None)
+    assert dest.getvalue() == b"abc"
+    assert_type(pa.BufferOutputStream().upload(io.BytesIO(b"abc")), None)
+
+    # Other objects with read and write methods
+    stream = _BytesStream()
+    assert_type(pa.BufferReader(b"abc").download(stream), None)
+    assert stream.data == b"abc"
+    sink = pa.BufferOutputStream()
+    assert_type(sink.upload(_BytesStream(b"abc")), None)
+    assert sink.getvalue().to_pybytes() == b"abc"
 
 
 def test_ipc() -> None:
@@ -96,5 +143,11 @@ def test_feather() -> None:
 
 def test_invalid_usage() -> None:
     if TYPE_CHECKING:
-        pa.allocate_buffer("not an int")  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]
-        pa.compress(b"abc", codec="invalid")  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]
+        # str doesn't support the buffer protocol
+        pa.BufferOutputStream().write("text")  # type: ignore[arg-type]
+        pa.BufferReader(b"abc").readinto("text")  # type: ignore[arg-type]
+        pa.BufferOutputStream().writelines(["text"])  # type: ignore[list-item]
+        # type: ignore[call-overload]  # ty: ignore[no-matching-overload]
+        pa.allocate_buffer("not an int")
+        # type: ignore[call-overload]  # ty: ignore[no-matching-overload]
+        pa.compress(b"abc", codec="invalid")

@@ -21,6 +21,7 @@ from decimal import Decimal
 from typing import Any, Literal, Protocol, TypeAlias
 
 import numpy as np
+from _typeshed import SupportsRead, SupportsWrite
 from numpy.typing import NDArray
 from pyarrow.lib import Array, ChunkedArray
 
@@ -48,6 +49,10 @@ TemporalLiteral: TypeAlias = dt.date | dt.time | dt.timedelta | np.generic
 
 class SupportPyBuffer(Protocol):
     def __buffer__(self, flags: int, /) -> memoryview: ...
+
+# Needed for NativeFile.download()
+# Though it only writes to the stream, it checks for a read method
+class SupportsReadWrite(SupportsRead[bytes], SupportsWrite[bytes], Protocol): ...
 
 class SupportsArrowStream(Protocol):
     def __arrow_c_stream__(self, requested_schema: Any = None, /) -> Any: ...

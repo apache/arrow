@@ -20,8 +20,8 @@ from collections.abc import Callable, Iterable
 from io import IOBase
 from typing import Any, Literal, Self, SupportsIndex, TypeAlias, overload
 
-from _typeshed import StrPath
-from pyarrow._stubs_typing import Compression, SupportPyBuffer
+from _typeshed import StrPath, SupportsRead
+from pyarrow._stubs_typing import Compression, SupportPyBuffer, SupportsReadWrite
 from pyarrow.lib import (
     Device,
     DeviceAllocationType,
@@ -31,7 +31,6 @@ from pyarrow.lib import (
     _Weakrefable,
 )
 
-def have_libhdfs() -> bool: ...
 def io_thread_count() -> int: ...
 def set_io_thread_count(count: int) -> None: ...
 
@@ -70,11 +69,15 @@ class NativeFile(_Weakrefable):
     def __next__(self) -> bytes: ...
     def read_buffer(self, nbytes: int | None = None) -> Buffer: ...
     def truncate(self) -> None: ...
-    def writelines(self, lines: Iterable[bytes]) -> None: ...
+    def writelines(self, lines: Iterable[bytes | SupportPyBuffer]) -> None: ...
     def download(
-        self, stream_or_path: StrPath | IOBase, buffer_size: int | None = None
+        self,
+        stream_or_path: StrPath | SupportsReadWrite,
+        buffer_size: int | None = None,
     ) -> None: ...
-    def upload(self, stream: IOBase, buffer_size: int | None = None) -> None: ...
+    def upload(
+        self, stream: SupportsRead[bytes], buffer_size: int | None = None
+    ) -> None: ...
 
 # ----------------------------------------------------------------------
 # Python file-like objects
@@ -371,7 +374,6 @@ def output_stream(
 ) -> NativeFile: ...
 
 __all__ = [
-    "have_libhdfs",
     "io_thread_count",
     "set_io_thread_count",
     "NativeFile",
