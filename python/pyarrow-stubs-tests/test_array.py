@@ -101,6 +101,7 @@ def test_array_operators() -> None:
     check(assert_type(abs(arr), pa.Array), pa.Int64Array)
     check(assert_type(-arr, pa.Array), pa.Int64Array)
     check(assert_type(arr + 1, pa.Array), pa.Int64Array)
+    check(assert_type(arr + pa.scalar(1), pa.Array), pa.Int64Array)
     check(assert_type(arr + chunked, pa.ChunkedArray), pa.ChunkedArray)
     check(assert_type(arr & 1, pa.Array), pa.Int64Array)
     check(assert_type(arr & chunked, pa.ChunkedArray), pa.ChunkedArray)
