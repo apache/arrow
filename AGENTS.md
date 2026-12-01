@@ -116,9 +116,10 @@ Hook aliases for running one component are listed in
 
 ## Git
 
-- `upstream` is `apache/arrow`; `origin` is the contributor's fork.
-  Fetch from `upstream`, push branches to `origin`, and check
-  `git remote -v` before pushing. Never push to `upstream`.
+- Usually `upstream` is `apache/arrow` and `origin` is the
+  contributor's fork, but check `git remote -v` first (some setups have
+  `origin` pointing to `apache/arrow`). Fetch from `apache/arrow`, push
+  branches to the fork, and never push directly to `apache/arrow`.
 - Never put work on the fork's `main` branch; use a feature branch.
   Fork-sync bots overwrite `main`, which empties a PR opened from it.
 - PRs are squash-merged, so the PR title and description become the
