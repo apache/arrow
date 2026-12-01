@@ -1066,16 +1066,18 @@ void ColumnWriterImpl::BuildDataPageV2(int64_t definition_levels_rle_size,
     page_is_compressed =
         (1.0 - static_cast<double>(compressed) / values->size()) >= minimum;
   }
-  std::shared_ptr<Buffer> compressed_values =
-      (page_is_compressed ? compressor_temp_buffer_ : values);
-
-  // Concatenate uncompressed levels and the possibly compressed values
-  int64_t combined_size =
-      definition_levels_rle_size + repetition_levels_rle_size + compressed_values->size();
-  std::shared_ptr<ResizableBuffer> combined = AllocateBuffer(allocator_, combined_size);
-
-  ConcatenateBuffers(definition_levels_rle_size, repetition_levels_rle_size,
-                     compressed_values, combined->mutable_data());
+  std::shared_ptr<Buffer> page_buffer =
+      page_is_compressed ? compressor_temp_buffer_ : values;
+  // Write the page to OutputStream eagerly if there is no dictionary or
+  // if dictionary encoding has fallen back to PLAIN.
+  const bool buffer_page = has_dictionary_ && !fallback_;
+  const int64_t levels_size = definition_levels_rle_size + repetition_levels_rle_size;
+  if (levels_size > 0 || buffer_page) {
+    auto combined = AllocateBuffer(allocator_, levels_size + page_buffer->size());
+    ConcatenateBuffers(definition_levels_rle_size, repetition_levels_rle_size,
+                       page_buffer, combined->mutable_data());
+    page_buffer = std::move(combined);
+  }
 
   auto [page_stats, page_size_stats] = GetPageStatistics();
   page_stats.ApplyStatSizeLimits(properties_->max_statistics_size(descr_->path()));
@@ -1093,17 +1095,15 @@ void ColumnWriterImpl::BuildDataPageV2(int64_t definition_levels_rle_size,
   // here for safety check.
   DCHECK(!page_stats.has_null_count || page_stats.null_count == null_count);
 
-  // Write the page to OutputStream eagerly if there is no dictionary or
-  // if dictionary encoding has fallen back to PLAIN
-  if (has_dictionary_ && !fallback_) {  // Save pages until end of dictionary encoding
+  if (buffer_page) {
     std::unique_ptr<DataPage> page_ptr = std::make_unique<DataPageV2>(
-        combined, num_values, null_count, num_rows, encoding_, def_levels_byte_length,
+        page_buffer, num_values, null_count, num_rows, encoding_, def_levels_byte_length,
         rep_levels_byte_length, uncompressed_size, page_is_compressed,
         std::move(page_stats), first_row_index, std::move(page_size_stats));
     total_compressed_bytes_ += page_ptr->size() + sizeof(format::PageHeader);
     data_pages_.push_back(std::move(page_ptr));
   } else {
-    DataPageV2 page(combined, num_values, null_count, num_rows, encoding_,
+    DataPageV2 page(page_buffer, num_values, null_count, num_rows, encoding_,
                     def_levels_byte_length, rep_levels_byte_length, uncompressed_size,
                     page_is_compressed, std::move(page_stats), first_row_index,
                     std::move(page_size_stats));
