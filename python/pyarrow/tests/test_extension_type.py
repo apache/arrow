@@ -2639,6 +2639,58 @@ def test_variable_shape_tensor_slice_and_inner_nulls():
         arr_inner_null[0].to_tensor()
 
 
+_TENSOR_PERMUTATION_CASES = [
+    ((3, 5), (0, 1)),
+    ((3, 5), (1, 0)),
+    ((2, 3, 5), (0, 2, 1)),
+    ((2, 3, 5), (1, 2, 0)),
+    ((2, 3, 5), (2, 0, 1)),
+    ((2, 3, 5), (2, 1, 0)),
+    ((2, 3, 5, 7), (3, 0, 1, 2)),
+    ((2, 3, 5, 7), (1, 3, 0, 2)),
+]
+
+
+@pytest.mark.numpy
+@pytest.mark.parametrize(("physical_shape", "perm"), _TENSOR_PERMUTATION_CASES)
+def test_fixed_shape_tensor_permutation_matches_numpy_strides(physical_shape, perm):
+    base = np.arange(int(np.prod(physical_shape)), dtype=np.int32).reshape(
+        physical_shape)
+    batched = np.stack([base, base + base.size]).transpose(
+        (0,) + tuple(p + 1 for p in perm))
+
+    arr = pa.FixedShapeTensorArray.from_numpy_ndarray(batched)
+    assert arr.type.shape == list(physical_shape)
+    assert arr.type.permutation == list(perm)
+
+    out = arr.to_numpy_ndarray()
+    assert out.shape == batched.shape
+    assert out.strides == batched.strides
+    np.testing.assert_array_equal(out, batched)
+
+
+@pytest.mark.numpy
+@pytest.mark.parametrize(
+    ("physical_shape", "perm"),
+    _TENSOR_PERMUTATION_CASES + [((2, 1, 3), (2, 0, 1))],
+)
+def test_variable_shape_tensor_permutation_matches_numpy_strides(physical_shape, perm):
+    base = np.arange(int(np.prod(physical_shape)), dtype=np.int32).reshape(
+        physical_shape)
+    expected = np.transpose(base, perm)
+    explicit_perm = perm if 1 in physical_shape else None
+
+    arr = pa.VariableShapeTensorArray.from_numpy_ndarray(
+        [expected], permutation=explicit_perm)
+    expected_perm = None if perm == tuple(range(len(perm))) else list(perm)
+    assert arr.type.permutation == expected_perm
+
+    out = arr[0].to_numpy()
+    assert out.shape == expected.shape
+    assert out.strides == expected.strides
+    np.testing.assert_array_equal(out, expected)
+
+
 @pytest.mark.parametrize(("tensor_type", "text"), [
     (
         pa.fixed_shape_tensor(pa.int8(), [2, 2, 3]),
