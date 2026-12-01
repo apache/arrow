@@ -2243,7 +2243,8 @@ struct ExtractRegexData : KernelState {
       state->group_names.reserve(state->group_count);
       auto name_map = state->compiled_regex->CapturingGroupNames();
       for (int64_t i = 0; i < state->group_count; ++i) {
-        auto item = name_map.find(i + 1);  // re2 starts counting from 1
+        auto item =
+            name_map.find(static_cast<int32_t>(i) + 1);  // re2 starts counting from 1
         if (item == name_map.end()) {
           // XXX should we instead just create fields with an empty name?
           return Status::Invalid("Regular expression contains unnamed groups");
