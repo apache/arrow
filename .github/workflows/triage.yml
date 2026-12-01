@@ -1,0 +1,119 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+name: PR Triage
+
+on:
+  pull_request_target:
+    types:
+      - opened
+  schedule:
+    - cron: "15 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  label:
+    name: Label First-Time PRs
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const TRUSTED = new Set(['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR']);
+            const EXEMPT_USERS = new Set(['dependabot[bot]', 'github-actions[bot]']);
+
+            const pr = context.payload.pull_request;
+            if (TRUSTED.has(pr.author_association) || EXEMPT_USERS.has(pr.user?.login)) {
+              return;
+            }
+
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: pr.number,
+              labels: ['Status: Needs triage'],
+            });
+
+  close:
+    name: Close Untriaged PRs
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const LABEL = 'Status: Needs triage';
+            const WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+            const now = Date.now();
+
+            const items = await github.paginate(github.rest.issues.listForRepo, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: LABEL,
+              per_page: 100,
+            });
+
+            for (const item of items) {
+              if (!item.pull_request) continue;
+
+              const createdAt = Date.parse(item.created_at);
+              if (now - createdAt < WINDOW_MS) continue;
+
+              const events = await github.paginate(github.rest.issues.listEvents, {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: item.number,
+                per_page: 100,
+              });
+
+              let labeledAt = null;
+              for (const event of events) {
+                if (event.event === 'labeled' && event.label?.name === LABEL) {
+                  const ts = Date.parse(event.created_at);
+                  if (labeledAt === null || ts > labeledAt) labeledAt = ts;
+                }
+              }
+
+              if (now - (labeledAt ?? createdAt) < WINDOW_MS) continue;
+
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: item.number,
+                body: `This pull request has been automatically closed because it remained in \`${LABEL}\` for more than 3 days without being triaged by a maintainer. If you believe this was closed in error, please leave a comment so a maintainer can review and reopen it.`,
+              });
+
+              await github.rest.pulls.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: item.number,
+                state: 'closed',
+              });
+            }
