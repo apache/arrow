@@ -1549,6 +1549,11 @@ class TypedColumnWriterImpl : public ColumnWriterImpl,
                              int64_t num_levels, const ::arrow::Array& array,
                              ArrowWriteContext* ctx, bool maybe_parent_nulls);
 
+  Status WriteArrowBinary(const int16_t* def_levels, const int16_t* rep_levels,
+                          int64_t num_levels, const ::arrow::Array& array,
+                          ArrowWriteContext* ctx)
+    requires(::arrow::internal::IsOneOf<ParquetType, ByteArrayType, FLBAType>::value);
+
   Status WriteArrowZeroCopy(const int16_t* def_levels, const int16_t* rep_levels,
                             int64_t num_levels, const ::arrow::Array& array,
                             ArrowWriteContext* ctx, bool maybe_parent_nulls) {
@@ -2517,6 +2522,17 @@ Status TypedColumnWriterImpl<ByteArrayType>::WriteArrowDense(
     ARROW_UNSUPPORTED();
   }
 
+  return WriteArrowBinary(def_levels, rep_levels, num_levels, array, ctx);
+}
+
+template <typename ParquetType>
+Status TypedColumnWriterImpl<ParquetType>::WriteArrowBinary(const int16_t* def_levels,
+                                                            const int16_t* rep_levels,
+                                                            int64_t num_levels,
+                                                            const ::arrow::Array& array,
+                                                            ArrowWriteContext* ctx)
+  requires(::arrow::internal::IsOneOf<ParquetType, ByteArrayType, FLBAType>::value)
+{
   int64_t value_offset = 0;
   auto WriteChunk = [&](int64_t offset, int64_t batch_size, bool check_page) {
     int64_t batch_num_values = 0;
@@ -2563,33 +2579,6 @@ Status TypedColumnWriterImpl<ByteArrayType>::WriteArrowDense(
                   WriteChunk, [this]() { return num_buffered_rows_; }));
   return Status::OK();
 }
-
-// ----------------------------------------------------------------------
-// Write Arrow to FIXED_LEN_BYTE_ARRAY
-
-template <typename ParquetType, typename ArrowType>
-struct SerializeFunctor<
-    ParquetType, ArrowType,
-    ::arrow::enable_if_t<::arrow::is_fixed_size_binary_type<ArrowType>::value &&
-                         !::arrow::is_decimal_type<ArrowType>::value>> {
-  Status Serialize(const ::arrow::FixedSizeBinaryArray& array, ArrowWriteContext*,
-                   FLBA* out) {
-    if (array.null_count() == 0) {
-      // no nulls, just dump the data
-      // todo(advancedxy): use a writeBatch to avoid this step
-      for (int64_t i = 0; i < array.length(); i++) {
-        out[i] = FixedLenByteArray(array.GetValue(i));
-      }
-    } else {
-      for (int64_t i = 0; i < array.length(); i++) {
-        if (array.IsValid(i)) {
-          out[i] = FixedLenByteArray(array.GetValue(i));
-        }
-      }
-    }
-    return Status::OK();
-  }
-};
 
 // ----------------------------------------------------------------------
 // Write Arrow to Decimal128
@@ -2702,12 +2691,19 @@ Status TypedColumnWriterImpl<FLBAType>::WriteArrowDense(
     const int16_t* def_levels, const int16_t* rep_levels, int64_t num_levels,
     const ::arrow::Array& array, ArrowWriteContext* ctx, bool maybe_parent_nulls) {
   switch (array.type()->id()) {
-    WRITE_SERIALIZE_CASE(FIXED_SIZE_BINARY)
     WRITE_SERIALIZE_CASE(DECIMAL32)
     WRITE_SERIALIZE_CASE(DECIMAL64)
     WRITE_SERIALIZE_CASE(DECIMAL128)
     WRITE_SERIALIZE_CASE(DECIMAL256)
     WRITE_SERIALIZE_CASE(HALF_FLOAT)
+    case ::arrow::Type::FIXED_SIZE_BINARY: {
+      if (const auto& binary = checked_cast<const ::arrow::FixedSizeBinaryArray&>(array);
+          binary.byte_width() != descr_->type_length()) {
+        return Status::Invalid("Unexpected fixed-size binary width: ",
+                               binary.byte_width(), ", expected ", descr_->type_length());
+      }
+      return WriteArrowBinary(def_levels, rep_levels, num_levels, array, ctx);
+    }
     default:
       break;
   }
