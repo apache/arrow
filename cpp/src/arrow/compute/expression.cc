@@ -1307,7 +1307,19 @@ struct Inequality {
 
     std::string func_name = Comparison::GetName(guarantee.cmp);
     DCHECK_NE(func_name, "na");
-    std::vector<Datum> args{options->value_set, guarantee.bound};
+    // Set lookup first casts the value set to the input type. Comparing the
+    // original values to the bound can discard matches (e.g. double to float).
+    const auto* input_type = is_in_call->arguments[0].type();
+    Datum comparable = options->value_set;
+    if (!comparable.type()->Equals(*input_type)) {
+      auto casted = Cast(comparable, input_type);
+      if (!casted.ok()) {
+        // Set lookup can cast the input to the set type instead.
+        return std::nullopt;
+      }
+      comparable = *std::move(casted);
+    }
+    std::vector<Datum> args{std::move(comparable), guarantee.bound};
     ARROW_ASSIGN_OR_RAISE(Datum filter_mask, CallFunction(func_name, args));
     FilterOptions filter_options(null_selection);
     ARROW_ASSIGN_OR_RAISE(Datum simplified_value_set,

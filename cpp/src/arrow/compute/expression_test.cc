@@ -2230,6 +2230,28 @@ TEST(Expression, SimplifyThenExecute) {
   AssertDatumsEqual(evaluated, simplified_evaluated, /*verbose=*/true);
 }
 
+TEST(Expression, SimplifyIsInWithDifferentValueSetType) {
+  auto is_in = [](std::shared_ptr<DataType> set_type, std::string values) {
+    return call("is_in", {field_ref("f32")},
+                SetLookupOptions{ArrayFromJSON(set_type, values)});
+  };
+  auto lower_bound = greater_equal(field_ref("f32"), literal(0.1f));
+
+  // Set lookup rounds the double and parses the string to the float column type.
+  Simplify{is_in(float64(), "[0.0, 0.1]")}
+      .WithGuarantee(lower_bound)
+      .Expect(is_in(float64(), "[0.1]"));
+  Simplify{is_in(utf8(), R"(["0.0", "0.1"])")}
+      .WithGuarantee(lower_bound)
+      .Expect(is_in(utf8(), R"(["0.1"])"));
+
+  // This integer cannot be safely cast to float32. Set lookup casts the input
+  // to the set type instead.
+  Simplify{is_in(int64(), "[16777217]")}
+      .WithGuarantee(greater_equal(field_ref("f32"), literal(16777216.0f)))
+      .ExpectUnchanged();
+}
+
 TEST(Expression, SimplifyIsInThenExecute) {
   auto input = RecordBatchFromJSON(kBoringSchema, R"([
       {"i64": 2, "i32": 5},
