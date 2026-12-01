@@ -21,7 +21,6 @@ from decimal import Decimal
 from typing import Any, SupportsIndex, TypeAlias, overload
 from uuid import UUID
 
-import numpy as np
 from numpy.typing import NDArray
 from pyarrow._compute import CastOptions
 from pyarrow._stubs_typing import MapsAsPydicts
