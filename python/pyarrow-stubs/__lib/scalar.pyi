@@ -22,6 +22,7 @@ from typing import Any, SupportsIndex, TypeAlias, overload
 from uuid import UUID
 
 import numpy as np
+from numpy.typing import NDArray
 from pyarrow._compute import CastOptions
 from pyarrow._stubs_typing import MapsAsPydicts
 from pyarrow.lib import (
@@ -329,7 +330,7 @@ class UuidScalar(ExtensionScalar):
     def as_py(self, *, maps_as_pydicts: MapsAsPydicts | None = None) -> UUID | None: ...
 
 class FixedShapeTensorScalar(ExtensionScalar):
-    def to_numpy(self) -> np.ndarray: ...
+    def to_numpy(self) -> NDArray[Any]: ...
     def to_tensor(self) -> Tensor: ...
     def __dlpack__(
         self,

@@ -303,12 +303,13 @@ def test_scalar_numpy_index() -> None:
 def test_fixed_shape_tensor_scalar() -> None:
     pytest.importorskip("numpy")
     import numpy as np
+    from numpy.typing import NDArray
 
     tensor_type = pa.fixed_shape_tensor(pa.int32(), [2])
     storage = pa.array([[1, 2]], pa.list_(pa.int32(), 2))
     tensors = cast(pa.FixedShapeTensorArray, tensor_type.wrap_array(storage))
     tensor = cast(pa.FixedShapeTensorScalar, tensors[0])
-    check(assert_type(tensor.to_numpy(), np.ndarray), np.ndarray)
+    check(assert_type(tensor.to_numpy(), NDArray[Any]), np.ndarray)
     check(assert_type(tensor.to_tensor(), pa.Tensor), pa.Tensor)
     check(assert_type(tensor.__dlpack_device__(), tuple[int, int]), tuple)
     check(assert_type(tensor.__dlpack__(max_version=(1, 0)), CapsuleType),
