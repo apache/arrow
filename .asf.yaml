@@ -27,6 +27,12 @@ github:
     projects: true
     discussions: true
 
+  enabled_merge_buttons:
+    merge: false
+    rebase: false
+    squash: true
+    squash_commit_message: PR_TITLE_AND_DESC
+
   protected_branches:
     # protect main against force push
     main: {}
@@ -40,10 +46,11 @@ github:
     - Reranko05
     - rustyconover
 
+  # Automatic Copilot reviews are disabled because they consume the
+  # pull request author's Copilot quota with no way to disable them. 
+  # Anyone can still request a copilot review manually. See GH-52357.
   copilot_code_review:
-    enabled: true
-    review_drafts: false
-    review_on_push: true
+    enabled: false
 
   pull_requests:
     # Limit the number of concurrently open pull requests a contributor
@@ -56,6 +63,7 @@ github:
       include_drafts: true
       bypass_users:
         - alinaliBQ
+        - andishgar
         - AntoinePrv
         - EnricoMi
         - hiroyuki-sato
