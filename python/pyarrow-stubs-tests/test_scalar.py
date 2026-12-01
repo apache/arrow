@@ -111,7 +111,7 @@ def test_primitive_scalars() -> None:
 
     double = cast(pa.DoubleScalar, pa.scalar(1.5))
     check(assert_type(double.as_py(), float | None), float)
-    check(float(double), float)
+    check(assert_type(float(double), float), float)
     check(assert_type(int(double), int), int)
 
     decimal = cast(pa.Decimal128Scalar, pa.scalar(Decimal("1.5")))
