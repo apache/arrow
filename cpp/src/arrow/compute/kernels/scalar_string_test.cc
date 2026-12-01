@@ -2008,11 +2008,12 @@ TYPED_TEST(TestStringKernels, SplitWhitespaceAsciiReverse) {
 TYPED_TEST(TestStringKernels, SplitWhitespaceAsciiStaysInBounds) {
   SplitOptions options;
   SplitOptions options_reverse{-1, /*reverse=*/true};
-  auto input = MakeArrayInExactBuffer<TypeParam>({"  foo  ", "  bar  "});
+  auto input = MakeArrayInExactBuffer<TypeParam>({"  foo  ", " ", "", "  bar  "});
   this->CheckUnary("ascii_split_whitespace", input, list(this->type()),
-                   R"([["", "foo", ""], ["", "bar", ""]])", &options);
+                   R"([["", "foo", ""], ["", ""], [""], ["", "bar", ""]])", &options);
   this->CheckUnary("ascii_split_whitespace", input, list(this->type()),
-                   R"([["", "foo", ""], ["", "bar", ""]])", &options_reverse);
+                   R"([["", "foo", ""], ["", ""], [""], ["", "bar", ""]])",
+                   &options_reverse);
 }
 
 #ifdef ARROW_WITH_UTF8PROC
@@ -2076,7 +2077,9 @@ TYPED_TEST(TestStringKernels, SplitWhitespaceUTF8StaysInBounds) {
                    R"([["", "foo", ""], ["", "bar", ""]])", &options);
   this->CheckUnary("utf8_split_whitespace", input, list(this->type()),
                    R"([["", "foo", ""], ["", "bar", ""]])", &options_reverse);
-  input = MakeArrayInExactBuffer<TypeParam>({"  foo  ", "  bar  "});
+  input = MakeArrayInExactBuffer<TypeParam>({"  foo  ",
+                                             "\xe2\x80\x88"
+                                             "bar\xe2\x80\x88"});
   this->CheckUnary("utf8_split_whitespace", input, list(this->type()),
                    R"([["", "foo", ""], ["", "bar", ""]])", &options);
   this->CheckUnary("utf8_split_whitespace", input, list(this->type()),
