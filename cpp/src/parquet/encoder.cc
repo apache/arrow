@@ -307,6 +307,9 @@ void AssertFixedSizeBinary(const ::arrow::Array& values, int type_length) {
 template <>
 inline void PlainEncoder<FLBAType>::Put(const ::arrow::Array& values) {
   AssertFixedSizeBinary(values, descr_->type_length());
+  if (values.length() == 0) {
+    return;
+  }
   const auto& data = checked_cast<const ::arrow::FixedSizeBinaryArray&>(values);
 
   if (data.null_count() == 0) {
@@ -979,6 +982,9 @@ class ByteStreamSplitEncoder<FLBAType> : public ByteStreamSplitEncoderBase<FLBAT
 
   void Put(const ::arrow::Array& values) override {
     AssertFixedSizeBinary(values, byte_width_);
+    if (values.length() == 0) {
+      return;
+    }
     const auto& data = checked_cast<const ::arrow::FixedSizeBinaryArray&>(values);
     if (data.null_count() == 0) {
       // no nulls, just buffer the data
