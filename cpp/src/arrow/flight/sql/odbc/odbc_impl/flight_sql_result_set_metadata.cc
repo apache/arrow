@@ -66,7 +66,7 @@ size_t FlightSqlResultSetMetadata::GetPrecision(int column_position) {
   const std::shared_ptr<Field>& field = schema_->field(column_position - 1);
 
   // For decimals, report the declared server precision
-  if (field->type()->id() == Type::DECIMAL128) {
+  if (is_decimal(field->type()->id())) {
     return util::GetDecimalTypePrecision(field->type());
   }
 
@@ -198,7 +198,7 @@ size_t FlightSqlResultSetMetadata::GetOctetLength(int column_position) {
 
   // Workaround to get the precision for Decimal and Numeric types
   std::shared_ptr<DataType> arrow_type = field->type();
-  if (arrow_type->id() == Type::DECIMAL128) {
+  if (is_decimal(arrow_type->id())) {
     int32_t precision = util::GetDecimalTypePrecision(arrow_type);
     return GetCharOctetLength(data_type_v3, column_size, precision)
         .value_or(DefaultDecimalPrecision + 2);
