@@ -605,7 +605,7 @@ TEST_F(TestFixedShapeTensorType, ComputeStrides) {
   ASSERT_EQ(ext_type_6->Serialize(), R"({"shape":[3,4,7],"permutation":[1,2,0]})");
   auto ext_type_7 = internal::checked_pointer_cast<FixedShapeTensorType>(
       fixed_shape_tensor(int32(), {3, 4, 7}, {2, 0, 1}, {}));
-  ASSERT_EQ(ext_type_7->strides(), (std::vector<int64_t>{4, 112, 16}));
+  ASSERT_EQ(ext_type_7->strides(), (std::vector<int64_t>{4, 112, 28}));
   ASSERT_EQ(ext_type_7->Serialize(), R"({"shape":[3,4,7],"permutation":[2,0,1]})");
 }
 
@@ -1023,6 +1023,28 @@ TEST_F(TestVariableShapeTensorType, ComputeStridesWithNonTrivialPermutation) {
   ASSERT_EQ(tensor->strides(), (std::vector<int64_t>{sizeof(int64_t), sizeof(int64_t) * 3,
                                                      sizeof(int64_t)}));
   ASSERT_EQ(tensor->dim_names(), (std::vector<std::string>{"y", "x", "z"}));
+
+  // Non-self-inverse 3-cycle permutation with distinct dimension sizes
+  auto cyclic_ext_type = internal::checked_pointer_cast<VariableShapeTensorType>(
+      variable_shape_tensor(value_type_, ndim_, {2, 0, 1}, dim_names_, {}));
+  auto cyclic_shape = ArrayFromJSON(shape_type_, "[[2,3,4]]");
+  auto cyclic_data = ArrayFromJSON(
+      data_type_,
+      "[[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23]]");
+  ASSERT_OK_AND_ASSIGN(auto cyclic_storage,
+                       StructArray::Make({cyclic_data, cyclic_shape}, fields));
+  auto cyclic_arr = std::static_pointer_cast<VariableShapeTensorArray>(
+      ExtensionType::WrapArray(cyclic_ext_type, cyclic_storage));
+  ASSERT_OK_AND_ASSIGN(auto cyclic_scalar, cyclic_arr->GetScalar(0));
+  ASSERT_OK_AND_ASSIGN(
+      auto cyclic_tensor,
+      cyclic_ext_type->MakeTensor(
+          internal::checked_pointer_cast<ExtensionScalar>(cyclic_scalar)));
+  ASSERT_EQ(cyclic_tensor->shape(), (std::vector<int64_t>{4, 2, 3}));
+  ASSERT_EQ(cyclic_tensor->strides(),
+            (std::vector<int64_t>{sizeof(int64_t), sizeof(int64_t) * 12,
+                                  sizeof(int64_t) * 4}));
+  ASSERT_EQ(cyclic_tensor->dim_names(), (std::vector<std::string>{"z", "x", "y"}));
 }
 
 TEST_F(TestVariableShapeTensorType, ToString) {
