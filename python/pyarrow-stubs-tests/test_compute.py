@@ -360,12 +360,12 @@ def test_element_wise_functions() -> None:
 
     check(pc.make_struct(1, 'a', field_nullability=[True]), pa.StructScalar)
     check(pc.make_struct(1, 'a', field_metadata=[None]), pa.StructScalar)
-    cond = pc.make_struct([True, False], [False, None])
-    check(pc.case_when(cond, [1, 2], [12, 13]), pa.Int64Array)
-    cond = pa.scalar({"a": False, "b": True})
-    check(pc.case_when(cond, ["foo"], ["bar"]), pa.StringArray)
-    check(pc.case_when(cond, 1, 2), pa.Int64Scalar)
-    check(pc.case_when(cond, "a", "b"), pa.StringScalar)
+    struct_array = pc.make_struct([True, False], [False, None])
+    check(pc.case_when(struct_array, [1, 2], [12, 13]), pa.Int64Array)
+    struct_scalar = pa.scalar({"a": False, "b": True})
+    check(pc.case_when(struct_scalar, ["foo"], ["bar"]), pa.StringArray)
+    check(pc.case_when(struct_scalar, 1, 2), pa.Int64Scalar)
+    check(pc.case_when(struct_scalar, "a", "b"), pa.StringScalar)
     check(pc.case_when([{"a": True, "b": False}], [1.1], [3.3]), pa.DoubleArray)
     check(pc.choose([1, 2, 1], "a", "b", "c"), pa.StringArray)
 
