@@ -504,14 +504,7 @@ def exp(
     /,
     *,
     memory_pool: MemoryPool | None = None,
-) -> (
-    FloatingPointArray
-    | ChunkedArray
-    | DoubleArray
-    | _FloatScalar
-    | DoubleScalar
-    | Expression
-): ...
+) -> FloatingPointArray | _FloatScalar | ChunkedArray | Expression: ...
 
 expm1 = _clone_signature(exp)
 

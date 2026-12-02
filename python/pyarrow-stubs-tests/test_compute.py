@@ -24,19 +24,137 @@ from typing import TYPE_CHECKING, TypeAlias
 
 import pyarrow as pa
 import pyarrow.compute as pc
-from pyarrow.lib import Buffer
+from pyarrow.lib import BaseListArray, Buffer
 
 from _check import assert_type, check
 
-_Filtered: TypeAlias = pa.Array | pa.ChunkedArray | pa.RecordBatch | pa.Table
-
-_Quantile: TypeAlias = (
-    pa.NumericArray
-    | pa.Decimal32Array
+# Result types of the compute functions, built like the private aliases in
+# compute.pyi.
+_IntegerScalar: TypeAlias = (
+    pa.Int8Scalar
+    | pa.Int16Scalar
+    | pa.Int32Scalar
+    | pa.Int64Scalar
+    | pa.UInt8Scalar
+    | pa.UInt16Scalar
+    | pa.UInt32Scalar
+    | pa.UInt64Scalar
+)
+_FloatScalar: TypeAlias = pa.HalfFloatScalar | pa.FloatScalar | pa.DoubleScalar
+_DecimalScalar: TypeAlias = (
+    pa.Decimal32Scalar
+    | pa.Decimal64Scalar
+    | pa.Decimal128Scalar
+    | pa.Decimal256Scalar
+)
+_NumericScalar: TypeAlias = _IntegerScalar | _FloatScalar | _DecimalScalar
+_TemporalScalar: TypeAlias = (
+    pa.Date32Scalar
+    | pa.Date64Scalar
+    | pa.Time32Scalar
+    | pa.Time64Scalar
+    | pa.TimestampScalar
+    | pa.DurationScalar
+    | pa.MonthDayNanoIntervalScalar
+)
+_StringScalar: TypeAlias = pa.StringScalar | pa.LargeStringScalar | pa.StringViewScalar
+_BinaryScalar: TypeAlias = (
+    pa.BinaryScalar
+    | pa.LargeBinaryScalar
+    | pa.BinaryViewScalar
+    | pa.FixedSizeBinaryScalar
+)
+_ListScalar: TypeAlias = (
+    pa.ListScalar
+    | pa.LargeListScalar
+    | pa.ListViewScalar
+    | pa.LargeListViewScalar
+    | pa.FixedSizeListScalar
+)
+_TemporalArray: TypeAlias = (
+    pa.Date32Array
+    | pa.Date64Array
+    | pa.Time32Array
+    | pa.Time64Array
+    | pa.TimestampArray
+    | pa.DurationArray
+    | pa.MonthDayNanoIntervalArray
+)
+_DecimalArray: TypeAlias = (
+    pa.Decimal32Array
     | pa.Decimal64Array
     | pa.Decimal128Array
     | pa.Decimal256Array
 )
+_StringArray: TypeAlias = pa.StringArray | pa.LargeStringArray | pa.StringViewArray
+_BinaryArray: TypeAlias = (
+    pa.BinaryArray
+    | pa.LargeBinaryArray
+    | pa.BinaryViewArray
+    | pa.FixedSizeBinaryArray
+)
+# Every compute function returns these for chunked array or expression input
+_Out: TypeAlias = pa.ChunkedArray | pc.Expression
+
+_FloatResult: TypeAlias = _FloatScalar | pa.FloatingPointArray | _Out
+_FloatOrDecimalResult: TypeAlias = (
+    _FloatScalar
+    | _DecimalScalar
+    | pa.FloatingPointArray
+    | _DecimalArray
+    | _Out
+)
+_NumericResult: TypeAlias = _NumericScalar | pa.NumericArray | _DecimalArray | _Out
+_NumericOrDurationResult: TypeAlias = (
+    _NumericScalar
+    | pa.DurationScalar
+    | pa.NumericArray
+    | _DecimalArray
+    | _Out
+)
+_NumericOrTemporalResult: TypeAlias = (
+    _NumericScalar
+    | _TemporalScalar
+    | pa.NumericArray
+    | _DecimalArray
+    | pa.MonthDayNanoIntervalArray
+    | _Out
+)
+_NumericTemporalOrBinaryResult: TypeAlias = (
+    _NumericScalar
+    | _TemporalScalar
+    | _StringScalar
+    | _BinaryScalar
+    | pa.NumericArray
+    | _DecimalArray
+    | pa.MonthDayNanoIntervalArray
+    | _StringArray
+    | _BinaryArray
+    | _Out
+)
+_TemporalResult: TypeAlias = _TemporalScalar | _TemporalArray | _Out
+_StringResult: TypeAlias = _StringScalar | _StringArray | _Out
+_StringOrBinaryResult: TypeAlias = (
+    _StringScalar
+    | _BinaryScalar
+    | _StringArray
+    | _BinaryArray
+    | _Out
+)
+_ListResult: TypeAlias = _ListScalar | BaseListArray | _Out
+_Int32Or64Result: TypeAlias = (
+    pa.Int32Scalar
+    | pa.Int64Scalar
+    | pa.Int32Array
+    | pa.Int64Array
+    | _Out
+)
+_BooleanResult: TypeAlias = pa.BooleanScalar | pa.BooleanArray | _Out
+_ScalarOrArrayResult: TypeAlias = pa.Scalar | pa.Array | _Out
+
+_Filtered: TypeAlias = pa.Array | pa.ChunkedArray | pa.RecordBatch | pa.Table
+
+_Quantile: TypeAlias = pa.NumericArray | _DecimalArray
 
 _Numeric: TypeAlias = (
     pa.NumericArray
@@ -75,8 +193,8 @@ def test_expression() -> None:
     check(assert_type(field.equals(pc.field("a")), bool), bool)
 
     # Element-wise compute functions on an expression build an expression
-    check(pc.abs(field), pc.Expression)
-    check(pc.utf8_upper(field), pc.Expression)
+    check(assert_type(pc.abs(field), _NumericOrDurationResult), pc.Expression)
+    check(assert_type(pc.utf8_upper(field), _StringResult), pc.Expression)
 
     if TYPE_CHECKING:
         # Expressions define __eq__ and are unhashable.
@@ -239,9 +357,17 @@ def test_array_wise_functions() -> None:
     check(assert_type(pc.indices_nonzero(1), pa.UInt64Array), pa.UInt64Array)
 
     # Structural transforms
-    check(pc.list_contains([[1, 2, 3]], 1), pa.BooleanArray)
-    check(pc.list_contains(pa.chunked_array([[[1, 2, 3]]]), 1), pa.ChunkedArray)
-    check(pc.list_element([[1, 2, 3]], 1), pa.Int64Array)
+    check(assert_type(pc.list_contains([[1, 2, 3]], 1), _BooleanResult),
+          pa.BooleanArray)
+    check(
+        assert_type(
+            pc.list_contains(pa.chunked_array([[[1, 2, 3]]]), 1),
+            _BooleanResult,
+        ),
+        pa.ChunkedArray,
+    )
+    check(assert_type(pc.list_element([[1, 2, 3]], 1), _ScalarOrArrayResult),
+          pa.Int64Array)
     check(assert_type(pc.list_flatten([[1, 2], [3]]), pa.Array | pa.ChunkedArray),
           pa.Int64Array)
     check(assert_type(pc.list_flatten(pa.scalar([1, 2])), pa.Array | pa.ChunkedArray),
@@ -249,8 +375,15 @@ def test_array_wise_functions() -> None:
     check(assert_type(pc.list_parent_indices(pa.chunked_array([[[1, 2], [3]]])),
                       pa.Int64Array | pa.ChunkedArray),
           pa.ChunkedArray)
-    check(pc.list_slice(pa.scalar([1, 2, 3]), 1), pa.ListScalar)
-    check(pc.struct_field(pa.array([{"a": 1}]), ("a",)), pa.Array)
+    check(assert_type(pc.list_slice(pa.scalar([1, 2, 3]), 1), _ListResult),
+          pa.ListScalar)
+    check(
+        assert_type(
+            pc.struct_field(pa.array([{"a": 1}]), ("a",)),
+            _ScalarOrArrayResult,
+        ),
+        pa.Array,
+    )
 
     # Replace functions always return arrays
     check(assert_type(pc.fill_null_forward([1, None]), pa.Array | pa.ChunkedArray),
@@ -261,8 +394,20 @@ def test_array_wise_functions() -> None:
     check(assert_type(pc.replace_with_mask(arr, mask, pa.array([10, 30])),
                       pa.Array | pa.ChunkedArray),
           pa.Int64Array)
-    check(pc.replace_with_mask(arr, mask, pa.scalar(10)), pa.Int64Array)
-    check(pc.replace_with_mask(arr, mask, [10, 30]), pa.Int64Array)
+    check(
+        assert_type(
+            pc.replace_with_mask(arr, mask, pa.scalar(10)),
+            pa.Array | pa.ChunkedArray,
+        ),
+        pa.Int64Array,
+    )
+    check(
+        assert_type(
+            pc.replace_with_mask(arr, mask, [10, 30]),
+            pa.Array | pa.ChunkedArray,
+        ),
+        pa.Int64Array,
+    )
 
     # Pairwise functions
     check(assert_type(pc.pairwise_diff([1, 3, 6]), _NumericOrTemporal), pa.Int64Array)
@@ -291,121 +436,274 @@ def test_element_wise_functions() -> None:
     check(assert_type(pc.random(3), pa.DoubleArray), pa.DoubleArray)
 
     # Python literals, lists and tuples accepted
-    check(pc.abs([1, 2]), pa.Int64Array)
-    check(pc.abs((1.5, -2.5)), pa.DoubleArray)
-    check(pc.abs(1), pa.Int64Scalar)
-    check(pc.abs_checked(-2.5), pa.DoubleScalar)
-    check(pc.add(-2.5, 1.5), pa.DoubleScalar)
-    check(pc.add_checked([2.5, 3.5], 1), pa.DoubleArray)
-    check(pc.exp(2.5), pa.DoubleScalar)
-    check(pc.exp([1, 2]), pa.DoubleArray)
-    check(pc.divide([1, 2, 3], 1), pa.Int64Array)
-    check(pc.divide(arr, 2.5), pa.Array)
-    check(pc.hypot([1, 2, 3], 1), pa.DoubleArray)
-    check(pc.modulo([7, -7], [3, 3]), pa.Int64Array)
-    check(pc.power(arr, 2), pa.Array)
-    check(pc.sqrt(pa.chunked_array([[1], [2, 3]])), pa.ChunkedArray)
-    check(pc.is_valid([1.1]), pa.BooleanArray)
-    check(pc.true_unless_null(1.1), pa.BooleanScalar)
-    check(pc.is_null("a"), pa.BooleanScalar)
-    check(pc.is_finite(1.5), pa.BooleanScalar)
-    check(pc.is_nan(1.5), pa.BooleanScalar)
+    check(assert_type(pc.abs([1, 2]), _NumericOrDurationResult), pa.Int64Array)
+    check(assert_type(pc.abs((1.5, -2.5)), _NumericOrDurationResult), pa.DoubleArray)
+    check(assert_type(pc.abs(1), _NumericOrDurationResult), pa.Int64Scalar)
+    check(assert_type(pc.abs_checked(-2.5), _NumericOrDurationResult), pa.DoubleScalar)
+    check(assert_type(pc.add(-2.5, 1.5), _NumericOrTemporalResult), pa.DoubleScalar)
+    check(assert_type(pc.add_checked([2.5, 3.5], 1), _NumericOrTemporalResult),
+          pa.DoubleArray)
+    check(assert_type(pc.exp(2.5), _FloatResult), pa.DoubleScalar)
+    check(assert_type(pc.exp([1, 2]), _FloatResult), pa.DoubleArray)
+    check(assert_type(pc.divide([1, 2, 3], 1), _NumericOrTemporalResult), pa.Int64Array)
+    check(assert_type(pc.divide(arr, 2.5), _NumericOrTemporalResult), pa.Array)
+    check(assert_type(pc.hypot([1, 2, 3], 1), _FloatResult), pa.DoubleArray)
+    check(assert_type(pc.modulo([7, -7], [3, 3]), _NumericResult), pa.Int64Array)
+    check(assert_type(pc.power(arr, 2), _NumericResult), pa.Array)
+    check(assert_type(pc.sqrt(pa.chunked_array([[1], [2, 3]])), _FloatResult),
+          pa.ChunkedArray)
+    check(assert_type(pc.is_valid([1.1]), _BooleanResult), pa.BooleanArray)
+    check(assert_type(pc.true_unless_null(1.1), _BooleanResult), pa.BooleanScalar)
+    check(assert_type(pc.is_null("a"), _BooleanResult), pa.BooleanScalar)
+    check(assert_type(pc.is_finite(1.5), _BooleanResult), pa.BooleanScalar)
+    check(assert_type(pc.is_nan(1.5), _BooleanResult), pa.BooleanScalar)
 
     # decimal, datetime and numpy also accepted
-    check(pc.sqrt(Decimal("2.25")), pa.DoubleScalar)
-    check(pc.add(dt.datetime(2026, 1, 1), dt.timedelta(days=1)), pa.TimestampScalar)
-    check(pc.add(arr, np.int64(1)), pa.Int64Array)
+    check(assert_type(pc.sqrt(Decimal("2.25")), _FloatResult), pa.DoubleScalar)
+    check(
+        assert_type(
+            pc.add(dt.datetime(2026, 1, 1), dt.timedelta(days=1)),
+            _NumericOrTemporalResult,
+        ),
+        pa.TimestampScalar,
+    )
+    check(assert_type(pc.add(arr, np.int64(1)), _NumericOrTemporalResult),
+          pa.Int64Array)
 
     # Bit-wise functions
-    check(pc.bit_wise_and([1, 1], [1, 1]), pa.Int64Array)
-    check(pc.bit_wise_not([1, 1]), pa.Int64Array)
+    check(assert_type(pc.bit_wise_and([1, 1], [1, 1]), _NumericResult), pa.Int64Array)
+    check(assert_type(pc.bit_wise_not([1, 1]), _NumericResult), pa.Int64Array)
 
     # Rounding returns floats, or decimals for decimal input
-    check(pc.ceil(1.5), pa.DoubleScalar)
-    check(pc.floor([1, 2]), pa.DoubleArray)
-    check(pc.trunc(pa.scalar(Decimal("1.5"))), pa.Decimal128Scalar)
-    check(pc.trunc(pa.array([Decimal("1.5")])), pa.Decimal128Array)
-    check(pc.round((1.5, 2.5)), pa.Array)
-    check(pc.round([1.5, 2.5]), pa.Array)
+    check(assert_type(pc.ceil(1.5), _FloatOrDecimalResult), pa.DoubleScalar)
+    check(assert_type(pc.floor([1, 2]), _FloatOrDecimalResult), pa.DoubleArray)
+    check(assert_type(pc.trunc(pa.scalar(Decimal("1.5"))), _FloatOrDecimalResult),
+          pa.Decimal128Scalar)
+    check(assert_type(pc.trunc(pa.array([Decimal("1.5")])), _FloatOrDecimalResult),
+          pa.Decimal128Array)
+    check(assert_type(pc.round((1.5, 2.5)), _NumericResult), pa.Array)
+    check(assert_type(pc.round([1.5, 2.5]), _NumericResult), pa.Array)
 
     # Logarithms return floats
-    check(pc.ln(pa.array([Decimal("1.5")])), pa.DoubleArray)
+    check(assert_type(pc.ln(pa.array([Decimal("1.5")])), _FloatResult), pa.DoubleArray)
 
     # Trigonometric functions return floats, also for decimal input
     # Python lists and tuples accepted
-    check(pc.sin([1, 2]), pa.DoubleArray)
-    check(pc.acos(0.5), pa.DoubleScalar)
-    check(pc.atan2(1.5, [1, 2]), pa.DoubleArray)
-    check(pc.cosh(pa.array([Decimal("1.5")])), pa.DoubleArray)
-    check(pc.acos([1.1, 1.1]), pa.DoubleArray)
-    check(pc.atan2([1.1, 1.1], [1.1, 1.1]), pa.DoubleArray)
+    check(assert_type(pc.sin([1, 2]), _FloatResult), pa.DoubleArray)
+    check(assert_type(pc.acos(0.5), _FloatResult), pa.DoubleScalar)
+    check(assert_type(pc.atan2(1.5, [1, 2]), _FloatResult), pa.DoubleArray)
+    check(assert_type(pc.cosh(pa.array([Decimal("1.5")])), _FloatResult),
+          pa.DoubleArray)
+    check(assert_type(pc.acos([1.1, 1.1]), _FloatResult), pa.DoubleArray)
+    check(assert_type(pc.atan2([1.1, 1.1], [1.1, 1.1]), _FloatResult), pa.DoubleArray)
 
     # Comparisons and selections accept Python literals of any type
-    check(pc.equal(pa.scalar("a"), "a"), pa.BooleanScalar)
-    check(pc.equal(True, False), pa.BooleanScalar)
-    check(pc.max_element_wise(pa.array(["a", "b"]), "c"), pa.StringArray)
-    check(pc.less(dt.datetime(2026, 1, 1), dt.datetime(2026, 1, 2)), pa.BooleanScalar)
-    check(pc.greater_equal(1.1, 2.2), pa.BooleanScalar)
-    check(pc.if_else(True, 1, 2), pa.Int64Scalar)
+    check(assert_type(pc.equal(pa.scalar("a"), "a"), _BooleanResult), pa.BooleanScalar)
+    check(assert_type(pc.equal(True, False), _BooleanResult), pa.BooleanScalar)
+    check(
+        assert_type(
+            pc.max_element_wise(pa.array(["a", "b"]), "c"),
+            _NumericTemporalOrBinaryResult,
+        ),
+        pa.StringArray,
+    )
+    check(
+        assert_type(
+            pc.less(dt.datetime(2026, 1, 1), dt.datetime(2026, 1, 2)),
+            _BooleanResult,
+        ),
+        pa.BooleanScalar,
+    )
+    check(assert_type(pc.greater_equal(1.1, 2.2), _BooleanResult), pa.BooleanScalar)
+    check(assert_type(pc.if_else(True, 1, 2), _ScalarOrArrayResult), pa.Int64Scalar)
     selected = pc.if_else([True, False], [1, 2], [3, 4])
     check(assert_type(selected, pa.Scalar | pa.Array | pa.ChunkedArray | pc.Expression),
           pa.Array)
     # An Expression as the first argument gives an Expression
-    check(pc.if_else(pc.field("a") > 1, 1, 2), pc.Expression)
-    check(pc.if_else(np.bool_(True), 1, 2), pa.Int64Scalar)
-    check(pc.choose(1, [1, 2], [3, 4]), pa.Int64Array)
-    check(pc.fill_null(pa.array([1, None]), 5), pa.Int64Array)
-    check(pc.equal([1, 2, 1], [1, 2, 3]), pa.BooleanArray)
+    check(assert_type(pc.if_else(pc.field("a") > 1, 1, 2), _ScalarOrArrayResult),
+          pc.Expression)
+    check(assert_type(pc.if_else(np.bool_(True), 1, 2), _ScalarOrArrayResult),
+          pa.Int64Scalar)
+    check(assert_type(pc.choose(1, [1, 2], [3, 4]), _ScalarOrArrayResult),
+          pa.Int64Array)
+    check(
+        assert_type(
+            pc.fill_null(pa.array([1, None]), 5),
+            pa.Scalar | pa.Array | pa.ChunkedArray,
+        ),
+        pa.Int64Array,
+    )
+    check(assert_type(pc.equal([1, 2, 1], [1, 2, 3]), _BooleanResult), pa.BooleanArray)
 
-    check(pc.make_struct(1, 'a', field_nullability=[True]), pa.StructScalar)
-    check(pc.make_struct(1, 'a', field_metadata=[None]), pa.StructScalar)
+    check(
+        assert_type(
+            pc.make_struct(1, 'a', field_nullability=[True]),
+            pa.StructScalar | pa.StructArray | _Out,
+        ),
+        pa.StructScalar,
+    )
+    check(
+        assert_type(
+            pc.make_struct(1, 'a', field_metadata=[None]),
+            pa.StructScalar | pa.StructArray | _Out,
+        ),
+        pa.StructScalar,
+    )
     struct_array = pc.make_struct([True, False], [False, None])
-    check(pc.case_when(struct_array, [1, 2], [12, 13]), pa.Int64Array)
+    check(
+        assert_type(pc.case_when(struct_array, [1, 2], [12, 13]), _ScalarOrArrayResult),
+        pa.Int64Array,
+    )
     struct_scalar = pa.scalar({"a": False, "b": True})
-    check(pc.case_when(struct_scalar, ["foo"], ["bar"]), pa.StringArray)
-    check(pc.case_when(struct_scalar, 1, 2), pa.Int64Scalar)
-    check(pc.case_when(struct_scalar, "a", "b"), pa.StringScalar)
-    check(pc.case_when([{"a": True, "b": False}], [1.1], [3.3]), pa.DoubleArray)
-    check(pc.choose([1, 2, 1], "a", "b", "c"), pa.StringArray)
+    check(
+        assert_type(
+            pc.case_when(struct_scalar, ["foo"], ["bar"]),
+            _ScalarOrArrayResult,
+        ),
+        pa.StringArray,
+    )
+    check(assert_type(pc.case_when(struct_scalar, 1, 2), _ScalarOrArrayResult),
+          pa.Int64Scalar)
+    check(assert_type(pc.case_when(struct_scalar, "a", "b"), _ScalarOrArrayResult),
+          pa.StringScalar)
+    check(
+        assert_type(
+            pc.case_when([{"a": True, "b": False}], [1.1], [3.3]),
+            _ScalarOrArrayResult,
+        ),
+        pa.DoubleArray,
+    )
+    check(assert_type(pc.choose([1, 2, 1], "a", "b", "c"), _ScalarOrArrayResult),
+          pa.StringArray)
 
     # Logical functions
-    check(pc.and_not([True], [False]), pa.BooleanArray)
+    check(assert_type(pc.and_not([True], [False]), _BooleanResult), pa.BooleanArray)
 
     # String functions
-    check(pc.utf8_is_space([" "]), pa.BooleanArray)
-    check(pc.binary_repeat(pa.array(["a"]), (2,)), pa.Array)
-    check(pc.binary_repeat(b"foozfoo", [3]), pa.BinaryArray)
-    check(pc.replace_substring(b"foozfoo", "foo", "bar"), pa.BinaryScalar)
-    check(pc.ascii_ltrim(["foozfoo"], b"foo"), pa.StringArray)
-    check(pc.split_pattern([b"foozfoo"], b"t"), pa.ListArray)
-    check(pc.extract_regex(b"a1", rb"(?P<letter>[ab])(?P<digit>\d)"),
-          pa.StructScalar)
-    check(pc.binary_join([["a", "b"], ["c"]], "-"), pa.StringArray)
-    check(pc.binary_join(pc.field("a"), pc.field("sep")), pc.Expression)
-    check(pc.binary_join_element_wise(["a", "b"], ["c", "d"], "-"), pa.Array)
+    check(assert_type(pc.utf8_is_space([" "]), _BooleanResult), pa.BooleanArray)
+    check(assert_type(pc.binary_repeat(pa.array(["a"]), (2,)), _StringOrBinaryResult),
+          pa.Array)
+    check(assert_type(pc.binary_repeat(b"foozfoo", [3]), _StringOrBinaryResult),
+          pa.BinaryArray)
+    check(
+        assert_type(
+            pc.replace_substring(b"foozfoo", "foo", "bar"),
+            _StringOrBinaryResult,
+        ),
+        pa.BinaryScalar,
+    )
+    check(assert_type(pc.ascii_ltrim(["foozfoo"], b"foo"), _StringResult),
+          pa.StringArray)
+    check(assert_type(pc.split_pattern([b"foozfoo"], b"t"), _ListResult), pa.ListArray)
+    check(
+        assert_type(
+            pc.extract_regex(b"a1", rb"(?P<letter>[ab])(?P<digit>\d)"),
+            pa.StructScalar | pa.StructArray | _Out,
+        ),
+        pa.StructScalar,
+    )
+    check(assert_type(pc.binary_join([["a", "b"], ["c"]], "-"), _StringOrBinaryResult),
+          pa.StringArray)
+    check(
+        assert_type(
+            pc.binary_join(pc.field("a"), pc.field("sep")),
+            _StringOrBinaryResult,
+        ),
+        pc.Expression,
+    )
+    check(
+        assert_type(
+            pc.binary_join_element_wise(["a", "b"], ["c", "d"], "-"),
+            _StringOrBinaryResult,
+        ),
+        pa.Array,
+    )
 
     # Containment tests
-    check(pc.count_substring([b"abcab"], "ab"), pa.Int32Array)
-    check(pc.ends_with([b"abcab"], "ab"), pa.BooleanArray)
-    check(pc.index_in([1, 2, 3], pa.array([1, 2])), pa.Int32Array)
-    check(pc.is_in([1, 2, 3], pa.array([1, 2])), pa.BooleanArray)
-    check(pc.index_in(2, pa.array([1, 2])), pa.Int32Scalar)
-    check(pc.is_in("a", pa.array(["a"])), pa.BooleanScalar)
-    check(pc.index_in_meta_binary([1, 2, 3], [1, 2]), pa.Int32Array)
-    check(pc.is_in_meta_binary([1, 2, 3], [1, 2]), pa.BooleanArray)
+    check(assert_type(pc.count_substring([b"abcab"], "ab"), _Int32Or64Result),
+          pa.Int32Array)
+    check(assert_type(pc.ends_with([b"abcab"], "ab"), _BooleanResult), pa.BooleanArray)
+    check(
+        assert_type(
+            pc.index_in([1, 2, 3], pa.array([1, 2])),
+            pa.Int32Scalar | pa.Int32Array | _Out,
+        ),
+        pa.Int32Array,
+    )
+    check(assert_type(pc.is_in([1, 2, 3], pa.array([1, 2])), _BooleanResult),
+          pa.BooleanArray)
+    check(
+        assert_type(
+            pc.index_in(2, pa.array([1, 2])),
+            pa.Int32Scalar | pa.Int32Array | _Out,
+        ),
+        pa.Int32Scalar,
+    )
+    check(assert_type(pc.is_in("a", pa.array(["a"])), _BooleanResult), pa.BooleanScalar)
+    check(
+        assert_type(
+            pc.index_in_meta_binary([1, 2, 3], [1, 2]),
+            pa.Int32Scalar | pa.Int32Array | pa.ChunkedArray,
+        ),
+        pa.Int32Array,
+    )
+    check(
+        assert_type(
+            pc.is_in_meta_binary([1, 2, 3], [1, 2]),
+            pa.BooleanScalar | pa.BooleanArray | pa.ChunkedArray,
+        ),
+        pa.BooleanArray,
+    )
 
     # Structural transforms
-    check(pc.list_value_length([[1], [1, 2]]), pa.Int32Array)
+    check(assert_type(pc.list_value_length([[1], [1, 2]]), _Int32Or64Result),
+          pa.Int32Array)
 
     # Conversions
-    check(pc.ceil_temporal([dt.datetime(2026, 11, 23, 10, 17)]), pa.TimestampArray)
-    check(pc.floor_temporal(dt.datetime(2026, 11, 23, 10, 17)), pa.TimestampScalar)
-    check(pc.cast(1, pa.float32()), pa.FloatScalar)
-    check(pc.strftime(dt.datetime(2026, 11, 23), format="%Y-%m-%d"), pa.StringScalar)
-    check(pc.strftime(pc.field("ts"), format=b"%Y-%m-%d"), pc.Expression)
-    check(pc.strptime(["5/1/2020", None, "12/13/1900"], format='%m/%d/%Y', unit='s'),
-          pa.TimestampArray)
-    check(pc.strptime("5/1/2020", format=b'%m/%d/%Y', unit='s'), pa.TimestampScalar)
+    check(
+        assert_type(
+            pc.ceil_temporal([dt.datetime(2026, 11, 23, 10, 17)]),
+            _TemporalResult,
+        ),
+        pa.TimestampArray,
+    )
+    check(
+        assert_type(
+            pc.floor_temporal(dt.datetime(2026, 11, 23, 10, 17)),
+            _TemporalResult,
+        ),
+        pa.TimestampScalar,
+    )
+    check(assert_type(pc.cast(1, pa.float32()), pa.Scalar | pa.Array | pa.ChunkedArray),
+          pa.FloatScalar)
+    check(
+        assert_type(
+            pc.strftime(dt.datetime(2026, 11, 23), format="%Y-%m-%d"),
+            pa.StringScalar | pa.StringArray | _Out,
+        ),
+        pa.StringScalar,
+    )
+    check(
+        assert_type(
+            pc.strftime(pc.field("ts"), format=b"%Y-%m-%d"),
+            pa.StringScalar | pa.StringArray | _Out,
+        ),
+        pc.Expression,
+    )
+    check(
+        assert_type(
+            pc.strptime(["5/1/2020", None, "12/13/1900"], format='%m/%d/%Y', unit='s'),
+            pa.TimestampScalar | pa.TimestampArray | _Out,
+        ),
+        pa.TimestampArray,
+    )
+    check(
+        assert_type(
+            pc.strptime("5/1/2020", format=b'%m/%d/%Y', unit='s'),
+            pa.TimestampScalar | pa.TimestampArray | _Out,
+        ),
+        pa.TimestampScalar,
+    )
     ree = pc.run_end_encode([1, 1, None, None, None, 2, 2, 3])
     check(assert_type(ree, pa.RunEndEncodedArray | pa.ChunkedArray),
           pa.RunEndEncodedArray)
@@ -413,17 +711,47 @@ def test_element_wise_functions() -> None:
 
     # Temporal
     date = dt.datetime(2026, 1, 1)
-    check(pc.day(date), pa.Int64Scalar)
-    check(pc.day([date]), pa.Int64Array)
-    check(pc.hour(date), pa.Int64Scalar)
-    check(pc.subsecond(date), pa.DoubleScalar)
-    check(pc.is_leap_year((date,)), pa.BooleanArray)
-    check(pc.days_between(date, date), pa.Int64Scalar)
-    check(pc.month_day_nano_interval_between([date], [date]),
-          pa.MonthDayNanoIntervalArray)
-    check(pc.years_between((date, ), (date, )), pa.Int64Array)
-    check(pc.assume_timezone([date], timezone=b"UTC"), pa.TimestampArray)
-    check(pc.local_timestamp(date), pa.TimestampScalar)
+    check(assert_type(pc.day(date), pa.Int64Scalar | pa.Int64Array | _Out),
+          pa.Int64Scalar)
+    check(assert_type(pc.day([date]), pa.Int64Scalar | pa.Int64Array | _Out),
+          pa.Int64Array)
+    check(assert_type(pc.hour(date), pa.Int64Scalar | pa.Int64Array | _Out),
+          pa.Int64Scalar)
+    check(assert_type(pc.subsecond(date), pa.DoubleScalar | pa.DoubleArray | _Out),
+          pa.DoubleScalar)
+    check(assert_type(pc.is_leap_year((date,)), _BooleanResult), pa.BooleanArray)
+    check(
+        assert_type(pc.days_between(date, date), pa.Int64Scalar | pa.Int64Array | _Out),
+        pa.Int64Scalar,
+    )
+    check(
+        assert_type(
+            pc.month_day_nano_interval_between([date], [date]),
+            pa.MonthDayNanoIntervalScalar | pa.MonthDayNanoIntervalArray | _Out,
+        ),
+        pa.MonthDayNanoIntervalArray,
+    )
+    check(
+        assert_type(
+            pc.years_between((date, ), (date, )),
+            pa.Int64Scalar | pa.Int64Array | _Out,
+        ),
+        pa.Int64Array,
+    )
+    check(
+        assert_type(
+            pc.assume_timezone([date], timezone=b"UTC"),
+            pa.TimestampScalar | pa.TimestampArray | _Out,
+        ),
+        pa.TimestampArray,
+    )
+    check(
+        assert_type(
+            pc.local_timestamp(date),
+            pa.TimestampScalar | pa.TimestampArray | _Out,
+        ),
+        pa.TimestampScalar,
+    )
 
     if TYPE_CHECKING:
         pc.is_in([1, 2, 3], pc.field("a"))  # type: ignore[arg-type]
@@ -448,11 +776,11 @@ def test_agg_functions() -> None:
     scalar = pa.scalar(1)
 
     # Scalar input accepted
-    check(pc.count(scalar), pa.Int64Scalar)
-    check(pc.count_distinct(scalar), pa.Int64Scalar)
-    check(pc.first(scalar), pa.Int64Scalar)
-    check(pc.last(scalar), pa.Int64Scalar)
-    check(pc.first_last(scalar), pa.StructScalar)
+    check(assert_type(pc.count(scalar), pa.Int64Scalar), pa.Int64Scalar)
+    check(assert_type(pc.count_distinct(scalar), pa.Int64Scalar), pa.Int64Scalar)
+    check(assert_type(pc.first(scalar), pa.Scalar), pa.Int64Scalar)
+    check(assert_type(pc.last(scalar), pa.Scalar), pa.Int64Scalar)
+    check(assert_type(pc.first_last(scalar), pa.StructScalar), pa.StructScalar)
 
     # Aggregations return no expression
     check(assert_type(pc.mode(arr, n=2), pa.StructArray), pa.StructArray)
@@ -463,13 +791,14 @@ def test_agg_functions() -> None:
           pa.Int64Array)
 
     # Python lists, tuples and NumPy arrays accepted
-    check(pc.variance([1, 2, 3]), pa.DoubleScalar)
-    check(pc.variance((1, 2, 3)), pa.DoubleScalar)
-    check(pc.variance(np.array([1.0, 2.0, 3.0])), pa.DoubleScalar)
-    check(pc.first_last((1, 2)), pa.StructScalar)
+    check(assert_type(pc.variance([1, 2, 3]), pa.DoubleScalar), pa.DoubleScalar)
+    check(assert_type(pc.variance((1, 2, 3)), pa.DoubleScalar), pa.DoubleScalar)
+    check(assert_type(pc.variance(np.array([1.0, 2.0, 3.0])), pa.DoubleScalar),
+          pa.DoubleScalar)
+    check(assert_type(pc.first_last((1, 2)), pa.StructScalar), pa.StructScalar)
 
     # A Python value accepted
-    check(pc.index(arr, 2), pa.Int64Scalar)
+    check(assert_type(pc.index(arr, 2), pa.Int64Scalar), pa.Int64Scalar)
 
     if TYPE_CHECKING:
         # Aggregations can't be evaluated as expressions, e.g. evaluating
