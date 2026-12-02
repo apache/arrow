@@ -50,8 +50,6 @@ class TypesEnum(IntEnum):
     """
     An Enum that maps constant values to data types.
     Exposes the underlying data types representation for type checking purposes.
-    Note that some of the types listed here are not supported by PyArrow yet:
-    INTERVAL_MONTHS and INTERVAL_DAY_TIME.
 
     Examples
     --------
