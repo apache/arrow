@@ -375,4 +375,81 @@ TEST_F(TestIfExpr, TestBigNested) {
   EXPECT_ARROW_ARRAY_EQUALS(exp, outputs.at(0));
 }
 
+namespace {
+
+template <typename ArrowType, typename CType>
+void CheckNegativeConstantResults(arrow::MemoryPool* pool, bool optimize) {
+  auto type = arrow::TypeTraits<ArrowType>::type_singleton();
+  SCOPED_TRACE(type->ToString());
+  auto key_field = field("k", type);
+  auto schema = arrow::schema({key_field});
+  auto key = TreeExprBuilder::MakeField(key_field);
+  auto is_zero = TreeExprBuilder::MakeFunction(
+      "equal", {key, TreeExprBuilder::MakeLiteral(CType{0})}, boolean());
+  auto ten = TreeExprBuilder::MakeLiteral(CType{10});
+  auto minus_five = TreeExprBuilder::MakeLiteral(CType{-5});
+
+  // if (k == 0) 10 else -5, and if (k == 0) -5 else 10
+  auto negative_else = TreeExprBuilder::MakeIf(is_zero, ten, minus_five, type);
+  auto negative_then = TreeExprBuilder::MakeIf(is_zero, minus_five, ten, type);
+
+  std::shared_ptr<Projector> projector;
+  ASSERT_OK(Projector::Make(
+      schema,
+      {TreeExprBuilder::MakeExpression(negative_else, field("negative_else", type)),
+       TreeExprBuilder::MakeExpression(negative_then, field("negative_then", type))},
+      ConfigurationBuilder().build(optimize), &projector));
+
+  auto input = MakeArrowArray<ArrowType, CType>({0, 1, 2});
+  auto batch = arrow::RecordBatch::Make(schema, 3, {input});
+  arrow::ArrayVector outputs;
+  ASSERT_OK(projector->Evaluate(*batch, pool, &outputs));
+  EXPECT_ARROW_ARRAY_EQUALS((MakeArrowArray<ArrowType, CType>({10, -5, -5})),
+                            outputs.at(0));
+  EXPECT_ARROW_ARRAY_EQUALS((MakeArrowArray<ArrowType, CType>({-5, 10, 10})),
+                            outputs.at(1));
+}
+
+}  // namespace
+
+TEST_F(TestIfExpr, TestNegativeConstants) {
+  for (bool optimize : {false, true}) {
+    SCOPED_TRACE(optimize);
+    CheckNegativeConstantResults<arrow::Int32Type, int32_t>(pool_, optimize);
+    CheckNegativeConstantResults<arrow::Int16Type, int16_t>(pool_, optimize);
+    CheckNegativeConstantResults<arrow::Int64Type, int64_t>(pool_, optimize);
+  }
+}
+
+TEST_F(TestIfExpr, CacheKeepsStringLiteralBoundaries) {
+  auto field_condition = field("cache_key_condition", boolean());
+  auto schema = arrow::schema({field_condition});
+  auto field_result = field("res", arrow::utf8());
+  auto condition = TreeExprBuilder::MakeField(field_condition);
+
+  // Both expressions print as the same text, but the literals split in different places.
+  const std::string delimiter = "' } else { (const string) '";
+  auto first = TreeExprBuilder::MakeIf(
+      condition, TreeExprBuilder::MakeStringLiteral("x" + delimiter + "y"),
+      TreeExprBuilder::MakeStringLiteral("z"), arrow::utf8());
+  auto second = TreeExprBuilder::MakeIf(
+      condition, TreeExprBuilder::MakeStringLiteral("x"),
+      TreeExprBuilder::MakeStringLiteral("y" + delimiter + "z"), arrow::utf8());
+  ASSERT_EQ(first->ToString(), second->ToString());
+
+  auto batch = arrow::RecordBatch::Make(schema, 1, {MakeArrowArrayBool({true}, {true})});
+  auto configuration = TestConfiguration();
+  auto evaluate = [&](const NodePtr& node,
+                      const std::shared_ptr<arrow::Array>& expected) {
+    std::shared_ptr<Projector> projector;
+    auto expr = TreeExprBuilder::MakeExpression(node, field_result);
+    ASSERT_OK(Projector::Make(schema, {expr}, configuration, &projector));
+    arrow::ArrayVector outputs;
+    ASSERT_OK(projector->Evaluate(*batch, pool_, &outputs));
+    EXPECT_ARROW_ARRAY_EQUALS(expected, outputs.at(0));
+  };
+  evaluate(first, MakeArrowArrayUtf8({"x" + delimiter + "y"}, {true}));
+  evaluate(second, MakeArrowArrayUtf8({"x"}, {true}));
+}
+
 }  // namespace gandiva

@@ -133,9 +133,27 @@ void TypedBloomFilterWriter<ByteArrayType>::Update(const ::arrow::Array& values)
         *bloom_filter_,
         ::arrow::internal::checked_cast<const ::arrow::LargeBinaryArray&>(values));
   } else {
-    ParquetException::NYI("Bloom filter is not supported for this Arrow type: " +
-                          values.type()->ToString());
+    throw ParquetException(
+        "BYTE_ARRAY Bloom filter expects a variable-length binary or string array, got ",
+        values.type()->ToString());
   }
+}
+
+template <>
+void TypedBloomFilterWriter<FLBAType>::Update(const ::arrow::Array& values) {
+  ARROW_DCHECK(bloom_filter_ != nullptr);
+  if (values.type_id() != ::arrow::Type::FIXED_SIZE_BINARY) {
+    throw ParquetException(
+        "FIXED_LEN_BYTE_ARRAY Bloom filter expects a fixed-size binary array, got ",
+        values.type()->ToString());
+  }
+  const auto& array =
+      ::arrow::internal::checked_cast<const ::arrow::FixedSizeBinaryArray&>(values);
+  if (array.byte_width() != descr_->type_length()) {
+    throw ParquetException("Unexpected fixed-size binary width: ", array.byte_width(),
+                           ", expected ", descr_->type_length());
+  }
+  UpdateBinaryBloomFilter(*bloom_filter_, array);
 }
 
 template class TypedBloomFilterWriter<BooleanType>;
