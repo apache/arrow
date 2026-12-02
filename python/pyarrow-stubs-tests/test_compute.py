@@ -168,8 +168,7 @@ def test_options() -> None:
 
     if TYPE_CHECKING:
         pc.RoundOptions(2, round_mode="nearest")  # type: ignore[arg-type]
-        # TODO: test invalid code once the scalar stubs are annotated
-        # pc.SetLookupOptions(pa.scalar(2))
+        pc.SetLookupOptions(pa.scalar(2))  # type: ignore[arg-type]
         pc.SearchSortedOptions(side="middle")  # type: ignore[arg-type]
         _: Hashable = options  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
 
@@ -281,8 +280,8 @@ def test_array_wise_functions() -> None:
         # ds.dataset(table).to_table(columns={"r": ...}) fails for them
         pc.filter(pc.field("a"), pc.field("b"))  # type: ignore[arg-type]
         pc.pairwise_diff(pa.chunked_array([[1, 3, 6]]))  # type: ignore[arg-type]
-        # TODO: test invalid code once the scalar stubs are annotated
-        # pc.variance(range(3)), pc.round("abc")
+        pc.variance(range(3))  # type: ignore[arg-type]
+        pc.round("abc")  # type: ignore[arg-type]
 
 
 def test_element_wise_functions() -> None:
@@ -432,11 +431,14 @@ def test_element_wise_functions() -> None:
         pc.make_struct(1, 'a', field_nullability=True)  # type: ignore[arg-type]
         # Fails when evaluated (ds.dataset(table).to_table(columns={"r": ...})):
         pc.run_end_encode(pc.field("a"))  # type: ignore[arg-type]
-        # TODO: test invalid code once the scalar stubs are annotated
-        # pc.bit_wise_and(1.0, 1.0), pc.bit_wise_not(1.0)
-        # pc.add("a", 1), pc.sqrt(dt.timedelta(days=1)), pc.if_else("yes", 1, 2)
-        # pc.index_in([1, 2, 3], options=pc.SetLookupOptions(pa.scalar(2)))
-        # pc.cast(pa.table({"a": [1]}), pa.float32()), pc.cast(pc.field("a"), "int64")
+        pc.bit_wise_and(1.0, 1.0)  # type: ignore[arg-type]
+        pc.bit_wise_not(1.0)  # type: ignore[arg-type]
+        pc.add("a", 1)  # type: ignore[arg-type]
+        pc.sqrt(dt.timedelta(days=1))  # type: ignore[arg-type]
+        pc.if_else("yes", 1, 2)  # type: ignore[arg-type]
+        pc.index_in([1, 2, 3], value_set=pa.scalar(2))  # type: ignore[arg-type]
+        pc.cast(pa.table({"a": [1]}), pa.float32())  # type: ignore[arg-type]
+        pc.cast(pc.field("a"), "int64")  # type: ignore[arg-type]
 
 
 def test_agg_functions() -> None:
@@ -469,7 +471,7 @@ def test_agg_functions() -> None:
     # A Python value accepted
     check(pc.index(arr, 2), pa.Int64Scalar)
 
-    # TODO: test invalid code once the scalar stubs are annotated
-    # Aggregations can't be evaluated as expressions, e.g. evaluating
-    # pc.sum(pc.field("a")) in ds.dataset(table).to_table(columns=...) fails:
-    # pc.sum(pc.field("a"))
+    if TYPE_CHECKING:
+        # Aggregations can't be evaluated as expressions, e.g. evaluating
+        # pc.sum(pc.field("a")) in ds.dataset(table).to_table(columns=...) fails:
+        pc.sum(pc.field("a"))  # type: ignore[arg-type]
