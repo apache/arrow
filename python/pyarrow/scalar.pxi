@@ -928,7 +928,7 @@ cdef class MonthIntervalScalar(Scalar):
 
         Returns
         -------
-        pyarrow.Month
+        pyarrow.Month or None
         """
         cdef:
             PyObject* val
@@ -963,7 +963,7 @@ cdef class DayTimeIntervalScalar(Scalar):
 
         Returns
         -------
-        pyarrow.DayTime
+        pyarrow.DayTime or None
         """
         cdef:
             PyObject* val

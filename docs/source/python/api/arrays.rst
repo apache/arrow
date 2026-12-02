@@ -173,3 +173,12 @@ classes may expose data type-specific methods or properties.
    JsonScalar
    UuidScalar
    Bool8Scalar
+
+The ``as_py()`` methods of the interval scalars return these named tuples:
+
+.. autosummary::
+   :toctree: ../generated/
+
+   Month
+   DayTime
+   MonthDayNano
