@@ -41,6 +41,7 @@ jobs:
             const TRUSTED = new Set(['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR']);
             const EXEMPT_USERS = new Set(['dependabot[bot]', 'github-actions[bot]']);
             const DAY_MS = 24 * 60 * 60 * 1000;
+            const CLOSE_AFTER_DAYS = 5;
             const now = Date.now();
             const repo = context.repo;
 
@@ -88,7 +89,7 @@ jobs:
               if (done) break;
             }
 
-            // 2. Close PRs still in 'Status: Needs triage' after 3 days
+            // 2. Close PRs still in 'Status: Needs triage' after CLOSE_AFTER_DAYS days
             const items = await github.paginate(github.rest.issues.listForRepo, {
               ...repo,
               state: 'open',
@@ -99,17 +100,22 @@ jobs:
             for (const item of items) {
               if (!item.pull_request) continue;
               const createdAt = Date.parse(item.created_at);
-              if (now - createdAt < 3 * DAY_MS) continue;
-              if (now - ((await lastLabeledAt(item.number)) ?? createdAt) < 3 * DAY_MS) continue;
+              if (now - createdAt < CLOSE_AFTER_DAYS * DAY_MS) continue;
+              if (now - ((await lastLabeledAt(item.number)) ?? createdAt) < CLOSE_AFTER_DAYS * DAY_MS) continue;
 
               await github.rest.issues.createComment({
                 ...repo,
                 issue_number: item.number,
-                body: `This pull request has been automatically closed because it remained in \`${LABEL}\` for more than 3 days without being triaged by a maintainer. If you believe this was closed in error, please leave a comment so a maintainer can review and reopen it.`,
+                body: `This pull request has been automatically closed because it remained in \`${LABEL}\` for more than ${CLOSE_AFTER_DAYS} days without being triaged by a maintainer. If you believe this was closed in error, please leave a comment so a maintainer can review and reopen it.`,
               });
               await github.rest.pulls.update({
                 ...repo,
                 pull_number: item.number,
                 state: 'closed',
+              });
+              await github.rest.issues.removeLabel({
+                ...repo,
+                issue_number: item.number,
+                name: LABEL,
               });
             }
