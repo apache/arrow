@@ -106,7 +106,11 @@ jobs:
               await github.rest.issues.createComment({
                 ...repo,
                 issue_number: item.number,
-                body: `This pull request has been automatically closed because it remained in \`${LABEL}\` for more than ${CLOSE_AFTER_DAYS} days without being triaged by a maintainer. If you believe this was closed in error, please leave a comment so a maintainer can review and reopen it.`,
+                body: [
+                  `Thank you for your contribution! This pull request has been automatically closed because it remained in \`${LABEL}\` for more than ${CLOSE_AFTER_DAYS} days without being picked up for review.`,
+                  '',
+                  'This is due to limited maintainer triage and review capacity and is not necessarily a rejection of your change. We encourage you to discuss the motivation and approach with Arrow maintainers on the linked GitHub issue (or open a new issue if one does not exist yet). Once a maintainer picks it up, this PR can be reopened—feel free to leave a comment here if you believe it was closed in error.',
+                ].join('\n'),
               });
               await github.rest.pulls.update({
                 ...repo,
