@@ -19,10 +19,9 @@ from collections.abc import Callable, Hashable, Iterable, Sequence
 from types import EllipsisType
 from typing import Any, ClassVar, Literal, Protocol, TypeAlias, TypedDict
 
-# Placeholders (Any) until ipc.pyi and scalar.pyi are annotated; mypy
-# rejects them as types when imported through pyarrow.lib.
+# Placeholder (Any) until ipc.pyi is annotated; mypy rejects it as a type
+# when imported through pyarrow.lib.
 from pyarrow.__lib.ipc import RecordBatchReader
-from pyarrow.__lib.scalar import Scalar
 from pyarrow._stubs_typing import (
     NullEncoding,
     NullPlacement,
@@ -37,6 +36,7 @@ from pyarrow.lib import (
     DataType,
     KeyValueMetadata,
     MemoryPool,
+    Scalar,
     Schema,
     _Weakrefable,
 )
