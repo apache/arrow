@@ -1238,8 +1238,10 @@ class PARQUET_EXPORT ArrowReaderProperties {
 
   /// Enable eviction of pre-buffered ranges as record batch generators consume them.
   ///
-  /// This is intended for one-pass consumers. It is safe with any row group order, but
-  /// file order allows the cache to release memory progressively. Default is false.
+  /// This is intended for one-pass consumers, and reduces memory use by freeing
+  /// buffered ranges that are no longer needed. It is safe to enable when reading row
+  /// groups in any order, but reading them in file order allows the cache to release
+  /// memory progressively. Default is false.
   void set_auto_evict_read_cache(bool auto_evict) { auto_evict_read_cache_ = auto_evict; }
   /// Return whether consumed pre-buffered ranges are evicted.
   bool auto_evict_read_cache() const { return auto_evict_read_cache_; }
