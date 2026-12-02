@@ -139,13 +139,8 @@ Status GetSchemaMetadata(const ::arrow::Schema& schema, ::arrow::MemoryPool* poo
 
 // Check that all chunks contain supported fixed-size lists with no missing values
 bool CanWriteFixedSizeLists(const std::vector<std::shared_ptr<Array>>& arrays,
-                            bool from_extension) {
-  if (arrays.empty() || arrays.front()->type_id() != ::arrow::Type::FIXED_SIZE_LIST) {
-    return false;
-  }
-  const auto& type =
-      checked_cast<const ::arrow::FixedSizeListType&>(*arrays.front()->type());
-  if (type.list_size() <= 0) {
+                            const ::arrow::FixedSizeListType& type) {
+  if (arrays.empty() || type.list_size() <= 0) {
     return false;
   }
   const auto value_type = type.value_type()->id();
@@ -153,10 +148,6 @@ bool CanWriteFixedSizeLists(const std::vector<std::shared_ptr<Array>>& arrays,
     return false;
   }
   for (const auto& array : arrays) {
-    // Chunks share a type, but extension types define their own equality
-    if (from_extension && !array->type()->Equals(type)) {
-      return false;
-    }
     const auto& lists = checked_cast<const ::arrow::FixedSizeListArray&>(*array);
     if (lists.null_count() != 0) {
       return false;
@@ -270,13 +261,14 @@ class ArrowColumnWriterV2 {
       const ChunkedArray& data, int64_t offset, const int64_t size,
       const SchemaManifest& schema_manifest, RowGroupWriter* row_group_writer,
       int start_leaf_column_index = -1) {
+    const auto& type = *data.type();
     int64_t absolute_position = 0;
     int chunk_index = 0;
     int64_t chunk_offset = 0;
     if (data.length() == 0) {
       return std::make_unique<ArrowColumnWriterV2>(
           std::vector<std::unique_ptr<MultipathLevelBuilder>>{}, start_leaf_column_index,
-          CalculateLeafCount(data.type().get()), row_group_writer);
+          CalculateLeafCount(&type), row_group_writer);
     }
     while (chunk_index < data.num_chunks() && absolute_position < offset) {
       const int64_t chunk_length = data.chunk(chunk_index)->length();
@@ -298,7 +290,7 @@ class ArrowColumnWriterV2 {
     int64_t values_written = 0;
     std::vector<std::unique_ptr<MultipathLevelBuilder>> builders;
     std::vector<std::shared_ptr<Array>> arrays;
-    const int leaf_count = CalculateLeafCount(data.type().get());
+    const int leaf_count = CalculateLeafCount(&type);
     bool is_nullable = false;
 
     int column_index = 0;
@@ -330,6 +322,14 @@ class ArrowColumnWriterV2 {
       }
 #endif
     }
+    const bool is_extension = type.id() == ::arrow::Type::EXTENSION;
+    const auto& storage_type =
+        is_extension ? *checked_cast<const ExtensionType&>(type).storage_type() : type;
+    const auto* list_type =
+        storage_type.id() == ::arrow::Type::FIXED_SIZE_LIST
+            ? &checked_cast<const ::arrow::FixedSizeListType&>(storage_type)
+            : nullptr;
+    const bool unwrap_fixed_size_list = is_extension && list_type != nullptr;
     while (values_written < size) {
       const Array& chunk = *data.chunk(chunk_index);
       const int64_t available_values = chunk.length() - chunk_offset;
@@ -340,12 +340,9 @@ class ArrowColumnWriterV2 {
       std::shared_ptr<Array> array_to_write = chunk.Slice(chunk_offset, chunk_write_size);
 
       if (array_to_write->length() > 0) {
-        if (array_to_write->type_id() == ::arrow::Type::EXTENSION) {
-          const auto& storage =
+        if (unwrap_fixed_size_list) {
+          array_to_write =
               checked_cast<const ::arrow::ExtensionArray&>(*array_to_write).storage();
-          if (storage->type_id() == ::arrow::Type::FIXED_SIZE_LIST) {
-            array_to_write = storage;
-          }
         }
         arrays.emplace_back(std::move(array_to_write));
       }
@@ -356,10 +353,10 @@ class ArrowColumnWriterV2 {
       }
       values_written += chunk_write_size;
     }
-    const bool from_extension = data.type()->id() == ::arrow::Type::EXTENSION;
     // Buffered row groups accept more batches later, so we cannot check all their
     // chunks up front and pick one writing path for the whole column
-    if (row_group_writer->buffered() || !CanWriteFixedSizeLists(arrays, from_extension)) {
+    if (row_group_writer->buffered() || list_type == nullptr ||
+        !CanWriteFixedSizeLists(arrays, *list_type)) {
       for (const auto& array : arrays) {
         ARROW_ASSIGN_OR_RAISE(auto builder,
                               MultipathLevelBuilder::Make(*array, is_nullable));
