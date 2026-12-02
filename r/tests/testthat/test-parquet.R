@@ -474,7 +474,11 @@ test_that("Parquet reader properties accept an optional raw footer key", {
 test_that("read_parquet uses a uniform footer key for encrypted C++ Parquet", {
   source_home <- Sys.getenv("ARROW_SOURCE_HOME", "..")
   fixture <- file.path(
-    source_home, "cpp", "submodules", "parquet-testing", "data",
+    source_home,
+    "cpp",
+    "submodules",
+    "parquet-testing",
+    "data",
     "uniform_encryption.parquet.encrypted"
   )
   skip_if_not(file.exists(fixture) || force_tests(), "Parquet encryption fixture not available")
@@ -483,11 +487,14 @@ test_that("read_parquet uses a uniform footer key for encrypted C++ Parquet", {
   result <- tryCatch(
     read_parquet(fixture, col_select = boolean_field, reader_props = props),
     error = function(err) {
-      if (!force_tests() && grepl(
-        "Calling encryption method in Arrow/Parquet built without OpenSSL",
-        conditionMessage(err),
-        fixed = TRUE
-      )) {
+      if (
+        !force_tests() &&
+          grepl(
+            "Calling encryption method in Arrow/Parquet built without OpenSSL",
+            conditionMessage(err),
+            fixed = TRUE
+          )
+      ) {
         skip("Parquet encryption is not enabled")
       }
       stop(err)
