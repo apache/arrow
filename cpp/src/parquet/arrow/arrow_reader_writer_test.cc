@@ -2890,50 +2890,69 @@ TEST(TestArrowReadWrite, GetRecordBatchGeneratorReleasesPreBufferedRowGroups) {
   options.range_size_limit = 1;
   properties.set_cache_options(options);
 
-  std::shared_ptr<FileReader> reader;
-  {
-    std::unique_ptr<FileReader> unique_reader;
-    FileReaderBuilder builder;
-    ASSERT_OK(builder.Open(std::make_shared<BufferReader>(buffer)));
-    ASSERT_OK(builder.properties(properties)->Build(&unique_reader));
-    reader = std::move(unique_reader);
-  }
-  ASSERT_EQ(reader->num_row_groups(), num_rows / row_group_size);
+  struct EvictionCase {
+    std::vector<int> row_groups;
+    int64_t rows_to_readahead;
+    // After each delivered row group, the first row group that is still cached.
+    std::vector<int> first_cached;
+  };
+  const std::vector<EvictionCase> cases = {
+      {{0, 1, 2, 3}, 2 * row_group_size, {1, 2, 3, 4}},
+      // Row group 1 is read last, so it must outlive row groups 0 and 3.
+      {{2, 0, 3, 1}, 0, {0, 1, 1, 4}},
+  };
+  for (const auto& [row_groups, rows_to_readahead, first_cached] : cases) {
+    ARROW_SCOPED_TRACE("row_groups = ", ::testing::PrintToString(row_groups));
+    std::shared_ptr<FileReader> reader;
+    {
+      std::unique_ptr<FileReader> unique_reader;
+      FileReaderBuilder builder;
+      ASSERT_OK(builder.Open(std::make_shared<BufferReader>(buffer)));
+      ASSERT_OK(builder.properties(properties)->Build(&unique_reader));
+      reader = std::move(unique_reader);
+    }
+    ASSERT_EQ(reader->num_row_groups(), num_rows / row_group_size);
 
-  ASSERT_OK_AND_ASSIGN(
-      auto batch_generator,
-      reader->GetRecordBatchGenerator(reader, {0, 1, 2, 3}, {0, 1},
-                                      /*cpu_executor=*/nullptr,
-                                      /*rows_to_readahead=*/2 * row_group_size));
-  std::vector<std::shared_ptr<::arrow::RecordBatch>> batches;
-  for (int i = 0; i < 2 * reader->num_row_groups(); ++i) {
-    auto fut = batch_generator();
-    ASSERT_OK_AND_ASSIGN(auto batch, fut.result());
-    ASSERT_NE(batch, nullptr);
-    ASSERT_EQ(batch->num_rows(), row_group_size / 2);
-    batches.push_back(std::move(batch));
-    // Inspect before the queued batch can advance to the next row group.
-    if (i % 2 == 0) {
-      for (int row_group = 0; row_group <= i / 2; ++row_group) {
-        for (int column : {0, 1}) {
-          ASSERT_RAISES(
-              Invalid,
-              reader->parquet_reader()->WhenBuffered({row_group}, {column}).status());
+    ASSERT_OK_AND_ASSIGN(
+        auto batch_generator,
+        reader->GetRecordBatchGenerator(reader, row_groups, {0, 1},
+                                        /*cpu_executor=*/nullptr, rows_to_readahead));
+    std::vector<std::shared_ptr<::arrow::RecordBatch>> batches;
+    for (int i = 0; i < 2 * reader->num_row_groups(); ++i) {
+      auto fut = batch_generator();
+      ASSERT_OK_AND_ASSIGN(auto batch, fut.result());
+      ASSERT_NE(batch, nullptr);
+      ASSERT_EQ(batch->num_rows(), row_group_size / 2);
+      batches.push_back(std::move(batch));
+      // Inspect before the queued batch can advance to the next row group.
+      if (i % 2 == 0) {
+        for (int row_group = 0; row_group < reader->num_row_groups(); ++row_group) {
+          for (int column : {0, 1}) {
+            auto status =
+                reader->parquet_reader()->WhenBuffered({row_group}, {column}).status();
+            if (row_group < first_cached[i / 2]) {
+              ASSERT_RAISES(Invalid, status);
+            } else {
+              ASSERT_OK(status);
+            }
+          }
         }
       }
-      for (int row_group = i / 2 + 1; row_group < reader->num_row_groups(); ++row_group) {
-        ASSERT_OK(reader->parquet_reader()->WhenBuffered({row_group}, {0, 1}).status());
-      }
     }
-  }
-  // Generator is drained.
-  auto fut_end = batch_generator();
-  ASSERT_OK_AND_ASSIGN(auto end_batch, fut_end.result());
-  ASSERT_EQ(end_batch, nullptr);
+    // Generator is drained.
+    auto fut_end = batch_generator();
+    ASSERT_OK_AND_ASSIGN(auto end_batch, fut_end.result());
+    ASSERT_EQ(end_batch, nullptr);
 
-  ASSERT_OK_AND_ASSIGN(auto actual,
-                       ::arrow::Table::FromRecordBatches(batches[0]->schema(), batches));
-  AssertTablesEqual(*table, *actual, /*same_chunk_layout=*/false);
+    std::vector<std::shared_ptr<Table>> expected_tables;
+    for (int row_group : row_groups) {
+      expected_tables.push_back(table->Slice(row_group * row_group_size, row_group_size));
+    }
+    ASSERT_OK_AND_ASSIGN(auto expected, ::arrow::ConcatenateTables(expected_tables));
+    ASSERT_OK_AND_ASSIGN(
+        auto actual, ::arrow::Table::FromRecordBatches(batches[0]->schema(), batches));
+    AssertTablesEqual(*expected, *actual, /*same_chunk_layout=*/false);
+  }
 }
 
 TEST(TestArrowReadWrite, GetRecordBatchGenerator) {

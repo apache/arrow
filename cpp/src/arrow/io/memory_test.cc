@@ -27,6 +27,7 @@
 #include <ostream>
 #include <random>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -757,6 +758,14 @@ class InvalidReadBufferReader : public BufferReader {
   }
 };
 
+void AssertCachedRead(internal::ReadRangeCache* cache, ReadRange range,
+                      std::string_view expected) {
+  SCOPED_TRACE(range);
+  ASSERT_OK_AND_ASSIGN(auto buf, cache->Read(range));
+  ASSERT_TRUE(buf);
+  AssertBufferEqual(**buf, expected);
+}
+
 TEST(RangeReadCache, Basics) {
   std::string data = "abcdefghijklmnopqrstuvwxyz";
 
@@ -773,32 +782,16 @@ TEST(RangeReadCache, Basics) {
     ASSERT_OK(cache.Cache({{1, 2}, {3, 2}, {8, 2}, {20, 2}, {25, 0}}));
     ASSERT_OK(cache.Cache({{10, 4}, {14, 0}, {15, 4}}));
 
-    ASSERT_OK_AND_ASSIGN(auto buf, cache.Read({20, 2}));
-    ASSERT_TRUE(buf);
-    AssertBufferEqual(**buf, "uv");
-    ASSERT_OK_AND_ASSIGN(buf, cache.Read({1, 2}));
-    ASSERT_TRUE(buf);
-    AssertBufferEqual(**buf, "bc");
-    ASSERT_OK_AND_ASSIGN(buf, cache.Read({3, 2}));
-    ASSERT_TRUE(buf);
-    AssertBufferEqual(**buf, "de");
-    ASSERT_OK_AND_ASSIGN(buf, cache.Read({8, 2}));
-    ASSERT_TRUE(buf);
-    AssertBufferEqual(**buf, "ij");
-    ASSERT_OK_AND_ASSIGN(buf, cache.Read({10, 4}));
-    ASSERT_TRUE(buf);
-    AssertBufferEqual(**buf, "klmn");
-    ASSERT_OK_AND_ASSIGN(buf, cache.Read({15, 4}));
-    ASSERT_TRUE(buf);
-    AssertBufferEqual(**buf, "pqrs");
+    AssertCachedRead(&cache, {20, 2}, "uv");
+    AssertCachedRead(&cache, {1, 2}, "bc");
+    AssertCachedRead(&cache, {3, 2}, "de");
+    AssertCachedRead(&cache, {8, 2}, "ij");
+    AssertCachedRead(&cache, {10, 4}, "klmn");
+    AssertCachedRead(&cache, {15, 4}, "pqrs");
     ASSERT_FINISHES_OK(cache.WaitFor({{15, 1}, {16, 3}, {25, 0}, {1, 2}}));
     // Zero-sized
-    ASSERT_OK_AND_ASSIGN(buf, cache.Read({14, 0}));
-    ASSERT_TRUE(buf);
-    AssertBufferEqual(**buf, "");
-    ASSERT_OK_AND_ASSIGN(buf, cache.Read({25, 0}));
-    ASSERT_TRUE(buf);
-    AssertBufferEqual(**buf, "");
+    AssertCachedRead(&cache, {14, 0}, "");
+    AssertCachedRead(&cache, {25, 0}, "");
 
     // Non-cached ranges
     ASSERT_OK_AND_EQ(std::nullopt, cache.Read({20, 3}));
@@ -848,7 +841,7 @@ TEST(RangeReadCache, Concurrency) {
             cache.WaitFor({range}).Then([&cache, range]() { return cache.Read(range); }));
       }
       for (auto fut : futures) {
-        ASSERT_OK_AND_ASSIGN(auto buffer, fut.result());
+        ASSERT_FINISHES_OK_AND_ASSIGN(auto buffer, fut);
         ASSERT_TRUE(buffer);
       }
     }
@@ -879,19 +872,14 @@ TEST(RangeReadCache, Lazy) {
   // Lazy cache doesn't fetch ranges until requested
   ASSERT_EQ(0, file->read_count());
 
-  ASSERT_OK_AND_ASSIGN(auto buf, cache.Read({20, 2}));
-  ASSERT_TRUE(buf);
-  AssertBufferEqual(**buf, "uv");
+  AssertCachedRead(&cache, {20, 2}, "uv");
   ASSERT_EQ(1, file->read_count());
 
-  ASSERT_OK_AND_ASSIGN(buf, cache.Read({1, 4}));
-  ASSERT_TRUE(buf);
-  AssertBufferEqual(**buf, "bcde");
+  AssertCachedRead(&cache, {1, 4}, "bcde");
   ASSERT_EQ(2, file->read_count());
 
   // Requested ranges are still cached
-  ASSERT_OK_AND_ASSIGN(buf, cache.Read({1, 4}));
-  ASSERT_TRUE(buf);
+  AssertCachedRead(&cache, {1, 4}, "bcde");
   ASSERT_EQ(2, file->read_count());
 
   // Non-cached ranges
@@ -904,8 +892,7 @@ TEST(RangeReadCache, Lazy) {
   // it will increment the read count here)
   ASSERT_FINISHES_OK(cache.WaitFor({{10, 2}, {15, 4}}));
   ASSERT_EQ(3, file->read_count());
-  ASSERT_OK_AND_ASSIGN(buf, cache.Read({10, 2}));
-  ASSERT_TRUE(buf);
+  AssertCachedRead(&cache, {10, 2}, "kl");
   ASSERT_EQ(3, file->read_count());
 }
 
@@ -924,34 +911,24 @@ TEST(RangeReadCache, LazyWithPrefetching) {
   // Lazy cache doesn't fetch ranges until requested
   ASSERT_EQ(0, file->read_count());
 
-  ASSERT_OK_AND_ASSIGN(auto buf, cache.Read({8, 2}));
-  ASSERT_TRUE(buf);
-  AssertBufferEqual(**buf, "ij");
+  AssertCachedRead(&cache, {8, 2}, "ij");
   // Read {8, 2} and prefetch {20, 2}
   ASSERT_EQ(2, file->read_count());
 
-  ASSERT_OK_AND_ASSIGN(buf, cache.Read({20, 2}));
-  ASSERT_TRUE(buf);
-  AssertBufferEqual(**buf, "uv");
+  AssertCachedRead(&cache, {20, 2}, "uv");
   // Read count remains 2 as the range {20, 2} has already been prefetched
   ASSERT_EQ(2, file->read_count());
 
-  ASSERT_OK_AND_ASSIGN(buf, cache.Read({1, 1}));
-  ASSERT_TRUE(buf);
-  AssertBufferEqual(**buf, "b");
+  AssertCachedRead(&cache, {1, 1}, "b");
   // Read {1, 3} and prefetch {5, 2}
   ASSERT_EQ(4, file->read_count());
 
-  ASSERT_OK_AND_ASSIGN(buf, cache.Read({3, 1}));
-  ASSERT_TRUE(buf);
-  AssertBufferEqual(**buf, "d");
+  AssertCachedRead(&cache, {3, 1}, "d");
   // Already prefetched
   ASSERT_EQ(4, file->read_count());
 
   // Requested ranges are still cached
-  ASSERT_OK_AND_ASSIGN(buf, cache.Read({5, 1}));
-  ASSERT_TRUE(buf);
-  AssertBufferEqual(**buf, "f");
+  AssertCachedRead(&cache, {5, 1}, "f");
   // Already prefetched
   ASSERT_EQ(4, file->read_count());
 
@@ -979,26 +956,21 @@ TEST(RangeReadCache, EvictEntriesBefore) {
 
     // Entries: [1,3), [10,14), [20,22).
     ASSERT_OK(cache.Cache({{1, 2}, {10, 4}, {20, 2}}));
-    ASSERT_OK_AND_ASSIGN(auto buf, cache.Read({10, 4}));
-    ASSERT_TRUE(buf);
-    AssertBufferEqual(**buf, "klmn");
+    AssertCachedRead(&cache, {10, 4}, "klmn");
 
     // An offset that splits no entry frees nothing.
     cache.EvictEntriesBefore(0);
     cache.EvictEntriesBefore(2);  // [1,3) extends past 2 -> retained
-    ASSERT_OK_AND_ASSIGN(buf, cache.Read({1, 2}));
-    ASSERT_TRUE(buf);
+    AssertCachedRead(&cache, {1, 2}, "bc");
 
     // end_offset == an entry's end frees exactly that entry ([1,3) ends at 3).
     cache.EvictEntriesBefore(3);
     ASSERT_OK_AND_EQ(std::nullopt, cache.Read({1, 2}));
-    ASSERT_OK_AND_ASSIGN(buf, cache.Read({10, 4}));  // others intact
-    ASSERT_TRUE(buf);
-    AssertBufferEqual(**buf, "klmn");
+    AssertCachedRead(&cache, {10, 4}, "klmn");  // others intact
 
     // An offset inside an entry leaves it in place.
     cache.EvictEntriesBefore(12);  // [10,14) straddles 12
-    ASSERT_OK_AND_ASSIGN(buf, cache.Read({10, 4}));
+    ASSERT_OK_AND_ASSIGN(auto buf, cache.Read({10, 4}));
     ASSERT_TRUE(buf);
 
     // A wide offset frees every remaining entry in one call.
@@ -1034,27 +1006,21 @@ TEST(RangeReadCache, EvictAndRecache) {
 
     ASSERT_OK(cache.Cache({{1, 2}}));
     ASSERT_FINISHES_OK(cache.WaitFor({{1, 2}}));
-    ASSERT_OK_AND_ASSIGN(auto buffer, cache.Read({1, 2}));
-    ASSERT_TRUE(buffer);
-    AssertBufferEqual(**buffer, "bc");
+    AssertCachedRead(&cache, {1, 2}, "bc");
     ASSERT_EQ(file->read_count(), expected_reads + 1);
 
     cache.EvictEntriesBefore(12);
     ASSERT_FINISHES_OK(cache.Wait());
     ASSERT_OK_AND_EQ(std::nullopt, cache.Read({1, 2}));
     ASSERT_OK_AND_EQ(std::nullopt, cache.Read({10, 2}));
-    ASSERT_OK_AND_ASSIGN(buffer, cache.Read({20, 2}));
-    ASSERT_TRUE(buffer);
-    AssertBufferEqual(**buffer, "uv");
+    AssertCachedRead(&cache, {20, 2}, "uv");
     ASSERT_EQ(file->read_count(), expected_reads + 1);
 
     cache.EvictEntriesBefore(100);
     ASSERT_FINISHES_OK(cache.Wait());
     ASSERT_OK(cache.Cache({{5, 2}}));
     ASSERT_FINISHES_OK(cache.Wait());
-    ASSERT_OK_AND_ASSIGN(buffer, cache.Read({5, 2}));
-    ASSERT_TRUE(buffer);
-    AssertBufferEqual(**buffer, "fg");
+    AssertCachedRead(&cache, {5, 2}, "fg");
     ASSERT_EQ(file->read_count(), expected_reads + 2);
   }
 }
@@ -1063,79 +1029,71 @@ TEST(RangeReadCache, ConcurrentReadAndEvict) {
 #ifndef ARROW_ENABLE_THREADING
   GTEST_SKIP() << "Test requires threading support";
 #endif
-  // GH-39808: the Parquet dataset scanner calls EvictEntriesBefore from the
-  // thread-pool continuation that runs after a row group is decoded, while
-  // other threads may still be calling Read() for column chunks of other
-  // in-flight row groups. Exercise that pattern explicitly by slamming the
-  // cache with parallel Read()s interleaved with Evict()s and make sure we
-  // don't hit UB (iterator invalidation, torn reads, etc.).
+  // GH-39808: the Parquet reader evicts consumed entries while other threads
+  // are still reading the entries of later row groups.
   constexpr int kNumRanges = 64;
   constexpr int kRangeSize = 64;
   constexpr int kIterations = 50;
-  std::string data(kNumRanges * kRangeSize, 'x');
+  std::string data;
+  std::vector<ReadRange> ranges;
+  for (int i = 0; i < kNumRanges; ++i) {
+    data.append(kRangeSize, static_cast<char>(i));
+    ranges.push_back({static_cast<int64_t>(i * kRangeSize), kRangeSize});
+  }
+  auto expected = [&](int i) { return std::string(kRangeSize, static_cast<char>(i)); };
 
   for (auto lazy : std::vector<bool>{false, true}) {
     SCOPED_TRACE(lazy);
     CacheOptions options = CacheOptions::Defaults();
-    // No coalescing: each range is its own entry so we can evict them
-    // individually without fighting the coalescing heuristic.
     options.hole_size_limit = 0;
-    options.range_size_limit = kRangeSize;
+    options.range_size_limit = kRangeSize;  // one entry per range
     options.lazy = lazy;
 
     auto file = std::make_shared<BufferReader>(std::make_shared<Buffer>(data));
     internal::ReadRangeCache cache(file, {}, options);
-
-    std::vector<ReadRange> ranges;
-    ranges.reserve(kNumRanges);
-    for (int i = 0; i < kNumRanges; ++i) {
-      ranges.push_back({static_cast<int64_t>(i * kRangeSize), kRangeSize});
-    }
     ASSERT_OK(cache.Cache(ranges));
 
-    // Half of the threads repeatedly read the upper half of the ranges.
-    // The other half repeatedly evict and re-cache the lower half. Under
-    // the old code this would race on the shared `entries` vector.
     std::atomic<bool> stop{false};
+    std::atomic<int64_t> num_reads{0};
     std::atomic<int> failures{0};
 
+    // Readers hit the upper half of the ranges while the evictor repeatedly
+    // drops and re-caches the lower half.
     auto reader_fn = [&]() {
-      while (!stop.load(std::memory_order_relaxed)) {
+      while (!stop) {
         for (int i = kNumRanges / 2; i < kNumRanges; ++i) {
           auto result = cache.Read(ranges[i]);
-          if (!result.ok() || !*result || (**result)->size() != kRangeSize) {
-            failures.fetch_add(1, std::memory_order_relaxed);
+          if (!result.ok() || !*result || (**result)->ToString() != expected(i)) {
+            ++failures;
           }
+          ++num_reads;
         }
       }
     };
     auto evictor_fn = [&]() {
+      const std::vector<ReadRange> lower(ranges.begin(), ranges.begin() + kNumRanges / 2);
       for (int iter = 0; iter < kIterations; ++iter) {
-        // Evict the entire lower half in one call (entries ending before the
-        // midpoint offset).
-        const int64_t mid_offset =
-            ranges[kNumRanges / 2 - 1].offset + ranges[kNumRanges / 2 - 1].length;
-        cache.EvictEntriesBefore(mid_offset);
-        // Re-cache them so the next iteration has something to evict.
-        std::vector<ReadRange> lower(ranges.begin(), ranges.begin() + kNumRanges / 2);
-        if (!cache.Cache(lower).ok()) {
-          failures.fetch_add(1, std::memory_order_relaxed);
+        // Wait for the readers to make progress so that every eviction is
+        // interleaved with reads.
+        const int64_t seen = num_reads;
+        BusyWait(10, [&] { return num_reads > seen; });
+        cache.EvictEntriesBefore(ranges[kNumRanges / 2].offset);
+        if (num_reads == seen || !cache.Cache(lower).ok()) {
+          ++failures;
+          break;
         }
       }
-      stop.store(true, std::memory_order_relaxed);
+      stop = true;
     };
 
     std::vector<std::thread> threads;
     for (int i = 0; i < 4; ++i) threads.emplace_back(reader_fn);
     threads.emplace_back(evictor_fn);
     for (auto& t : threads) t.join();
-    ASSERT_EQ(0, failures.load());
+    ASSERT_EQ(0, failures);
 
-    // Every upper-half range is still readable after the torture loop.
-    for (int i = kNumRanges / 2; i < kNumRanges; ++i) {
-      ASSERT_OK_AND_ASSIGN(auto buf, cache.Read(ranges[i]));
-      ASSERT_TRUE(buf);
-      ASSERT_EQ(kRangeSize, (*buf)->size());
+    for (int i = 0; i < kNumRanges; ++i) {
+      AssertCachedRead(&cache, ranges[i], expected(i));
     }
   }
 }
@@ -1158,9 +1116,7 @@ TEST(RangeReadCache, EvictEntriesBeforeSpanningEntry) {
   // An offset inside the entry (e.g. just past the first logical range) keeps it.
   cache.EvictEntriesBefore(4);
   cache.EvictEntriesBefore(13);
-  ASSERT_OK_AND_ASSIGN(auto buf, cache.Read({10, 4}));
-  ASSERT_TRUE(buf);
-  ASSERT_EQ(4, (*buf)->size());
+  AssertCachedRead(&cache, {10, 4}, "xxxx");
 
   // end_offset at/after the entry's end (14) frees it.
   cache.EvictEntriesBefore(14);
