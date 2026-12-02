@@ -909,6 +909,13 @@ cdef class MonthIntervalScalar(Scalar):
     Concrete class for month interval scalars.
     """
 
+    @property
+    def value(self):
+        """
+        Same as self.as_py()
+        """
+        return self.as_py()
+
     def __repr__(self):
         return '<pyarrow.{}: {}>'.format(
             self.__class__.__name__, frombytes(self.wrapped.get().ToString())
@@ -944,6 +951,13 @@ cdef class DayTimeIntervalScalar(Scalar):
     """
     Concrete class for day-time interval scalars.
     """
+
+    @property
+    def value(self):
+        """
+        Same as self.as_py()
+        """
+        return self.as_py()
 
     def __repr__(self):
         return '<pyarrow.{}: {}>'.format(

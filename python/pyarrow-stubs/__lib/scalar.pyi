@@ -31,6 +31,8 @@ from pyarrow.lib import (
     ChunkedArray,
     DataType,
     MemoryPool,
+    Month,
+    DayTime,
     MonthDayNano,
     Tensor,
     _Weakrefable,
@@ -223,6 +225,20 @@ class DurationScalar(Scalar):
     def as_py(
         self, *, maps_as_pydicts: MapsAsPydicts | None = None
     ) -> dt.timedelta | None: ...
+
+class MonthIntervalScalar(Scalar):
+    @property
+    def value(self) -> Month | None: ...
+    def as_py(
+        self, *, maps_as_pydicts: MapsAsPydicts | None = None
+    ) -> Month | None: ...
+
+class DayTimeIntervalScalar(Scalar):
+    @property
+    def value(self) -> DayTime | None: ...
+    def as_py(
+        self, *, maps_as_pydicts: MapsAsPydicts | None = None
+    ) -> DayTime | None: ...
 
 class MonthDayNanoIntervalScalar(Scalar):
     @property
@@ -417,6 +433,8 @@ __all__ = [
     "Time64Scalar",
     "TimestampScalar",
     "DurationScalar",
+    "MonthIntervalScalar",
+    "DayTimeIntervalScalar",
     "MonthDayNanoIntervalScalar",
     "BinaryScalar",
     "LargeBinaryScalar",

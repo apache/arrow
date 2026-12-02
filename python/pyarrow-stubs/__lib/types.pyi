@@ -38,6 +38,8 @@ from pyarrow._stubs_typing import (
     IntegerType,
     LargeBinaryType,
     LargeStringType,
+    MonthIntervalType,
+    DayTimeIntervalType,
     MonthDayNanoIntervalType,
     NullType,
     StringType,
@@ -344,6 +346,8 @@ _DataTypeAlias: TypeAlias = Literal[
     "duration[ms]",
     "duration[us]",
     "duration[ns]",
+    "month_interval",
+    "day_time_interval",
     "month_day_nano_interval",
 ]
 _DataTypeAliasInput: TypeAlias = _DataTypeAlias | str
@@ -493,6 +497,8 @@ def timestamp(
 def time32(unit: _Time32Unit | str) -> Time32Type: ...
 def time64(unit: _Time64Unit | str) -> Time64Type: ...
 def duration(unit: TimeUnit | str) -> DurationType: ...
+def month_interval() -> MonthIntervalType: ...
+def day_time_interval() -> DayTimeIntervalType: ...
 def month_day_nano_interval() -> MonthDayNanoIntervalType: ...
 def date32() -> Date32Type: ...
 def date64() -> Date64Type: ...
@@ -626,6 +632,8 @@ __all__ = [
     "time32",
     "time64",
     "duration",
+    "month_interval",
+    "day_time_interval",
     "month_day_nano_interval",
     "date32",
     "date64",
