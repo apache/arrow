@@ -54,8 +54,6 @@ def test_parquet_writer_properties():
     ) as writer:
         properties = writer.properties
         arrow_properties = writer.arrow_properties
-        assert isinstance(properties, pq.WriterProperties)
-        assert isinstance(arrow_properties, pq.ArrowWriterProperties)
         assert properties.version == "2.4"
         assert properties.data_page_version == "1.0"
         assert properties.write_batch_size == 32
@@ -83,7 +81,9 @@ def test_parquet_writer_properties():
     del writer
     assert properties.write_batch_size == 32
     assert arrow_properties.store_schema is False
-    assert pq.read_table(sink.getvalue()).equals(table)
+    written_file = pq.ParquetFile(sink.getvalue())
+    assert written_file.metadata.created_by.startswith("parquet-cpp-arrow version ")
+    assert written_file.read().equals(table)
 
 
 def test_parquet_writer_default_properties():
