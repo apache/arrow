@@ -720,7 +720,8 @@ set(CYTHON_EXTENSIONS
     _feather
     _fs
     _json
-    _pyarrow_cpp_tests)
+    _pyarrow_cpp_tests
+    _testing)
 set_source_files_properties(pyarrow/lib.pyx PROPERTIES CYTHON_API TRUE)
 
 set(LINK_LIBS arrow_python)
