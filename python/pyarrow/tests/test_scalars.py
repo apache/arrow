@@ -546,6 +546,7 @@ def test_day_time_and_month_interval():
     assert arr[0].value == arr[0].as_py()
     assert arr[1].as_py(maps_as_pydicts="strict") is None
     assert arr[1].value is None
+    assert repr(arr[1]) == "<pyarrow.MonthIntervalScalar: None>"
 
     arr = pc.day_time_interval_between(arr1, arr2)
     assert isinstance(arr[0].as_py(), pa.DayTime)
@@ -555,6 +556,7 @@ def test_day_time_and_month_interval():
     assert arr[0].value == arr[0].as_py()
     assert arr[1].as_py(maps_as_pydicts="strict") is None
     assert arr[1].value is None
+    assert repr(arr[1]) == "<pyarrow.DayTimeIntervalScalar: None>"
 
 
 def test_month_day_nano_interval():
