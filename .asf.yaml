@@ -33,9 +33,17 @@ github:
     squash: true
     squash_commit_message: PR_TITLE_AND_DESC
 
-  protected_branches:
-    # protect main against force push
-    main: {}
+  rulesets:
+    - name: "Default Branch Protection"
+      type: branch
+      branches:
+        includes:
+          - "~DEFAULT_BRANCH"
+        excludes: []
+      bypass_teams:
+        - root
+      restrict_deletion: true
+      restrict_force_push: true
 
   collaborators:
     - alinaliBQ
