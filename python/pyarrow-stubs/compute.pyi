@@ -15,10 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-import datetime as dt
-
 from collections.abc import Callable, Hashable, Sequence
-from decimal import Decimal
 from typing import Any, ParamSpec, TypeAlias, TypeVar
 
 import numpy as np
@@ -126,7 +123,9 @@ from pyarrow._stubs_typing import (
     NullEncoding,
     NullPlacement,
     NullSelectionBehavior,
+    NumericLiteral,
     Order,
+    TemporalLiteral,
     TimeUnit,
 )
 from pyarrow.lib import (
@@ -261,11 +260,8 @@ _ScalarOrArray: TypeAlias = Scalar | Array | ChunkedArray
 _ArrayLike: TypeAlias = list[Any] | tuple[Any, ...] | NDArray[Any]
 # element-wise compute input (expressions only work with element-wise functions)
 _ComputeInput: TypeAlias = _ScalarOrArray | _ArrayLike | Expression
-# Python literals that compute functions convert to scalars. An int is
-# accepted where a float is. np.generic covers NumPy scalars.
-_NumericLiteral: TypeAlias = float | Decimal | np.generic
-_TemporalLiteral: TypeAlias = dt.date | dt.time | dt.timedelta | np.generic
-_Literal: TypeAlias = _NumericLiteral | _TemporalLiteral | bool | str | bytes
+# Python literals that compute functions convert to scalars
+_Literal: TypeAlias = NumericLiteral | TemporalLiteral | bool | str | bytes
 _DecimalArray: TypeAlias = (
     Decimal32Array | Decimal64Array | Decimal128Array | Decimal256Array
 )
@@ -475,7 +471,7 @@ def variance(
 
 # ========================= Arithmetic functions =========================
 def abs(
-    x: _ComputeInput | _NumericLiteral | _TemporalLiteral,
+    x: _ComputeInput | NumericLiteral | TemporalLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
@@ -484,8 +480,8 @@ def abs(
 abs_checked = _clone_signature(abs)
 
 def add(
-    x: _ComputeInput | _NumericLiteral | _TemporalLiteral,
-    y: _ComputeInput | _NumericLiteral | _TemporalLiteral,
+    x: _ComputeInput | NumericLiteral | TemporalLiteral,
+    y: _ComputeInput | NumericLiteral | TemporalLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
@@ -494,8 +490,8 @@ def add(
 add_checked = _clone_signature(add)
 
 def divide(
-    x: _ComputeInput | _NumericLiteral | _TemporalLiteral,
-    y: _ComputeInput | _NumericLiteral | _TemporalLiteral,
+    x: _ComputeInput | NumericLiteral | TemporalLiteral,
+    y: _ComputeInput | NumericLiteral | TemporalLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
@@ -504,7 +500,7 @@ def divide(
 divide_checked = _clone_signature(divide)
 
 def exp(
-    exponent: _ComputeInput | _NumericLiteral,
+    exponent: _ComputeInput | NumericLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
@@ -520,15 +516,15 @@ def exp(
 expm1 = _clone_signature(exp)
 
 def hypot(
-    x: _ComputeInput | _NumericLiteral,
-    y: _ComputeInput | _NumericLiteral,
+    x: _ComputeInput | NumericLiteral,
+    y: _ComputeInput | NumericLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
 ) -> _FloatScalar | FloatingPointArray | ChunkedArray | Expression: ...
 def modulo(
-    dividend: _ComputeInput | _NumericLiteral,
-    divisor: _ComputeInput | _NumericLiteral,
+    dividend: _ComputeInput | NumericLiteral,
+    divisor: _ComputeInput | NumericLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
@@ -539,7 +535,7 @@ multiply = _clone_signature(add)
 multiply_checked = _clone_signature(add)
 
 def negate(
-    x: _ComputeInput | _NumericLiteral | _TemporalLiteral,
+    x: _ComputeInput | NumericLiteral | TemporalLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
@@ -548,8 +544,8 @@ def negate(
 negate_checked = _clone_signature(negate)
 
 def power(
-    base: _ComputeInput | _NumericLiteral,
-    exponent: _ComputeInput | _NumericLiteral,
+    base: _ComputeInput | NumericLiteral,
+    exponent: _ComputeInput | NumericLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
@@ -560,13 +556,13 @@ remainder = _clone_signature(modulo)
 remainder_checked = _clone_signature(modulo)
 
 def sign(
-    x: _ComputeInput | _NumericLiteral | _TemporalLiteral,
+    x: _ComputeInput | NumericLiteral | TemporalLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
 ) -> Int8Scalar | _FloatScalar | NumericArray | ChunkedArray | Expression: ...
 def sqrt(
-    x: _ComputeInput | _NumericLiteral,
+    x: _ComputeInput | NumericLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
@@ -600,7 +596,7 @@ shift_right_checked = _clone_signature(bit_wise_and)
 
 # ========================= Rounding functions =========================
 def ceil(
-    x: _ComputeInput | _NumericLiteral,
+    x: _ComputeInput | NumericLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
@@ -616,7 +612,7 @@ def ceil(
 floor = _clone_signature(ceil)
 
 def round(
-    x: _ComputeInput | _NumericLiteral,
+    x: _ComputeInput | NumericLiteral,
     /,
     ndigits: int = 0,
     round_mode: _RoundMode = "half_to_even",
@@ -625,7 +621,7 @@ def round(
     memory_pool: MemoryPool | None = None,
 ) -> _NumericScalar | _NumericArray | ChunkedArray | Expression: ...
 def round_to_multiple(
-    x: _ComputeInput | _NumericLiteral,
+    x: _ComputeInput | NumericLiteral,
     /,
     multiple: float | Scalar = 1.0,
     round_mode: _RoundMode = "half_to_even",
@@ -634,7 +630,7 @@ def round_to_multiple(
     memory_pool: MemoryPool | None = None,
 ) -> _NumericScalar | _NumericArray | ChunkedArray | Expression: ...
 def round_binary(
-    x: _ComputeInput | _NumericLiteral,
+    x: _ComputeInput | NumericLiteral,
     s: _ComputeInput | int,
     /,
     round_mode: _RoundMode = "half_to_even",
@@ -647,7 +643,7 @@ trunc = _clone_signature(ceil)
 
 # ========================= Logarithmic functions =========================
 def ln(
-    x: _ComputeInput | _NumericLiteral,
+    x: _ComputeInput | NumericLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
@@ -662,8 +658,8 @@ log2 = _clone_signature(ln)
 log2_checked = _clone_signature(ln)
 
 def logb(
-    x: _ComputeInput | _NumericLiteral,
-    b: _ComputeInput | _NumericLiteral,
+    x: _ComputeInput | NumericLiteral,
+    b: _ComputeInput | NumericLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
@@ -679,8 +675,8 @@ asin_checked = _clone_signature(ln)
 atan = _clone_signature(ln)
 
 def atan2(
-    y: _ComputeInput | _NumericLiteral,
-    x: _ComputeInput | _NumericLiteral,
+    y: _ComputeInput | NumericLiteral,
+    x: _ComputeInput | NumericLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
@@ -1189,7 +1185,7 @@ def cast(
     memory_pool: MemoryPool | None = None,
 ) -> Scalar | Array | ChunkedArray: ...
 def strftime(
-    timestamps: _ComputeInput | _TemporalLiteral,
+    timestamps: _ComputeInput | TemporalLiteral,
     /,
     format: str | bytes = "%Y-%m-%dT%H:%M:%S",
     locale: str = "C",
@@ -1224,13 +1220,13 @@ def run_end_decode(
 
 # ========================= Temporal component extraction =========================
 def day(
-    values: _ComputeInput | _TemporalLiteral,
+    values: _ComputeInput | TemporalLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
 ) -> Int64Scalar | Int64Array | ChunkedArray | Expression: ...
 def day_of_week(
-    values: _ComputeInput | _TemporalLiteral,
+    values: _ComputeInput | TemporalLiteral,
     /,
     *,
     count_from_zero: bool = True,
@@ -1242,19 +1238,19 @@ def day_of_week(
 day_of_year = _clone_signature(day)
 
 def hour(
-    values: _ComputeInput | _TemporalLiteral,
+    values: _ComputeInput | TemporalLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
 ) -> Int64Scalar | Int64Array | ChunkedArray | Expression: ...
 def is_dst(
-    values: _ComputeInput | _TemporalLiteral,
+    values: _ComputeInput | TemporalLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
 ) -> BooleanScalar | BooleanArray | ChunkedArray | Expression: ...
 def iso_week(
-    values: _ComputeInput | _TemporalLiteral,
+    values: _ComputeInput | TemporalLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
@@ -1263,7 +1259,7 @@ def iso_week(
 iso_year = _clone_signature(iso_week)
 
 def is_leap_year(
-    values: _ComputeInput | _TemporalLiteral,
+    values: _ComputeInput | TemporalLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
@@ -1278,7 +1274,7 @@ quarter = _clone_signature(day)
 second = _clone_signature(hour)
 
 def subsecond(
-    values: _ComputeInput | _TemporalLiteral,
+    values: _ComputeInput | TemporalLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
@@ -1288,7 +1284,7 @@ us_week = _clone_signature(iso_week)
 us_year = _clone_signature(iso_week)
 
 def week(
-    values: _ComputeInput | _TemporalLiteral,
+    values: _ComputeInput | TemporalLiteral,
     /,
     *,
     week_starts_monday: bool = True,
@@ -1301,7 +1297,7 @@ def week(
 year = _clone_signature(iso_week)
 
 def year_month_day(
-    values: _ComputeInput | _TemporalLiteral,
+    values: _ComputeInput | TemporalLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
@@ -1312,15 +1308,15 @@ iso_calendar = _clone_signature(year_month_day)
 # ========================= Temporal difference =========================
 # TODO(GH-29828): add once PyArrow supports DayTimeInterval type
 # def day_time_interval_between(
-#     start: _ComputeInput | _TemporalLiteral,
-#     end: _ComputeInput | _TemporalLiteral,
+#     start: _ComputeInput | TemporalLiteral,
+#     end: _ComputeInput | TemporalLiteral,
 #     /,
 #     *,
 #     memory_pool: MemoryPool | None = None,
 # ) -> _ScalarOrArray | Expression: ...
 def days_between(
-    start: _ComputeInput | _TemporalLiteral,
-    end: _ComputeInput | _TemporalLiteral,
+    start: _ComputeInput | TemporalLiteral,
+    end: _ComputeInput | TemporalLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
@@ -1332,8 +1328,8 @@ milliseconds_between = _clone_signature(days_between)
 minutes_between = _clone_signature(days_between)
 
 def month_day_nano_interval_between(
-    start: _ComputeInput | _TemporalLiteral,
-    end: _ComputeInput | _TemporalLiteral,
+    start: _ComputeInput | TemporalLiteral,
+    end: _ComputeInput | TemporalLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
@@ -1343,8 +1339,8 @@ def month_day_nano_interval_between(
 
 # TODO(GH-29828): add once PyArrow supports MonthInterval type
 # def month_interval_between(
-#     start: _ComputeInput | _TemporalLiteral,
-#     end: _ComputeInput | _TemporalLiteral,
+#     start: _ComputeInput | TemporalLiteral,
+#     end: _ComputeInput | TemporalLiteral,
 #     /,
 #     *,
 #     memory_pool: MemoryPool | None = None,
@@ -1355,8 +1351,8 @@ quarters_between = _clone_signature(days_between)
 seconds_between = _clone_signature(days_between)
 
 def weeks_between(
-    start: _ComputeInput | _TemporalLiteral,
-    end: _ComputeInput | _TemporalLiteral,
+    start: _ComputeInput | TemporalLiteral,
+    end: _ComputeInput | TemporalLiteral,
     /,
     *,
     count_from_zero: bool = True,
@@ -1369,7 +1365,7 @@ years_between = _clone_signature(days_between)
 
 # ========================= Timezone handling =========================
 def assume_timezone(
-    timestamps: _ComputeInput | _TemporalLiteral,
+    timestamps: _ComputeInput | TemporalLiteral,
     /,
     timezone: str | bytes,
     *,
@@ -1379,7 +1375,7 @@ def assume_timezone(
     memory_pool: MemoryPool | None = None,
 ) -> TimestampScalar | TimestampArray | ChunkedArray | Expression: ...
 def local_timestamp(
-    values: _ComputeInput | _TemporalLiteral,
+    values: _ComputeInput | TemporalLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
