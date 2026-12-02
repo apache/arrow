@@ -39,6 +39,7 @@ from pyarrow.__lib.ipc import RecordBatchReader
 from pyarrow._compute import CastOptions, _AggregateOptions
 from pyarrow._stubs_typing import (
     AggregationName,
+    ArrayOrChunkedArray,
     Indices,
     JoinType,
     MapsAsPydicts,
@@ -74,8 +75,6 @@ from typing_extensions import CapsuleType
 
 from pyarrow._compute import Expression
 from pyarrow.interchange.dataframe import _PyArrowDataFrame
-
-_ArrayOrChunkedArray: TypeAlias = Array | ChunkedArray
 
 _ChunkedArrayConstructorInput: TypeAlias = (
     Iterable[
@@ -221,7 +220,7 @@ class _Tabular(_PandasConvertible[pd.DataFrame], Generic[_ColumnT]):
         cls,
         mapping: Mapping[
             Any,
-            _ArrayOrChunkedArray
+            ArrayOrChunkedArray
             | Iterable[Any]
             | SupportsArrowArray
             | SupportsArrowDeviceArray,
@@ -271,10 +270,10 @@ class _Tabular(_PandasConvertible[pd.DataFrame], Generic[_ColumnT]):
         self,
         i: int,
         field_: str | Field,
-        column: _ArrayOrChunkedArray | list[list[Any]],
+        column: ArrayOrChunkedArray | list[list[Any]],
     ) -> Self: ...
     def append_column(
-        self, field_: str | Field, column: _ArrayOrChunkedArray | list[list[Any]]
+        self, field_: str | Field, column: ArrayOrChunkedArray | list[list[Any]]
     ) -> Self: ...
 
 class RecordBatch(_Tabular[Array]):
@@ -294,14 +293,14 @@ class RecordBatch(_Tabular[Array]):
     def get_total_buffer_size(self) -> int: ...
     def __sizeof__(self) -> int: ...
     def add_column(
-        self, i: int, field_: str | Field, column: _ArrayOrChunkedArray | list[Any]
+        self, i: int, field_: str | Field, column: ArrayOrChunkedArray | list[Any]
     ) -> RecordBatch: ...
     def append_column(
-        self, field_: str | Field, column: _ArrayOrChunkedArray | list[Any]
+        self, field_: str | Field, column: ArrayOrChunkedArray | list[Any]
     ) -> RecordBatch: ...
     def remove_column(self, i: int) -> RecordBatch: ...
     def set_column(
-        self, i: int, field_: str | Field, column: _ArrayOrChunkedArray | list[Any]
+        self, i: int, field_: str | Field, column: ArrayOrChunkedArray | list[Any]
     ) -> RecordBatch: ...
     def rename_columns(self, names: list[str] | dict[str, str]) -> RecordBatch: ...
     def serialize(self, memory_pool: MemoryPool | None = None) -> Buffer: ...

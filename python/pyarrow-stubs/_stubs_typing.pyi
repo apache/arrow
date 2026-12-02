@@ -118,6 +118,8 @@ MetadataMapping: TypeAlias = (
     | Mapping[str | bytes, str | bytes]
 )
 
+ArrayOrChunkedArray: TypeAlias = Array | ChunkedArray
+
 class SupportsArrowStream(Protocol):
     def __arrow_c_stream__(self, requested_schema: Any = None, /) -> Any: ...
 
@@ -173,4 +175,15 @@ IntegerType: TypeAlias = (
     | Int32Type
     | UInt64Type
     | Int64Type
+)
+
+IntegerScalar: TypeAlias = (
+    lib.UInt8Scalar
+    | lib.Int8Scalar
+    | lib.UInt16Scalar
+    | lib.Int16Scalar
+    | lib.UInt32Scalar
+    | lib.Int32Scalar
+    | lib.UInt64Scalar
+    | lib.Int64Scalar
 )
