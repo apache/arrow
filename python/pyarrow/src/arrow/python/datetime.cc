@@ -700,9 +700,8 @@ Result<PyObject*> MonthIntervalArrayToPyList(const MonthIntervalArray& array) {
   OwnedRef out_list(PyList_New(array.length()));
   RETURN_IF_PYERROR();
   PyListAssigner out_objects(out_list.obj());
-  auto& interval_array = arrow::internal::checked_cast<const MonthIntervalArray&>(array);
   RETURN_NOT_OK(internal::WriteArrayObjects(
-      interval_array,
+      array,
       [&](MonthIntervalType::c_type interval, PyListAssigner& out) {
         PyObject* tuple = internal::MonthIntervalToNamedTuple(interval);
         if (ARROW_PREDICT_FALSE(tuple == nullptr)) {
@@ -720,10 +719,8 @@ Result<PyObject*> DayTimeIntervalArrayToPyList(const DayTimeIntervalArray& array
   OwnedRef out_list(PyList_New(array.length()));
   RETURN_IF_PYERROR();
   PyListAssigner out_objects(out_list.obj());
-  auto& interval_array =
-      arrow::internal::checked_cast<const DayTimeIntervalArray&>(array);
   RETURN_NOT_OK(internal::WriteArrayObjects(
-      interval_array,
+      array,
       [&](const DayTimeIntervalType::DayMilliseconds& interval, PyListAssigner& out) {
         PyObject* tuple = internal::DayTimeIntervalToNamedTuple(interval);
         if (ARROW_PREDICT_FALSE(tuple == nullptr)) {
@@ -742,10 +739,8 @@ Result<PyObject*> MonthDayNanoIntervalArrayToPyList(
   OwnedRef out_list(PyList_New(array.length()));
   RETURN_IF_PYERROR();
   PyListAssigner out_objects(out_list.obj());
-  auto& interval_array =
-      arrow::internal::checked_cast<const MonthDayNanoIntervalArray&>(array);
   RETURN_NOT_OK(internal::WriteArrayObjects(
-      interval_array,
+      array,
       [&](const MonthDayNanoIntervalType::MonthDayNanos& interval, PyListAssigner& out) {
         PyObject* tuple = internal::MonthDayNanoIntervalToNamedTuple(interval);
         if (ARROW_PREDICT_FALSE(tuple == nullptr)) {
