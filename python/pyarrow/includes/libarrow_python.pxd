@@ -65,8 +65,6 @@ cdef extern from "arrow/python/arrow_to_pandas.h" namespace "arrow::py::MapConve
 cdef extern from "arrow/python/api.h" namespace "arrow::py" nogil:
     shared_ptr[CDataType] GetPrimitiveType(Type type)
 
-    object PyFloat_FromHalf(uint16_t value)
-
     cdef cppclass PyConversionOptions:
         PyConversionOptions()
 
@@ -77,13 +75,26 @@ cdef extern from "arrow/python/api.h" namespace "arrow::py" nogil:
         c_bool ignore_timezone
         c_bool strict
 
-    # TODO Some functions below are not actually "nogil"
+    CStatus TensorToSparseCOOTensor(shared_ptr[CTensor],
+                                    shared_ptr[CSparseCOOTensor]* out)
 
-    CResult[shared_ptr[CChunkedArray]] ConvertPySequence(
-        object obj, object mask, const PyConversionOptions& options,
-        CMemoryPool* pool)
+    CStatus TensorToSparseCSRMatrix(shared_ptr[CTensor],
+                                    shared_ptr[CSparseCSRMatrix]* out)
 
-    CResult[shared_ptr[CDataType]] NumPyDtypeToArrow(object dtype)
+    CStatus TensorToSparseCSCMatrix(shared_ptr[CTensor],
+                                    shared_ptr[CSparseCSCMatrix]* out)
+
+    CStatus TensorToSparseCSFTensor(shared_ptr[CTensor],
+                                    shared_ptr[CSparseCSFTensor]* out)
+
+    void c_set_default_memory_pool \
+        " arrow::py::set_default_memory_pool"(CMemoryPool* pool)\
+
+    CMemoryPool* c_get_memory_pool \
+        " arrow::py::get_memory_pool"()
+
+cdef extern from "arrow/python/api.h" namespace "arrow::py":
+    object PyFloat_FromHalf(uint16_t value)
 
     CStatus NdarrayToArrow(CMemoryPool* pool, object ao, object mo,
                            c_bool from_pandas,
@@ -95,6 +106,12 @@ cdef extern from "arrow/python/api.h" namespace "arrow::py" nogil:
                            const shared_ptr[CDataType]& type,
                            const CCastOptions& cast_options,
                            shared_ptr[CChunkedArray]* out)
+
+    CResult[shared_ptr[CChunkedArray]] ConvertPySequence(
+        object obj, object mask, const PyConversionOptions& options,
+        CMemoryPool* pool)
+
+    CResult[shared_ptr[CDataType]] NumPyDtypeToArrow(object dtype)
 
     CStatus NdarrayToTensor(CMemoryPool* pool, object ao,
                             const vector[c_string]& dim_names,
@@ -144,36 +161,6 @@ cdef extern from "arrow/python/api.h" namespace "arrow::py" nogil:
                                       const vector[c_string]& dim_names,
                                       shared_ptr[CSparseCSFTensor]* out)
 
-    CStatus TensorToSparseCOOTensor(shared_ptr[CTensor],
-                                    shared_ptr[CSparseCOOTensor]* out)
-
-    CStatus TensorToSparseCSRMatrix(shared_ptr[CTensor],
-                                    shared_ptr[CSparseCSRMatrix]* out)
-
-    CStatus TensorToSparseCSCMatrix(shared_ptr[CTensor],
-                                    shared_ptr[CSparseCSCMatrix]* out)
-
-    CStatus TensorToSparseCSFTensor(shared_ptr[CTensor],
-                                    shared_ptr[CSparseCSFTensor]* out)
-
-    CStatus ConvertArrayToPandas(const PandasOptions& options,
-                                 shared_ptr[CArray] arr,
-                                 object py_ref, PyObject** out)
-
-    CStatus ConvertChunkedArrayToPandas(const PandasOptions& options,
-                                        shared_ptr[CChunkedArray] arr,
-                                        object py_ref, PyObject** out)
-
-    CStatus ConvertTableToPandas(const PandasOptions& options,
-                                 shared_ptr[CTable] table,
-                                 PyObject** out)
-
-    void c_set_default_memory_pool \
-        " arrow::py::set_default_memory_pool"(CMemoryPool* pool)\
-
-    CMemoryPool* c_get_memory_pool \
-        " arrow::py::get_memory_pool"()
-
     cdef cppclass PyBuffer(CBuffer):
         @staticmethod
         CResult[shared_ptr[CBuffer]] FromPyObject(object obj)
@@ -210,15 +197,31 @@ cdef extern from "arrow/python/api.h" namespace "arrow::py" nogil:
         c_bool to_numpy
 
 
+cdef extern from "arrow/python/api.h" namespace "arrow::py" nogil:
+    CStatus ConvertArrayToPandas(const PandasOptions& options,
+                                 shared_ptr[CArray] arr,
+                                 object py_ref, PyObject** out)
+
+    CStatus ConvertChunkedArrayToPandas(const PandasOptions& options,
+                                        shared_ptr[CChunkedArray] arr,
+                                        object py_ref, PyObject** out)
+
+    CStatus ConvertTableToPandas(const PandasOptions& options,
+                                 shared_ptr[CTable] table,
+                                 PyObject** out)
+
+
 cdef extern from "arrow/python/api.h" namespace "arrow::py::internal" nogil:
     cdef cppclass CTimePoint "arrow::py::internal::TimePoint":
         pass
 
-    CTimePoint PyDateTime_to_TimePoint(PyDateTime_DateTime* pydatetime)
     int64_t TimePoint_to_ns(CTimePoint val)
     CTimePoint TimePoint_from_s(double val)
     CTimePoint TimePoint_from_ns(int64_t val)
 
+
+cdef extern from "arrow/python/api.h" namespace "arrow::py::internal":
+    CTimePoint PyDateTime_to_TimePoint(PyDateTime_DateTime* pydatetime)
     CResult[c_string] TzinfoToString(PyObject* pytzinfo)
     CResult[PyObject*] StringToTzinfo(c_string, c_bool)
 
