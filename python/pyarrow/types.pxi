@@ -4432,7 +4432,7 @@ def month_day_nano_interval():
 
     Examples
     --------
-    Create an instance of an month_day_nano_interval type:
+    Create an instance of a month_day_nano_interval type:
 
     >>> import pyarrow as pa
     >>> pa.month_day_nano_interval()
