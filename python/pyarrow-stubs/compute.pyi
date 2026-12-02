@@ -1047,7 +1047,7 @@ find_substring = _clone_signature(count_substring)
 find_substring_regex = _clone_signature(count_substring)
 
 def index_in(
-    values: _ComputeInput,
+    values: _ComputeInput | _Literal,
     /,
     value_set: _ArrayOrChunkedArray,
     *,
@@ -1056,7 +1056,7 @@ def index_in(
     memory_pool: MemoryPool | None = None,
 ) -> Int32Scalar | Int32Array | ChunkedArray | Expression: ...
 def is_in(
-    values: _ComputeInput,
+    values: _ComputeInput | _Literal,
     /,
     value_set: _ArrayOrChunkedArray,
     *,
@@ -1087,7 +1087,7 @@ def is_in_meta_binary(
 
 # ========================= Categorizations =========================
 def is_finite(
-    values: _ComputeInput,
+    values: _ComputeInput | NumericLiteral,
     /,
     *,
     memory_pool: MemoryPool | None = None,
@@ -1097,7 +1097,7 @@ is_inf = _clone_signature(is_finite)
 is_nan = _clone_signature(is_finite)
 
 def is_null(
-    values: _ComputeInput,
+    values: _ComputeInput | _Literal,
     /,
     *,
     nan_is_null: bool = False,
@@ -1105,7 +1105,7 @@ def is_null(
     memory_pool: MemoryPool | None = None,
 ) -> BooleanScalar | BooleanArray | ChunkedArray | Expression: ...
 def is_valid(
-    values: _ComputeInput,
+    values: _ComputeInput | _Literal,
     /,
     *,
     memory_pool: MemoryPool | None = None,
@@ -1152,7 +1152,7 @@ def list_value_length(
     Int32Scalar | Int64Scalar | Int32Array | Int64Array | ChunkedArray | Expression
 ): ...
 def make_struct(
-    *args: _ComputeInput,
+    *args: _ComputeInput | _Literal,
     field_names: Sequence[str] = (),
     field_nullability: Sequence[bool] | None = None,
     field_metadata: Sequence[KeyValueMetadata | None] | None = None,
@@ -1162,7 +1162,7 @@ def make_struct(
 
 # ========================= Conversions =========================
 def ceil_temporal(
-    timestamps: _ComputeInput,
+    timestamps: _ComputeInput | TemporalLiteral,
     /,
     multiple: int = 1,
     unit: _DateTimeUnit = "day",

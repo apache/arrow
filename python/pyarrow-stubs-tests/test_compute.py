@@ -308,6 +308,9 @@ def test_element_wise_functions() -> None:
     check(pc.sqrt(pa.chunked_array([[1], [2, 3]])), pa.ChunkedArray)
     check(pc.is_valid([1.1]), pa.BooleanArray)
     check(pc.true_unless_null(1.1), pa.BooleanScalar)
+    check(pc.is_null("a"), pa.BooleanScalar)
+    check(pc.is_finite(1.5), pa.BooleanScalar)
+    check(pc.is_nan(1.5), pa.BooleanScalar)
 
     # decimal, datetime and numpy also accepted
     check(pc.sqrt(Decimal("2.25")), pa.DoubleScalar)
@@ -387,6 +390,8 @@ def test_element_wise_functions() -> None:
     check(pc.ends_with([b"abcab"], "ab"), pa.BooleanArray)
     check(pc.index_in([1, 2, 3], pa.array([1, 2])), pa.Int32Array)
     check(pc.is_in([1, 2, 3], pa.array([1, 2])), pa.BooleanArray)
+    check(pc.index_in(2, pa.array([1, 2])), pa.Int32Scalar)
+    check(pc.is_in("a", pa.array(["a"])), pa.BooleanScalar)
     check(pc.index_in_meta_binary([1, 2, 3], [1, 2]), pa.Int32Array)
     check(pc.is_in_meta_binary([1, 2, 3], [1, 2]), pa.BooleanArray)
 
@@ -395,6 +400,7 @@ def test_element_wise_functions() -> None:
 
     # Conversions
     check(pc.ceil_temporal([dt.datetime(2026, 11, 23, 10, 17)]), pa.TimestampArray)
+    check(pc.floor_temporal(dt.datetime(2026, 11, 23, 10, 17)), pa.TimestampScalar)
     check(pc.cast(1, pa.float32()), pa.FloatScalar)
     check(pc.strftime(dt.datetime(2026, 11, 23), format="%Y-%m-%d"), pa.StringScalar)
     check(pc.strftime(pc.field("ts"), format=b"%Y-%m-%d"), pc.Expression)
