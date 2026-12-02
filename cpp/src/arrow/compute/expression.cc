@@ -1219,11 +1219,9 @@ struct Inequality {
   // nulls. In a disjunction each bound only holds for non-null values of the field.
   //
   // Inequalities of the last shape (`members.size() > 1`, newly recognized here) are
-  // used with more care than the others, whose handling is left as it is:
+  // used with more care than the others, whose handling is left as it is (GH-51491):
   // - only where no types need to be reconciled, see AppliesTo;
-  // - for floating point fields, only where NaN evaluates alike, see Simplify
-  //   (non-null and single-bound min == max shapes keep existing behavior; see
-  //   https://github.com/apache/arrow/issues/51491).
+  // - for floating point fields, only where NaN evaluates alike, see Simplify.
   static std::vector<Inequality> Extract(const Expression& guarantee) {
     if (auto inequality = ExtractOneFromComparison(guarantee)) return {*inequality};
 
@@ -1331,7 +1329,9 @@ struct Inequality {
     if (is_floating(lhs.type()->id()) && is_floating(options->value_set.type()->id())) {
       ARROW_ASSIGN_OR_RAISE(Datum is_nan, IsNan(options->value_set));
       ARROW_ASSIGN_OR_RAISE(Datum any_nan, Any(is_nan));
-      if (any_nan.scalar_as<BooleanScalar>().value) return std::nullopt;
+      if (any_nan.scalar()->is_valid && any_nan.scalar_as<BooleanScalar>().value) {
+        return std::nullopt;
+      }
     }
 
     FilterOptions::NullSelectionBehavior null_selection{};
@@ -1672,12 +1672,8 @@ Result<Expression> SimplifyWithGuarantee(Expression expr,
   }
 
   // Calls which can be evaluated over a range (`is_in` with a large value set) are
-  // simplified against all the inequalities of the guarantee at once, see
-  // SimplifyOverRange. The inequalities refer into conjunction_members.
-  //
-  // This comes last so that literals folded from range evaluation are not offered to
-  // existing comparisons against non-null floating point bounds (which do not account
-  // for NaN; see https://github.com/apache/arrow/issues/51491).
+  // simplified last against all inequalities at once (see SimplifyOverRange and
+  // GH-51491). `inequalities` refers into `conjunction_members`.
   if (has_range_evaluator && expr.call() && !inequalities.empty()) {
     ARROW_ASSIGN_OR_RAISE(auto simplified,
                           ModifyExpression(

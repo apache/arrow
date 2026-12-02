@@ -20,10 +20,7 @@
 
 #include "arrow/array/array_base.h"
 #include "arrow/array/array_binary.h"
-#include "arrow/array/builder_base.h"
 #include "arrow/array/concatenate.h"
-#include "arrow/array/util.h"
-#include "arrow/compute/api_aggregate.h"
 #include "arrow/compute/api_scalar.h"
 #include "arrow/compute/api_vector.h"
 #include "arrow/compute/cast.h"
@@ -34,7 +31,6 @@
 #include "arrow/type.h"
 #include "arrow/util/bit_util.h"
 #include "arrow/util/bitmap_writer.h"
-#include "arrow/util/float16.h"
 #include "arrow/util/hashing.h"
 #include "arrow/util/logging_internal.h"
 #include "arrow/visit_data_inline.h"
@@ -48,17 +44,16 @@ namespace compute::internal {
 namespace {
 
 /// Value sets up to this length are sorted for RangeEvaluator::EvaluateOverRange.
-/// Longer ones are only bounded by their smallest and largest value.
+/// Larger value sets are skipped (not sorted or pruned).
 ///
 /// The sort is paid once, before it is known whether it rules anything out, so it
 /// has to stay cheap next to what a range can save, which is reading a row group.
 /// At this length it costs about as much as reading one row group of a million
-/// integers; at ten times the length, about as much as reading ten. The smallest
-/// and largest value are cheap to find at any length and rule out as much when the
-/// values are clustered, but nothing which lies between them.
+/// integers; at ten times the length, about as much as reading ten.
 constexpr int64_t kIsInMaxSortedValueSet = 1 << 17;
 
-/// Variable-width value sets above this payload size also fall back to min/max bounds.
+/// Variable-width value sets above this payload size are also skipped (not sorted
+/// or pruned).
 constexpr int64_t kIsInMaxSortedValueSetBytes = 8 << 20;
 
 bool ExceedsSortedValueSetByteBudget(const Datum& value_set) {
@@ -85,9 +80,6 @@ bool IsNaNScalar(const Scalar& value) {
       return std::isnan(checked_cast<const FloatScalar&>(value).value);
     case Type::DOUBLE:
       return std::isnan(checked_cast<const DoubleScalar&>(value).value);
-    case Type::HALF_FLOAT:
-      return util::Float16::FromBits(checked_cast<const HalfFloatScalar&>(value).value)
-          .is_nan();
     default:
       return false;
   }
@@ -146,8 +138,7 @@ struct SetLookupStateBase : public KernelState, public RangeEvaluator {
     }
 
     // Only now materialize the (lazily sorted) value set.
-    const SortedValueSet& sorted_value_set = GetSortedValueSet();
-    const std::shared_ptr<Array>& sorted = sorted_value_set.values;
+    const std::shared_ptr<Array>& sorted = GetSortedValueSet();
     if (!sorted) return RangeEvaluation::kUnknown;
 
     // Indices into `sorted` delimiting the values in the range: O(log N) per bound.
@@ -176,17 +167,12 @@ struct SetLookupStateBase : public KernelState, public RangeEvaluator {
       end = *index;
     }
 
-    // Of a value set known only by its smallest and largest value, a member may lie
-    // in the range unless the whole range is below or above both.
-    const bool may_match =
-        sorted_value_set.exact ? begin < end : begin < sorted->length() && end > 0;
-    if (may_match) return RangeEvaluation::kUnknown;
+    if (begin < end) return RangeEvaluation::kUnknown;
 
     // No (non-null) member of the value set can occur in the data.
     switch (null_matching_behavior) {
       case SetLookupOptions::MATCH:
-        // A null in the value set matches nulls in the data.
-        if (range.nullable && value_set_has_null) return RangeEvaluation::kUnknown;
+        DCHECK(!(range.nullable && value_set_has_null));
         return RangeEvaluation::kFalse;
       case SetLookupOptions::SKIP:
         // Nulls in the data produce false.
@@ -205,20 +191,12 @@ struct SetLookupStateBase : public KernelState, public RangeEvaluator {
   }
 
  private:
-  struct SortedValueSet {
-    /// Ascending values without nulls, or nullptr if the value set cannot be searched
-    std::shared_ptr<Array> values;
-    /// Whether `values` holds every value of the value set, or only its smallest and
-    /// largest value (for value sets longer than kIsInMaxSortedValueSet)
-    bool exact = true;
-  };
-
-  /// The value set sorted for searching with `search_sorted`.
+  /// The value set sorted for searching with `search_sorted` (ascending, nulls removed).
   ///
   /// This is only available for `is_in` when the value set has a type for which
-  /// IsSearchableValueSetType() holds and contains no NaN. It is computed at most
-  /// once; concurrent calls are safe.
-  const SortedValueSet& GetSortedValueSet() const {
+  /// IsSearchableValueSetType() holds, stays within size budgets, and contains no NaN.
+  /// It is computed at most once; concurrent calls are safe.
+  const std::shared_ptr<Array>& GetSortedValueSet() const {
     std::call_once(sorted_value_set_once_, [this] {
       if (searchable_value_set_.is_arraylike()) {
         // Best effort: a failure only disables the simplification of `is_in`
@@ -226,39 +204,33 @@ struct SetLookupStateBase : public KernelState, public RangeEvaluator {
         ExecContext exec_context(searchable_value_set_pool_);
         sorted_value_set_ =
             SortValueSet(searchable_value_set_, value_set_type, &exec_context)
-                .ValueOr(SortedValueSet{});
+                .ValueOr(nullptr);
         searchable_value_set_ = Datum();
       }
     });
     return sorted_value_set_;
   }
 
-  static Result<SortedValueSet> SortValueSet(Datum value_set,
-                                             const std::shared_ptr<DataType>& target_type,
-                                             ExecContext* ctx) {
+  /// \return `value_set` cast to `target_type` and sorted with nulls removed, or
+  ///   nullptr if empty-chunked or containing NaN
+  static Result<std::shared_ptr<Array>> SortValueSet(
+      Datum value_set, const std::shared_ptr<DataType>& target_type, ExecContext* ctx) {
     if (!value_set.type()->Equals(*target_type)) {
       ARROW_ASSIGN_OR_RAISE(value_set,
                             Cast(value_set, CastOptions::Safe(target_type), ctx));
-    }
-    if (value_set.length() > kIsInMaxSortedValueSet ||
-        ExceedsSortedValueSetByteBudget(value_set)) {
-      ARROW_ASSIGN_OR_RAISE(auto bounds, ValueSetBounds(value_set, ctx));
-      return SortedValueSet{std::move(bounds), /*exact=*/false};
     }
     std::shared_ptr<Array> values;
     if (value_set.is_array()) {
       values = value_set.make_array();
     } else {
-      ARROW_ASSIGN_OR_RAISE(
-          values, Concatenate(value_set.chunked_array()->chunks(), ctx->memory_pool()));
+      const auto& chunks = value_set.chunked_array()->chunks();
+      if (chunks.empty()) return nullptr;
+      if (chunks.size() == 1) {
+        values = chunks[0];
+      } else {
+        ARROW_ASSIGN_OR_RAISE(values, Concatenate(chunks, ctx->memory_pool()));
+      }
     }
-    ARROW_ASSIGN_OR_RAISE(auto sorted, SortValues(values, ctx));
-    return SortedValueSet{std::move(sorted), /*exact=*/true};
-  }
-
-  /// \return `values` sorted with nulls removed, or nullptr if it contains NaN
-  static Result<std::shared_ptr<Array>> SortValues(const std::shared_ptr<Array>& values,
-                                                   ExecContext* ctx) {
     ARROW_ASSIGN_OR_RAISE(
         auto indices,
         SortIndices(*values, ArraySortOptions(SortOrder::Ascending, NullPlacement::AtEnd),
@@ -276,48 +248,11 @@ struct SetLookupStateBase : public KernelState, public RangeEvaluator {
     return sorted;
   }
 
-  /// \return the smallest and largest value of `values`, an empty array if it contains
-  ///   only nulls, or nullptr if it contains NaN
-  static Result<std::shared_ptr<Array>> ValueSetBounds(const Datum& values,
-                                                       ExecContext* ctx) {
-    const auto& type = values.type();
-    if (is_floating(type->id())) {
-      ARROW_ASSIGN_OR_RAISE(Datum is_nan, IsNan(values, ctx));
-      ARROW_ASSIGN_OR_RAISE(Datum any_nan,
-                            Any(is_nan, ScalarAggregateOptions::Defaults(), ctx));
-      if (any_nan.scalar_as<BooleanScalar>().value) return nullptr;
-    }
-    // `min_max` has no Duration kernel; compute extrema on zero-copy int64 views.
-    Datum min_max_input = values;
-    if (type->id() == Type::DURATION) {
-      if (values.is_array()) {
-        ARROW_ASSIGN_OR_RAISE(min_max_input, values.make_array()->View(int64()));
-      } else {
-        ArrayVector chunks;
-        for (const auto& chunk : values.chunked_array()->chunks()) {
-          ARROW_ASSIGN_OR_RAISE(auto viewed, chunk->View(int64()));
-          chunks.push_back(std::move(viewed));
-        }
-        min_max_input = std::make_shared<ChunkedArray>(std::move(chunks), int64());
-      }
-    }
-    ARROW_ASSIGN_OR_RAISE(Datum min_max,
-                          MinMax(min_max_input, ScalarAggregateOptions::Defaults(), ctx));
-    const auto& bounds = min_max.scalar_as<StructScalar>().value;
-    if (!bounds[0]->is_valid) return MakeEmptyArray(type, ctx->memory_pool());
-    ARROW_ASSIGN_OR_RAISE(auto builder,
-                          MakeBuilder(min_max_input.type(), ctx->memory_pool()));
-    RETURN_NOT_OK(builder->AppendScalar(*bounds[0]));
-    RETURN_NOT_OK(builder->AppendScalar(*bounds[1]));
-    ARROW_ASSIGN_OR_RAISE(auto result, builder->Finish());
-    return type->id() == Type::DURATION ? result->View(type) : result;
-  }
-
   mutable std::once_flag sorted_value_set_once_;
   // Released once sorted_value_set_ is computed.
   mutable Datum searchable_value_set_;
   MemoryPool* searchable_value_set_pool_ = default_memory_pool();
-  mutable SortedValueSet sorted_value_set_;
+  mutable std::shared_ptr<Array> sorted_value_set_;
 };
 
 template <typename Type>
@@ -539,7 +474,9 @@ struct InitStateVisitor {
     RETURN_NOT_OK(VisitTypeInline(*options.value_set.type(), this));
 
     if (keep_value_set && options.value_set.type()->Equals(*arg_type) &&
-        IsSearchableValueSetType(*options.value_set.type())) {
+        IsSearchableValueSetType(*options.value_set.type()) &&
+        options.value_set.length() <= kIsInMaxSortedValueSet &&
+        !ExceedsSortedValueSetByteBudget(options.value_set)) {
       // Retain the original (uncasted) value set so scans that never use range pruning
       // do not keep a casted copy alive; GetSortedValueSet() casts lazily if needed.
       checked_cast<SetLookupStateBase*>(result.get())
