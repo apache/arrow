@@ -64,7 +64,7 @@ static PyStructSequence_Desc MonthTupleDesc = {
 static PyTypeObject DayTimeTupleType = {};
 
 static PyStructSequence_Field DayTimeField[] = {
-    {"days", "The number days in the interval"},
+    {"days", "The number of days in the interval"},
     {"milliseconds", "The number of milliseconds in the interval"},
     {nullptr, nullptr}};
 
@@ -76,7 +76,7 @@ static PyTypeObject MonthDayNanoTupleType = {};
 
 static PyStructSequence_Field MonthDayNanoField[] = {
     {"months", "The number of months in the interval"},
-    {"days", "The number days in the interval"},
+    {"days", "The number of days in the interval"},
     {"nanoseconds", "The number of nanoseconds in the interval"},
     {nullptr, nullptr}};
 

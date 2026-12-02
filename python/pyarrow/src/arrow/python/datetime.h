@@ -223,7 +223,7 @@ ARROW_PYTHON_EXPORT
 Result<PyObject*> MonthIntervalArrayToPyList(const MonthIntervalArray& array);
 
 /// \brief Convert the Scalar object to a pyarrow.Month (or None if
-/// is isn't valid).
+/// it isn't valid).
 ARROW_PYTHON_EXPORT
 Result<PyObject*> MonthIntervalScalarToPyObject(const MonthIntervalScalar& scalar);
 
@@ -243,7 +243,7 @@ ARROW_PYTHON_EXPORT
 Result<PyObject*> DayTimeIntervalArrayToPyList(const DayTimeIntervalArray& array);
 
 /// \brief Convert the Scalar object to a pyarrow.DayTime (or None if
-/// is isn't valid).
+/// it isn't valid).
 ARROW_PYTHON_EXPORT
 Result<PyObject*> DayTimeIntervalScalarToPyObject(const DayTimeIntervalScalar& scalar);
 

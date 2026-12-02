@@ -4357,7 +4357,7 @@ def month_interval():
 
     Examples
     --------
-    Create an instance of an month_interval type:
+    Create an instance of a month_interval type:
 
     >>> import pyarrow as pa
     >>> pa.month_interval()
@@ -4395,7 +4395,7 @@ def day_time_interval():
 
     Examples
     --------
-    Create an instance of an day_time_interval type:
+    Create an instance of a day_time_interval type:
 
     >>> import pyarrow as pa
     >>> pa.day_time_interval()
