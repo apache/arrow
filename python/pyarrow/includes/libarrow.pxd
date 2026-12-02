@@ -1387,15 +1387,11 @@ cdef extern from "arrow/api.h" namespace "arrow" nogil:
 
     cdef cppclass CMonthIntervalScalar \
             "arrow::MonthIntervalScalar"(CScalar):
-        int32_t value
-
-    cdef cppclass CDayMilliseconds" arrow::DayTimeIntervalType::DayMilliseconds":
-        int32_t days
-        int32_t milliseconds
+        pass
 
     cdef cppclass CDayTimeIntervalScalar \
             "arrow::DayTimeIntervalScalar"(CScalar):
-        CDayMilliseconds value
+        pass
 
     cdef cppclass CMonthDayNanoIntervalScalar \
             "arrow::MonthDayNanoIntervalScalar"(CScalar):
