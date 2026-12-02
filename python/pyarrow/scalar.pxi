@@ -916,14 +916,6 @@ cdef class MonthIntervalScalar(Scalar):
         """
         return self.as_py()
 
-    def __repr__(self):
-        return '<pyarrow.{}: {}>'.format(
-            self.__class__.__name__, frombytes(self.wrapped.get().ToString())
-        )
-
-    def __str__(self):
-        return frombytes(self.wrapped.get().ToString())
-
     def as_py(self, *, maps_as_pydicts=None):
         """
         Return this value as a pyarrow.Month.
@@ -958,14 +950,6 @@ cdef class DayTimeIntervalScalar(Scalar):
         Same as self.as_py()
         """
         return self.as_py()
-
-    def __repr__(self):
-        return '<pyarrow.{}: {}>'.format(
-            self.__class__.__name__, frombytes(self.wrapped.get().ToString())
-        )
-
-    def __str__(self):
-        return frombytes(self.wrapped.get().ToString())
 
     def as_py(self, *, maps_as_pydicts=None):
         """

@@ -4383,7 +4383,7 @@ def month_interval():
     or select a scalar with the same type:
 
     >>> pc.month_interval_between(arr1, arr2)[0]
-    <pyarrow.MonthIntervalScalar: 4M>
+    <pyarrow.MonthIntervalScalar: Month(months=4)>
     """
     return primitive_type(_Type_INTERVAL_MONTHS)
 
@@ -4420,7 +4420,7 @@ def day_time_interval():
     or select a scalar with the same type:
 
     >>> pc.day_time_interval_between(arr1, arr2)[0]
-    <pyarrow.DayTimeIntervalScalar: 125d0ms>
+    <pyarrow.DayTimeIntervalScalar: DayTime(days=125, milliseconds=0)>
     """
     return primitive_type(_Type_INTERVAL_DAY_TIME)
 
