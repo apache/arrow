@@ -1002,12 +1002,17 @@ int64_t ColumnWriterImpl::RleEncodeLevels(const void* src_buffer,
   }
   cache.num_levels = -1;
 
+  // V1 data pages include the length of the encoded levels as a prefix
   const int32_t prefix_size =
       include_length_prefix ? static_cast<int32_t>(sizeof(int32_t)) : 0;
+
+  // The RLE buffer size includes room for the largest run the encoder may still write
   const int64_t capacity =
       static_cast<int64_t>(LevelEncoder::MaxBufferSize(Encoding::RLE, max_level, count)) +
       prefix_size;
-  PARQUET_THROW_NOT_OK(dest_buffer->Resize(capacity, false));
+
+  // Keep the allocated space for later pages when resizing to a smaller size
+  PARQUET_THROW_NOT_OK(dest_buffer->Resize(capacity, /*shrink_to_fit=*/false));
   level_encoder_.Init(Encoding::RLE, max_level, count,
                       dest_buffer->mutable_data() + prefix_size,
                       static_cast<int>(dest_buffer->size() - prefix_size));
