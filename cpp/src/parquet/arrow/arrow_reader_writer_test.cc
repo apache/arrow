@@ -3828,6 +3828,8 @@ TEST(ArrowReadWrite, FixedSizeListFallbackMatchesList) {
   const std::vector<std::vector<std::string>> cases = {
       {R"([{"root": [1, 2, 3]}])", R"([{"root": [4, 5, 6]}, {"root": [7, 8, 9]}])"},
       {R"([{"root": [1, 2, 3]}])", R"([{"root": null}, {"root": [4, null, 6]}])"},
+      {R"([{"root": [1, 2, 3]}])", R"([{"root": [4, null, 6]}])",
+       R"([{"root": [7, 8, 9]}])"},
   };
   auto item = ::arrow::field("item", ::arrow::int32());
   auto fixed_schema =
