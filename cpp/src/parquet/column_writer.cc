@@ -1557,7 +1557,8 @@ class TypedColumnWriterImpl : public ColumnWriterImpl,
         num_levels % list_size != 0 || values.null_count() != 0) {
       return Status::Invalid("Invalid input for fixed-size-list writing");
     }
-    if ((fixed_size_list_size_ == 0 && num_buffered_values_ != 0) ||
+    if ((fixed_size_list_size_ == 0 &&
+         (rows_written_ != 0 || num_buffered_values_ != 0)) ||
         (fixed_size_list_size_ != 0 && fixed_size_list_size_ != list_size)) {
       return Status::Invalid("Cannot mix fixed-size-list writing paths");
     }

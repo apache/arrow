@@ -1326,13 +1326,15 @@ TEST(TestLevelEncoder, EncodeFixedSizeListRejectsInvalidInput) {
 
 class TestFixedSizeListWriter : public ::testing::Test {
  protected:
-  void MakeWriter(Type::type physical_type) {
+  void MakeWriter(Type::type physical_type,
+                  std::shared_ptr<WriterProperties> properties =
+                      WriterProperties::Builder().disable_dictionary()->build()) {
     auto item = PrimitiveNode::Make("item", Repetition::OPTIONAL, physical_type);
     auto repeated = GroupNode::Make("list", Repetition::REPEATED, {item});
     auto field =
         GroupNode::Make("root", Repetition::OPTIONAL, {repeated}, ConvertedType::LIST);
     schema_.Init(GroupNode::Make("schema", Repetition::REQUIRED, {field}));
-    properties_ = WriterProperties::Builder().disable_dictionary()->build();
+    properties_ = std::move(properties);
     metadata_ = ColumnChunkMetaDataBuilder::Make(properties_, schema_.Column(0));
     auto pager = PageWriter::Open(CreateOutputStream(), Compression::UNCOMPRESSED,
                                   metadata_.get());
@@ -1378,6 +1380,28 @@ TEST_F(TestFixedSizeListWriter, RejectsMixedWritingMethods) {
           .IsInvalid());
   ASSERT_OK(internal::WriteArrowFixedSizeList(*writer_, 3, *values, &context_));
   EXPECT_EQ(4, writer_->rows_written());
+}
+
+// Check that the regular writer cannot switch to the shortcut after writing a page
+TEST_F(TestFixedSizeListWriter, RejectsFastPathAfterWritingPage) {
+  MakeWriter(Type::INT32, WriterProperties::Builder()
+                              .disable_dictionary()
+                              ->disable_write_page_index()
+                              ->data_page_version(ParquetDataPageVersion::V1)
+                              ->data_pagesize(1)
+                              ->build());
+  auto values = ::arrow::ArrayFromJSON(::arrow::int32(), "[1, 2, 3]");
+  const int16_t definitions[] = {3, 3, 3};
+  const int16_t repetitions[] = {0, 1, 1};
+  ASSERT_OK(writer_->WriteArrow(definitions, repetitions, 3, *values, &context_, true));
+  ASSERT_EQ(1, writer_->rows_written());
+  ASSERT_GT(writer_->total_bytes_written(), 0);
+  ASSERT_EQ(0, writer_->estimated_buffered_rep_level_bytes());
+
+  EXPECT_TRUE(
+      internal::WriteArrowFixedSizeList(*writer_, 3, *values, &context_).IsInvalid());
+  ASSERT_OK(writer_->WriteArrow(definitions, repetitions, 3, *values, &context_, true));
+  EXPECT_EQ(2, writer_->rows_written());
 }
 
 // Check that the shortcut rejects strings when called directly
