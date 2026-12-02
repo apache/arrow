@@ -18,6 +18,7 @@
 #include "arrow/csv/converter.h"
 
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <limits>
 #include <sstream>
@@ -36,6 +37,7 @@
 #include "arrow/type_traits.h"
 #include "arrow/util/checked_cast.h"
 #include "arrow/util/decimal.h"
+#include "arrow/util/int_util_overflow.h"
 #include "arrow/util/trie_internal.h"
 #include "arrow/util/utf8_internal.h"
 #include "arrow/util/value_parsing.h"  // IWYU pragma: keep
@@ -480,6 +482,52 @@ struct MultipleParsersTimestampValueDecoder : public ValueDecoder {
 };
 
 //
+// Value decoder for dates with user-defined parsers
+//
+
+template <typename T>
+struct DateParsersValueDecoder : public ValueDecoder {
+  using value_type = typename T::c_type;
+
+  using ValueDecoder::ValueDecoder;
+
+  Status Decode(const uint8_t* data, uint32_t size, bool quoted, value_type* out) {
+    TrimWhiteSpace(&data, &size);
+    for (const auto& parser : options_.date_parsers) {
+      int64_t seconds = 0;
+      bool zone_offset_present = false;
+      if (!(*parser)(reinterpret_cast<const char*>(data), size, TimeUnit::SECOND,
+                     &seconds, &zone_offset_present) ||
+          zone_offset_present) {
+        continue;
+      }
+      // Floor to the day, also before the epoch
+      const int64_t days =
+          std::chrono::floor<Days64>(std::chrono::seconds{seconds}).count();
+      if constexpr (std::is_same_v<T, Date32Type>) {
+        if (days < std::numeric_limits<value_type>::min() ||
+            days > std::numeric_limits<value_type>::max()) {
+          continue;
+        }
+        *out = static_cast<value_type>(days);
+      } else {
+        static_assert(std::is_same_v<T, Date64Type>);
+        if (arrow::internal::MultiplyWithOverflow(days, kMillisPerDay, out)) {
+          continue;
+        }
+      }
+      return Status::OK();
+    }
+    return GenericConversionError(type_, data, size);
+  }
+
+ protected:
+  // std::chrono::days may have a 32-bit count, too narrow for date64
+  using Days64 = std::chrono::duration<int64_t, std::chrono::days::period>;
+  static constexpr int64_t kMillisPerDay = 86400000;
+};
+
+//
 // Value decoder for durations
 //
 struct DurationValueDecoder : public ValueDecoder {
@@ -676,6 +724,23 @@ std::shared_ptr<Converter> MakeTimestampConverter(const std::shared_ptr<DataType
 }
 
 //
+// Concrete Converter factory for dates
+//
+
+template <template <typename, typename> class ConverterType, typename T>
+std::shared_ptr<Converter> MakeDateConverter(const std::shared_ptr<DataType>& type,
+                                             const ConvertOptions& options,
+                                             MemoryPool* pool) {
+  if (options.date_parsers.empty()) {
+    // Default to the built-in YYYY-MM-DD parser
+    return std::make_shared<ConverterType<T, NumericValueDecoder<T>>>(type, options,
+                                                                      pool);
+  }
+  return std::make_shared<ConverterType<T, DateParsersValueDecoder<T>>>(type, options,
+                                                                        pool);
+}
+
+//
 // Concrete Converter factory for reals
 //
 
@@ -746,8 +811,6 @@ Result<std::shared_ptr<Converter>> Converter::Make(const std::shared_ptr<DataTyp
     NUMERIC_CONVERTER_CASE(Type::FLOAT, FloatType)
     NUMERIC_CONVERTER_CASE(Type::DOUBLE, DoubleType)
     REAL_CONVERTER_CASE(Type::DECIMAL, Decimal128Type, DecimalValueDecoder)
-    NUMERIC_CONVERTER_CASE(Type::DATE32, Date32Type)
-    NUMERIC_CONVERTER_CASE(Type::DATE64, Date64Type)
     NUMERIC_CONVERTER_CASE(Type::TIME32, Time32Type)
     NUMERIC_CONVERTER_CASE(Type::TIME64, Time64Type)
     NUMERIC_CONVERTER_CASE(Type::DURATION, DurationType)
@@ -761,6 +824,14 @@ Result<std::shared_ptr<Converter>> Converter::Make(const std::shared_ptr<DataTyp
 
     case Type::TIMESTAMP:
       ptr = MakeTimestampConverter<PrimitiveConverter>(type, options, pool);
+      break;
+
+    case Type::DATE32:
+      ptr = MakeDateConverter<PrimitiveConverter, Date32Type>(type, options, pool);
+      break;
+
+    case Type::DATE64:
+      ptr = MakeDateConverter<PrimitiveConverter, Date64Type>(type, options, pool);
       break;
 
     case Type::STRING:

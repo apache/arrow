@@ -414,6 +414,19 @@ TEST_F(InferringColumnBuilderTest, SingleChunkDate) {
 
   CheckInferred(tg, {{"", "1970-01-04", "NA"}}, options,
                 {ArrayFromJSON(date32(), "[null, 3, null]")});
+
+  options.date_parsers = {TimestampParser::MakeStrptime("%Y/%m/%d")};
+  tg = TaskGroup::MakeSerial();
+  CheckInferred(tg, {{"", "1970/01/01", "2018/11/13"}}, options,
+                {ArrayFromJSON(date32(), "[null, 0, 17848]")});
+  tg = TaskGroup::MakeSerial();
+  CheckInferred(tg, {{"", "1970-01-04", "NA"}}, options,
+                {ArrayFromJSON(timestamp(TimeUnit::SECOND), "[null, 259200, null]")});
+
+  options.date_parsers = {TimestampParser::MakeISO8601()};
+  tg = TaskGroup::MakeSerial();
+  CheckInferred(tg, {{"", "1970-01-04", "2018-11-13 17:11:10"}}, options,
+                {ArrayFromJSON(date32(), "[null, 3, 17848]")});
 }
 
 TEST_F(InferringColumnBuilderTest, MultipleChunkDate) {
@@ -423,6 +436,23 @@ TEST_F(InferringColumnBuilderTest, MultipleChunkDate) {
   CheckInferred(tg, {{""}, {"1970-01-04"}, {"NA"}}, options,
                 {ArrayFromJSON(date32(), "[null]"), ArrayFromJSON(date32(), "[3]"),
                  ArrayFromJSON(date32(), "[null]")});
+
+  options.date_parsers = {TimestampParser::MakeStrptime("%Y/%m/%d")};
+  tg = TaskGroup::MakeSerial();
+  CheckInferred(tg, {{""}, {"1970/01/01"}, {"2018/11/13"}}, options,
+                {ArrayFromJSON(date32(), "[null]"), ArrayFromJSON(date32(), "[0]"),
+                 ArrayFromJSON(date32(), "[17848]")});
+  tg = TaskGroup::MakeSerial();
+  CheckInferred(tg, {{""}, {"1970-01-04"}, {"NA"}}, options,
+                {ArrayFromJSON(timestamp(TimeUnit::SECOND), "[null]"),
+                 ArrayFromJSON(timestamp(TimeUnit::SECOND), "[259200]"),
+                 ArrayFromJSON(timestamp(TimeUnit::SECOND), "[null]")});
+
+  options.date_parsers = {TimestampParser::MakeISO8601()};
+  tg = TaskGroup::MakeSerial();
+  CheckInferred(tg, {{""}, {"1970-01-04"}, {"2018-11-13 17:11:10"}}, options,
+                {ArrayFromJSON(date32(), "[null]"), ArrayFromJSON(date32(), "[3]"),
+                 ArrayFromJSON(date32(), "[17848]")});
 }
 
 TEST_F(InferringColumnBuilderTest, SingleChunkTime) {
