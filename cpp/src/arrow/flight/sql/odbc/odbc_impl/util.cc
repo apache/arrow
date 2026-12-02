@@ -27,6 +27,7 @@
 #include "arrow/type.h"
 #include "arrow/type_fwd.h"
 #include "arrow/util/checked_cast.h"
+#include "arrow/util/time.h"
 
 #include "arrow/flight/sql/odbc/odbc_impl/json_converter.h"
 
@@ -908,20 +909,6 @@ std::shared_ptr<Array> CheckConversion(const arrow::Result<Datum>& result) {
 }
 
 namespace {
-int64_t UnitsPerSecond(TimeUnit::type unit) {
-  switch (unit) {
-    case TimeUnit::SECOND:
-      return 1;
-    case TimeUnit::MILLI:
-      return 1000;
-    case TimeUnit::MICRO:
-      return 1000000;
-    case TimeUnit::NANO:
-      return 1000000000;
-  }
-  throw DriverException("Unrecognized time unit");
-}
-
 // Converts a time32/time64 array to a timestamp array of the same unit, holding
 // today's date plus the time of day.
 std::shared_ptr<Array> ConvertTimeToTodayTimestamp(
@@ -935,9 +922,10 @@ std::shared_ptr<Array> ConvertTimeToTodayTimestamp(
   }
   as_int = CheckConversion(arrow::compute::Cast(as_int, arrow::int64()));
 
+  const int64_t units_per_second =
+      arrow::util::GetTimestampConversion(TimeUnit::SECOND, unit).second;
   auto shifted = CheckConversion(arrow::compute::Add(
-      as_int,
-      std::make_shared<Int64Scalar>(GetTodayTimeFromEpoch() * UnitsPerSecond(unit))));
+      as_int, std::make_shared<Int64Scalar>(GetTodayTimeFromEpoch() * units_per_second)));
 
   return CheckConversion(arrow::compute::Cast(shifted, arrow::timestamp(unit)));
 }

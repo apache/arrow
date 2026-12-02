@@ -24,6 +24,7 @@
 #include "arrow/testing/gtest_util.h"
 #include "arrow/testing/util.h"
 #include "arrow/util/checked_cast.h"
+#include "arrow/util/time.h"
 #include "gtest/gtest.h"
 
 namespace arrow::flight::sql::odbc {
@@ -66,20 +67,6 @@ void TestArrayConversion(const std::vector<std::string>& input,
   AssertConvertedArray(expected_array, converted_array, input.size(), arrow_type);
 }
 
-int64_t UnitsPerSecond(TimeUnit::type unit) {
-  switch (unit) {
-    case TimeUnit::SECOND:
-      return 1;
-    case TimeUnit::MILLI:
-      return 1000;
-    case TimeUnit::MICRO:
-      return 1000000;
-    case TimeUnit::NANO:
-      return 1000000000;
-  }
-  return 0;
-}
-
 // The converted timestamp must keep the unit of the time array: today's date plus
 // the time of day, with the input values otherwise untouched.
 template <typename TimeArrowType>
@@ -93,10 +80,12 @@ void TestTimeToTimestampConversion(
                                                                  &original_array);
 
   const auto seconds_from_epoch = GetTodayTimeFromEpoch();
+  const int64_t units_per_second =
+      arrow::util::GetTimestampConversion(TimeUnit::SECOND, unit).second;
   std::vector<int64_t> expected_data;
   expected_data.reserve(input.size());
   for (const auto& item : input) {
-    expected_data.emplace_back(item + seconds_from_epoch * UnitsPerSecond(unit));
+    expected_data.emplace_back(item + seconds_from_epoch * units_per_second);
   }
 
   std::shared_ptr<Array> expected;
