@@ -2738,6 +2738,7 @@ cdef class MonthIntervalArray(Array):
         -------
         lst : list
         """
+        self._assert_cpu()
         cdef:
             CResult[PyObject*] maybe_py_list
             PyObject* py_list
@@ -2769,6 +2770,7 @@ cdef class DayTimeIntervalArray(Array):
         -------
         lst : list
         """
+        self._assert_cpu()
         cdef:
             CResult[PyObject*] maybe_py_list
             PyObject* py_list
@@ -2800,6 +2802,7 @@ cdef class MonthDayNanoIntervalArray(Array):
         -------
         lst : list
         """
+        self._assert_cpu()
         cdef:
             CResult[PyObject*] maybe_py_list
             PyObject* py_list
