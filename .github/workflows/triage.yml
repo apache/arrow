@@ -61,7 +61,42 @@ jobs:
               return ts;
             };
 
-            // 1. Label recent PRs opened by first-time contributors
+            // 1. Close PRs still in 'Status: Needs triage' after CLOSE_AFTER_DAYS days
+            const items = await github.paginate(github.rest.issues.listForRepo, {
+              ...repo,
+              state: 'open',
+              labels: LABEL,
+              per_page: 100,
+            });
+
+            for (const item of items) {
+              if (!item.pull_request) continue;
+              const createdAt = Date.parse(item.created_at);
+              if (now - createdAt < CLOSE_AFTER_DAYS * DAY_MS) continue;
+              if (now - ((await lastLabeledAt(item.number)) ?? createdAt) < CLOSE_AFTER_DAYS * DAY_MS) continue;
+
+              await github.rest.issues.createComment({
+                ...repo,
+                issue_number: item.number,
+                body: [
+                  `Thank you for your contribution! This pull request has been automatically closed because it remained in \`${LABEL}\` for more than ${CLOSE_AFTER_DAYS} days without being picked up for review.`,
+                  '',
+                  `Due to limited maintainer review capacity, first-time pull requests that are not triaged within ${CLOSE_AFTER_DAYS} days are closed automatically. This is not necessarily a rejection of your change. If you would like to pursue it further, please discuss the problem and approach on the linked GitHub issue (or on the [dev@arrow.apache.org](https://lists.apache.org/list.html?dev@arrow.apache.org) mailing list for broader changes) rather than commenting here. Please do not \`@\`-mention individual maintainers to request a review or reopen.`,
+                ].join('\n'),
+              });
+              await github.rest.pulls.update({
+                ...repo,
+                pull_number: item.number,
+                state: 'closed',
+              });
+              await github.rest.issues.removeLabel({
+                ...repo,
+                issue_number: item.number,
+                name: LABEL,
+              });
+            }
+
+            // 2. Label recent PRs opened by first-time contributors
             let done = false;
             for await (const { data: prs } of github.paginate.iterator(
               github.rest.pulls.list,
@@ -87,39 +122,4 @@ jobs:
                 });
               }
               if (done) break;
-            }
-
-            // 2. Close PRs still in 'Status: Needs triage' after CLOSE_AFTER_DAYS days
-            const items = await github.paginate(github.rest.issues.listForRepo, {
-              ...repo,
-              state: 'open',
-              labels: LABEL,
-              per_page: 100,
-            });
-
-            for (const item of items) {
-              if (!item.pull_request) continue;
-              const createdAt = Date.parse(item.created_at);
-              if (now - createdAt < CLOSE_AFTER_DAYS * DAY_MS) continue;
-              if (now - ((await lastLabeledAt(item.number)) ?? createdAt) < CLOSE_AFTER_DAYS * DAY_MS) continue;
-
-              await github.rest.issues.createComment({
-                ...repo,
-                issue_number: item.number,
-                body: [
-                  `Thank you for your contribution! This pull request has been automatically closed because it remained in \`${LABEL}\` for more than ${CLOSE_AFTER_DAYS} days without being picked up for review.`,
-                  '',
-                  'This is due to limited maintainer triage and review capacity and is not necessarily a rejection of your change. We encourage you to discuss the motivation and approach with Arrow maintainers on the linked GitHub issue (or open a new issue if one does not exist yet). Once a maintainer picks it up, this PR can be reopened—feel free to leave a comment here if you believe it was closed in error.',
-                ].join('\n'),
-              });
-              await github.rest.pulls.update({
-                ...repo,
-                pull_number: item.number,
-                state: 'closed',
-              });
-              await github.rest.issues.removeLabel({
-                ...repo,
-                issue_number: item.number,
-                name: LABEL,
-              });
             }
