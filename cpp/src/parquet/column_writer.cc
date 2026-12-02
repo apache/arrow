@@ -33,6 +33,7 @@
 #include "arrow/status.h"
 #include "arrow/type.h"
 #include "arrow/type_traits.h"
+#include "arrow/util/bit_run_reader.h"
 #include "arrow/util/bit_stream_utils_internal.h"
 #include "arrow/util/bit_util.h"
 #include "arrow/util/bitmap_ops.h"
@@ -2110,6 +2111,27 @@ Status TypedColumnWriterImpl<ParquetType>::WriteArrowDictionary(
 // ----------------------------------------------------------------------
 // Direct Arrow write path
 
+namespace {
+
+// Keep one output slot per Arrow value; WriteBatchSpacedInternal uses the same indices.
+template <typename T, typename Convert>
+Status SerializeSpacedValues(const Array& array, T* out, Convert&& convert) {
+  return ::arrow::internal::VisitBitRuns(
+      array.null_count() == 0 ? nullptr : array.null_bitmap_data(), array.offset(),
+      array.length(), [&](int64_t start, int64_t length, bool valid) {
+        if (valid) {
+          for (int64_t i = start; i < start + length; ++i) {
+            out[i] = convert(i);
+          }
+        } else {
+          std::fill_n(out + start, length, T{});
+        }
+        return Status::OK();
+      });
+}
+
+}  // namespace
+
 template <typename ParquetType, typename ArrowType, typename Enable = void>
 struct SerializeFunctor {
   using ArrowCType = typename ArrowType::c_type;
@@ -2223,17 +2245,8 @@ struct SerializeFunctor<
 
   Status Serialize(const typename ::arrow::TypeTraits<ArrowType>::ArrayType& array,
                    ArrowWriteContext* ctx, value_type* out) {
-    if (array.null_count() == 0) {
-      for (int64_t i = 0; i < array.length(); i++) {
-        out[i] = TransferValue(array.Value(i));
-      }
-    } else {
-      for (int64_t i = 0; i < array.length(); i++) {
-        out[i] = array.IsValid(i) ? TransferValue(array.Value(i)) : 0;
-      }
-    }
-
-    return Status::OK();
+    return SerializeSpacedValues(
+        array, out, [&](int64_t i) { return TransferValue(array.Value(i)); });
   }
 
  private:
@@ -2363,29 +2376,36 @@ struct SerializeFunctor<Int64Type, ::arrow::TimestampType> {
     auto target_type = ::arrow::timestamp(target_unit);
     bool truncation_allowed = ctx->properties->truncated_timestamps_allowed();
 
+    const auto* valid_bits = array.null_count() == 0 ? nullptr : array.null_bitmap_data();
+
     auto DivideBy = [&](const int64_t factor) {
-      for (int64_t i = 0; i < array.length(); i++) {
-        if (!truncation_allowed && array.IsValid(i) && (values[i] % factor != 0)) {
-          return Status::Invalid("Casting from ", source_type.ToString(), " to ",
-                                 target_type->ToString(),
-                                 " would lose data: ", values[i]);
-        }
-        out[i] = values[i] / factor;
-      }
-      return Status::OK();
+      return ::arrow::internal::VisitSetBitRuns(
+          valid_bits, array.offset(), array.length(), [&](int64_t start, int64_t length) {
+            for (int64_t i = start; i < start + length; ++i) {
+              if (!truncation_allowed && values[i] % factor != 0) {
+                return Status::Invalid("Casting from ", source_type.ToString(), " to ",
+                                       target_type->ToString(),
+                                       " would lose data: ", values[i]);
+              }
+              out[i] = values[i] / factor;
+            }
+            return Status::OK();
+          });
     };
 
     auto MultiplyBy = [&](const int64_t factor) {
-      for (int64_t i = 0; i < array.length(); i++) {
-        if (array.IsValid(i) &&
-            ARROW_PREDICT_FALSE(::arrow::internal::MultiplyWithOverflowGeneric(
-                values[i], factor, &out[i]))) {
-          return Status::Invalid("Integer overflow when casting timestamp value ",
-                                 values[i], " from ", source_type.ToString(), " to ",
-                                 target_type->ToString());
-        }
-      }
-      return Status::OK();
+      return ::arrow::internal::VisitSetBitRuns(
+          valid_bits, array.offset(), array.length(), [&](int64_t start, int64_t length) {
+            for (int64_t i = start; i < start + length; ++i) {
+              if (ARROW_PREDICT_FALSE(::arrow::internal::MultiplyWithOverflowGeneric(
+                      values[i], factor, &out[i]))) {
+                return Status::Invalid("Integer overflow when casting timestamp value ",
+                                       values[i], " from ", source_type.ToString(),
+                                       " to ", target_type->ToString());
+              }
+            }
+            return Status::OK();
+          });
     };
 
     const auto& coercion = kTimestampCoercionFactors[static_cast<int>(source_unit)]
@@ -2596,18 +2616,9 @@ struct SerializeFunctor<
     AllocateScratch(array, ctx);
     auto offset = Offset(array);
 
-    if (array.null_count() == 0) {
-      for (int64_t i = 0; i < array.length(); i++) {
-        out[i] = FixDecimalEndianness(array.GetValue(i), offset);
-      }
-    } else {
-      for (int64_t i = 0; i < array.length(); i++) {
-        out[i] = array.IsValid(i) ? FixDecimalEndianness(array.GetValue(i), offset)
-                                  : FixedLenByteArray();
-      }
-    }
-
-    return Status::OK();
+    return SerializeSpacedValues(array, out, [&](int64_t i) {
+      return FixDecimalEndianness(array.GetValue(i), offset);
+    });
   }
 
  private:
@@ -2668,16 +2679,8 @@ template <>
 struct SerializeFunctor<::parquet::FLBAType, ::arrow::HalfFloatType> {
   Status Serialize(const ::arrow::HalfFloatArray& array, ArrowWriteContext*, FLBA* out) {
     const uint16_t* values = array.raw_values();
-    if (array.null_count() == 0) {
-      for (int64_t i = 0; i < array.length(); ++i) {
-        out[i] = ToFLBA(&values[i]);
-      }
-    } else {
-      for (int64_t i = 0; i < array.length(); ++i) {
-        out[i] = array.IsValid(i) ? ToFLBA(&values[i]) : FLBA{};
-      }
-    }
-    return Status::OK();
+    return SerializeSpacedValues(array, out,
+                                 [&](int64_t i) { return ToFLBA(&values[i]); });
   }
 
  private:
