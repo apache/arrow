@@ -38,9 +38,19 @@ cdef extern from "arrow/python/api.h" namespace "arrow::py":
 
 
 cdef extern from "arrow/python/api.h" namespace "arrow::py::internal":
+    object NewMonthTupleType()
+    object NewDayTimeTupleType()
     object NewMonthDayNanoTupleType()
+    CResult[PyObject*] MonthIntervalArrayToPyList(
+        const CMonthIntervalArray& array)
+    CResult[PyObject*] DayTimeIntervalArrayToPyList(
+        const CDayTimeIntervalArray& array)
     CResult[PyObject*] MonthDayNanoIntervalArrayToPyList(
         const CMonthDayNanoIntervalArray& array)
+    CResult[PyObject*] MonthIntervalScalarToPyObject(
+        const CMonthIntervalScalar& scalar)
+    CResult[PyObject*] DayTimeIntervalScalarToPyObject(
+        const CDayTimeIntervalScalar& scalar)
     CResult[PyObject*] MonthDayNanoIntervalScalarToPyObject(
         const CMonthDayNanoIntervalScalar& scalar)
 
