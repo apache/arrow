@@ -27,7 +27,9 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include "arrow/array/builder_binary.h"
 #include "arrow/array/builder_primitive.h"
+#include "arrow/array/util.h"
 #include "arrow/compute/expression_internal.h"
 #include "arrow/compute/function_internal.h"
 #include "arrow/compute/registry.h"
@@ -2138,7 +2140,9 @@ TEST(Expression, SimplifyWithNullableRangeGuarantee) {
       .Expect(not_(true_unless_null(i32)));
 
   // A range which may be null is applied after the other members of the guarantee,
-  // so that a comparison against those is not offered what a call folds to
+  // so that literals folded from it are not offered to existing comparisons against
+  // non-null floating point bounds (which do not account for NaN; see
+  // https://github.com/apache/arrow/issues/51491).
   Simplify{greater(f64, cast(is_in("[10, 11]"), float64()))}
       .WithGuarantee(and_(nullable_range, greater_equal(f64, literal(1.0))))
       .Expect(greater(f64, literal(0.0)));
@@ -2478,10 +2482,108 @@ TEST(Expression, SimplifyIsInLargeValueSet) {
       false);
   Simplify{or_(is_in_gapped, greater(u32, u32_literal(5)))}.WithGuarantee(in_gap).Expect(
       greater(u32, u32_literal(5)));
-  // ... after them, so that a comparison is not offered what the call folds to
+  // ... after them, so that literals folded from range evaluation are not offered to
+  // existing comparisons against non-null floating point bounds (which do not account
+  // for NaN; see https://github.com/apache/arrow/issues/51491).
   Simplify{greater(f64, cast(is_in_gapped, float64()))}
       .WithGuarantee(and_(in_gap, greater_equal(f64, literal(1.0))))
       .Expect(greater(f64, literal(0.0)));
+
+  // Variable-width sets exceeding the exact-sort byte budget fall back to min/max.
+  {
+    StringBuilder b;
+    for (int i = 0; i < 500; ++i) ASSERT_OK(b.Append("a" + std::string(10000, 'a')));
+    for (int i = 0; i < 500; ++i) ASSERT_OK(b.Append("z" + std::string(10000, 'z')));
+    ASSERT_OK_AND_ASSIGN(auto big_strings, b.Finish());
+    ProxyMemoryPool str_pool(default_memory_pool());
+    ExecContext str_ctx(&str_pool);
+    ASSERT_OK_AND_ASSIGN(auto bound, call("is_in", {str}, SetLookupOptions{big_strings})
+                                         .Bind(*kBoringSchema, &str_ctx));
+    auto alloc = str_pool.total_bytes_allocated();
+    EXPECT_THAT(SimplifyWithGuarantee(bound, greater(str, literal("z~"))),
+                ResultWith(literal(false)));
+    EXPECT_LT(str_pool.total_bytes_allocated() - alloc, 1 << 20);
+    EXPECT_THAT(SimplifyWithGuarantee(
+                    bound, and_(greater(str, literal("b")), less(str, literal("y")))),
+                ResultWith(bound));
+  }
+
+  // Duration sets above kIsInMaxSortedValueSet still prune via min/max bounds.
+  {
+    auto dur_type = duration(TimeUnit::SECOND);
+    auto dur = field_ref("dur");
+    auto dur_lit = [&](int64_t v) {
+      return literal(std::make_shared<DurationScalar>(v, dur_type));
+    };
+    ASSERT_OK_AND_ASSIGN(auto d1,
+                         MakeArrayFromScalar(DurationScalar(1, dur_type), 70000));
+    ASSERT_OK_AND_ASSIGN(auto d2,
+                         MakeArrayFromScalar(DurationScalar(100, dur_type), 70000));
+    auto dur_chunks = std::make_shared<ChunkedArray>(ArrayVector{d1, d2}, dur_type);
+    ASSERT_OK_AND_ASSIGN(auto bound, call("is_in", {dur}, SetLookupOptions{dur_chunks})
+                                         .Bind(*schema({field("dur", dur_type)})));
+    EXPECT_THAT(SimplifyWithGuarantee(bound, greater(dur, dur_lit(100))),
+                ResultWith(literal(false)));
+    EXPECT_THAT(SimplifyWithGuarantee(
+                    bound, and_(greater(dur, dur_lit(1)), less(dur, dur_lit(100)))),
+                ResultWith(bound));
+  }
+
+  // All-null sets above kIsInMaxSortedValueSet still follow null-matching rules.
+  {
+    ASSERT_OK_AND_ASSIGN(auto all_nulls, MakeArrayOfNull(int32(), 140000));
+    auto non_null = greater(i32, literal(0));
+    auto nullable = or_(non_null, is_null(i32));
+    Simplify{call("is_in", {i32}, SetLookupOptions{all_nulls, SetLookupOptions::SKIP})}
+        .WithGuarantee(nullable)
+        .Expect(false);
+    Simplify{call("is_in", {i32}, SetLookupOptions{all_nulls, SetLookupOptions::MATCH})}
+        .WithGuarantee(non_null)
+        .Expect(false);
+    Simplify{call("is_in", {i32}, SetLookupOptions{all_nulls, SetLookupOptions::MATCH})}
+        .WithGuarantee(nullable)
+        .ExpectUnchanged();
+    Simplify{
+        call("is_in", {i32}, SetLookupOptions{all_nulls, SetLookupOptions::EMIT_NULL})}
+        .WithGuarantee(nullable)
+        .Expect(not_(true_unless_null(i32)));
+    Simplify{
+        call("is_in", {i32}, SetLookupOptions{all_nulls, SetLookupOptions::INCONCLUSIVE})}
+        .WithGuarantee(nullable)
+        .Expect(null_literal(boolean()));
+  }
+
+  // Casted value sets are not retained across Bind(), and cast lazily on pruning.
+  {
+    ASSERT_OK_AND_ASSIGN(auto i32_set, MakeArrayFromScalar(Int32Scalar(1), 100000));
+    ProxyMemoryPool cast_pool(default_memory_pool());
+    ExecContext cast_ctx(&cast_pool);
+    ASSERT_OK_AND_ASSIGN(
+        auto bound,
+        call("is_in", {i64}, SetLookupOptions{i32_set}).Bind(*kBoringSchema, &cast_ctx));
+    EXPECT_GE(cast_pool.max_memory() - cast_pool.bytes_allocated(),
+              i32_set->length() * int64()->byte_width());
+    EXPECT_THAT(SimplifyWithGuarantee(bound, greater(i64, literal<int64_t>(10))),
+                ResultWith(literal(false)));
+  }
+
+  // MATCH with a null in the set and a nullable range does not sort or allocate.
+  {
+    ProxyMemoryPool null_pool(default_memory_pool());
+    ExecContext null_ctx(&null_pool);
+    auto set_with_null = ArrayFromJSON(int32(), concat_json(gapped, "[null]"));
+    ASSERT_OK_AND_ASSIGN(
+        auto bound,
+        call("is_in", {i32}, SetLookupOptions{set_with_null, SetLookupOptions::MATCH})
+            .Bind(*kBoringSchema, &null_ctx));
+    auto alloc = null_pool.total_bytes_allocated();
+    EXPECT_THAT(
+        SimplifyWithGuarantee(bound, or_(greater(i32, literal(200)), is_null(i32))),
+        ResultWith(bound));
+    EXPECT_EQ(null_pool.total_bytes_allocated(), alloc);
+    EXPECT_THAT(SimplifyWithGuarantee(bound, greater(i32, literal(200))),
+                ResultWith(literal(false)));
+  }
 }
 
 TEST(Expression, SimplifyIsInLargeValueSetNullMatching) {

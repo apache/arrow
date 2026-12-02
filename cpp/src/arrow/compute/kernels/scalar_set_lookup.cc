@@ -19,8 +19,10 @@
 #include <mutex>
 
 #include "arrow/array/array_base.h"
+#include "arrow/array/array_binary.h"
 #include "arrow/array/builder_base.h"
 #include "arrow/array/concatenate.h"
+#include "arrow/array/util.h"
 #include "arrow/compute/api_aggregate.h"
 #include "arrow/compute/api_scalar.h"
 #include "arrow/compute/api_vector.h"
@@ -55,6 +57,26 @@ namespace {
 /// and largest value are cheap to find at any length and rule out as much when the
 /// values are clustered, but nothing which lies between them.
 constexpr int64_t kIsInMaxSortedValueSet = 1 << 17;
+
+/// Variable-width value sets above this payload size also fall back to min/max bounds.
+constexpr int64_t kIsInMaxSortedValueSetBytes = 8 << 20;
+
+bool ExceedsSortedValueSetByteBudget(const Datum& value_set) {
+  if (!is_base_binary_like(value_set.type()->id())) return false;
+  auto bytes = [](const Array& a) -> int64_t {
+    return is_binary_like(a.type_id())
+               ? checked_cast<const BinaryArray&>(a).total_values_length()
+               : checked_cast<const LargeBinaryArray&>(a).total_values_length();
+  };
+  if (value_set.is_array()) {
+    return bytes(*value_set.make_array()) > kIsInMaxSortedValueSetBytes;
+  }
+  int64_t total = 0;
+  for (const auto& chunk : value_set.chunked_array()->chunks()) {
+    if ((total += bytes(*chunk)) > kIsInMaxSortedValueSetBytes) return true;
+  }
+  return false;
+}
 
 /// Whether a (valid) scalar of a floating point type is NaN.
 bool IsNaNScalar(const Scalar& value) {
@@ -116,6 +138,13 @@ struct SetLookupStateBase : public KernelState, public RangeEvaluator {
       if (!(*bound)->is_valid || IsNaNScalar(**bound)) return RangeEvaluation::kUnknown;
     }
 
+    // A null in a MATCH value set matches nulls in a nullable range regardless of
+    // non-null values.
+    if (null_matching_behavior == SetLookupOptions::MATCH && value_set_has_null &&
+        range.nullable) {
+      return RangeEvaluation::kUnknown;
+    }
+
     // Only now materialize the (lazily sorted) value set.
     const SortedValueSet& sorted_value_set = GetSortedValueSet();
     const std::shared_ptr<Array>& sorted = sorted_value_set.values;
@@ -132,7 +161,7 @@ struct SetLookupStateBase : public KernelState, public RangeEvaluator {
     };
     int64_t begin = 0;
     int64_t end = sorted->length();
-    if (range.lower) {
+    if (sorted->length() > 0 && range.lower) {
       // The first value not less than (or, for an exclusive bound, greater than) it
       auto index =
           search(range.lower, range.lower_inclusive ? SearchSortedOptions::Left
@@ -140,7 +169,7 @@ struct SetLookupStateBase : public KernelState, public RangeEvaluator {
       if (!index) return RangeEvaluation::kUnknown;
       begin = *index;
     }
-    if (range.upper) {
+    if (sorted->length() > 0 && range.upper) {
       auto index = search(range.upper, range.upper_inclusive ? SearchSortedOptions::Right
                                                              : SearchSortedOptions::Left);
       if (!index) return RangeEvaluation::kUnknown;
@@ -196,15 +225,23 @@ struct SetLookupStateBase : public KernelState, public RangeEvaluator {
         // against guarantees.
         ExecContext exec_context(searchable_value_set_pool_);
         sorted_value_set_ =
-            SortValueSet(searchable_value_set_, &exec_context).ValueOr(SortedValueSet{});
+            SortValueSet(searchable_value_set_, value_set_type, &exec_context)
+                .ValueOr(SortedValueSet{});
         searchable_value_set_ = Datum();
       }
     });
     return sorted_value_set_;
   }
 
-  static Result<SortedValueSet> SortValueSet(const Datum& value_set, ExecContext* ctx) {
-    if (value_set.length() > kIsInMaxSortedValueSet) {
+  static Result<SortedValueSet> SortValueSet(Datum value_set,
+                                             const std::shared_ptr<DataType>& target_type,
+                                             ExecContext* ctx) {
+    if (!value_set.type()->Equals(*target_type)) {
+      ARROW_ASSIGN_OR_RAISE(value_set,
+                            Cast(value_set, CastOptions::Safe(target_type), ctx));
+    }
+    if (value_set.length() > kIsInMaxSortedValueSet ||
+        ExceedsSortedValueSetByteBudget(value_set)) {
       ARROW_ASSIGN_OR_RAISE(auto bounds, ValueSetBounds(value_set, ctx));
       return SortedValueSet{std::move(bounds), /*exact=*/false};
     }
@@ -239,24 +276,41 @@ struct SetLookupStateBase : public KernelState, public RangeEvaluator {
     return sorted;
   }
 
-  /// \return the smallest and largest value of `values`, or nullptr if it contains NaN
-  ///   or only nulls
+  /// \return the smallest and largest value of `values`, an empty array if it contains
+  ///   only nulls, or nullptr if it contains NaN
   static Result<std::shared_ptr<Array>> ValueSetBounds(const Datum& values,
                                                        ExecContext* ctx) {
-    if (is_floating(values.type()->id())) {
+    const auto& type = values.type();
+    if (is_floating(type->id())) {
       ARROW_ASSIGN_OR_RAISE(Datum is_nan, IsNan(values, ctx));
       ARROW_ASSIGN_OR_RAISE(Datum any_nan,
                             Any(is_nan, ScalarAggregateOptions::Defaults(), ctx));
       if (any_nan.scalar_as<BooleanScalar>().value) return nullptr;
     }
+    // `min_max` has no Duration kernel; compute extrema on zero-copy int64 views.
+    Datum min_max_input = values;
+    if (type->id() == Type::DURATION) {
+      if (values.is_array()) {
+        ARROW_ASSIGN_OR_RAISE(min_max_input, values.make_array()->View(int64()));
+      } else {
+        ArrayVector chunks;
+        for (const auto& chunk : values.chunked_array()->chunks()) {
+          ARROW_ASSIGN_OR_RAISE(auto viewed, chunk->View(int64()));
+          chunks.push_back(std::move(viewed));
+        }
+        min_max_input = std::make_shared<ChunkedArray>(std::move(chunks), int64());
+      }
+    }
     ARROW_ASSIGN_OR_RAISE(Datum min_max,
-                          MinMax(values, ScalarAggregateOptions::Defaults(), ctx));
+                          MinMax(min_max_input, ScalarAggregateOptions::Defaults(), ctx));
     const auto& bounds = min_max.scalar_as<StructScalar>().value;
-    if (!bounds[0]->is_valid) return nullptr;
-    ARROW_ASSIGN_OR_RAISE(auto builder, MakeBuilder(values.type(), ctx->memory_pool()));
+    if (!bounds[0]->is_valid) return MakeEmptyArray(type, ctx->memory_pool());
+    ARROW_ASSIGN_OR_RAISE(auto builder,
+                          MakeBuilder(min_max_input.type(), ctx->memory_pool()));
     RETURN_NOT_OK(builder->AppendScalar(*bounds[0]));
     RETURN_NOT_OK(builder->AppendScalar(*bounds[1]));
-    return builder->Finish();
+    ARROW_ASSIGN_OR_RAISE(auto result, builder->Finish());
+    return type->id() == Type::DURATION ? result->View(type) : result;
   }
 
   mutable std::once_flag sorted_value_set_once_;
@@ -459,7 +513,9 @@ struct InitStateVisitor {
 
     if (!options.value_set.is_arraylike()) {
       return Status::Invalid("Set lookup value set must be Array or ChunkedArray");
-    } else if (!options.value_set.type()->Equals(*arg_type)) {
+    }
+    Datum original_value_set = options.value_set;
+    if (!options.value_set.type()->Equals(*arg_type)) {
       auto cast_result =
           Cast(options.value_set, CastOptions::Safe(arg_type.GetSharedPtr()),
                ctx->exec_context());
@@ -482,9 +538,13 @@ struct InitStateVisitor {
 
     RETURN_NOT_OK(VisitTypeInline(*options.value_set.type(), this));
 
-    if (keep_value_set && IsSearchableValueSetType(*options.value_set.type())) {
+    if (keep_value_set && options.value_set.type()->Equals(*arg_type) &&
+        IsSearchableValueSetType(*options.value_set.type())) {
+      // Retain the original (uncasted) value set so scans that never use range pruning
+      // do not keep a casted copy alive; GetSortedValueSet() casts lazily if needed.
       checked_cast<SetLookupStateBase*>(result.get())
-          ->SetSearchableValueSet(options.value_set, ctx->exec_context()->memory_pool());
+          ->SetSearchableValueSet(std::move(original_value_set),
+                                  ctx->exec_context()->memory_pool());
     }
     return std::move(result);
   }
