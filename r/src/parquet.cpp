@@ -21,9 +21,14 @@
 
 #if defined(ARROW_R_WITH_PARQUET)
 
+#include <algorithm>
+#include <utility>
+
 #include <arrow/table.h>
+#include <arrow/util/secure_string.h>
 #include <parquet/arrow/reader.h>
 #include <parquet/arrow/writer.h>
+#include <parquet/encryption/encryption.h>
 #include <parquet/exception.h>
 
 namespace parquet {
@@ -47,8 +52,17 @@ parquet___arrow___ArrowReaderProperties__Make(bool use_threads) {
 }
 
 // [[parquet::export]]
-std::shared_ptr<parquet::ReaderProperties> parquet___arrow___ReaderProperties__Make() {
-  return std::make_shared<parquet::ReaderProperties>();
+std::shared_ptr<parquet::ReaderProperties> parquet___arrow___ReaderProperties__Make(
+    cpp11::raws footer_key) {
+  auto properties = std::make_shared<parquet::ReaderProperties>();
+  if (footer_key.size() != 0) {
+    ::arrow::util::SecureString key(footer_key.size(), '\0');
+    std::copy_n(RAW(footer_key), footer_key.size(), key.as_span().begin());
+    parquet::FileDecryptionProperties::Builder decryption;
+    decryption.footer_key(std::move(key));
+    properties->file_decryption_properties(decryption.build());
+  }
+  return properties;
 }
 
 // [[parquet::export]]

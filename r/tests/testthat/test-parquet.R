@@ -460,6 +460,44 @@ test_that("deprecated int96 timestamp unit can be specified when reading Parquet
   expect_equal(result$some_datetime, table$some_datetime$cast(result$some_datetime$type))
 })
 
+test_that("Parquet reader properties accept an optional raw footer key", {
+  data <- tibble::tibble(x = c(1L, NA_integer_, 3L))
+  pq <- tempfile(fileext = ".parquet")
+  on.exit(unlink(pq), add = TRUE)
+  write_parquet(data, pq)
+  expect_identical(read_parquet(pq), data)
+  expect_identical(read_parquet(pq, reader_props = ParquetReaderProperties$create(NULL)), data)
+  expect_error(ParquetReaderProperties$create("not a raw key"), "raw vector")
+  expect_error(ParquetReaderProperties$create(raw(15L)), "raw vector")
+})
+
+test_that("read_parquet uses a uniform footer key for encrypted C++ Parquet", {
+  source_home <- Sys.getenv("ARROW_SOURCE_HOME", "..")
+  fixture <- file.path(
+    source_home, "cpp", "submodules", "parquet-testing", "data",
+    "uniform_encryption.parquet.encrypted"
+  )
+  skip_if_not(file.exists(fixture) || force_tests(), "Parquet encryption fixture not available")
+
+  props <- ParquetReaderProperties$create(footer_key = charToRaw("0123456789012345"))
+  result <- tryCatch(
+    read_parquet(fixture, col_select = boolean_field, reader_props = props),
+    error = function(err) {
+      if (!force_tests() && grepl(
+        "Calling encryption method in Arrow/Parquet built without OpenSSL",
+        conditionMessage(err),
+        fixed = TRUE
+      )) {
+        skip("Parquet encryption is not enabled")
+      }
+      stop(err)
+    }
+  )
+
+  expect_identical(names(result), "boolean_field")
+  expect_identical(result$boolean_field, (0:49) %% 2L == 0L)
+})
+
 test_that("Can read parquet with nested lists and maps", {
   # Construct the path to the parquet-testing submodule. This will search:
   # * $ARROW_SOURCE_HOME/cpp/submodules/parquet-testing/data

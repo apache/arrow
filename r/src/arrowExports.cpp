@@ -4155,14 +4155,15 @@ extern "C" SEXP _arrow_parquet___arrow___ArrowReaderProperties__Make(SEXP use_th
 
 // parquet.cpp
 #if defined(ARROW_R_WITH_PARQUET)
-std::shared_ptr<parquet::ReaderProperties> parquet___arrow___ReaderProperties__Make();
-extern "C" SEXP _arrow_parquet___arrow___ReaderProperties__Make(){
+std::shared_ptr<parquet::ReaderProperties> parquet___arrow___ReaderProperties__Make(cpp11::raws footer_key);
+extern "C" SEXP _arrow_parquet___arrow___ReaderProperties__Make(SEXP footer_key_sexp){
 BEGIN_CPP11
-	return cpp11::as_sexp(parquet___arrow___ReaderProperties__Make());
+	arrow::r::Input<cpp11::raws>::type footer_key(footer_key_sexp);
+	return cpp11::as_sexp(parquet___arrow___ReaderProperties__Make(footer_key));
 END_CPP11
 }
 #else
-extern "C" SEXP _arrow_parquet___arrow___ReaderProperties__Make(){
+extern "C" SEXP _arrow_parquet___arrow___ReaderProperties__Make(SEXP footer_key_sexp){
 	Rf_error("Cannot call parquet___arrow___ReaderProperties__Make(). See https://arrow.apache.org/docs/r/articles/install.html for help installing Arrow C++ libraries. ");
 }
 #endif
@@ -6174,7 +6175,7 @@ static const R_CallMethodDef CallEntries[] = {
 		{ "_arrow_ipc___MessageReader__ReadNextMessage", (DL_FUNC) &_arrow_ipc___MessageReader__ReadNextMessage, 1}, 
 		{ "_arrow_ipc___ReadMessage", (DL_FUNC) &_arrow_ipc___ReadMessage, 1}, 
 		{ "_arrow_parquet___arrow___ArrowReaderProperties__Make", (DL_FUNC) &_arrow_parquet___arrow___ArrowReaderProperties__Make, 1}, 
-		{ "_arrow_parquet___arrow___ReaderProperties__Make", (DL_FUNC) &_arrow_parquet___arrow___ReaderProperties__Make, 0}, 
+		{ "_arrow_parquet___arrow___ReaderProperties__Make", (DL_FUNC) &_arrow_parquet___arrow___ReaderProperties__Make, 1}, 
 		{ "_arrow_parquet___arrow___ReaderProperties__get_thrift_string_size_limit", (DL_FUNC) &_arrow_parquet___arrow___ReaderProperties__get_thrift_string_size_limit, 1}, 
 		{ "_arrow_parquet___arrow___ReaderProperties__set_thrift_string_size_limit", (DL_FUNC) &_arrow_parquet___arrow___ReaderProperties__set_thrift_string_size_limit, 2}, 
 		{ "_arrow_parquet___arrow___ReaderProperties__get_thrift_container_size_limit", (DL_FUNC) &_arrow_parquet___arrow___ReaderProperties__get_thrift_container_size_limit, 1}, 
