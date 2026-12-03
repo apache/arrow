@@ -1100,13 +1100,11 @@ std::string ConvertToDBMSVer(const std::string& str) {
 }
 
 int32_t GetDecimalTypeScale(const std::shared_ptr<DataType>& decimal_type) {
-  auto decimal128_type = std::dynamic_pointer_cast<Decimal128Type>(decimal_type);
-  return decimal128_type->scale();
+  return std::static_pointer_cast<DecimalType>(decimal_type)->scale();
 }
 
 int32_t GetDecimalTypePrecision(const std::shared_ptr<DataType>& decimal_type) {
-  auto decimal128_type = std::dynamic_pointer_cast<Decimal128Type>(decimal_type);
-  return decimal128_type->precision();
+  return std::static_pointer_cast<DecimalType>(decimal_type)->precision();
 }
 
 std::optional<bool> AsBool(const std::string& value) {
