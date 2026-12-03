@@ -146,6 +146,8 @@ def test_chunked_array_to_numpy():
 
 @pytest.mark.numpy
 def test_chunked_array_numpy_zero_copy():
+    from pyarrow.vendored.version import Version
+
     chunk = pa.array([1, 2, 3, 4]).slice(1, 2)
     data = pa.chunked_array([chunk])
     for result in (data.to_numpy(zero_copy_only=True),
