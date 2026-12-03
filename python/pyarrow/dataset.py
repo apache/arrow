@@ -618,7 +618,11 @@ RecordBatch or Table, iterable of RecordBatch, RecordBatchReader, or URI
             attempts will raise an error.
     schema : Schema, optional
         Optionally provide the Schema for the Dataset, in which case it will
-        not be inferred from the source.
+        not be inferred from the source. Otherwise the schema is inferred
+        from a single fragment only: a column that is all null in that
+        fragment becomes null-typed for the whole dataset, and scanning
+        files where the column has values can fail with an ArrowTypeError.
+        Pass ``schema`` explicitly to avoid this.
     format : FileFormat or str
         Currently "parquet", "ipc"/"arrow"/"feather", "csv", "json", and "orc" are
         supported. For Feather, only version 2 files are supported.
