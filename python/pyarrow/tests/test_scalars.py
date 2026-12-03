@@ -1040,6 +1040,14 @@ def test_arithmetic_dunders():
     assert (scl1 ** 2).equals(pc.power_checked(scl1, 2))
     assert (scl1 - scl2).equals(pc.subtract_checked(scl1, scl2))
 
+    # GH-55893: the Python scalar is the left operand.
+    scl = pa.scalar(3)
+    assert (6 + scl).equals(pc.add_checked(6, scl))
+    assert (6 - scl).equals(pc.subtract_checked(6, scl))
+    assert (6 * scl).equals(pc.multiply_checked(6, scl))
+    assert (6 / scl).equals(pc.divide_checked(6, scl))
+    assert (6 ** scl).equals(pc.power_checked(6, scl))
+
 
 def test_bitwise_dunders():
     # GH-32007
@@ -1051,6 +1059,14 @@ def test_bitwise_dunders():
     assert (scl1 ^ scl2).equals(pc.bit_wise_xor(scl1, scl2))
     assert (scl2 << scl1).equals(pc.shift_left_checked(scl2, scl1))
     assert (scl2 >> scl1).equals(pc.shift_right_checked(scl2, scl1))
+
+    # GH-55893: the Python scalar is the left operand.
+    scl = pa.scalar(3)
+    assert (6 & scl).equals(pc.bit_wise_and(6, scl))
+    assert (6 | scl).equals(pc.bit_wise_or(6, scl))
+    assert (6 ^ scl).equals(pc.bit_wise_xor(6, scl))
+    assert (6 << scl).equals(pc.shift_left_checked(6, scl))
+    assert (6 >> scl).equals(pc.shift_right_checked(6, scl))
 
 
 def test_dunders_unmatching_types():
@@ -1111,6 +1127,9 @@ def test_arithmetic_dunders_unknown_types(op):
     # Python will fallback to a TypeError
     with pytest.raises(TypeError, match="unsupported operand type\\(s\\)"):
         op(pa.scalar(1), object())
+    # GH-55893: the reflected operation must also reject unknown operands.
+    with pytest.raises(TypeError, match="unsupported operand type\\(s\\)"):
+        op(object(), pa.scalar(3))
 
 
 def test_arithmetic_dunder_raises_arrow_invalid():
