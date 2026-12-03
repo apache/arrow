@@ -2139,10 +2139,8 @@ TEST(Expression, SimplifyWithNullableRangeGuarantee) {
                          is_null(i32)))
       .Expect(not_(true_unless_null(i32)));
 
-  // A range which may be null is applied after the other members of the guarantee,
-  // so that literals folded from it are not offered to existing comparisons against
-  // non-null floating point bounds (which do not account for NaN; see
-  // https://github.com/apache/arrow/issues/51491).
+  // Nullable ranges run after non-null float bounds so `f64 > 0.0` is not folded to
+  // `true` (which ignores NaN; GH-51491).
   Simplify{greater(f64, cast(is_in("[10, 11]"), float64()))}
       .WithGuarantee(and_(nullable_range, greater_equal(f64, literal(1.0))))
       .Expect(greater(f64, literal(0.0)));
@@ -2457,9 +2455,7 @@ TEST(Expression, SimplifyIsInLargeValueSet) {
       false);
   Simplify{or_(is_in_gapped, greater(u32, u32_literal(5)))}.WithGuarantee(in_gap).Expect(
       greater(u32, u32_literal(5)));
-  // ... after them, so that literals folded from range evaluation are not offered to
-  // existing comparisons against non-null floating point bounds (which do not account
-  // for NaN; see https://github.com/apache/arrow/issues/51491).
+  // ... after non-null float bounds so `f64 > 0.0` is not folded to `true` (GH-51491).
   Simplify{greater(f64, cast(is_in_gapped, float64()))}
       .WithGuarantee(and_(in_gap, greater_equal(f64, literal(1.0))))
       .Expect(greater(f64, literal(0.0)));
@@ -2538,8 +2534,8 @@ TEST(Expression, SimplifyIsInLargeValueSetLimits) {
   {
     ProxyMemoryPool null_pool(default_memory_pool());
     ExecContext null_ctx(&null_pool);
-    auto set_with_null = ArrayFromJSON(
-        int32(), concat_json(make_range_json(1, 60), "[null]"));
+    auto set_with_null =
+        ArrayFromJSON(int32(), concat_json(make_range_json(1, 60), "[null]"));
     ASSERT_OK_AND_ASSIGN(
         auto bound,
         call("is_in", {i32}, SetLookupOptions{set_with_null, SetLookupOptions::MATCH})
