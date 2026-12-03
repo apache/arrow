@@ -28,75 +28,52 @@ permissions:
 jobs:
   triage:
     name: Label and Close Untriaged PRs
+    if: github.repository == 'apache/arrow'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       issues: write
       pull-requests: write
     steps:
-      - uses: actions/github-script@v9
+      - name: Close untriaged PRs
+        uses: actions/stale@v11
+        with:
+          only-pr-labels: "Status: Needs triage"
+          stale-pr-label: "Status: closed-untriaged"
+          stale-pr-message: |-
+            Thank you for your contribution! This pull request has been automatically closed because it remained in `Status: Needs triage` for more than 7 days without being picked up for review.
+
+            Due to limited maintainer review capacity, first-time pull requests that are not triaged within 7 days are closed automatically. This is not necessarily a rejection of your change. If you would like to pursue it further, please discuss the problem and approach on the linked GitHub issue (or on the [dev@arrow.apache.org](https://lists.apache.org/list.html?dev@arrow.apache.org) mailing list for broader changes) rather than commenting here. Please do not `@`-mention individual maintainers to request a review or reopen.
+          labels-to-remove-when-stale: "Status: Needs triage"
+          days-before-pr-stale: 7
+          days-before-pr-close: 0
+          ignore-pr-updates: true
+          remove-pr-stale-when-updated: false
+          # exclude issues
+          days-before-issue-stale: -1
+          days-before-issue-close: -1
+          operations-per-run: 100
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Label untriaged PRs
+        uses: actions/github-script@v9
         with:
           script: |
             const LABEL = 'Status: Needs triage';
             const TRUSTED = new Set(['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR']);
             const EXEMPT_USERS = new Set(['dependabot[bot]', 'github-actions[bot]']);
             const DAY_MS = 24 * 60 * 60 * 1000;
-            const CLOSE_AFTER_DAYS = 5;
             const now = Date.now();
             const repo = context.repo;
 
-            const lastLabeledAt = async (issue_number) => {
+            const wasEverLabeled = async (issue_number) => {
               const events = await github.paginate(github.rest.issues.listEvents, {
                 ...repo,
                 issue_number,
                 per_page: 100,
               });
-              let ts = null;
-              for (const e of events) {
-                if (e.event === 'labeled' && e.label?.name === LABEL) {
-                  const t = Date.parse(e.created_at);
-                  if (ts === null || t > ts) ts = t;
-                }
-              }
-              return ts;
+              return events.some((e) => e.event === 'labeled' && e.label?.name === LABEL);
             };
 
-            // 1. Close PRs still in 'Status: Needs triage' after CLOSE_AFTER_DAYS days
-            const items = await github.paginate(github.rest.issues.listForRepo, {
-              ...repo,
-              state: 'open',
-              labels: LABEL,
-              per_page: 100,
-            });
-
-            for (const item of items) {
-              if (!item.pull_request) continue;
-              const createdAt = Date.parse(item.created_at);
-              if (now - createdAt < CLOSE_AFTER_DAYS * DAY_MS) continue;
-              if (now - ((await lastLabeledAt(item.number)) ?? createdAt) < CLOSE_AFTER_DAYS * DAY_MS) continue;
-
-              await github.rest.issues.createComment({
-                ...repo,
-                issue_number: item.number,
-                body: [
-                  `Thank you for your contribution! This pull request has been automatically closed because it remained in \`${LABEL}\` for more than ${CLOSE_AFTER_DAYS} days without being picked up for review.`,
-                  '',
-                  `Due to limited maintainer review capacity, first-time pull requests that are not triaged within ${CLOSE_AFTER_DAYS} days are closed automatically. This is not necessarily a rejection of your change. If you would like to pursue it further, please discuss the problem and approach on the linked GitHub issue (or on the [dev@arrow.apache.org](https://lists.apache.org/list.html?dev@arrow.apache.org) mailing list for broader changes) rather than commenting here. Please do not \`@\`-mention individual maintainers to request a review or reopen.`,
-                ].join('\n'),
-              });
-              await github.rest.pulls.update({
-                ...repo,
-                pull_number: item.number,
-                state: 'closed',
-              });
-              await github.rest.issues.removeLabel({
-                ...repo,
-                issue_number: item.number,
-                name: LABEL,
-              });
-            }
-
-            // 2. Label recent PRs opened by first-time contributors
             let done = false;
             for await (const { data: prs } of github.paginate.iterator(
               github.rest.pulls.list,
@@ -111,7 +88,7 @@ jobs:
                   TRUSTED.has(pr.author_association) ||
                   EXEMPT_USERS.has(pr.user?.login) ||
                   pr.labels.some((l) => l.name === LABEL) ||
-                  (await lastLabeledAt(pr.number)) !== null
+                  (await wasEverLabeled(pr.number))
                 ) {
                   continue;
                 }
