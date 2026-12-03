@@ -493,7 +493,7 @@ cdef class ChunkedArray(_PandasConvertible):
 
     def to_numpy(self, zero_copy_only=False):
         """
-        Return a NumPy view or copy of this array (experimental).
+        Return a NumPy view or copy of this array.
 
         A single chunk may be returned as a zero-copy, read-only view.
         Multiple chunks or null values require a copy. This method does not
@@ -502,8 +502,7 @@ cdef class ChunkedArray(_PandasConvertible):
         Parameters
         ----------
         zero_copy_only : bool, default False
-            Introduced for signature consistence with pyarrow.Array.to_numpy.
-            This must be False here since NumPy arrays' buffer must be contiguous.
+            If True, raise an exception when conversion requires copying data.
 
         Returns
         -------
@@ -520,16 +519,13 @@ cdef class ChunkedArray(_PandasConvertible):
         if np is None:
             raise ImportError(
                 "Cannot return a numpy.ndarray if NumPy is not present")
-        if zero_copy_only:
-            raise ValueError(
-                "zero_copy_only must be False for pyarrow.ChunkedArray.to_numpy"
-            )
         cdef:
             PyObject* out
             PandasOptions c_options
             object values
 
         c_options.to_numpy = True
+        c_options.zero_copy_only = zero_copy_only
 
         with nogil:
             check_status(
@@ -546,6 +542,8 @@ cdef class ChunkedArray(_PandasConvertible):
         values = PyObject_to_object(out)
 
         if isinstance(values, dict):
+            if zero_copy_only:
+                raise ArrowInvalid("Cannot decode a dictionary without copying")
             values = np.take(values['dictionary'], values['indices'])
 
         return values
@@ -553,12 +551,17 @@ cdef class ChunkedArray(_PandasConvertible):
     def __array__(self, dtype=None, copy=None):
         self._assert_cpu()
         if copy is False:
-            raise ValueError(
-                "Unable to avoid a copy while creating a numpy array as requested "
-                "(converting a pyarrow.ChunkedArray always results in a copy).\n"
-                "If using `np.array(obj, copy=False)` replace it with "
-                "`np.asarray(obj)` to allow a copy when needed"
-            )
+            try:
+                values = self.to_numpy(zero_copy_only=True)
+            except ArrowInvalid:
+                raise ValueError(
+                    "Unable to avoid a copy while creating a numpy array as requested.\n"
+                    "If using `np.array(obj, copy=False)` replace it with "
+                    "`np.asarray(obj)` to allow a copy when needed"
+                )
+            if dtype is not None and np.dtype(dtype) != values.dtype:
+                raise ValueError("Unable to avoid a copy while converting the dtype")
+            return values
         values = self.to_numpy()
         if copy is True and not values.flags.writeable:
             return np.array(values, dtype=dtype, copy=True)
