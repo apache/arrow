@@ -39,6 +39,9 @@ def test_io_buffers_and_streams() -> None:
     rbuf.resize(16)
     check(assert_type(buf.equals(rbuf), bool), bool)
 
+    check(assert_type(pa.allocate_buffer(8, None, True), pa.ResizableBuffer),
+          pa.ResizableBuffer)
+
     sink = pa.BufferOutputStream()
     sink.write(b"hello")
     out = sink.getvalue()
@@ -147,5 +150,5 @@ def test_invalid_usage() -> None:
         pa.BufferOutputStream().write("text")  # type: ignore[arg-type]
         pa.BufferReader(b"abc").readinto("text")  # type: ignore[arg-type]
         pa.BufferOutputStream().writelines(["text"])  # type: ignore[list-item]
-        pa.allocate_buffer("not an int")  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
+        pa.allocate_buffer("not an int")  # type: ignore[call-overload]
         pa.compress(b"abc", codec="invalid")  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501

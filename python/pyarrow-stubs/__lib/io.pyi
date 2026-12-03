@@ -149,10 +149,6 @@ class ResizableBuffer(Buffer):
 
 @overload
 def allocate_buffer(
-    size: int, memory_pool: MemoryPool | None = None, resizable: Literal[False] = False
-) -> Buffer: ...
-@overload
-def allocate_buffer(
     size: int, memory_pool: MemoryPool | None = None, *, resizable: Literal[True]
 ) -> ResizableBuffer: ...
 @overload
