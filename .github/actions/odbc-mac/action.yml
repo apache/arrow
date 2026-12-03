@@ -48,6 +48,12 @@ runs:
 
         # We want to use bundled Boost for static linking.
         brew uninstall boost
+
+        # We want to use bundled simdjson. Homebrew's simdjson is
+        # installed as a dependency of node and its headers in
+        # /usr/local/include are picked up instead of the bundled
+        # ones on Intel macOS, which mixes simdjson versions.
+        brew uninstall --ignore-dependencies simdjson || :
     - name: Setup ccache
       shell: bash
       run: |
