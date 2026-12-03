@@ -19,6 +19,11 @@
 
 # arrow 26.0.1.9000
 
+## New features
+
+- `GcsFileSystem$create()` gains a `target_service_account` argument to
+  impersonate a service account when accessing GCS (#32207).
+
 # arrow 26.0.1
 
 ## Minor improvements and fixes

@@ -404,19 +404,17 @@ std::shared_ptr<fs::GcsFileSystem> fs___GcsFileSystem__Make(bool anonymous,
         fs::TimePoint(std::chrono::duration_cast<fs::TimePoint::duration>(ns_count));
     gcs_opts = fs::GcsOptions::FromAccessToken(
         cpp11::as_cpp<std::string>(options["access_token"]), expiration_timepoint);
-    // TODO(ARROW-16885): implement FromImpersonatedServiceAccount
-    // } else if (base_credentials != "") {
-    //   // static GcsOptions FromImpersonatedServiceAccount(
-    //   // const GcsCredentials& base_credentials, const std::string&
-    //   target_service_account);
-    //   // TODO: construct GcsCredentials
-    //   gcs_opts = fs::GcsOptions::FromImpersonatedServiceAccount(base_credentials,
-    //                                                             target_service_account);
   } else if (!Rf_isNull(options["json_credentials"])) {
     gcs_opts = fs::GcsOptions::FromServiceAccountCredentials(
         cpp11::as_cpp<std::string>(options["json_credentials"]));
   } else {
     gcs_opts = fs::GcsOptions::Defaults();
+  }
+
+  if (!Rf_isNull(options["target_service_account"])) {
+    gcs_opts = fs::GcsOptions::FromImpersonatedServiceAccount(
+        gcs_opts.credentials,
+        cpp11::as_cpp<std::string>(options["target_service_account"]));
   }
 
   // Handle other attributes

@@ -68,6 +68,27 @@ test_that("GcsFileSystem$create() options", {
 
   expect_equal(fs$options$expiration, options$expiration)
 
+  # target_service_account round-trips, on top of default credentials
+  fs <- GcsFileSystem$create(
+    target_service_account = "target@project.iam.gserviceaccount.com"
+  )
+  expect_equal(
+    fs$options$target_service_account,
+    "target@project.iam.gserviceaccount.com"
+  )
+
+  # ... and on top of an access token
+  fs <- GcsFileSystem$create(
+    access_token = "MY_TOKEN",
+    expiration = as.POSIXct("2030-01-01", tz = "UTC"),
+    target_service_account = "target@project.iam.gserviceaccount.com"
+  )
+  expect_equal(fs$options$access_token, "MY_TOKEN")
+  expect_equal(
+    fs$options$target_service_account,
+    "target@project.iam.gserviceaccount.com"
+  )
+
   # Verify create fails if expiration isn't a POSIXct
   expect_error(
     GcsFileSystem$create(access_token = "", expiration = ""),
@@ -79,6 +100,13 @@ test_that("GcsFileSystem$create() input validation", {
   expect_error(
     GcsFileSystem$create(anonymous = TRUE, access_token = "something"),
     'Cannot specify "access_token" when anonymous = TRUE'
+  )
+  expect_error(
+    GcsFileSystem$create(
+      anonymous = TRUE,
+      target_service_account = "target@project.iam.gserviceaccount.com"
+    ),
+    'Cannot specify "target_service_account" when anonymous = TRUE'
   )
   expect_error(
     GcsFileSystem$create(expiration = Sys.time()),
