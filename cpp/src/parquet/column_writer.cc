@@ -2382,7 +2382,7 @@ struct SerializeFunctor<Int64Type, ::arrow::TimestampType> {
       return ::arrow::internal::VisitSetBitRuns(
           valid_bits, array.offset(), array.length(), [&](int64_t start, int64_t length) {
             for (int64_t i = start; i < start + length; ++i) {
-              if (!truncation_allowed && values[i] % factor != 0) {
+              if (ARROW_PREDICT_FALSE(!truncation_allowed && values[i] % factor != 0)) {
                 return Status::Invalid("Casting from ", source_type.ToString(), " to ",
                                        target_type->ToString(),
                                        " would lose data: ", values[i]);

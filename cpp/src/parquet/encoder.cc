@@ -115,10 +115,6 @@ class EncoderImpl : virtual public Encoder {
   }
 
  protected:
-  template <typename DType>
-  int64_t AppendNumericArray(const ::arrow::Array& values,
-                             ::arrow::BufferBuilder& sink) const;
-
   // For accessing type-specific metadata, like FIXED_LEN_BYTE_ARRAY
   const ColumnDescriptor* descr_;
   const Encoding::type encoding_;
@@ -151,17 +147,12 @@ int64_t AppendFixedWidthArray(const ::arrow::Array& array, const uint8_t* values
 }
 
 template <typename DType>
-int64_t EncoderImpl::AppendNumericArray(const ::arrow::Array& values,
-                                        ::arrow::BufferBuilder& sink) const {
+int64_t AppendNumericArray(const ::arrow::Array& values, ::arrow::BufferBuilder& sink) {
   using ArrowType = typename EncodingTraits<DType>::ArrowType;
   using ArrayType = typename ::arrow::TypeTraits<ArrowType>::ArrayType;
   if (values.type_id() != ArrowType::type_id) {
-    if (encoding_ == Encoding::PLAIN) {
-      throw ParquetException("direct put to ", ArrowType::type_name(), " from ",
-                             values.type()->ToString(), " not supported");
-    }
-    throw ParquetException("direct put from ", values.type()->ToString(),
-                           " not supported");
+    throw ParquetException("Expected ", ArrowType::type_name(), " array, got ",
+                           values.type()->ToString());
   }
 
   const auto& array = checked_cast<const ArrayType&>(values);
@@ -949,8 +940,7 @@ class ByteStreamSplitEncoder : public ByteStreamSplitEncoderBase<DType> {
   }
 
   void Put(const ::arrow::Array& values) override {
-    this->num_values_in_buffer_ +=
-        this->template AppendNumericArray<DType>(values, this->sink_);
+    this->num_values_in_buffer_ += AppendNumericArray<DType>(values, this->sink_);
   }
 };
 

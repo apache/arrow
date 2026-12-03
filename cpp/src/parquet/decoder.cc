@@ -103,9 +103,8 @@ struct ArrowBinaryHelper<ByteArrayType, ::arrow::BinaryType> {
 
   // If a new chunk is created and estimated_remaining_data_length is provided,
   // it will also reserve the estimated data length for this chunk.
-  ARROW_FORCE_INLINE Status
-  AppendValue(const uint8_t* data, int32_t length,
-              std::optional<int64_t> estimated_remaining_data_length = {}) {
+  Status AppendValue(const uint8_t* data, int32_t length,
+                     std::optional<int64_t> estimated_remaining_data_length = {}) {
     DCHECK_GT(entries_remaining_, 0);
 
     if (ARROW_PREDICT_FALSE(!CanFit(length))) {
@@ -1303,9 +1302,10 @@ class DictByteArrayDecoderImpl : public DictDecoderImpl<ByteArrayType> {
                   int64_t valid_bits_offset,
                   typename EncodingTraits<ByteArrayType>::Accumulator* out) override {
     int result = 0;
-    // The encoded indices size doesn't tell us how many bytes the values will occupy.
     PARQUET_THROW_NOT_OK(DispatchArrowBinaryHelper<ByteArrayType>(
-        out, num_values, /*estimated_data_length=*/{}, [&](auto* helper) {
+        out, num_values,
+        // The encoded index stream length cannot predict the decoded payload size.
+        /*estimated_data_length=*/std::nullopt, [&](auto* helper) {
           return DecodeArrowRuns(
               num_values, null_count, valid_bits, valid_bits_offset, &result,
               [&](const ByteArray& value) {
