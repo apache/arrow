@@ -3575,8 +3575,7 @@ def test_csv_format_pad_short_rows(tempdir, dataset_reader):
 
     # Default format fails on short rows
     with pytest.raises(pa.ArrowInvalid, match="Expected 3 columns, got 2: 4,5"):
-        dataset_default = ds.dataset(path, format='csv')
-        dataset_reader.to_table(dataset_default)
+        ds.dataset(path, format='csv')
 
     # With pad_short_rows=True, short rows are padded with nulls
     format_padded = ds.CsvFileFormat(
