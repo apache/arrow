@@ -107,10 +107,9 @@ struct ArrowBinaryHelper<ByteArrayType, ::arrow::BinaryType> {
     DCHECK_GT(entries_remaining_, 0);
 
     if (ARROW_PREDICT_FALSE(!CanFit(length))) {
-      // This element would exceed the capacity of a chunk
-      RETURN_NOT_OK(PushChunk());
-      // Reserve entries and data in new chunk
-      RETURN_NOT_OK(ReserveInitialChunkData(estimated_remaining_data_length));
+      // NOTE: Keep chunk rollover out of line so AppendValue can inline into the decode
+      // loop.
+      RETURN_NOT_OK(StartNewChunk(estimated_remaining_data_length));
     }
     chunk_space_remaining_ -= length;
     --entries_remaining_;
@@ -136,11 +135,12 @@ struct ArrowBinaryHelper<ByteArrayType, ::arrow::BinaryType> {
   }
 
  private:
-  Status PushChunk() {
+  ARROW_NOINLINE Status
+  StartNewChunk(std::optional<int64_t> estimated_remaining_data_length) {
     ARROW_ASSIGN_OR_RAISE(auto chunk, acc_->builder->Finish());
     acc_->chunks.push_back(std::move(chunk));
     chunk_space_remaining_ = ::arrow::kBinaryMemoryLimit;
-    return Status::OK();
+    return ReserveInitialChunkData(estimated_remaining_data_length);
   }
 
   Status ReserveInitialChunkData(std::optional<int64_t> estimated_remaining_data_length) {
