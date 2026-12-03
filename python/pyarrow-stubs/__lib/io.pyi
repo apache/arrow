@@ -205,18 +205,14 @@ class BufferedOutputStream(NativeFile):
 
 class TransformInputStream(NativeFile):
     def __init__(
-        self, stream: NativeFile, transform_func: Callable[[Buffer], Any]
+        self, stream: NativeFile, transform_func: Callable[[Buffer], SupportPyBuffer]
     ) -> None: ...
-
-class Transcoder:
-    def __init__(self, decoder: Any, encoder: Any) -> None: ...
-    def __call__(self, buf: Buffer) -> bytes: ...
 
 def transcoding_input_stream(
     stream: NativeFile, src_encoding: str, dest_encoding: str
 ) -> TransformInputStream: ...
 def py_buffer(obj: SupportPyBuffer) -> Buffer: ...
-def foreign_buffer(address: int, size: int, base: Any | None = None) -> Buffer: ...
+def foreign_buffer(address: int, size: int, base: object | None = None) -> Buffer: ...
 def as_buffer(o: Buffer | SupportPyBuffer) -> Buffer: ...
 
 # ---------------------------------------------------------------------
@@ -385,7 +381,6 @@ __all__ = [
     "BufferedInputStream",
     "BufferedOutputStream",
     "TransformInputStream",
-    "Transcoder",
     "transcoding_input_stream",
     "py_buffer",
     "foreign_buffer",
