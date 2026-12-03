@@ -1615,10 +1615,11 @@ Result<Expression> SimplifyWithGuarantee(Expression expr,
 
   RETURN_NOT_OK(ExtractKnownFieldValues(&conjunction_members, &known_values));
 
-  // Ranges which may be null are applied after the other members of the guarantee, so
-  // that literals folded from them are not offered to existing comparisons against
-  // non-null floating point bounds (which do not account for NaN; see
-  // https://github.com/apache/arrow/issues/51491).
+  // Apply nullable ranges after other guarantees so a sub-expression they fold to a
+  // constant (e.g. `f64 > cast(is_in(i32, ...), float64)` -> `f64 > 0.0`) is not then
+  // simplified against a non-null float bound like `f64 >= 1.0`. Non-null float bounds
+  // currently ignore NaN (GH-51491), so folding `f64 > 0.0` to `true` would drop NaN
+  // rows when negated.
   std::stable_partition(
       conjunction_members.begin(), conjunction_members.end(),
       [](const Expression& guarantee) { return !IsNullableRangeGuarantee(guarantee); });
