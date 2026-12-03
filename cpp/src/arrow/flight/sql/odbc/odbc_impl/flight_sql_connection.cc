@@ -74,7 +74,6 @@ const std::vector<std::string_view> FlightSqlConnection::DSN_DIALOG_KEYS = {
     FlightSqlConnection::PORT,
     FlightSqlConnection::TOKEN,
     FlightSqlConnection::UID,
-    FlightSqlConnection::USER_ID,
     FlightSqlConnection::PWD,
     FlightSqlConnection::USE_ENCRYPTION,
     FlightSqlConnection::TRUSTED_CERTS,

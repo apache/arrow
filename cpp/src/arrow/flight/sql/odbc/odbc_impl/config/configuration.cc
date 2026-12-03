@@ -23,6 +23,7 @@
 #include "arrow/flight/sql/odbc/odbc_impl/attribute_utils.h"
 #include "arrow/flight/sql/odbc/odbc_impl/util.h"
 #include "arrow/result.h"
+#include "arrow/util/string.h"
 #include "arrow/util/utf8.h"
 
 #include <odbcinst.h>
@@ -67,19 +68,6 @@ std::string ReadDsnString(const std::string& dsn, const std::string_view& key,
   SetAttributeSQLWCHAR(buf.data(), ret * static_cast<SQLINTEGER>(GetSqlWCharSize()),
                        result);
   return result;
-}
-
-void RemoveAllKnownKeys(std::vector<std::string>& keys) {
-  // Remove all known DSN keys from the passed in set of keys, case insensitively.
-  keys.erase(std::remove_if(keys.begin(), keys.end(),
-                            [&](auto& x) {
-                              return std::find_if(
-                                         FlightSqlConnection::ALL_KEYS.begin(),
-                                         FlightSqlConnection::ALL_KEYS.end(),
-                                         [&](auto& s) { return boost::iequals(x, s); }) !=
-                                     FlightSqlConnection::ALL_KEYS.end();
-                            }),
-             keys.end());
 }
 
 std::vector<std::string> ReadAllKeys(const std::string& dsn) {
@@ -172,21 +160,13 @@ void Configuration::LoadDsn(const std::string& dsn) {
                     DEFAULT_DISABLE_CERT_VERIFICATION));
 #endif  // __APPLE__
 
-  Set(FlightSqlConnection::STRING_COLUMN_LENGTH,
-      ReadDsnString(dsn, FlightSqlConnection::STRING_COLUMN_LENGTH));
-  Set(FlightSqlConnection::USE_WIDE_CHAR,
-      ReadDsnString(dsn, FlightSqlConnection::USE_WIDE_CHAR));
-  Set(FlightSqlConnection::CHUNK_BUFFER_CAPACITY,
-      ReadDsnString(dsn, FlightSqlConnection::CHUNK_BUFFER_CAPACITY));
-
-  // "User ID" is the alias of UID that the Microsoft OLE DB to ODBC bridge (MSDASQL)
-  // writes.
-  Set(FlightSqlConnection::USER_ID, ReadDsnString(dsn, FlightSqlConnection::USER_ID));
-
-  RemoveAllKnownKeys(customKeys);
-  for (auto key : customKeys) {
-    std::string_view key_sv(key);
-    Set(key, ReadDsnString(dsn, key_sv));
+  // Read remaining keys in the DSN without overwriting keys that are read explicitly.
+  for (const auto& key : customKeys) {
+    if (arrow::internal::AsciiEqualsCaseInsensitive(key, FlightSqlConnection::DSN) ||
+        arrow::internal::AsciiEqualsCaseInsensitive(key, FlightSqlConnection::DRIVER)) {
+      continue;
+    }
+    Emplace(key, ReadDsnString(dsn, key));
   }
 }
 
