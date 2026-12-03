@@ -143,6 +143,8 @@ from pyarrow.lib import (
     Date32Scalar,
     Date64Array,
     Date64Scalar,
+    DayTimeIntervalArray,
+    DayTimeIntervalScalar,
     Decimal32Array,
     Decimal32Scalar,
     Decimal64Array,
@@ -181,6 +183,8 @@ from pyarrow.lib import (
     MemoryPool,
     MonthDayNanoIntervalArray,
     MonthDayNanoIntervalScalar,
+    MonthIntervalArray,
+    MonthIntervalScalar,
     NumericArray,
     RecordBatch,
     RunEndEncodedArray,
@@ -1299,14 +1303,13 @@ def year_month_day(
 iso_calendar = _clone_signature(year_month_day)
 
 # ========================= Temporal difference =========================
-# TODO(GH-29828): add once PyArrow supports DayTimeInterval type
-# def day_time_interval_between(
-#     start: _ComputeInput | TemporalLiteral,
-#     end: _ComputeInput | TemporalLiteral,
-#     /,
-#     *,
-#     memory_pool: MemoryPool | None = None,
-# ) -> _ScalarOrArray | Expression: ...
+def day_time_interval_between(
+    start: _ComputeInput | TemporalLiteral,
+    end: _ComputeInput | TemporalLiteral,
+    /,
+    *,
+    memory_pool: MemoryPool | None = None,
+) -> DayTimeIntervalScalar | DayTimeIntervalArray | ChunkedArray | Expression: ...
 def days_between(
     start: _ComputeInput | TemporalLiteral,
     end: _ComputeInput | TemporalLiteral,
@@ -1329,15 +1332,13 @@ def month_day_nano_interval_between(
 ) -> (
     MonthDayNanoIntervalScalar | MonthDayNanoIntervalArray | ChunkedArray | Expression
 ): ...
-
-# TODO(GH-29828): add once PyArrow supports MonthInterval type
-# def month_interval_between(
-#     start: _ComputeInput | TemporalLiteral,
-#     end: _ComputeInput | TemporalLiteral,
-#     /,
-#     *,
-#     memory_pool: MemoryPool | None = None,
-# ) -> _ScalarOrArray | Expression: ...
+def month_interval_between(
+    start: _ComputeInput | TemporalLiteral,
+    end: _ComputeInput | TemporalLiteral,
+    /,
+    *,
+    memory_pool: MemoryPool | None = None,
+) -> MonthIntervalScalar | MonthIntervalArray | ChunkedArray | Expression: ...
 
 nanoseconds_between = _clone_signature(days_between)
 quarters_between = _clone_signature(days_between)

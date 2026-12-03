@@ -733,6 +733,20 @@ def test_element_wise_functions() -> None:
     )
     check(
         assert_type(
+            pc.month_interval_between([date], [date]),
+            pa.MonthIntervalScalar | pa.MonthIntervalArray | _Out,
+        ),
+        pa.MonthIntervalArray,
+    )
+    check(
+        assert_type(
+            pc.day_time_interval_between(date, date),
+            pa.DayTimeIntervalScalar | pa.DayTimeIntervalArray | _Out,
+        ),
+        pa.DayTimeIntervalScalar,
+    )
+    check(
+        assert_type(
             pc.years_between((date, ), (date, )),
             pa.Int64Scalar | pa.Int64Array | _Out,
         ),
