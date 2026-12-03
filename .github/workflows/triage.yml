@@ -38,13 +38,13 @@ jobs:
       - name: Close untriaged PRs
         uses: actions/stale@v11
         with:
-          only-pr-labels: "Status: Needs triage"
+          only-pr-labels: "Status: needs triage"
           stale-pr-label: "Status: closed-untriaged"
           stale-pr-message: |-
-            Thank you for your contribution! This pull request has been automatically closed because it remained in `Status: Needs triage` for more than 7 days without being picked up for review.
+            Thank you for your contribution! This pull request has been automatically closed because it remained in `Status: needs triage` for more than 7 days without being picked up for review.
 
             Due to limited maintainer review capacity, first-time pull requests that are not triaged within 7 days are closed automatically. This is not necessarily a rejection of your change. If you would like to pursue it further, please discuss the problem and approach on the linked GitHub issue (or on the [dev@arrow.apache.org](https://lists.apache.org/list.html?dev@arrow.apache.org) mailing list for broader changes) rather than commenting here. Please do not `@`-mention individual maintainers to request a review or reopen.
-          labels-to-remove-when-stale: "Status: Needs triage"
+          labels-to-remove-when-stale: "Status: needs triage"
           days-before-pr-stale: 7
           days-before-pr-close: 0
           ignore-pr-updates: true
@@ -58,7 +58,7 @@ jobs:
         uses: actions/github-script@v9
         with:
           script: |
-            const LABEL = 'Status: Needs triage';
+            const LABEL = 'Status: needs triage';
             const TRUSTED = new Set(['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR']);
             const EXEMPT_USERS = new Set(['dependabot[bot]', 'github-actions[bot]']);
             const DAY_MS = 24 * 60 * 60 * 1000;
