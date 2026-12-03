@@ -42,6 +42,10 @@ def test_io_buffers_and_streams() -> None:
     check(assert_type(pa.allocate_buffer(8, None, True), pa.ResizableBuffer),
           pa.ResizableBuffer)
 
+    src = pa.py_buffer(b"abc")
+    fbuf = pa.foreign_buffer(src.address, src.size, base=src)
+    check(assert_type(fbuf, pa.Buffer), pa.Buffer)
+
     sink = pa.BufferOutputStream()
     sink.write(b"hello")
     out = sink.getvalue()
@@ -75,6 +79,11 @@ def test_buffer_protocol_inputs() -> None:
         [b"ab", bytearray(b"cd"), memoryview(b"ef"), pa.py_buffer(b"gh")]
     ), None)
     assert sink.getvalue().to_pybytes() == b"abcdefgh"
+
+    stream = pa.TransformInputStream(
+        pa.BufferReader(b"abc"), lambda buf: buf.to_pybytes().upper()
+    )
+    check(assert_type(stream.read(), bytes), bytes)
 
 
 class _BytesStream:
@@ -150,5 +159,11 @@ def test_invalid_usage() -> None:
         pa.BufferOutputStream().write("text")  # type: ignore[arg-type]
         pa.BufferReader(b"abc").readinto("text")  # type: ignore[arg-type]
         pa.BufferOutputStream().writelines(["text"])  # type: ignore[list-item]
+
+        def to_str(buf: pa.Buffer) -> str:
+            return "text"
+
+        stream = pa.BufferReader(b"abc")
+        pa.TransformInputStream(stream, to_str)  # type: ignore[arg-type]
         pa.allocate_buffer("not an int")  # type: ignore[call-overload]
         pa.compress(b"abc", codec="invalid")  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
