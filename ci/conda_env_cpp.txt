@@ -43,7 +43,6 @@ nodejs>=16
 orc
 pkg-config
 python
-rapidjson
 re2
 simdjson
 snappy
