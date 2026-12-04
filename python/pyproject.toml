@@ -133,7 +133,7 @@ follow_imports = "skip"
 
 # Optional dependencies without type hints.
 [[tool.mypy.overrides]]
-module = ["fsspec", "sparse"]
+module = ["fsspec", "pyarrow_s3", "sparse"]
 ignore_missing_imports = true
 
 [tool.pyright]
