@@ -2982,6 +2982,12 @@ def test_round_temporal(unit):
         ts_zoned = ts.dt.tz_localize("UTC").dt.tz_convert(timezone)
         _check_temporal_rounding(ts_zoned, values, unit)
 
+    for fn in (pc.ceil_temporal, pc.floor_temporal, pc.round_temporal):
+        for multiple in (0, -1):
+            with pytest.raises(pa.ArrowInvalid,
+                               match="Rounding multiple must be positive"):
+                fn(pa.array(ts), multiple=multiple, unit=unit)
+
 
 @pytest.mark.parametrize(
     ("unit", "base_frequency", "round_frequency"),
