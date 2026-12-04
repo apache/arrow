@@ -707,6 +707,32 @@ TEST_F(ScalarTemporalTest, TestIsLeapYear) {
                    is_leap_year_pago_pago);
 }
 
+// GH-55743: year_month_day used to reserve a single element per child builder
+// and then append without bounds checks, overflowing for inputs longer than
+// the builders' minimum capacity (32 elements).
+TEST_F(ScalarTemporalTest, YearMonthDayLongInput) {
+  const int32_t length = 100;
+  std::vector<int32_t> days(length);
+  std::vector<bool> is_valid(length);
+  for (int32_t i = 0; i < length; ++i) {
+    days[i] = i;
+    is_valid[i] = (i % 7 != 3);
+  }
+  std::shared_ptr<Array> input;
+  ArrayFromVector<Date32Type>(is_valid, days, &input);
+
+  ASSERT_OK_AND_ASSIGN(Datum year, CallFunction("year", {input}));
+  ASSERT_OK_AND_ASSIGN(Datum month, CallFunction("month", {input}));
+  ASSERT_OK_AND_ASSIGN(Datum day, CallFunction("day", {input}));
+  ASSERT_OK_AND_ASSIGN(
+      auto expected,
+      StructArray::Make({year.make_array(), month.make_array(), day.make_array()},
+                        {"year", "month", "day"}, input->null_bitmap()));
+
+  ASSERT_OK_AND_ASSIGN(Datum actual, CallFunction("year_month_day", {input}));
+  AssertArraysEqual(*expected, *actual.make_array(), /*verbose=*/true);
+}
+
 TEST_F(ScalarTemporalTest, TestZoned1) {
   std::vector<std::string> timezones = {"Pacific/Marquesas", "-09:30"};
   for (const auto& timezone : timezones) {
