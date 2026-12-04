@@ -68,6 +68,12 @@ if [ "${INSTALL_PYARROW}" == "ON" ]; then
     python -m pip install "${source_dir}"/python/repaired_wheels/pyarrow_cloudfs-*.whl
     python "${source_dir}/ci/scripts/python_wheel_check_cloudfs_split.py" installed
   fi
+  # Flight ships in the separate pyarrow-flight wheel.
+  if [ "${PYARROW_TEST_FLIGHT}" == "ON" ]; then
+    python "${source_dir}/ci/scripts/python_wheel_check_flight_split.py" missing
+    python -m pip install "${source_dir}"/python/repaired_wheels/pyarrow_flight-*.whl
+    python "${source_dir}/ci/scripts/python_wheel_check_flight_split.py" installed
+  fi
 fi
 
 if [ "${CHECK_IMPORTS}" == "ON" ]; then

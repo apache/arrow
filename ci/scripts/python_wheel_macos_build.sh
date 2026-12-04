@@ -205,3 +205,11 @@ if [ "${ARROW_S3}" == "ON" ] || [ "${ARROW_GCS}" == "ON" ] || [ "${ARROW_AZURE}"
     -C cmake.define.PYARROW_CLOUDFS_AZURE="${ARROW_AZURE}" \
     "${source_dir}/python/pyarrow-cloudfs"
 fi
+
+if [ "${ARROW_FLIGHT}" == "ON" ]; then
+  echo "=== (${PYTHON_VERSION}) Building pyarrow-flight wheel ==="
+  # CMake pulls libarrow_flight from the Arrow install via CMAKE_PREFIX_PATH.
+  python -m build --wheel --no-isolation \
+    --outdir "${source_dir}/python/repaired_wheels" \
+    "${source_dir}/python/pyarrow-flight"
+fi

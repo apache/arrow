@@ -883,18 +883,8 @@ endif()
 
 # Flight
 if(PYARROW_BUILD_FLIGHT)
-  if(PYARROW_BUNDLE_ARROW_CPP)
-    bundle_arrow_lib(${ARROW_FLIGHT_SHARED_LIB} SO_VERSION ${ARROW_SO_VERSION})
-    if(MSVC)
-      bundle_arrow_import_lib(${ARROW_FLIGHT_IMPORT_LIB})
-      # XXX Hardcoded library names because CMake is too stupid to give us
-      # the shared library paths.
-      # https://gitlab.kitware.com/cmake/cmake/issues/16210
-      # bundle_arrow_dependency(libcrypto-1_1-x64)
-      # bundle_arrow_dependency(libssl-1_1-x64)
-    endif()
-  endif()
-
+  # libarrow_flight is not bundled in the PyArrow wheel: it ships in the
+  # separate pyarrow-flight wheel (python/pyarrow-flight).
   set(FLIGHT_LINK_LIBS arrow_python_flight)
   list(APPEND CYTHON_EXTENSIONS _flight)
 else()
@@ -1089,6 +1079,16 @@ if(PYARROW_BUNDLE_ARROW_CPP AND UNIX)
       set_property(TARGET ${cloudfs_extension}
                    APPEND
                    PROPERTY INSTALL_RPATH "${PYARROW_RPATH_ORIGIN}/../pyarrow_cloudfs")
+    endif()
+  endforeach()
+  # Likewise for libarrow_flight, which ships in the sibling pyarrow-flight
+  # wheel. arrow_python_flight carries the DT_NEEDED entry on it, and _flight
+  # links it through arrow_python_flight.
+  foreach(flight_target arrow_python_flight _flight)
+    if(TARGET ${flight_target})
+      set_property(TARGET ${flight_target}
+                   APPEND
+                   PROPERTY INSTALL_RPATH "${PYARROW_RPATH_ORIGIN}/../pyarrow_flight")
     endif()
   endforeach()
 endif()

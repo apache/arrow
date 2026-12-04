@@ -112,6 +112,7 @@ provider = "scikit_build_core.metadata.template"
 s3 = ["pyarrow-cloudfs=={project[version]}"]
 gcs = ["pyarrow-cloudfs=={project[version]}"]
 azure = ["pyarrow-cloudfs=={project[version]}"]
+flight = ["pyarrow-flight=={project[version]}"]
 
 [tool.setuptools_scm]
 root = '..'
@@ -137,7 +138,7 @@ follow_imports = "skip"
 
 # Optional dependencies without type hints.
 [[tool.mypy.overrides]]
-module = ["fsspec", "pyarrow_cloudfs", "sparse"]
+module = ["fsspec", "pyarrow_cloudfs", "pyarrow_flight", "sparse"]
 ignore_missing_imports = true
 
 [tool.pyright]

@@ -16,6 +16,14 @@
 # under the License.
 
 try:
+    # Flight support can be installed separately, as the pyarrow-flight
+    # package. Importing it loads libarrow_flight so that pyarrow._flight can
+    # be imported.
+    import pyarrow_flight  # noqa: F401
+except ModuleNotFoundError:
+    pass
+
+try:
     from pyarrow._flight import (  # noqa:F401
         connect,
         Action,
@@ -64,6 +72,12 @@ try:
         TracingServerMiddlewareFactory,
     )
 except ImportError as exc:
-    raise ImportError(
-        f"The pyarrow installation is not built with support for 'flight' ({str(exc)})"
-    ) from None
+    msg = f"The pyarrow installation is not built with support for 'flight' ({exc})"
+    if not isinstance(exc, ModuleNotFoundError):
+        # pyarrow._flight exists, but libarrow_flight could not be loaded.
+        msg += (
+            ". If pyarrow was installed from PyPI, Flight support is provided "
+            "by the separate 'pyarrow-flight' package: install it with "
+            "'pip install \"pyarrow[flight]\"'"
+        )
+    raise ImportError(msg) from None

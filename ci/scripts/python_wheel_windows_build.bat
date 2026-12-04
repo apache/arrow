@@ -152,10 +152,10 @@ for /f %%i in ('dir dist\pyarrow-*.whl /B') do (set WHEEL_NAME=%cd%\dist\%%i) ||
 echo "Wheel name: %WHEEL_NAME%"
 
 @REM arrow_s3.dll, arrow_gcs.dll and arrow_azure.dll ship in the separate
-@REM pyarrow-cloudfs wheel.
+@REM pyarrow-cloudfs wheel, arrow_flight.dll in the pyarrow-flight wheel.
 %PYTHON_CMD% -m delvewheel repair -vv ^
     --ignore-existing --with-mangle ^
-    --exclude "arrow_s3.dll;arrow_gcs.dll;arrow_azure.dll" ^
+    --exclude "arrow_s3.dll;arrow_gcs.dll;arrow_azure.dll;arrow_flight.dll" ^
     -w repaired_wheels %WHEEL_NAME% || exit /B 1
 
 set BUILD_CLOUDFS=OFF
@@ -181,5 +181,21 @@ echo "pyarrow-cloudfs wheel name: %CLOUDFS_WHEEL_NAME%"
     -w repaired_wheels %CLOUDFS_WHEEL_NAME% || exit /B 1
 
 :skip_pyarrow_cloudfs
+
+if not "%ARROW_FLIGHT%"=="ON" goto :skip_pyarrow_flight
+
+@REM Build pyarrow-flight: CMake pulls arrow_flight.dll from C:\arrow-dist via
+@REM CMAKE_PREFIX_PATH.
+%PYTHON_CMD% -m build --wheel --no-isolation --outdir dist-flight pyarrow-flight || exit /B 1
+
+for /f %%i in ('dir dist-flight\pyarrow_flight-*.whl /B') do (set FLIGHT_WHEEL_NAME=%cd%\dist-flight\%%i) || exit /B 1
+echo "pyarrow-flight wheel name: %FLIGHT_WHEEL_NAME%"
+
+@REM arrow.dll ships in the pyarrow wheel.
+%PYTHON_CMD% -m delvewheel repair -vv ^
+    --ignore-existing --analyze-existing --with-mangle --exclude arrow.dll ^
+    -w repaired_wheels %FLIGHT_WHEEL_NAME% || exit /B 1
+
+:skip_pyarrow_flight
 
 popd
