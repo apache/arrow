@@ -143,6 +143,101 @@ def test_chunked_array_to_numpy():
     assert np.array_equal(arr1, arr2)
 
 
+@pytest.mark.numpy
+def test_chunked_array_numpy_zero_copy():
+    from pyarrow.vendored.version import Version
+
+    chunk = pa.array([1, 2, 3, 4]).slice(1, 2)
+    data = pa.chunked_array([chunk])
+    for result in (data.to_numpy(zero_copy_only=True),
+                   data.__array__(copy=False),
+                   data.__array__(dtype=np.dtype("int64"), copy=False)):
+        assert result.ctypes.data == chunk.buffers()[1].address + chunk.offset * 8
+        assert not result.flags.writeable
+        assert result.tolist() == [2, 3]
+    with pytest.raises(ValueError):
+        data.__array__(dtype=np.dtype("float64"), copy=False)
+    if Version(np.__version__) >= Version("2.0.0.dev0"):
+        assert np.array(data, copy=False).ctypes.data == result.ctypes.data
+        with pytest.raises(ValueError):
+            np.array(data, dtype="float64", copy=False)
+
+
+@pytest.mark.numpy
+@pytest.mark.parametrize("data", [
+    pa.chunked_array([], type=pa.int64()),
+    pa.chunked_array([[1], [2]]),
+    pa.chunked_array([[1, None]]),
+    pa.chunked_array([[True, False]]),
+    pa.chunked_array([pa.array([1, 2, 1]).dictionary_encode()]),
+    pa.chunked_array([pa.array(["a", "b"]).dictionary_encode()]),
+    pa.chunked_array([pc.run_end_encode(pa.array([1, 1, 2]))]),
+])
+def test_chunked_array_numpy_zero_copy_unavailable(data):
+    with pytest.raises(ValueError):
+        data.to_numpy(zero_copy_only=True)
+    with pytest.raises(ValueError, match="Unable to avoid a copy"):
+        data.__array__(copy=False)
+
+
+@pytest.mark.numpy
+def test_chunked_array_numpy_zero_copy_extension_storage():
+    class DictionaryExtensionType(pa.ExtensionType):
+        def __init__(self, storage_type):
+            super().__init__(storage_type, "test.numpy_dictionary")
+
+        def __arrow_ext_serialize__(self):
+            return b""
+
+    storage = pa.array([1, 2, 1]).dictionary_encode()
+    data = pa.chunked_array([pa.ExtensionArray.from_storage(
+        DictionaryExtensionType(storage.type), storage
+    )])
+    with pytest.raises(ValueError):
+        data.to_numpy(zero_copy_only=True)
+    with pytest.raises(ValueError):
+        data.__array__(copy=False)
+
+
+@pytest.mark.numpy
+def test_chunked_array_array_copy_true_is_writable():
+    data = pa.chunked_array([[1, 2, 3]])
+    result = data.__array__(copy=True)
+
+    assert result.flags.writeable
+    result[0] = 99
+    assert result.tolist() == [99, 2, 3]
+    assert data.to_pylist() == [1, 2, 3]
+
+    result = data.__array__(dtype=np.dtype("float64"), copy=True)
+    assert result.dtype == "float64"
+    assert result.flags.writeable
+
+
+@pytest.mark.numpy
+@pytest.mark.parametrize("chunks", [[[1, 2], [3]], [[1, None, 3]]])
+@pytest.mark.parametrize("dtype", [None, "float64"])
+def test_chunked_array_array_copy_true_avoids_extra_copy(chunks, dtype, monkeypatch):
+    data = pa.chunked_array(chunks)
+    original = data.to_pylist()
+    numpy_array = np.array
+
+    def no_extra_copy(*args, **kwargs):
+        raise AssertionError("unnecessary np.array copy")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(np, "array", no_extra_copy)
+        result = data.__array__(dtype=dtype, copy=True)
+
+    expected = numpy_array(original, dtype=dtype or result.dtype)
+    np.testing.assert_equal(result, expected)
+    assert result.flags.writeable
+    if dtype is not None:
+        assert result.dtype == dtype
+    result[0] = 99
+    assert data.to_pylist() == original
+
+
 def test_chunked_array_mismatch_types():
     msg = "chunks must all be same type"
     with pytest.raises(TypeError, match=msg):
