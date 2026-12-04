@@ -807,6 +807,44 @@ TEST_P(TestParquetFileFormatScan, ExplicitRowGroupSelection) {
       scan_status);
 }
 
+TEST_P(TestParquetFileFormatScan, PredicatePushdownPreservesSignedZero) {
+  auto table = TableFromJSON(schema({field("x", float64())}), {R"([{"x": 0.0}])"});
+  ASSERT_OK(table->ValidateFull());
+  TableBatchReader reader(*table);
+  auto source = GetFileSource(&reader);
+
+  SetSchema(reader.schema()->fields());
+  ASSERT_OK_AND_ASSIGN(auto fragment, format_->MakeFragment(*source));
+
+  auto x = field_ref("x");
+  auto reciprocal = compute::call("divide", {literal(1.0), x});
+  CountRowGroupsInFragment(fragment, {0}, greater(reciprocal, literal(0.0)));
+
+  SetFilter(less(reciprocal, literal(0.0)));
+  ASSERT_FINISHES_OK_AND_EQ(std::nullopt, fragment->CountRows(opts_->filter, opts_));
+  ASSERT_OK_AND_ASSIGN(auto scanner,
+                       ScannerBuilder(reader.schema(), fragment, opts_).Finish());
+  ASSERT_OK_AND_EQ(0, scanner->CountRows());
+
+  SetFilter(equal(x, literal(0.0)));
+  ASSERT_FINISHES_OK_AND_EQ(1, fragment->CountRows(opts_->filter, opts_));
+  SetFilter(not_equal(x, literal(0.0)));
+  ASSERT_FINISHES_OK_AND_EQ(0, fragment->CountRows(opts_->filter, opts_));
+}
+
+TEST_P(TestParquetFileFormatScan, PruneNullableZeroRowGroup) {
+  auto table =
+      TableFromJSON(schema({field("x", float64())}), {R"([{"x": 0.0}, {"x": null}])"});
+  ASSERT_OK(table->ValidateFull());
+  TableBatchReader reader(*table);
+  auto source = GetFileSource(&reader);
+
+  SetSchema(reader.schema()->fields());
+  ASSERT_OK_AND_ASSIGN(auto fragment, format_->MakeFragment(*source));
+  SetFilter(greater(field_ref("x"), literal(1.0)));
+  ASSERT_FINISHES_OK_AND_EQ(0, fragment->CountRows(opts_->filter, opts_));
+}
+
 TEST_P(TestParquetFileFormatScan, PredicatePushdownRowGroupFragmentsUsingStringColumn) {
   auto table = TableFromJSON(schema({field("x", utf8())}),
                              {
@@ -922,6 +960,32 @@ TEST(TestParquetStatistics, NullMax) {
   auto stat_expression =
       ParquetFileFragment::EvaluateStatisticsAsExpression(*field, *statistics);
   EXPECT_EQ(stat_expression->ToString(), "(x >= 1)");
+}
+
+TEST(TestParquetStatistics, SameSignZeroBounds) {
+  auto field = ::arrow::field("x", float64());
+  auto node = parquet::schema::Double("x", parquet::Repetition::REQUIRED);
+  parquet::ColumnDescriptor descr(node, /*max_definition_level=*/0,
+                                  /*max_repetition_level=*/0);
+  auto x = field_ref("x");
+  auto reciprocal = compute::call("divide", {literal(1.0), x});
+  ASSERT_OK_AND_ASSIGN(auto filter,
+                       greater(reciprocal, literal(0.0)).Bind(*schema({field})));
+
+  // TYPE_ORDER bounds may have the same zero sign as each other without
+  // establishing the sign of the values in the row group.
+  for (bool negative : {false, true}) {
+    std::string encoded_zero(sizeof(double), '\0');
+    if (negative) encoded_zero.back() = static_cast<char>(0x80);
+    parquet::EncodedStatistics encoded;
+    encoded.set_min(encoded_zero).set_max(encoded_zero).set_null_count(0);
+    auto stats = parquet::Statistics::Make(&descr, &encoded, /*num_values=*/1);
+    auto guarantee = ParquetFileFragment::EvaluateStatisticsAsExpression(*field, *stats);
+    ASSERT_TRUE(guarantee.has_value());
+    ASSERT_OK_AND_ASSIGN(auto simplified,
+                         compute::SimplifyWithGuarantee(filter, *guarantee));
+    EXPECT_EQ(filter, simplified);
+  }
 }
 
 TEST(TestParquetStatistics, NoNullCount) {
