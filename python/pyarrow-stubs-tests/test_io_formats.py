@@ -1,0 +1,181 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+import io
+from typing import TYPE_CHECKING
+
+import pyarrow as pa
+import pyarrow.csv as csv
+import pyarrow.feather as feather
+import pyarrow.ipc as ipc
+import pyarrow.json as pa_json
+
+from _check import assert_type, check
+
+
+def test_io_buffers_and_streams() -> None:
+    buf = pa.allocate_buffer(8)
+    check(assert_type(buf, pa.Buffer), pa.Buffer)
+    check(assert_type(buf.size, int), int)
+    check(assert_type(buf.to_pybytes(), bytes), bytes)
+    check(assert_type(buf.slice(0, 4), pa.Buffer), pa.Buffer)
+
+    rbuf = pa.allocate_buffer(8, resizable=True)
+    check(assert_type(rbuf, pa.ResizableBuffer), pa.ResizableBuffer)
+    rbuf.resize(16)
+    check(assert_type(buf.equals(rbuf), bool), bool)
+
+    check(assert_type(pa.allocate_buffer(8, None, True), pa.ResizableBuffer),
+          pa.ResizableBuffer)
+
+    src = pa.py_buffer(b"abc")
+    fbuf = pa.foreign_buffer(src.address, src.size, base=src)
+    check(assert_type(fbuf, pa.Buffer), pa.Buffer)
+
+    sink = pa.BufferOutputStream()
+    sink.write(b"hello")
+    out = sink.getvalue()
+    check(assert_type(out, pa.Buffer), pa.Buffer)
+
+    reader = pa.BufferReader(out)
+    check(assert_type(reader.read(), bytes), bytes)
+
+    cache_options = pa.CacheOptions(lazy=None, prefetch_limit=None)
+    check(assert_type(cache_options, pa.CacheOptions), pa.CacheOptions)
+    check(assert_type(cache_options.lazy, bool), bool)
+    check(assert_type(cache_options.prefetch_limit, int), int)
+    check(
+        assert_type(pa.CacheOptions.from_network_metrics(100, 50),
+                    pa.CacheOptions),
+        pa.CacheOptions,
+    )
+
+    check(assert_type(pa.Codec.supports_compression_level("gzip"), bool), bool)
+
+    compressed_buf = pa.compress(b"hello world", codec="gzip")
+    check(assert_type(compressed_buf, pa.Buffer), pa.Buffer)
+    compressed_bytes = pa.compress(b"hello world", codec="gzip", asbytes=True)
+    check(assert_type(compressed_bytes, bytes), bytes)
+    decompressed = pa.decompress(
+        compressed_bytes, decompressed_size=11, codec="gzip", asbytes=True
+    )
+    check(assert_type(decompressed, bytes), bytes)
+
+
+def test_buffer_protocol_inputs() -> None:
+    sink = pa.BufferOutputStream()
+    check(assert_type(sink.write(memoryview(b"ab")), int), int)
+    check(assert_type(sink.write(pa.py_buffer(b"cd")), int), int)
+
+    reader = pa.BufferReader(b"hello world")
+    check(assert_type(reader.readinto(bytearray(2)), int), int)
+    check(assert_type(reader.readinto(memoryview(bytearray(2))), int), int)
+    check(assert_type(reader.readinto(pa.allocate_buffer(2)), int), int)
+
+    sink = pa.BufferOutputStream()
+    assert_type(sink.writelines(
+        [b"ab", bytearray(b"cd"), memoryview(b"ef"), pa.py_buffer(b"gh")]
+    ), None)
+    assert sink.getvalue().to_pybytes() == b"abcdefgh"
+
+    stream = pa.TransformInputStream(
+        pa.BufferReader(b"abc"), lambda buf: buf.to_pybytes().upper()
+    )
+    check(assert_type(stream.read(), bytes), bytes)
+
+
+class _BytesStream:
+    def __init__(self, data: bytes = b"") -> None:
+        self.data = data
+
+    def read(self, size: int = -1, /) -> bytes:
+        data, self.data = self.data, b""
+        return data
+
+    def write(self, data: bytes, /) -> int:
+        self.data += data
+        return len(data)
+
+
+def test_download_upload() -> None:
+    # File objects
+    dest = io.BytesIO()
+    assert_type(pa.BufferReader(b"abc").download(dest), None)
+    assert dest.getvalue() == b"abc"
+    assert_type(pa.BufferOutputStream().upload(io.BytesIO(b"abc")), None)
+
+    # Other objects with read and write methods
+    stream = _BytesStream()
+    assert_type(pa.BufferReader(b"abc").download(stream), None)
+    assert stream.data == b"abc"
+    sink = pa.BufferOutputStream()
+    assert_type(sink.upload(_BytesStream(b"abc")), None)
+    assert sink.getvalue().to_pybytes() == b"abc"
+
+
+def test_ipc() -> None:
+    batch = pa.record_batch([pa.array([1, 2])], names=["a"])
+    sink = pa.BufferOutputStream()
+    opts = ipc.IpcWriteOptions(compression="zstd")
+    with ipc.new_stream(sink, batch.schema, options=opts) as writer:
+        writer.write_batch(batch)
+    buf = sink.getvalue()
+
+    with ipc.open_stream(buf) as reader:
+        check(assert_type(reader.schema, pa.Schema), pa.Schema)
+        table = reader.read_all()
+        check(assert_type(table, pa.Table), pa.Table)
+
+
+def test_csv_and_json() -> None:
+    read_opts = csv.ReadOptions(use_threads=False)
+    parse_opts = csv.ParseOptions(delimiter=",")
+    convert_opts = csv.ConvertOptions(check_utf8=True)
+    table = csv.read_csv(
+        pa.BufferReader(b"a,b\n1,2\n"),
+        read_options=read_opts,
+        parse_options=parse_opts,
+        convert_options=convert_opts,
+    )
+    check(assert_type(table, pa.Table), pa.Table)
+
+    jtable = pa_json.read_json(pa.BufferReader(b'{"a": 1}\n{"a": 2}\n'))
+    check(assert_type(jtable, pa.Table), pa.Table)
+
+
+def test_feather() -> None:
+    table = pa.table({"a": [1, 2]})
+    sink = pa.BufferOutputStream()
+    feather.write_feather(table, sink)
+    read_back = feather.read_table(pa.BufferReader(sink.getvalue()))
+    check(assert_type(read_back, pa.Table), pa.Table)
+
+
+def test_invalid_usage() -> None:
+    if TYPE_CHECKING:
+        # str doesn't support the buffer protocol
+        pa.BufferOutputStream().write("text")  # type: ignore[arg-type]
+        pa.BufferReader(b"abc").readinto("text")  # type: ignore[arg-type]
+        pa.BufferOutputStream().writelines(["text"])  # type: ignore[list-item]
+
+        def to_str(buf: pa.Buffer) -> str:
+            return "text"
+
+        stream = pa.BufferReader(b"abc")
+        pa.TransformInputStream(stream, to_str)  # type: ignore[arg-type]
+        pa.allocate_buffer("not an int")  # type: ignore[call-overload]
+        pa.compress(b"abc", codec="invalid")  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501

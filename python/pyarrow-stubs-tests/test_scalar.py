@@ -81,6 +81,10 @@ def test_scalar_operators() -> None:
     check(assert_type(s ^ 3, pa.Scalar), pa.Int64Scalar)
     check(assert_type(s << 1, pa.Scalar), pa.Int64Scalar)
     check(assert_type(s >> 1, pa.Scalar), pa.Int64Scalar)
+    # Other Python values are converted to scalars too
+    check(assert_type(s + Decimal("1.5"), pa.Scalar), pa.Decimal128Scalar)
+    date = pa.scalar(dt.date(2020, 1, 1))
+    check(assert_type(date + dt.timedelta(days=1), pa.Scalar), pa.TimestampScalar)
 
     if TYPE_CHECKING:
         # Scalars don't implement the reflected operators

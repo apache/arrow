@@ -15,15 +15,21 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import datetime as dt
 from collections.abc import Sequence
+from decimal import Decimal
 from typing import Any, Literal, Protocol, TypeAlias
 
 import numpy as np
+from _typeshed import SupportsRead, SupportsWrite
 from numpy.typing import NDArray
 from pyarrow.lib import Array, ChunkedArray
 
 from pyarrow import lib
 
+Compression: TypeAlias = Literal[
+    "gzip", "bz2", "brotli", "lz4", "lz4_frame", "lz4_raw", "zstd", "snappy"
+]
 Order: TypeAlias = Literal["ascending", "descending"]
 MapsAsPydicts: TypeAlias = Literal["lossy", "strict"]
 NullEncoding: TypeAlias = Literal["mask", "encode"]
@@ -35,6 +41,18 @@ Mask: TypeAlias = Sequence[bool | None] | NDArray[np.bool_] | Array | ChunkedArr
 Indices: TypeAlias = (
     Sequence[int | None] | NDArray[np.integer[Any]] | Array | ChunkedArray
 )
+
+# Python literals that compute functions and the scalar operators convert to
+# scalars. float covers int, np.generic covers NumPy scalars
+NumericLiteral: TypeAlias = float | Decimal | np.generic
+TemporalLiteral: TypeAlias = dt.date | dt.time | dt.timedelta | np.generic
+
+class SupportPyBuffer(Protocol):
+    def __buffer__(self, flags: int, /) -> memoryview: ...
+
+# Needed for NativeFile.download()
+# Though it only writes to the stream, it checks for a read method
+class SupportsReadWrite(SupportsRead[bytes], SupportsWrite[bytes], Protocol): ...
 
 class SupportsArrowStream(Protocol):
     def __arrow_c_stream__(self, requested_schema: Any = None, /) -> Any: ...
