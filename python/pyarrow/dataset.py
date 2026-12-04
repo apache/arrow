@@ -845,7 +845,8 @@ def write_dataset(data, base_dir, *, basename_template=None, format=None,
                   preserve_order=False, max_partitions=None, max_open_files=None,
                   max_rows_per_file=None, min_rows_per_group=None,
                   max_rows_per_group=None, file_visitor=None,
-                  existing_data_behavior='error', create_dir=True):
+                  existing_data_behavior='error', create_dir=True,
+                  max_rows_queued=None):
     """
     Write a dataset to a given format and partitioning.
 
@@ -909,6 +910,9 @@ Table/RecordBatch, or iterable of RecordBatch
         Minimum number of rows per group. When the value is greater than 0,
         the dataset writer will batch incoming data and only write the row
         groups to the disk when sufficient rows have accumulated.
+        Partitioned writes may result in row groups with fewer rows than
+        this if rows need to be flushed to avoid hitting internal limits on
+        the number of staged rows (see ``max_rows_queued``).
     max_rows_per_group : int, default 1024 * 1024
         Maximum number of rows per group. If the value is greater than 0,
         then the dataset writer may split up large incoming batches into
@@ -953,6 +957,16 @@ Table/RecordBatch, or iterable of RecordBatch
     create_dir : bool, default True
         If False, directories will not be created.  This can be useful for
         filesystems that do not require directories.
+    max_rows_queued : int, default 8 * 1024 * 1024
+        The maximum number of rows the dataset writer will hold in memory,
+        either waiting to form a row group or waiting to be written to
+        disk, before it applies backpressure. If 0 there is no limit, on
+        queued rows or on rows waiting to form a row group. Otherwise it
+        must be at least min_rows_per_group. Rows waiting to form a row
+        group are limited, across all files being written, to the larger
+        of a quarter of this value and min_rows_per_group. Raise this to
+        let a partitioned write reach min_rows_per_group in more
+        partitions at the same time, at the cost of memory.
     """
     from pyarrow.fs import _resolve_filesystem_and_path
 
@@ -1032,5 +1046,5 @@ Table/RecordBatch, or iterable of RecordBatch
         scanner, base_dir, basename_template, filesystem, partitioning,
         preserve_order, file_options, max_partitions, file_visitor,
         existing_data_behavior, max_open_files, max_rows_per_file,
-        min_rows_per_group, max_rows_per_group, create_dir
+        min_rows_per_group, max_rows_per_group, create_dir, max_rows_queued
     )
