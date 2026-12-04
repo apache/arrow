@@ -44,8 +44,8 @@ class ARROW_DS_EXPORT DatasetWriter {
   /// existing_data_behavior is kError
   ///
   /// \param write_options options to control how the data should be written, including
-  ///                      max_rows_queued, the max # of rows allowed to be queued before
-  ///                      the dataset_writer will ask for backpressure
+  ///                      max_rows_queued, the maximum number of rows allowed to be
+  ///                      queued before the dataset_writer will ask for backpressure
   static Result<std::unique_ptr<DatasetWriter>> Make(
       FileSystemDatasetWriteOptions write_options, util::AsyncTaskScheduler* scheduler,
       std::function<void()> pause_callback, std::function<void()> resume_callback,

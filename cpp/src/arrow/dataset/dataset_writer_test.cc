@@ -484,13 +484,18 @@ TEST_F(DatasetWriterTestFixture, MinRowGroupEvictsLargestStaged) {
   // be written out, not the file that happened to receive the latest batch
   write_options_.min_rows_per_group = 50;
   auto dataset_writer = MakeDatasetWriter(/*max_rows=*/100);
-  dataset_writer->WriteRecordBatch(MakeBatch(30), "a");
+  dataset_writer->WriteRecordBatch(MakeBatch(0, 30), "a");
   for (int i = 0; i < 4; i++) {
-    dataset_writer->WriteRecordBatch(MakeBatch(5), "b");
+    // The last of these reaches the limit of 50 staged rows and evicts "a"
+    dataset_writer->WriteRecordBatch(MakeBatch(100 + 5 * i, 5), "b");
   }
+  // Both files keep receiving rows after the eviction, so the 30 rows evicted from
+  // "a" form a row group smaller than min_rows_per_group that is not the last one
+  dataset_writer->WriteRecordBatch(MakeBatch(30, 10), "a");
+  dataset_writer->WriteRecordBatch(MakeBatch(120, 10), "b");
   EndWriterChecked(dataset_writer.get());
   AssertCreatedData(
-      {{"testdir/a/chunk-0.arrow", 0, 30, 1}, {"testdir/b/chunk-0.arrow", 30, 20, 1}});
+      {{"testdir/a/chunk-0.arrow", 0, 40, 2}, {"testdir/b/chunk-0.arrow", 100, 30, 1}});
 }
 
 TEST_F(DatasetWriterTestFixture, MinRowGroupManyFilesWithRoomToStage) {

@@ -113,15 +113,15 @@ struct DatasetWriterState {
   // Control for how many files the dataset writer will open.  When this is exceeded
   // the dataset writer will pause and it will also close the largest open file.
   Throttle open_files_throttle;
-  // Control for how many rows the dataset writer will allow to be staged.  A row is
-  // staged if it is waiting for more rows to reach min_rows_per_group.  If this is
-  // exceeded then the file with the most staged rows has its staged rows written out
-  // (no backpressure is applied)
+  // The total number of rows currently staged across all open files.
+  // Rows are staged for each open file until min_rows_per_group is reached.
   std::atomic<uint64_t> staged_rows_count;
+  // Control for how many rows the dataset writer will allow to be staged.
   // If too many rows get staged we will end up with poor performance and, if more rows
-  // are staged than max_rows_queued we will end up with deadlock.  To avoid this, once
-  // we have too many staged rows we write out the largest group of staged rows even
-  // though it is smaller than min_rows_per_group
+  // are staged than max_rows_queued we will end up with deadlock.  To avoid this,
+  // once staged_rows_count reaches max_rows_staged the file with the most staged rows
+  // has its staged rows written out, even if this results in a row group with fewer
+  // rows than min_rows_per_group (no backpressure is applied).
   const uint64_t max_rows_staged;
   // Mutex to guard access to the file visitors in the writer options
   std::mutex visitors_mutex;
@@ -230,7 +230,7 @@ class DatasetWriterFileQueue
 
   uint64_t rows_staged() const { return rows_currently_staged_; }
 
-  // Deliver all staged batches even though there are fewer than min_rows_per_group
+  // Deliver all staged batches even if there are fewer than min_rows_per_group
   Status FlushStaged() {
     while (!staged_batches_.empty()) {
       RETURN_NOT_OK(PopAndDeliverStagedBatch());

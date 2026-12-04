@@ -914,15 +914,9 @@ Table/RecordBatch, or iterable of RecordBatch
         Minimum number of rows per group. When the value is greater than 0,
         the dataset writer will batch incoming data and only write the row
         groups to the disk when sufficient rows have accumulated.
-        Rows waiting for a row group to fill are held in memory, and the
-        writer limits how many rows it holds this way, across all files
-        being written, to the larger of ``max_rows_queued / 4`` and this
-        value. When the limit is reached, the file holding the most waiting
-        rows has them written out as a smaller row group. A single file
-        therefore always reaches this value, but a partitioned write may
-        not unless ``max_rows_queued`` is 0 or at least 4 times this value
-        multiplied by the number of partitions being written at the same
-        time.
+        Partitioned writes may result in row groups with fewer rows than
+        this if rows need to be flushed to avoid hitting internal limits on
+        the number of staged rows (see ``max_rows_queued``).
     max_rows_per_group : int, default 1024 * 1024
         Maximum number of rows per group. If the value is greater than 0,
         then the dataset writer may split up large incoming batches into
@@ -972,9 +966,11 @@ Table/RecordBatch, or iterable of RecordBatch
         either waiting to form a row group or waiting to be written to
         disk, before it applies backpressure. If 0 there is no limit, on
         queued rows or on rows waiting to form a row group. Otherwise it
-        must be at least min_rows_per_group. Raise this to let a
-        partitioned write reach min_rows_per_group in more partitions at
-        the same time, at the cost of memory.
+        must be at least min_rows_per_group. Rows waiting to form a row
+        group are limited, across all files being written, to the larger
+        of a quarter of this value and min_rows_per_group. Raise this to
+        let a partitioned write reach min_rows_per_group in more
+        partitions at the same time, at the cost of memory.
     """
     from pyarrow.fs import _resolve_filesystem_and_path
 
