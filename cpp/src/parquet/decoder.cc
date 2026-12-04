@@ -107,10 +107,9 @@ struct ArrowBinaryHelper<ByteArrayType, ::arrow::BinaryType> {
     DCHECK_GT(entries_remaining_, 0);
 
     if (ARROW_PREDICT_FALSE(!CanFit(length))) {
-      // This element would exceed the capacity of a chunk
-      RETURN_NOT_OK(PushChunk());
-      // Reserve entries and data in new chunk
-      RETURN_NOT_OK(ReserveInitialChunkData(estimated_remaining_data_length));
+      // NOTE: Keep chunk rollover out of line so AppendValue can inline into the decode
+      // loop.
+      RETURN_NOT_OK(StartNewChunk(estimated_remaining_data_length));
     }
     chunk_space_remaining_ -= length;
     --entries_remaining_;
@@ -136,11 +135,12 @@ struct ArrowBinaryHelper<ByteArrayType, ::arrow::BinaryType> {
   }
 
  private:
-  Status PushChunk() {
+  ARROW_NOINLINE Status
+  StartNewChunk(std::optional<int64_t> estimated_remaining_data_length) {
     ARROW_ASSIGN_OR_RAISE(auto chunk, acc_->builder->Finish());
     acc_->chunks.push_back(std::move(chunk));
     chunk_space_remaining_ = ::arrow::kBinaryMemoryLimit;
-    return Status::OK();
+    return ReserveInitialChunkData(estimated_remaining_data_length);
   }
 
   Status ReserveInitialChunkData(std::optional<int64_t> estimated_remaining_data_length) {
@@ -1301,14 +1301,8 @@ class DictByteArrayDecoderImpl : public DictDecoderImpl<ByteArrayType> {
                   int64_t valid_bits_offset,
                   typename EncodingTraits<ByteArrayType>::Accumulator* out) override {
     int result = 0;
-    if (null_count == 0) {
-      PARQUET_THROW_NOT_OK(DecodeArrowDense(num_values, null_count,
-                                            /*valid_bits=*/nullptr, valid_bits_offset,
-                                            out, &result));
-    } else {
-      PARQUET_THROW_NOT_OK(DecodeArrowDense(num_values, null_count, valid_bits,
-                                            valid_bits_offset, out, &result));
-    }
+    PARQUET_THROW_NOT_OK(DecodeArrowDense(num_values, null_count, valid_bits,
+                                          valid_bits_offset, out, &result));
     return result;
   }
 
@@ -1325,30 +1319,48 @@ class DictByteArrayDecoderImpl : public DictDecoderImpl<ByteArrayType> {
       const int values_to_decode = num_values - null_count;
       int values_decoded = 0;
       int num_indices = 0;
-      int pos_indices = 0;
+      auto refill_indices = [&]() {
+        const int batch_size =
+            std::min<int>(kBufferSize, values_to_decode - values_decoded);
+        num_indices = idx_decoder_.GetBatch(indices, batch_size);
+        if (ARROW_PREDICT_FALSE(num_indices < 1)) {
+          return Status::Invalid("Invalid number of indices: ", num_indices);
+        }
+        return Status::OK();
+      };
+      auto append_indices = [&](const int32_t* batch, int length) {
+        for (int i = 0; i < length; ++i) {
+          const auto index = batch[i];
+          RETURN_NOT_OK(IndexInBounds(index));
+          const auto& val = dict_values[index];
+          RETURN_NOT_OK(helper->AppendValue(val.ptr, static_cast<int32_t>(val.len)));
+        }
+        values_decoded += length;
+        return Status::OK();
+      };
 
+      if (null_count == 0) {
+        while (values_decoded < num_values) {
+          RETURN_NOT_OK(refill_indices());
+          RETURN_NOT_OK(append_indices(indices, num_indices));
+        }
+        *out_num_values = values_decoded;
+        return Status::OK();
+      }
+
+      int pos_indices = 0;
       auto visit_bit_run = [&](int64_t position, int64_t length, bool valid) {
         if (valid) {
           while (length > 0) {
             if (num_indices == pos_indices) {
-              // Refill indices buffer
-              const auto max_batch_size =
-                  std::min<int32_t>(kBufferSize, values_to_decode - values_decoded);
-              num_indices = idx_decoder_.GetBatch(indices, max_batch_size);
-              if (ARROW_PREDICT_FALSE(num_indices < 1)) {
-                return Status::Invalid("Invalid number of indices: ", num_indices);
-              }
+              RETURN_NOT_OK(refill_indices());
               pos_indices = 0;
             }
-            const auto batch_size = std::min<int64_t>(num_indices - pos_indices, length);
-            for (int64_t j = 0; j < batch_size; ++j) {
-              const auto index = indices[pos_indices++];
-              RETURN_NOT_OK(IndexInBounds(index));
-              const auto& val = dict_values[index];
-              RETURN_NOT_OK(helper->AppendValue(val.ptr, static_cast<int32_t>(val.len)));
-            }
-            values_decoded += static_cast<int32_t>(batch_size);
-            length -= static_cast<int32_t>(batch_size);
+            const int batch_size =
+                std::min(num_indices - pos_indices, static_cast<int>(length));
+            RETURN_NOT_OK(append_indices(indices + pos_indices, batch_size));
+            pos_indices += batch_size;
+            length -= batch_size;
           }
         } else {
           for (int64_t i = 0; i < length; ++i) {
@@ -1613,11 +1625,27 @@ class DeltaBitPackDecoder : public TypedDecoderImpl<DType> {
     }
 
     total_values_remaining_ = total_value_count_;
-    if (delta_bit_widths_ == nullptr) {
-      delta_bit_widths_ = AllocateBuffer(pool_, mini_blocks_per_block_);
-    } else {
-      PARQUET_THROW_NOT_OK(
-          delta_bit_widths_->Resize(mini_blocks_per_block_, /*shrink_to_fit*/ false));
+    // A scratch space for delta bit widths is only necessary if there is more
+    // than 1 value, since the first value is part of the header.
+    if (total_value_count_ > 1) {
+      const int64_t required_blocks =
+          ::arrow::bit_util::CeilDiv(total_value_count_ - 1, values_per_block_);
+      const int64_t required_bit_widths =
+          required_blocks * static_cast<int64_t>(mini_blocks_per_block_);
+      const int64_t bytes_left = decoder_->bytes_left();
+      // GH-50314: avoid excessive memory allocation in case of corrupt header.
+      if (required_bit_widths > bytes_left) {
+        throw ParquetException("the required number of miniblock bit widths (" +
+                               std::to_string(required_bit_widths) +
+                               ") exceeds the number of bytes remaining in the data (" +
+                               std::to_string(bytes_left) + ")");
+      }
+      if (delta_bit_widths_ == nullptr) {
+        delta_bit_widths_ = AllocateBuffer(pool_, mini_blocks_per_block_);
+      } else {
+        PARQUET_THROW_NOT_OK(
+            delta_bit_widths_->Resize(mini_blocks_per_block_, /*shrink_to_fit*/ false));
+      }
     }
     first_block_initialized_ = false;
     values_remaining_current_mini_block_ = 0;

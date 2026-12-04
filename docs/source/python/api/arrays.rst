@@ -80,6 +80,8 @@ may expose data type-specific methods or properties.
    Date64Array
    TimestampArray
    DurationArray
+   MonthIntervalArray
+   DayTimeIntervalArray
    MonthDayNanoIntervalArray
    Decimal32Array
    Decimal64Array
@@ -148,6 +150,8 @@ classes may expose data type-specific methods or properties.
    Date64Scalar
    TimestampScalar
    DurationScalar
+   MonthIntervalScalar
+   DayTimeIntervalScalar
    MonthDayNanoIntervalScalar
    Decimal32Scalar
    Decimal64Scalar
@@ -169,3 +173,12 @@ classes may expose data type-specific methods or properties.
    JsonScalar
    UuidScalar
    Bool8Scalar
+
+The ``as_py()`` methods of the interval scalars return these named tuples:
+
+.. autosummary::
+   :toctree: ../generated/
+
+   Month
+   DayTime
+   MonthDayNano

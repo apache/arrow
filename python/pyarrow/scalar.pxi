@@ -28,7 +28,7 @@ cdef class Scalar(_Weakrefable):
     Notes
     -----
     This class supports Python's standard operators
-    for element-wise operations, i.e. arithmetic (`+`, `-`, `/`, `%`, `**`),
+    for element-wise operations, i.e. arithmetic (`+`, `-`, `*`, `/`, `**`),
     bitwise (`&`, `|`, `^`, `>>`, `<<`) and others.
     They can be used directly instead of calling underlying
     `pyarrow.compute` functions explicitly.
@@ -904,6 +904,76 @@ cdef class DurationScalar(Scalar):
             return datetime.timedelta(microseconds=sp.value // 1000)
 
 
+cdef class MonthIntervalScalar(Scalar):
+    """
+    Concrete class for month interval scalars.
+    """
+
+    @property
+    def value(self):
+        """
+        Same as self.as_py()
+        """
+        return self.as_py()
+
+    def as_py(self, *, maps_as_pydicts=None):
+        """
+        Return this value as a pyarrow.Month.
+
+        Parameters
+        ----------
+        maps_as_pydicts : str, optional, default `None`
+            Valid values are `None`, 'lossy', or 'strict'.
+            This parameter is ignored for non-nested Scalars.
+
+        Returns
+        -------
+        pyarrow.Month or None
+        """
+        cdef:
+            PyObject* val
+            CMonthIntervalScalar* scalar
+        scalar = <CMonthIntervalScalar*>self.wrapped.get()
+        val = GetResultValue(MonthIntervalScalarToPyObject(
+            deref(scalar)))
+        return PyObject_to_object(val)
+
+
+cdef class DayTimeIntervalScalar(Scalar):
+    """
+    Concrete class for day-time interval scalars.
+    """
+
+    @property
+    def value(self):
+        """
+        Same as self.as_py()
+        """
+        return self.as_py()
+
+    def as_py(self, *, maps_as_pydicts=None):
+        """
+        Return this value as a pyarrow.DayTime.
+
+        Parameters
+        ----------
+        maps_as_pydicts : str, optional, default `None`
+            Valid values are `None`, 'lossy', or 'strict'.
+            This parameter is ignored for non-nested Scalars.
+
+        Returns
+        -------
+        pyarrow.DayTime or None
+        """
+        cdef:
+            PyObject* val
+            CDayTimeIntervalScalar* scalar
+        scalar = <CDayTimeIntervalScalar*>self.wrapped.get()
+        val = GetResultValue(DayTimeIntervalScalarToPyObject(
+            deref(scalar)))
+        return PyObject_to_object(val)
+
+
 cdef class MonthDayNanoIntervalScalar(Scalar):
     """
     Concrete class for month, day, nanosecond interval scalars.
@@ -1108,7 +1178,7 @@ cdef class StructScalar(Scalar, Mapping):
 
         Parameters
         ----------
-        index : Union[int, str]
+        key : Union[int, str]
             Index / position or name of the field.
 
         Returns
@@ -1681,6 +1751,8 @@ cdef dict _scalar_classes = {
     _Type_RUN_END_ENCODED: RunEndEncodedScalar,
     _Type_SPARSE_UNION: UnionScalar,
     _Type_DENSE_UNION: UnionScalar,
+    _Type_INTERVAL_MONTHS: MonthIntervalScalar,
+    _Type_INTERVAL_DAY_TIME: DayTimeIntervalScalar,
     _Type_INTERVAL_MONTH_DAY_NANO: MonthDayNanoIntervalScalar,
     _Type_EXTENSION: ExtensionScalar,
 }

@@ -146,9 +146,9 @@ cdef extern from "arrow/api.h" namespace "arrow" nogil:
         _Type_TIME32" arrow::Type::TIME32"
         _Type_TIME64" arrow::Type::TIME64"
         _Type_DURATION" arrow::Type::DURATION"
-        _Type_INTERVAL_MONTH_DAY_NANO" arrow::Type::INTERVAL_MONTH_DAY_NANO"
-        _Type_INTERVAL_DAY_TIME" arrow::Type::INTERVAL_DAY_TIME"
         _Type_INTERVAL_MONTHS" arrow::Type::INTERVAL_MONTHS"
+        _Type_INTERVAL_DAY_TIME" arrow::Type::INTERVAL_DAY_TIME"
+        _Type_INTERVAL_MONTH_DAY_NANO" arrow::Type::INTERVAL_MONTH_DAY_NANO"
 
         _Type_BINARY" arrow::Type::BINARY"
         _Type_STRING" arrow::Type::STRING"
@@ -289,6 +289,9 @@ cdef extern from "arrow/api.h" namespace "arrow" nogil:
 
     CResult[shared_ptr[CArray]] MakeArrayFromScalar(
         const CScalar& scalar, int64_t length, CMemoryPool* pool)
+
+    CResult[shared_ptr[CArray]] Arange(int64_t start, int64_t stop,
+                                       int64_t step, CMemoryPool* pool)
 
     CStatus DebugPrint(const CArray& arr, int indent)
 
@@ -723,6 +726,14 @@ cdef extern from "arrow/api.h" namespace "arrow" nogil:
 
     cdef cppclass CDurationArray" arrow::DurationArray"(CArray):
         int64_t Value(int64_t i)
+
+    cdef cppclass CMonthIntervalArray \
+            "arrow::MonthIntervalArray"(CArray):
+        pass
+
+    cdef cppclass CDayTimeIntervalArray \
+            "arrow::DayTimeIntervalArray"(CArray):
+        pass
 
     cdef cppclass CMonthDayNanoIntervalArray \
             "arrow::MonthDayNanoIntervalArray"(CArray):
@@ -1373,6 +1384,14 @@ cdef extern from "arrow/api.h" namespace "arrow" nogil:
 
     cdef cppclass CDurationScalar" arrow::DurationScalar"(CScalar):
         int64_t value
+
+    cdef cppclass CMonthIntervalScalar \
+            "arrow::MonthIntervalScalar"(CScalar):
+        pass
+
+    cdef cppclass CDayTimeIntervalScalar \
+            "arrow::DayTimeIntervalScalar"(CScalar):
+        pass
 
     cdef cppclass CMonthDayNanoIntervalScalar \
             "arrow::MonthDayNanoIntervalScalar"(CScalar):
