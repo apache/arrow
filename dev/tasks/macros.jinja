@@ -229,11 +229,11 @@ env:
     shell: bash
     run: mkdir repo
   {% if get_win %}
-    {% for rtools in ["40", "45"] %}
-  - name: Get windows Rtools{{ rtools }} binary
+    {% for binary in ["x86_64-rtools40", "x86_64-rtools45", "aarch64-rtools45"] %}
+  - name: Get windows {{ binary }} binary
     uses: actions/download-artifact@v4
     with:
-      name: r-libarrow-windows-x86_64-rtools{{ rtools }}
+      name: r-libarrow-windows-{{ binary }}
       path: repo/libarrow
     {% endfor %}
   {% endif %}

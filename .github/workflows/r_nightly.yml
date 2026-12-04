@@ -179,6 +179,7 @@ jobs:
           prune repo/libarrow/r-libarrow-linux-x86_64-* || :
           prune repo/libarrow/r-libarrow-windows-x86_64-rtools40-* || :
           prune repo/libarrow/r-libarrow-windows-x86_64-rtools45-* || :
+          prune repo/libarrow/r-libarrow-windows-aarch64-rtools45-* || :
       - name: Update Repository Index
         shell: Rscript {0}
         run: |

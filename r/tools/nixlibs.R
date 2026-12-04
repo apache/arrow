@@ -200,14 +200,20 @@ download_binary <- function(lib) {
 #    * "darwin-x86_64"
 #   These string values, along with `NULL`, are the potential return values of
 #   this function. On Windows, LIBARROW_BINARY is ignored and the binary is
-#   chosen by R version: "windows-x86_64-rtools40" or "windows-x86_64-rtools45".
+#   chosen by architecture and R version: "windows-aarch64-rtools45",
+#   "windows-x86_64-rtools40" or "windows-x86_64-rtools45".
 identify_binary <- function(
   lib = Sys.getenv("LIBARROW_BINARY"),
   info = distro(),
-  r_version = getRversion()
+  r_version = getRversion(),
+  # The architecture R was built for, as in configure.win, not the machine's
+  arch = tolower(R.version$arch)
 ) {
   if (on_windows) {
     if (VERSION_22_OR_LATER) {
+      if (normalise_arch(arch) == "arm64") {
+        return("windows-aarch64-rtools45")
+      }
       # The binary built with Rtools45 can't be linked by Rtools43 or earlier,
       # which R < 4.4 uses, so those get the one built with Rtools40.
       if (package_version(r_version) < "4.4") {
