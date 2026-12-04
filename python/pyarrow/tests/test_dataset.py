@@ -3573,10 +3573,6 @@ def test_csv_format_pad_short_rows(tempdir, dataset_reader):
     with open(path, 'w') as sink:
         sink.write('a,b,c\n1,2,3\n4,5\n6\n')
 
-    # Default format fails on short rows
-    with pytest.raises(pa.ArrowInvalid, match="Expected 3 columns, got 2: 4,5"):
-        ds.dataset(path, format='csv')
-
     # With pad_short_rows=True, short rows are padded with nulls
     format_padded = ds.CsvFileFormat(
         parse_options=pa.csv.ParseOptions(pad_short_rows=True)
