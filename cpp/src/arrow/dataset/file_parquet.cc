@@ -24,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include "arrow/compare.h"
 #include "arrow/compute/cast.h"
 #include "arrow/compute/exec.h"
 #include "arrow/dataset/dataset_internal.h"
@@ -373,7 +374,9 @@ std::optional<compute::Expression> ParquetFileFragment::EvaluateStatisticsAsExpr
     min = maybe_min.MoveValueUnsafe().scalar();
     max = maybe_max.MoveValueUnsafe().scalar();
 
-    if (min->Equals(*max)) {
+    // Floating-point bounds can span -0.0 and +0.0. A single-value guarantee
+    // would let filter simplification substitute one sign for both.
+    if (min->Equals(*max, EqualOptions::Defaults().signed_zeros_equal(false))) {
       auto single_value = compute::equal(field_expr, compute::literal(std::move(min)));
 
       if (!may_have_null) {
