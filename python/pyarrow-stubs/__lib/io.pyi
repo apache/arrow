@@ -227,8 +227,8 @@ class CacheOptions(_Weakrefable):
         *,
         hole_size_limit: int | None = None,
         range_size_limit: int | None = None,
-        lazy: bool = True,
-        prefetch_limit: int = 0,
+        lazy: bool | None = None,
+        prefetch_limit: int | None = None,
     ) -> None: ...
     @staticmethod
     def from_network_metrics(
@@ -247,7 +247,7 @@ class Codec(_Weakrefable):
     @staticmethod
     def is_available(compression: Compression) -> bool: ...
     @staticmethod
-    def supports_compression_level(compression: Compression) -> int: ...
+    def supports_compression_level(compression: Compression) -> bool: ...
     @staticmethod
     def default_compression_level(compression: Compression) -> int: ...
     @staticmethod

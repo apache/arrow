@@ -54,6 +54,18 @@ def test_io_buffers_and_streams() -> None:
     reader = pa.BufferReader(out)
     check(assert_type(reader.read(), bytes), bytes)
 
+    cache_options = pa.CacheOptions(lazy=None, prefetch_limit=None)
+    check(assert_type(cache_options, pa.CacheOptions), pa.CacheOptions)
+    check(assert_type(cache_options.lazy, bool), bool)
+    check(assert_type(cache_options.prefetch_limit, int), int)
+    check(
+        assert_type(pa.CacheOptions.from_network_metrics(100, 50),
+                    pa.CacheOptions),
+        pa.CacheOptions,
+    )
+
+    check(assert_type(pa.Codec.supports_compression_level("gzip"), bool), bool)
+
     compressed_buf = pa.compress(b"hello world", codec="gzip")
     check(assert_type(compressed_buf, pa.Buffer), pa.Buffer)
     compressed_bytes = pa.compress(b"hello world", codec="gzip", asbytes=True)
