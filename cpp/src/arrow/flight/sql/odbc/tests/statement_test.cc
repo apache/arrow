@@ -2345,6 +2345,7 @@ TYPED_TEST(StatementTest, TestSQLCancelDuringFetch) {
   std::atomic<bool> fetch_done{false};
   std::atomic<int> rows_fetched{0};
   std::atomic<SQLRETURN> final_rc{SQL_SUCCESS};
+  std::string captured_error_state;
   std::thread fetch_thread([&]() {
     fetch_started = true;
     SQLINTEGER val;
@@ -2352,11 +2353,13 @@ TYPED_TEST(StatementTest, TestSQLCancelDuringFetch) {
       SQLRETURN rc = SQLFetch(this->stmt);
       if (rc != SQL_SUCCESS) {
         final_rc = rc;
+        captured_error_state = GetOdbcErrorState(SQL_HANDLE_STMT, this->stmt);
         break;
       }
       rc = SQLGetData(this->stmt, 1, SQL_C_LONG, &val, 0, nullptr);
       if (rc != SQL_SUCCESS) {
         final_rc = rc;
+        captured_error_state = GetOdbcErrorState(SQL_HANDLE_STMT, this->stmt);
         break;
       }
       rows_fetched++;
@@ -2379,9 +2382,13 @@ TYPED_TEST(StatementTest, TestSQLCancelDuringFetch) {
 
   // The mock server fetches rows so quickly that SQLCancel may not be called
   // before the fetch finishes. Instead, keep calling SQLCancel in a loop
-  // until the fetch stops.
+  // until the fetch stops, re-checking fetch_done right after each call so we
+  // stop as soon as possible to avoid redundant calls.
   while (!fetch_done.load()) {
     SQLCancel(this->stmt);
+    if (fetch_done.load()) {
+      break;
+    }
     std::this_thread::yield();
   }
 
@@ -2394,17 +2401,16 @@ TYPED_TEST(StatementTest, TestSQLCancelDuringFetch) {
 #ifdef _WIN32
   // On Windows the cancellation reaches the driver untouched, so the interrupted
   // call reports HY008 (operation canceled) as the driver intended.
-  VerifyOdbcErrorState(SQL_HANDLE_STMT, this->stmt, kErrorStateHY008);
+  EXPECT_EQ(kErrorStateHY008, captured_error_state);
 #elif defined(__APPLE__)
   // iODBC's own sequence bookkeeping (see TestSQLCancelOnIdleStatement) can
   // intercept a SQLCancel that races with a concurrent fetch, not just an idle
   // one: depending on exactly when it lands, either the driver's own HY008 or
   // the Driver Manager's own function sequence error can legitimately surface.
-  EXPECT_THAT(GetOdbcErrorState(SQL_HANDLE_STMT, this->stmt),
-              ::testing::AnyOf(kErrorStateHY008, kErrorStateS1010));
+  EXPECT_THAT(captured_error_state, ::testing::AnyOf(kErrorStateHY008, kErrorStateS1010));
 #else
   // unixODBC's sequence bookkeeping consistently reports HY010
-  VerifyOdbcErrorState(SQL_HANDLE_STMT, this->stmt, kErrorStateHY010);
+  EXPECT_EQ(kErrorStateHY010, captured_error_state);
 #endif
 }
 
