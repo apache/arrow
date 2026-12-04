@@ -41,28 +41,74 @@ FileStats = FileInfo
 _not_imported = []
 _not_imported_reasons: dict[str, str] = {}
 
-try:
-    # S3, GCS and Azure support can be installed separately, as the
-    # pyarrow-cloudfs package. Importing it loads libarrow_s3, libarrow_gcs
-    # and libarrow_azure so that pyarrow._s3fs, _gcsfs and _azurefs can be
-    # imported.
-    import pyarrow_cloudfs  # noqa: F401
-except ModuleNotFoundError:
+
+class _CloudFsUnavailable(ImportError):
     pass
+
+
+def _load_cloudfs():
+    """
+    Load pyarrow-cloudfs if it is installed and matches this pyarrow.
+
+    PyPI wheels ship libarrow_s3, libarrow_gcs and libarrow_azure in the
+    separate pyarrow-cloudfs package. Other builds (conda, distros, source)
+    have no such package and link the libraries directly.
+
+    Return a message saying why the installed pyarrow-cloudfs cannot be
+    used, or None.
+    """
+    from importlib.metadata import PackageNotFoundError, version
+    from pyarrow import __version__
+    try:
+        installed = version("pyarrow-cloudfs")
+    except PackageNotFoundError:
+        return None
+    if installed != __version__:
+        # The normal state after 'pip install -U pyarrow': pip upgrades
+        # pyarrow but not the pyarrow-cloudfs installed next to it. Compare
+        # the full version: a patch release keeps the library file names, so
+        # the loader would otherwise load the mismatched libraries.
+        return (
+            f"pyarrow-cloudfs {installed} is installed, but pyarrow is "
+            f"{__version__}. Install the matching version with "
+            f"'pip install \"pyarrow-cloudfs=={__version__}\"'"
+        )
+    try:
+        # Preloads the libraries so that pyarrow._s3fs, _gcsfs and _azurefs
+        # can resolve them.
+        import pyarrow_cloudfs  # noqa: F401
+    except (ImportError, OSError) as exc:
+        return f"pyarrow-cloudfs could not be loaded: {exc}"
+    return None
+
+
+_cloudfs_error = _load_cloudfs()
+
+
+def _require_cloudfs():
+    # When pyarrow-cloudfs cannot be used, the extensions must not even be
+    # imported: their RPATH points into the sibling pyarrow_cloudfs
+    # directory, so the dynamic loader would find its libraries on its own.
+    if _cloudfs_error is not None:
+        raise _CloudFsUnavailable(_cloudfs_error)
 
 
 def _cloudfs_not_imported(name, extra, exc):
     _not_imported.append(name)
-    if not isinstance(exc, ModuleNotFoundError):
+    if isinstance(exc, _CloudFsUnavailable):
+        _not_imported_reasons[name] = str(exc)
+    elif not isinstance(exc, ModuleNotFoundError):
         # The extension exists, but its Arrow library could not be loaded.
         _not_imported_reasons[name] = (
             f"{exc}. If pyarrow was installed from PyPI, this support is "
             "provided by the separate 'pyarrow-cloudfs' package: install it "
             f"with 'pip install \"pyarrow[{extra}]\"'"
         )
+    # ModuleNotFoundError: pyarrow was built without it, nothing to add.
 
 
 try:
+    _require_cloudfs()
     from pyarrow._azurefs import AzureFileSystem  # noqa
 except ImportError as exc:
     _cloudfs_not_imported("AzureFileSystem", "azure", exc)
@@ -73,11 +119,13 @@ except ImportError:
     _not_imported.append("HadoopFileSystem")
 
 try:
+    _require_cloudfs()
     from pyarrow._gcsfs import GcsFileSystem  # noqa
 except ImportError as exc:
     _cloudfs_not_imported("GcsFileSystem", "gcs", exc)
 
 try:
+    _require_cloudfs()
     from pyarrow._s3fs import (  # noqa
         AwsDefaultS3RetryStrategy, AwsStandardS3RetryStrategy,
         S3FileSystem, S3LogLevel, S3RetryStrategy, ensure_s3_initialized,
@@ -95,10 +143,11 @@ else:
 
 def __getattr__(name):
     if name in _not_imported:
-        msg = f"The pyarrow installation is not built with support for '{name}'"
         if name in _not_imported_reasons:
-            msg += f" ({_not_imported_reasons[name]})"
-        raise ImportError(msg)
+            raise ImportError(
+                f"'{name}' is not available: {_not_imported_reasons[name]}")
+        raise ImportError(
+            f"The pyarrow installation is not built with support for '{name}'")
 
     raise AttributeError(
         f"module 'pyarrow.fs' has no attribute '{name}'"

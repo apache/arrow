@@ -64,6 +64,7 @@ if [ "${INSTALL_PYARROW}" == "ON" ]; then
   python -m pip install "${source_dir}"/python/repaired_wheels/pyarrow-*.whl
   if [ "${PYARROW_TEST_S3}" == "ON" ] || [ "${PYARROW_TEST_GCS}" == "ON" ] || [ "${PYARROW_TEST_AZURE}" == "ON" ]; then
     python "${source_dir}/ci/scripts/python_wheel_check_cloudfs_split.py" missing
+    python "${source_dir}/ci/scripts/python_wheel_check_cloudfs_split.py" mismatch
     python -m pip install "${source_dir}"/python/repaired_wheels/pyarrow_cloudfs-*.whl
     python "${source_dir}/ci/scripts/python_wheel_check_cloudfs_split.py" installed
   fi
