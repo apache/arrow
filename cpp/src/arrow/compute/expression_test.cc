@@ -167,9 +167,11 @@ TEST(ExpressionUtils, StripOrderPreservingCasts) {
   //   int(a) == 3, int(b) == 3, assert(!(int(a) > int(b)))
   Expect(cast(field_ref("f32"), int32()), no_change);
 
-  // casting any float type to another preserves ordering
+  // Widening preserves ordering, but narrowing can round distinct values together.
   Expect(cast(field_ref("f32"), float64()), field_ref("f32"));
-  Expect(cast(field_ref("f64"), float32()), field_ref("f64"));
+  auto narrowing_cast = cast(field_ref("f64"), float32());
+  Expect(narrowing_cast, no_change);
+  Expect(cast(narrowing_cast, float64()), narrowing_cast);
 
   // casting signed integer to unsigned can alter ordering
   Expect(cast(field_ref("i32"), uint32()), no_change);
