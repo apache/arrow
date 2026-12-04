@@ -807,6 +807,18 @@ TEST_P(TestParquetFileFormatScan, ExplicitRowGroupSelection) {
       scan_status);
 }
 
+TEST_P(TestParquetFileFormatScan, PredicatePushdownPreservesSignedZero) {
+  auto table = TableFromJSON(schema({field("x", float64())}), {R"([{"x": 0.0}])"});
+  TableBatchReader reader(*table);
+  auto source = GetFileSource(&reader);
+
+  SetSchema(reader.schema()->fields());
+  ASSERT_OK_AND_ASSIGN(auto fragment, format_->MakeFragment(*source));
+
+  auto reciprocal = compute::call("divide", {literal(1.0), field_ref("x")});
+  CountRowGroupsInFragment(fragment, {0}, greater(std::move(reciprocal), literal(0.0)));
+}
+
 TEST_P(TestParquetFileFormatScan, PredicatePushdownRowGroupFragmentsUsingStringColumn) {
   auto table = TableFromJSON(schema({field("x", utf8())}),
                              {
