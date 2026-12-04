@@ -732,12 +732,8 @@ if(PYARROW_BUILD_AZURE)
   endif()
   find_package(ArrowAzure REQUIRED)
   if(ARROW_BUILD_SHARED)
-    if(PYARROW_BUNDLE_ARROW_CPP)
-      bundle_arrow_lib(${ARROW_AZURE_SHARED_LIB} SO_VERSION ${ARROW_SO_VERSION})
-      if(MSVC)
-        bundle_arrow_import_lib(${ARROW_AZURE_IMPORT_LIB})
-      endif()
-    endif()
+    # Not bundled in the PyArrow wheel: it ships in the separate
+    # pyarrow-cloudfs wheel (python/pyarrow-cloudfs).
     set(AZURE_LINK_LIBS ArrowAzure::arrow_azure_shared)
   else()
     set(AZURE_LINK_LIBS ArrowAzure::arrow_azure_static)
@@ -752,12 +748,8 @@ if(PYARROW_BUILD_GCS)
   endif()
   find_package(ArrowGcs REQUIRED)
   if(ARROW_BUILD_SHARED)
-    if(PYARROW_BUNDLE_ARROW_CPP)
-      bundle_arrow_lib(${ARROW_GCS_SHARED_LIB} SO_VERSION ${ARROW_SO_VERSION})
-      if(MSVC)
-        bundle_arrow_import_lib(${ARROW_GCS_IMPORT_LIB})
-      endif()
-    endif()
+    # Not bundled in the PyArrow wheel: it ships in the separate
+    # pyarrow-cloudfs wheel (python/pyarrow-cloudfs).
     set(GCS_LINK_LIBS ArrowGcs::arrow_gcs_shared)
   else()
     set(GCS_LINK_LIBS ArrowGcs::arrow_gcs_static)
@@ -772,8 +764,8 @@ if(PYARROW_BUILD_S3)
   endif()
   find_package(ArrowS3 REQUIRED)
   if(ARROW_BUILD_SHARED)
-    # We do not bundle libarrow_s3 as part of the main PyArrow wheel
-    # It ships in the separate pyarrow-s3 wheel (python/pyarrow-s3).
+    # Not bundled in the PyArrow wheel: it ships in the separate
+    # pyarrow-cloudfs wheel (python/pyarrow-cloudfs).
     set(S3_LINK_LIBS ArrowS3::arrow_s3_shared)
   else()
     set(S3_LINK_LIBS ArrowS3::arrow_s3_static)
@@ -1084,15 +1076,21 @@ endif()
 
 if(PYARROW_BUILD_S3)
   target_link_libraries(_s3fs PRIVATE ${S3_LINK_LIBS})
-  if(PYARROW_BUNDLE_ARROW_CPP AND UNIX)
-    # libarrow_s3 ships in the sibling pyarrow-s3 wheel, so it is not in any
-    # directory this extension already searches. Preloading it from
-    # pyarrow_s3/__init__.py is not enough: musl's loader does not match a
-    # DT_NEEDED entry against a library that was opened by an explicit path.
-    set_property(TARGET _s3fs
-                 APPEND
-                 PROPERTY INSTALL_RPATH "${PYARROW_RPATH_ORIGIN}/../pyarrow_s3")
-  endif()
+endif()
+
+if(PYARROW_BUNDLE_ARROW_CPP AND UNIX)
+  # libarrow_s3, libarrow_gcs and libarrow_azure ship in the sibling
+  # pyarrow-cloudfs wheel, so they are not in any directory these extensions
+  # already search. Preloading them from pyarrow_cloudfs/__init__.py is not
+  # enough: musl's loader does not match a DT_NEEDED entry against a library
+  # that was opened by an explicit path.
+  foreach(cloudfs_extension _azurefs _gcsfs _s3fs)
+    if(TARGET ${cloudfs_extension})
+      set_property(TARGET ${cloudfs_extension}
+                   APPEND
+                   PROPERTY INSTALL_RPATH "${PYARROW_RPATH_ORIGIN}/../pyarrow_cloudfs")
+    endif()
+  endforeach()
 endif()
 
 #

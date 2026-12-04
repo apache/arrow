@@ -408,6 +408,17 @@ cdef class FileSelector(_Weakrefable):
         return f"<FileSelector base_dir={self.base_dir!r} recursive={self.recursive}>"
 
 
+# URI schemes whose filesystems ship in the pyarrow-cloudfs package for PyPI
+# wheels, mapped to the pyarrow.fs name that records why they are missing.
+_CLOUDFS_SCHEMES = {
+    "s3": "S3FileSystem",
+    "gs": "GcsFileSystem",
+    "gcs": "GcsFileSystem",
+    "abfs": "AzureFileSystem",
+    "abfss": "AzureFileSystem",
+}
+
+
 cdef class FileSystem(_Weakrefable):
     """
     Abstract file system API.
@@ -502,17 +513,23 @@ cdef class FileSystem(_Weakrefable):
         try:
             return FileSystem._native_from_uri(uri)
         except ArrowInvalid as exc:
-            if not (isinstance(uri, str) and uri.startswith("s3://")
-                    and "Unrecognized filesystem type" in str(exc)):
+            if "Unrecognized filesystem type" not in str(exc):
                 raise
-            # S3 support can ship separately, as the pyarrow-s3 package.
-            # Importing pyarrow.fs loads it if installed, which registers
-            # the s3 scheme.
+            uri_str = frombytes(uri) if isinstance(uri, bytes) else uri
+            scheme = (uri_str.partition("://")[0].lower()
+                      if isinstance(uri_str, str) else None)
+            name = _CLOUDFS_SCHEMES.get(scheme)
+            if name is None:
+                raise
+            # S3, GCS and Azure support can ship separately, as the
+            # pyarrow-cloudfs package. Importing pyarrow.fs loads it if
+            # installed, which registers the scheme.
             import pyarrow.fs
-            if "S3FileSystem" not in pyarrow.fs._not_imported:
+            if name not in pyarrow.fs._not_imported:
                 return FileSystem._native_from_uri(uri)
-            reason = pyarrow.fs._not_imported_reasons.get("S3FileSystem")
+            reason = pyarrow.fs._not_imported_reasons.get(name)
             if reason is None:
+                # pyarrow was built without this filesystem.
                 raise
             raise ArrowInvalid(f"{exc} ({reason})") from None
 

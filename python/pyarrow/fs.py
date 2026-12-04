@@ -39,11 +39,33 @@ from pyarrow._fs import (  # noqa
 FileStats = FileInfo
 
 _not_imported = []
-_not_imported_reasons = {}
+_not_imported_reasons: dict[str, str] = {}
+
+try:
+    # S3, GCS and Azure support can be installed separately, as the
+    # pyarrow-cloudfs package. Importing it loads libarrow_s3, libarrow_gcs
+    # and libarrow_azure so that pyarrow._s3fs, _gcsfs and _azurefs can be
+    # imported.
+    import pyarrow_cloudfs  # noqa: F401
+except ModuleNotFoundError:
+    pass
+
+
+def _cloudfs_not_imported(name, extra, exc):
+    _not_imported.append(name)
+    if not isinstance(exc, ModuleNotFoundError):
+        # The extension exists, but its Arrow library could not be loaded.
+        _not_imported_reasons[name] = (
+            f"{exc}. If pyarrow was installed from PyPI, this support is "
+            "provided by the separate 'pyarrow-cloudfs' package: install it "
+            f"with 'pip install \"pyarrow[{extra}]\"'"
+        )
+
+
 try:
     from pyarrow._azurefs import AzureFileSystem  # noqa
-except ImportError:
-    _not_imported.append("AzureFileSystem")
+except ImportError as exc:
+    _cloudfs_not_imported("AzureFileSystem", "azure", exc)
 
 try:
     from pyarrow._hdfs import HadoopFileSystem  # noqa
@@ -52,15 +74,8 @@ except ImportError:
 
 try:
     from pyarrow._gcsfs import GcsFileSystem  # noqa
-except ImportError:
-    _not_imported.append("GcsFileSystem")
-
-try:
-    # S3 support can be installed separately, as the pyarrow-s3 package.
-    # Importing it loads libarrow_s3 so that pyarrow._s3fs can be imported.
-    import pyarrow_s3  # noqa: F401
-except ModuleNotFoundError:
-    pass
+except ImportError as exc:
+    _cloudfs_not_imported("GcsFileSystem", "gcs", exc)
 
 try:
     from pyarrow._s3fs import (  # noqa
@@ -68,13 +83,7 @@ try:
         S3FileSystem, S3LogLevel, S3RetryStrategy, ensure_s3_initialized,
         finalize_s3, ensure_s3_finalized, initialize_s3, resolve_s3_region)
 except ImportError as exc:
-    _not_imported.append("S3FileSystem")
-    if not isinstance(exc, ModuleNotFoundError):
-        # pyarrow._s3fs exists, but libarrow_s3 could not be loaded.
-        _not_imported_reasons["S3FileSystem"] = (
-            f"{exc}. If pyarrow was installed from PyPI, S3 support is "
-            "provided by the separate 'pyarrow-s3' package"
-        )
+    _cloudfs_not_imported("S3FileSystem", "s3", exc)
 else:
     # GH-38364: we don't initialize S3 eagerly as that could lead
     # to crashes at shutdown even when S3 isn't used.

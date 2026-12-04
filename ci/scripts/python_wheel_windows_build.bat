@@ -151,25 +151,35 @@ pushd C:\arrow\python
 for /f %%i in ('dir dist\pyarrow-*.whl /B') do (set WHEEL_NAME=%cd%\dist\%%i) || exit /B 1
 echo "Wheel name: %WHEEL_NAME%"
 
-@REM arrow_s3.dll ships in the separate pyarrow-s3 wheel.
+@REM arrow_s3.dll, arrow_gcs.dll and arrow_azure.dll ship in the separate
+@REM pyarrow-cloudfs wheel.
 %PYTHON_CMD% -m delvewheel repair -vv ^
-    --ignore-existing --with-mangle --exclude arrow_s3.dll ^
+    --ignore-existing --with-mangle ^
+    --exclude "arrow_s3.dll;arrow_gcs.dll;arrow_azure.dll" ^
     -w repaired_wheels %WHEEL_NAME% || exit /B 1
 
-if not "%ARROW_S3%"=="ON" goto :skip_pyarrow_s3
+set BUILD_CLOUDFS=OFF
+if "%ARROW_S3%"=="ON" set BUILD_CLOUDFS=ON
+if "%ARROW_GCS%"=="ON" set BUILD_CLOUDFS=ON
+if "%ARROW_AZURE%"=="ON" set BUILD_CLOUDFS=ON
+if not "%BUILD_CLOUDFS%"=="ON" goto :skip_pyarrow_cloudfs
 
-@REM Build pyarrow-s3: CMake pulls arrow_s3.dll from C:\arrow-dist via
-@REM CMAKE_PREFIX_PATH.
-%PYTHON_CMD% -m build --wheel --no-isolation --outdir dist-s3 pyarrow-s3 || exit /B 1
+@REM Build pyarrow-cloudfs: CMake pulls arrow_s3.dll, arrow_gcs.dll and
+@REM arrow_azure.dll from C:\arrow-dist via CMAKE_PREFIX_PATH.
+%PYTHON_CMD% -m build --wheel --no-isolation --outdir dist-cloudfs ^
+    -C cmake.define.PYARROW_CLOUDFS_S3=%ARROW_S3% ^
+    -C cmake.define.PYARROW_CLOUDFS_GCS=%ARROW_GCS% ^
+    -C cmake.define.PYARROW_CLOUDFS_AZURE=%ARROW_AZURE% ^
+    pyarrow-cloudfs || exit /B 1
 
-for /f %%i in ('dir dist-s3\pyarrow_s3-*.whl /B') do (set S3_WHEEL_NAME=%cd%\dist-s3\%%i) || exit /B 1
-echo "pyarrow-s3 wheel name: %S3_WHEEL_NAME%"
+for /f %%i in ('dir dist-cloudfs\pyarrow_cloudfs-*.whl /B') do (set CLOUDFS_WHEEL_NAME=%cd%\dist-cloudfs\%%i) || exit /B 1
+echo "pyarrow-cloudfs wheel name: %CLOUDFS_WHEEL_NAME%"
 
 @REM arrow.dll ships in the pyarrow wheel.
 %PYTHON_CMD% -m delvewheel repair -vv ^
     --ignore-existing --analyze-existing --with-mangle --exclude arrow.dll ^
-    -w repaired_wheels %S3_WHEEL_NAME% || exit /B 1
+    -w repaired_wheels %CLOUDFS_WHEEL_NAME% || exit /B 1
 
-:skip_pyarrow_s3
+:skip_pyarrow_cloudfs
 
 popd

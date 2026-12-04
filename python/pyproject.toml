@@ -107,7 +107,11 @@ PYARROW_REQUIRE_STUB_DOCSTRINGS = {env = "PYARROW_REQUIRE_STUB_DOCSTRINGS", defa
 # Optional components shipped as separate wheels, pinned to this exact version.
 [tool.scikit-build.metadata.optional-dependencies]
 provider = "scikit_build_core.metadata.template"
-result = { s3 = ["pyarrow-s3=={project[version]}"] }
+
+[tool.scikit-build.metadata.optional-dependencies.result]
+s3 = ["pyarrow-cloudfs=={project[version]}"]
+gcs = ["pyarrow-cloudfs=={project[version]}"]
+azure = ["pyarrow-cloudfs=={project[version]}"]
 
 [tool.setuptools_scm]
 root = '..'
@@ -133,7 +137,7 @@ follow_imports = "skip"
 
 # Optional dependencies without type hints.
 [[tool.mypy.overrides]]
-module = ["fsspec", "pyarrow_s3", "sparse"]
+module = ["fsspec", "pyarrow_cloudfs", "sparse"]
 ignore_missing_imports = true
 
 [tool.pyright]

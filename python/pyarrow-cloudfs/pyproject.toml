@@ -20,16 +20,16 @@ requires = ["scikit-build-core>=1.0", "setuptools_scm[toml]>=8"]
 build-backend = "scikit_build_core.build"
 
 [project]
-name = "pyarrow-s3"
+name = "pyarrow-cloudfs"
 dynamic = ["version", "dependencies"]
 requires-python = ">=3.11"
-description = "S3 filesystem support for PyArrow"
+description = "S3, GCS and Azure filesystem support for PyArrow"
 license = "Apache-2.0"
 # TODO: Add the license files
 
 [tool.scikit-build]
 metadata.version.provider = "scikit_build_core.metadata.setuptools_scm"
-wheel.packages = ["pyarrow_s3"]
+wheel.packages = ["pyarrow_cloudfs"]
 # The wheel ships a shared library but no CPython extension: one wheel per
 # platform (py3-none-<platform>) installed to platlib, next to pyarrow.
 wheel.py-api = "py3"
