@@ -206,6 +206,25 @@ test_that("explicit type conversions with as.*()", {
   )
 })
 
+test_that("as.integer() and as.integer64() truncate decimals (GH-20395)", {
+  # These bindings pass allow_decimal_truncate = TRUE, so decimals with a
+  # fractional part are truncated towards zero (like base::as.integer() on
+  # doubles) rather than raising an error
+  tab <- arrow_table(dec = arrow_array(c(1.5, 2.25, -1.75, NA))$cast(decimal128(10, 2)))
+  expect_equal(
+    tab |>
+      transmute(
+        dec2int = as.integer(dec),
+        dec2i64 = bit64::as.integer64(dec)
+      ) |>
+      collect(),
+    tibble(
+      dec2int = c(1L, 2L, -1L, NA),
+      dec2i64 = bit64::as.integer64(c(1, 2, -1, NA))
+    )
+  )
+})
+
 test_that("is.finite(), is.infinite(), is.nan()", {
   df <- tibble(
     x = c(
