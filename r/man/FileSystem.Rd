@@ -79,6 +79,10 @@ with \code{expiration}
 \item \code{json_credentials}: optional string for authentication. Either a string
 containing JSON credentials or a path to their location on the filesystem.
 If a path to credentials is given, the file should be UTF-8 encoded.
+\item \code{target_service_account}: optional string, email of a service account to
+impersonate when accessing GCS. The calling principal needs permission
+to impersonate it. It is used on top of the base credentials from
+\code{access_token} or \code{json_credentials}, or default credentials otherwise.
 \item \code{endpoint_override}: if non-empty, will connect to provided host name / port,
 such as "localhost:9001", instead of default GCS ones. This is primarily useful
 for testing purposes.

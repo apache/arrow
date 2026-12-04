@@ -178,6 +178,10 @@ FileSelector$create <- function(base_dir, allow_not_found = FALSE, recursive = F
 #' - `json_credentials`: optional string for authentication. Either a string
 #'   containing JSON credentials or a path to their location on the filesystem.
 #'   If a path to credentials is given, the file should be UTF-8 encoded.
+#' - `target_service_account`: optional string, email of a service account to
+#'   impersonate when accessing GCS. The calling principal needs permission
+#'   to impersonate it. It is used on top of the base credentials from
+#'   `access_token` or `json_credentials`, or default credentials otherwise.
 #' - `endpoint_override`: if non-empty, will connect to provided host name / port,
 #'   such as "localhost:9001", instead of default GCS ones. This is primarily useful
 #'   for testing purposes.
@@ -616,7 +620,7 @@ GcsFileSystem$create <- function(anonymous = FALSE, retry_limit_seconds = 15, ..
   # Validate options
   if (isTRUE(anonymous)) {
     invalid_args <- intersect(
-      c("access_token", "expiration", "json_credentials"),
+      c("access_token", "expiration", "json_credentials", "target_service_account"),
       names(options)
     )
     if (length(invalid_args)) {
@@ -640,6 +644,7 @@ GcsFileSystem$create <- function(anonymous = FALSE, retry_limit_seconds = 15, ..
     "access_token",
     "expiration",
     "json_credentials",
+    "target_service_account",
     "endpoint_override",
     "scheme",
     "default_bucket_location",
