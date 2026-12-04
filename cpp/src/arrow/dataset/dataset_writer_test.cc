@@ -178,6 +178,25 @@ class DatasetWriterTestFixture : public testing::Test {
     return batch;
   }
 
+  std::vector<int64_t> ReadBatchSizes(const std::string& filename) {
+    std::vector<int64_t> batch_sizes;
+    std::optional<MockFileInfo> file = FindFile(filename);
+    EXPECT_TRUE(file.has_value()) << "The file " << filename << " was not created";
+    if (!file.has_value()) {
+      return batch_sizes;
+    }
+    std::shared_ptr<io::RandomAccessFile> in_stream =
+        std::make_shared<io::BufferReader>(std::make_shared<Buffer>(file->data));
+    EXPECT_OK_AND_ASSIGN(std::shared_ptr<ipc::RecordBatchFileReader> reader,
+                         ipc::RecordBatchFileReader::Open(in_stream));
+    for (int i = 0; i < reader->num_record_batches(); i++) {
+      EXPECT_OK_AND_ASSIGN(std::shared_ptr<RecordBatch> batch,
+                           reader->ReadRecordBatch(i));
+      batch_sizes.push_back(batch->num_rows());
+    }
+    return batch_sizes;
+  }
+
   void AssertFileCreated(const std::optional<MockFileInfo>& maybe_file,
                          const std::string& expected_filename) {
     ASSERT_TRUE(maybe_file.has_value())
@@ -496,6 +515,8 @@ TEST_F(DatasetWriterTestFixture, MinRowGroupEvictsLargestStaged) {
   EndWriterChecked(dataset_writer.get());
   AssertCreatedData(
       {{"testdir/a/chunk-0.arrow", 0, 40, 2}, {"testdir/b/chunk-0.arrow", 100, 30, 1}});
+  ASSERT_EQ(ReadBatchSizes("testdir/a/chunk-0.arrow"), (std::vector<int64_t>{30, 10}));
+  ASSERT_EQ(ReadBatchSizes("testdir/b/chunk-0.arrow"), (std::vector<int64_t>{30}));
 }
 
 TEST_F(DatasetWriterTestFixture, MinRowGroupManyFilesWithRoomToStage) {
