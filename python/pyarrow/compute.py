@@ -568,15 +568,23 @@ def fill_null(values, fill_value):
 
 
 def _select_k_sort_keys(values, sort_keys, null_placements, order):
+    if isinstance(sort_keys, str) or isinstance(null_placements, str):
+        raise TypeError(
+            "sort_keys and null_placements must be list-like, not str")
+
     if isinstance(values, (pa.Array, pa.ChunkedArray)):
         if sort_keys is not None:
             raise ValueError(
                 "sort_keys is only supported for table-like input")
-        return [("dummy", order, "at_end")]
+        if null_placements is None:
+            return [("dummy", order, "at_end")]
+        else:
+            null_placements = list(null_placements)
+            if len(null_placements) != 1:
+                raise ValueError(
+                    "null_placements must have one element for array input")
+            return [("dummy", order, null_placements[0])]
 
-    if isinstance(sort_keys, str) or isinstance(null_placements, str):
-        raise TypeError(
-            "sort_keys and null_placements must be list-like, not str")
     sort_keys = list(sort_keys) if sort_keys is not None else []
     if null_placements is None:
         null_placements = ["at_end"] * len(sort_keys)
@@ -608,8 +616,8 @@ def top_k_unstable(
         Not supported for array-like input.
     null_placements : List-like of "at_start" or "at_end", optional
         Whether nulls and NaNs are placed at the start or at the end,
-        for each key in `sort_keys`. If not passed, "at_end" is used
-        for every key.
+        for each key in `sort_keys` or single element for array input.
+        If not passed, "at_end" is used for every key.
     memory_pool : MemoryPool, optional
         If not passed, will allocate memory from the default memory pool.
 
@@ -657,8 +665,8 @@ def bottom_k_unstable(
         Not supported for array-like input.
     null_placements : List-like of "at_start" or "at_end", optional
         Whether nulls and NaNs are placed at the start or at the end,
-        for each key in `sort_keys`. If not passed, "at_end" is used
-        for every key.
+        for each key in `sort_keys` or single element for array input.
+        If not passed, "at_end" is used for every key.
     memory_pool : MemoryPool, optional
         If not passed, will allocate memory from the default memory pool.
 
