@@ -26,11 +26,26 @@ import ctypes
 import glob
 import os
 import sys
+from importlib.metadata import version as _dist_version
 
 # libarrow_flight depends on libarrow, which ships in the pyarrow wheel.
 # Importing pyarrow first loads libarrow into the process, so the dynamic
 # loader resolves that dependency by SONAME.
-import pyarrow  # noqa: F401
+import pyarrow
+
+__version__ = _dist_version("pyarrow-flight")
+
+# libarrow_flight is built from the same sources as pyarrow's extensions and
+# only works with that exact build. A patch release keeps the library file
+# names, so a mismatch would still load: compare the full version.
+# pyarrow.flight checks this too before importing this package; this check
+# covers importing it directly.
+if __version__ != pyarrow.__version__:
+    raise ImportError(
+        f"pyarrow-flight {__version__} requires pyarrow {__version__}, but "
+        f"pyarrow {pyarrow.__version__} is installed. Install matching "
+        f"versions with 'pip install \"pyarrow-flight=={pyarrow.__version__}\"'"
+    )
 
 if sys.platform == "win32":
     _pattern = "arrow_flight.dll"

@@ -15,13 +15,33 @@
 # specific language governing permissions and limitations
 # under the License.
 
-try:
+def _load_pyarrow_flight():
     # Flight support can be installed separately, as the pyarrow-flight
     # package. Importing it loads libarrow_flight so that pyarrow._flight can
     # be imported.
-    import pyarrow_flight  # noqa: F401
-except ModuleNotFoundError:
-    pass
+    from importlib.metadata import PackageNotFoundError, version
+    from pyarrow import __version__
+    try:
+        installed = version("pyarrow-flight")
+    except PackageNotFoundError:
+        return
+    # libarrow_flight only works with the libarrow of the exact same build.
+    # A patch release keeps the library file names, so check the version
+    # before importing: pyarrow._flight would load a mismatched library.
+    if installed != __version__:
+        raise ImportError(
+            f"pyarrow-flight {installed} is installed, but pyarrow is "
+            f"{__version__}. Install the matching version with "
+            f"'pip install \"pyarrow-flight=={__version__}\"'"
+        )
+    try:
+        import pyarrow_flight  # noqa: F401
+    except (ImportError, OSError) as exc:
+        raise ImportError(
+            f"pyarrow-flight could not be loaded: {exc}") from None
+
+
+_load_pyarrow_flight()
 
 try:
     from pyarrow._flight import (  # noqa:F401

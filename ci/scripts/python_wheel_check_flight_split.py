@@ -17,18 +17,51 @@
 
 # Check Flight against the pyarrow-flight split.
 #
-# Usage: python_wheel_check_flight_split.py missing|installed
+# Usage: python_wheel_check_flight_split.py missing|mismatch|installed
 #
 # missing: run with pyarrow installed but not pyarrow-flight. Importing
 #   pyarrow.flight must fail with a message pointing at pyarrow-flight.
+# mismatch: run with pyarrow installed but not pyarrow-flight. Installs an
+#   empty pyarrow-flight of another version, checks that importing
+#   pyarrow.flight fails with the command to install the matching version
+#   without importing pyarrow._flight, then uninstalls it again.
 # installed: run with both installed. pyarrow.flight must import and a server
 #   must start, which needs libarrow_flight and the gRPC it bundles.
 
+import subprocess
 import sys
+import tempfile
+
+from python_wheel_empty_wheel import MISMATCHED_VERSION, write_empty_wheel
 
 mode = sys.argv[1]
 
-if mode == "missing":
+if mode == "mismatch":
+    pip = [sys.executable, "-m", "pip"]
+    with tempfile.TemporaryDirectory() as directory:
+        wheel_path = write_empty_wheel(directory, "pyarrow-flight",
+                                       MISMATCHED_VERSION)
+        subprocess.run(pip + ["install", "--no-deps", wheel_path], check=True)
+    try:
+        # A fresh interpreter, so pyarrow.flight runs its check at import.
+        subprocess.run([sys.executable, __file__, "mismatch-check"], check=True)
+    finally:
+        subprocess.run(pip + ["uninstall", "--yes", "pyarrow-flight"],
+                       check=True)
+elif mode == "mismatch-check":
+    import pyarrow
+    expected = f"pyarrow-flight=={pyarrow.__version__}"
+    try:
+        import pyarrow.flight  # noqa: F401
+    except ImportError as e:
+        assert expected in str(e), e
+    else:
+        raise AssertionError("pyarrow.flight available with a mismatched "
+                             "pyarrow-flight")
+    # The extension must not have been imported: its RPATH would let the
+    # loader pick up the mismatched library.
+    assert "pyarrow._flight" not in sys.modules
+elif mode == "missing":
     try:
         import pyarrow.flight  # noqa: F401
     except ImportError as e:
