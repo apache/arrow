@@ -191,6 +191,8 @@ from pyarrow.lib import (
     UuidArray as UuidArray,
     UuidScalar as UuidScalar,
     UuidType as UuidType,
+    VariableShapeTensorArray as VariableShapeTensorArray,
+    VariableShapeTensorType as VariableShapeTensorType,
     VersionInfo as VersionInfo,
     array as array,
     binary as binary,
@@ -279,6 +281,7 @@ from pyarrow.lib import (
     unregister_extension_type as unregister_extension_type,
     utf8 as utf8,
     uuid as uuid,
+    variable_shape_tensor as variable_shape_tensor,
 )
 
 from pyarrow import types as types
