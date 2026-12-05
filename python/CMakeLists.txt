@@ -121,10 +121,11 @@ if(UNIX AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
   # loaded properly
   if(APPLE)
     set(CMAKE_INSTALL_NAME_DIR "@rpath")
-    set(CMAKE_INSTALL_RPATH "@loader_path/")
+    set(PYARROW_RPATH_ORIGIN "@loader_path")
   else()
-    set(CMAKE_INSTALL_RPATH "\$ORIGIN")
+    set(PYARROW_RPATH_ORIGIN "\$ORIGIN")
   endif()
+  set(CMAKE_INSTALL_RPATH "${PYARROW_RPATH_ORIGIN}/")
 endif()
 
 find_program(CCACHE_FOUND ccache)
@@ -731,12 +732,8 @@ if(PYARROW_BUILD_AZURE)
   endif()
   find_package(ArrowAzure REQUIRED)
   if(ARROW_BUILD_SHARED)
-    if(PYARROW_BUNDLE_ARROW_CPP)
-      bundle_arrow_lib(${ARROW_AZURE_SHARED_LIB} SO_VERSION ${ARROW_SO_VERSION})
-      if(MSVC)
-        bundle_arrow_import_lib(${ARROW_AZURE_IMPORT_LIB})
-      endif()
-    endif()
+    # Not bundled in the PyArrow wheel: it ships in the separate
+    # pyarrow-cloudfs wheel (python/pyarrow-cloudfs).
     set(AZURE_LINK_LIBS ArrowAzure::arrow_azure_shared)
   else()
     set(AZURE_LINK_LIBS ArrowAzure::arrow_azure_static)
@@ -751,12 +748,8 @@ if(PYARROW_BUILD_GCS)
   endif()
   find_package(ArrowGcs REQUIRED)
   if(ARROW_BUILD_SHARED)
-    if(PYARROW_BUNDLE_ARROW_CPP)
-      bundle_arrow_lib(${ARROW_GCS_SHARED_LIB} SO_VERSION ${ARROW_SO_VERSION})
-      if(MSVC)
-        bundle_arrow_import_lib(${ARROW_GCS_IMPORT_LIB})
-      endif()
-    endif()
+    # Not bundled in the PyArrow wheel: it ships in the separate
+    # pyarrow-cloudfs wheel (python/pyarrow-cloudfs).
     set(GCS_LINK_LIBS ArrowGcs::arrow_gcs_shared)
   else()
     set(GCS_LINK_LIBS ArrowGcs::arrow_gcs_static)
@@ -771,12 +764,8 @@ if(PYARROW_BUILD_S3)
   endif()
   find_package(ArrowS3 REQUIRED)
   if(ARROW_BUILD_SHARED)
-    if(PYARROW_BUNDLE_ARROW_CPP)
-      bundle_arrow_lib(${ARROW_S3_SHARED_LIB} SO_VERSION ${ARROW_SO_VERSION})
-      if(MSVC)
-        bundle_arrow_import_lib(${ARROW_S3_IMPORT_LIB})
-      endif()
-    endif()
+    # Not bundled in the PyArrow wheel: it ships in the separate
+    # pyarrow-cloudfs wheel (python/pyarrow-cloudfs).
     set(S3_LINK_LIBS ArrowS3::arrow_s3_shared)
   else()
     set(S3_LINK_LIBS ArrowS3::arrow_s3_static)
@@ -894,18 +883,8 @@ endif()
 
 # Flight
 if(PYARROW_BUILD_FLIGHT)
-  if(PYARROW_BUNDLE_ARROW_CPP)
-    bundle_arrow_lib(${ARROW_FLIGHT_SHARED_LIB} SO_VERSION ${ARROW_SO_VERSION})
-    if(MSVC)
-      bundle_arrow_import_lib(${ARROW_FLIGHT_IMPORT_LIB})
-      # XXX Hardcoded library names because CMake is too stupid to give us
-      # the shared library paths.
-      # https://gitlab.kitware.com/cmake/cmake/issues/16210
-      # bundle_arrow_dependency(libcrypto-1_1-x64)
-      # bundle_arrow_dependency(libssl-1_1-x64)
-    endif()
-  endif()
-
+  # libarrow_flight is not bundled in the PyArrow wheel: it ships in the
+  # separate pyarrow-flight wheel (python/pyarrow-flight).
   set(FLIGHT_LINK_LIBS arrow_python_flight)
   list(APPEND CYTHON_EXTENSIONS _flight)
 else()
@@ -1087,6 +1066,31 @@ endif()
 
 if(PYARROW_BUILD_S3)
   target_link_libraries(_s3fs PRIVATE ${S3_LINK_LIBS})
+endif()
+
+if(PYARROW_BUNDLE_ARROW_CPP AND UNIX)
+  # libarrow_s3, libarrow_gcs and libarrow_azure ship in the sibling
+  # pyarrow-cloudfs wheel, so they are not in any directory these extensions
+  # already search. Preloading them from pyarrow_cloudfs/__init__.py is not
+  # enough: musl's loader does not match a DT_NEEDED entry against a library
+  # that was opened by an explicit path.
+  foreach(cloudfs_extension _azurefs _gcsfs _s3fs)
+    if(TARGET ${cloudfs_extension})
+      set_property(TARGET ${cloudfs_extension}
+                   APPEND
+                   PROPERTY INSTALL_RPATH "${PYARROW_RPATH_ORIGIN}/../pyarrow_cloudfs")
+    endif()
+  endforeach()
+  # Likewise for libarrow_flight, which ships in the sibling pyarrow-flight
+  # wheel. arrow_python_flight carries the DT_NEEDED entry on it, and _flight
+  # links it through arrow_python_flight.
+  foreach(flight_target arrow_python_flight _flight)
+    if(TARGET ${flight_target})
+      set_property(TARGET ${flight_target}
+                   APPEND
+                   PROPERTY INSTALL_RPATH "${PYARROW_RPATH_ORIGIN}/../pyarrow_flight")
+    endif()
+  endforeach()
 endif()
 
 #

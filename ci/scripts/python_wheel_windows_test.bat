@@ -42,12 +42,26 @@ py -0p
 @REM Install the built wheels
 %PYTHON_CMD% -m pip install --no-index --find-links=C:\arrow\python\repaired_wheels pyarrow || exit /B 1
 
+@REM S3, GCS and Azure ship in the separate pyarrow-cloudfs wheel: with only
+@REM pyarrow installed, check that they fail with an actionable message, then
+@REM install it and check that they work.
+%PYTHON_CMD% C:\arrow\ci\scripts\python_wheel_check_cloudfs_split.py missing || exit /B 1
+%PYTHON_CMD% C:\arrow\ci\scripts\python_wheel_check_cloudfs_split.py mismatch || exit /B 1
+%PYTHON_CMD% -m pip install --no-index --find-links=C:\arrow\python\repaired_wheels pyarrow-cloudfs || exit /B 1
+%PYTHON_CMD% C:\arrow\ci\scripts\python_wheel_check_cloudfs_split.py installed || exit /B 1
+
+@REM Flight ships in the separate pyarrow-flight wheel.
+%PYTHON_CMD% C:\arrow\ci\scripts\python_wheel_check_flight_split.py missing || exit /B 1
+%PYTHON_CMD% C:\arrow\ci\scripts\python_wheel_check_flight_split.py mismatch || exit /B 1
+%PYTHON_CMD% -m pip install --no-index --find-links=C:\arrow\python\repaired_wheels pyarrow-flight || exit /B 1
+%PYTHON_CMD% C:\arrow\ci\scripts\python_wheel_check_flight_split.py installed || exit /B 1
+
 @REM Test that the modules are importable
 %PYTHON_CMD% -c "import pyarrow" || exit /B 1
-%PYTHON_CMD% -c "import pyarrow._azurefs" || exit /B 1
-%PYTHON_CMD% -c "import pyarrow._gcsfs" || exit /B 1
+%PYTHON_CMD% -c "import pyarrow.fs; pyarrow.fs.AzureFileSystem" || exit /B 1
+%PYTHON_CMD% -c "import pyarrow.fs; pyarrow.fs.GcsFileSystem" || exit /B 1
 %PYTHON_CMD% -c "import pyarrow._hdfs" || exit /B 1
-%PYTHON_CMD% -c "import pyarrow._s3fs" || exit /B 1
+%PYTHON_CMD% -c "import pyarrow.fs; pyarrow.fs.S3FileSystem" || exit /B 1
 %PYTHON_CMD% -c "import pyarrow.csv" || exit /B 1
 %PYTHON_CMD% -c "import pyarrow.dataset" || exit /B 1
 %PYTHON_CMD% -c "import pyarrow.flight" || exit /B 1
