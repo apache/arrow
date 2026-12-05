@@ -32,6 +32,7 @@
 #include "arrow/record_batch.h"
 #include "arrow/table.h"
 #include "arrow/type.h"
+#include "arrow/type_traits.h"
 #include "arrow/util/base64.h"
 #include "arrow/util/checked_cast.h"
 #include "arrow/util/key_value_metadata.h"
@@ -42,6 +43,7 @@
 #include "parquet/arrow/reader_internal.h"
 #include "parquet/arrow/schema.h"
 #include "parquet/column_writer.h"
+#include "parquet/column_writer_internal.h"
 #include "parquet/exception.h"
 #include "parquet/file_writer.h"
 #include "parquet/platform.h"
@@ -135,6 +137,30 @@ Status GetSchemaMetadata(const ::arrow::Schema& schema, ::arrow::MemoryPool* poo
   return Status::OK();
 }
 
+int32_t GetFastPathListSize(const DataType& storage_type) {
+  if (storage_type.id() != ::arrow::Type::FIXED_SIZE_LIST) {
+    return 0;
+  }
+  const auto& list_type = checked_cast<const ::arrow::FixedSizeListType&>(storage_type);
+  const auto value_type = list_type.value_type()->id();
+  if (list_type.list_size() <= 0 || !::arrow::is_fixed_width(value_type) ||
+      ::arrow::is_dictionary(value_type)) {
+    return 0;
+  }
+  return list_type.list_size();
+}
+
+// Check that the chunk contains no missing lists or values
+std::shared_ptr<Array> GetFastPathValues(const Array& storage, int32_t list_size) {
+  const auto& lists = checked_cast<const ::arrow::FixedSizeListArray&>(storage);
+  if (lists.null_count() != 0) {
+    return nullptr;
+  }
+  // Take only the values belonging to this slice of lists
+  auto values = lists.values()->Slice(lists.value_offset(0), lists.length() * list_size);
+  return values->null_count() == 0 ? values : nullptr;
+}
+
 // Manages writing nested parquet columns with support for all nested types
 // supported by parquet.
 class ArrowColumnWriterV2 {
@@ -165,34 +191,41 @@ class ArrowColumnWriterV2 {
       } else {
         PARQUET_CATCH_NOT_OK(column_writer = row_group_writer_->NextColumn());
       }
-      for (auto& level_builder : level_builders_) {
-        RETURN_NOT_OK(level_builder->Write(
-            leaf_idx, ctx, [&](const MultipathLevelBuilderResult& result) {
-              size_t visited_component_size = result.post_list_visited_elements.size();
-              DCHECK_GT(visited_component_size, 0);
-              std::shared_ptr<Array> values_array;
-              if (visited_component_size == 1) {
-                const ElementRange& range = result.post_list_visited_elements[0];
-                values_array = result.leaf_array->Slice(range.start, range.Size());
-              } else {
-                // Multiple leaf ranges can be produced when child values are
-                // skipped, such as null fixed-size-list slots, or when
-                // list-view ranges are non-contiguous. Concatenate the slices
-                // in logical write order.
-                ::arrow::ArrayVector arrays;
-                arrays.reserve(visited_component_size);
-                for (const auto& range : result.post_list_visited_elements) {
-                  DCHECK(!range.Empty());
-                  arrays.push_back(result.leaf_array->Slice(range.start, range.Size()));
+      if (!fixed_size_list_values_.empty()) {
+        for (const auto& values : fixed_size_list_values_) {
+          RETURN_NOT_OK(::parquet::internal::WriteArrowFixedSizeList(
+              *column_writer, fixed_size_list_size_, *values, ctx));
+        }
+      } else {
+        for (auto& level_builder : level_builders_) {
+          RETURN_NOT_OK(level_builder->Write(
+              leaf_idx, ctx, [&](const MultipathLevelBuilderResult& result) {
+                size_t visited_component_size = result.post_list_visited_elements.size();
+                DCHECK_GT(visited_component_size, 0);
+                std::shared_ptr<Array> values_array;
+                if (visited_component_size == 1) {
+                  const ElementRange& range = result.post_list_visited_elements[0];
+                  values_array = result.leaf_array->Slice(range.start, range.Size());
+                } else {
+                  // Multiple leaf ranges can be produced when child values are
+                  // skipped, such as null fixed-size-list slots, or when
+                  // list-view ranges are non-contiguous. Concatenate the slices
+                  // in logical write order.
+                  ::arrow::ArrayVector arrays;
+                  arrays.reserve(visited_component_size);
+                  for (const auto& range : result.post_list_visited_elements) {
+                    DCHECK(!range.Empty());
+                    arrays.push_back(result.leaf_array->Slice(range.start, range.Size()));
+                  }
+                  ARROW_ASSIGN_OR_RAISE(values_array,
+                                        ::arrow::Concatenate(arrays, ctx->memory_pool));
                 }
-                ARROW_ASSIGN_OR_RAISE(values_array,
-                                      ::arrow::Concatenate(arrays, ctx->memory_pool));
-              }
 
-              return column_writer->WriteArrow(result.def_levels, result.rep_levels,
-                                               result.def_rep_level_count, *values_array,
-                                               ctx, result.leaf_is_nullable);
-            }));
+                return column_writer->WriteArrow(
+                    result.def_levels, result.rep_levels, result.def_rep_level_count,
+                    *values_array, ctx, result.leaf_is_nullable);
+              }));
+        }
       }
 
       if (!row_group_writer_->buffered()) {
@@ -202,7 +235,8 @@ class ArrowColumnWriterV2 {
     return Status::OK();
   }
 
-  // Make a new object by converting each chunk in |data| to a MultipathLevelBuilder.
+  // Make a new object by preparing fixed-size values or a MultipathLevelBuilder per
+  // chunk.
   //
   // It is necessary to create a new builder per array because the MultipathlevelBuilder
   // extracts the data necessary for writing each leaf column at construction time.
@@ -212,15 +246,16 @@ class ArrowColumnWriterV2 {
   // RowGroupWriters (we could construct each builder on demand in that case).
   static ::arrow::Result<std::unique_ptr<ArrowColumnWriterV2>> Make(
       const ChunkedArray& data, int64_t offset, const int64_t size,
-      const SchemaManifest& schema_manifest, RowGroupWriter* row_group_writer,
-      int start_leaf_column_index = -1) {
+      const SchemaManifest& schema_manifest, const WriterProperties& properties,
+      RowGroupWriter* row_group_writer, int start_leaf_column_index = -1) {
+    const auto& type = *data.type();
     int64_t absolute_position = 0;
     int chunk_index = 0;
     int64_t chunk_offset = 0;
     if (data.length() == 0) {
       return std::make_unique<ArrowColumnWriterV2>(
           std::vector<std::unique_ptr<MultipathLevelBuilder>>{}, start_leaf_column_index,
-          CalculateLeafCount(data.type().get()), row_group_writer);
+          CalculateLeafCount(&type), row_group_writer);
     }
     while (chunk_index < data.num_chunks() && absolute_position < offset) {
       const int64_t chunk_length = data.chunk(chunk_index)->length();
@@ -241,7 +276,9 @@ class ArrowColumnWriterV2 {
 
     int64_t values_written = 0;
     std::vector<std::unique_ptr<MultipathLevelBuilder>> builders;
-    const int leaf_count = CalculateLeafCount(data.type().get());
+    ::arrow::ArrayVector fixed_size_list_chunks;
+    ::arrow::ArrayVector fixed_size_list_values;
+    const int leaf_count = CalculateLeafCount(&type);
     bool is_nullable = false;
 
     int column_index = 0;
@@ -273,23 +310,56 @@ class ArrowColumnWriterV2 {
       }
 #endif
     }
+    auto add_level_builder = [&](const Array& array) -> Status {
+      ARROW_ASSIGN_OR_RAISE(auto builder,
+                            MultipathLevelBuilder::Make(array, is_nullable));
+      if (leaf_count != builder->GetLeafCount()) {
+        return Status::UnknownError("data type leaf_count != builder_leaf_count",
+                                    leaf_count, " ", builder->GetLeafCount());
+      }
+      builders.emplace_back(std::move(builder));
+      return Status::OK();
+    };
+
+    const bool is_extension = type.id() == ::arrow::Type::EXTENSION;
+    int32_t fixed_size_list_size = 0;
+    // Buffered row groups accept more batches later, so we cannot check all their
+    // chunks up front and pick one writing path for the whole column
+    if (!row_group_writer->buffered() && !properties.content_defined_chunking_enabled()) {
+      const auto& storage_type =
+          is_extension ? *checked_cast<const ExtensionType&>(type).storage_type() : type;
+      fixed_size_list_size = GetFastPathListSize(storage_type);
+    }
     while (values_written < size) {
       const Array& chunk = *data.chunk(chunk_index);
       const int64_t available_values = chunk.length() - chunk_offset;
       const int64_t chunk_write_size = std::min(size - values_written, available_values);
 
-      // The chunk offset here will be 0 except for possibly the first chunk
-      // because of the advancing logic above
-      std::shared_ptr<Array> array_to_write = chunk.Slice(chunk_offset, chunk_write_size);
-
-      if (array_to_write->length() > 0) {
-        ARROW_ASSIGN_OR_RAISE(std::unique_ptr<MultipathLevelBuilder> builder,
-                              MultipathLevelBuilder::Make(*array_to_write, is_nullable));
-        if (leaf_count != builder->GetLeafCount()) {
-          return Status::UnknownError("data type leaf_count != builder_leaf_count",
-                                      leaf_count, " ", builder->GetLeafCount());
+      if (chunk_write_size > 0) {
+        // The chunk offset here will be 0 except for possibly the first chunk
+        // because of the advancing logic above
+        auto array_to_write = chunk.Slice(chunk_offset, chunk_write_size);
+        if (fixed_size_list_size > 0) {
+          const Array& storage =
+              is_extension
+                  ? *checked_cast<const ::arrow::ExtensionArray&>(*array_to_write)
+                         .storage()
+                  : *array_to_write;
+          if (auto values = GetFastPathValues(storage, fixed_size_list_size)) {
+            fixed_size_list_chunks.emplace_back(std::move(array_to_write));
+            fixed_size_list_values.emplace_back(std::move(values));
+          } else {
+            fixed_size_list_size = 0;
+            fixed_size_list_values.clear();
+            for (const auto& earlier_chunk : fixed_size_list_chunks) {
+              RETURN_NOT_OK(add_level_builder(*earlier_chunk));
+            }
+            fixed_size_list_chunks.clear();
+          }
         }
-        builders.emplace_back(std::move(builder));
+        if (fixed_size_list_size == 0) {
+          RETURN_NOT_OK(add_level_builder(*array_to_write));
+        }
       }
 
       if (chunk_write_size == available_values) {
@@ -298,8 +368,13 @@ class ArrowColumnWriterV2 {
       }
       values_written += chunk_write_size;
     }
-    return std::make_unique<ArrowColumnWriterV2>(std::move(builders), column_index,
-                                                 leaf_count, row_group_writer);
+    auto writer = std::make_unique<ArrowColumnWriterV2>(std::move(builders), column_index,
+                                                        leaf_count, row_group_writer);
+    if (!fixed_size_list_values.empty()) {
+      writer->fixed_size_list_values_ = std::move(fixed_size_list_values);
+      writer->fixed_size_list_size_ = fixed_size_list_size;
+    }
+    return writer;
   }
 
   int leaf_count() const { return leaf_count_; }
@@ -307,6 +382,8 @@ class ArrowColumnWriterV2 {
  private:
   // One builder per column-chunk.
   std::vector<std::unique_ptr<MultipathLevelBuilder>> level_builders_;
+  ::arrow::ArrayVector fixed_size_list_values_;
+  int32_t fixed_size_list_size_ = 0;
   int start_leaf_column_index_;
   int leaf_count_;
   RowGroupWriter* row_group_writer_;
@@ -389,7 +466,7 @@ class FileWriterImpl : public FileWriter {
       }
       ARROW_ASSIGN_OR_RAISE(
           std::unique_ptr<ArrowColumnWriterV2> writer,
-          ArrowColumnWriterV2::Make(*data, offset, size, schema_manifest_,
+          ArrowColumnWriterV2::Make(*data, offset, size, schema_manifest_, properties(),
                                     row_group_writer_));
       return writer->Write(&column_write_context_);
     }
@@ -469,10 +546,10 @@ class FileWriterImpl : public FileWriter {
 
       for (int i = 0; i < batch.num_columns(); i++) {
         ChunkedArray chunked_array{batch.column(i)};
-        ARROW_ASSIGN_OR_RAISE(
-            std::unique_ptr<ArrowColumnWriterV2> writer,
-            ArrowColumnWriterV2::Make(chunked_array, offset, size, schema_manifest_,
-                                      row_group_writer_, column_index_start));
+        ARROW_ASSIGN_OR_RAISE(std::unique_ptr<ArrowColumnWriterV2> writer,
+                              ArrowColumnWriterV2::Make(
+                                  chunked_array, offset, size, schema_manifest_,
+                                  properties(), row_group_writer_, column_index_start));
         column_index_start += writer->leaf_count();
         if (arrow_properties_->use_threads()) {
           writers.emplace_back(std::move(writer));
