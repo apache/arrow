@@ -23,7 +23,7 @@ from uuid import UUID
 
 from numpy.typing import NDArray
 from pyarrow._compute import CastOptions
-from pyarrow._stubs_typing import MapsAsPydicts
+from pyarrow._stubs_typing import MapsAsPydicts, NumericLiteral, TemporalLiteral
 from pyarrow.lib import (
     Array,
     BaseExtensionType,
@@ -57,14 +57,17 @@ class Scalar(_Weakrefable):
     def __abs__(self) -> Scalar: ...
     def __neg__(self) -> Scalar: ...
     # The binary operators call the compute functions. An Array or ChunkedArray
-    # operand gives one of the same kind, a Scalar or a number gives a Scalar.
-    # Other operands (e.g. a list or a date) may give either.
+    # operand gives one of the same kind, a Scalar or a Python value such as a
+    # number or a date gives a Scalar. Other operands (e.g. a list) may give
+    # either.
     @overload
     def __add__(self, other: ChunkedArray, /) -> ChunkedArray: ...
     @overload
     def __add__(self, other: Array, /) -> Array: ...
     @overload
-    def __add__(self, other: Scalar | float, /) -> Scalar: ...
+    def __add__(
+        self, other: Scalar | NumericLiteral | TemporalLiteral, /
+    ) -> Scalar: ...
     @overload
     def __add__(self, other: Any, /) -> Any: ...
     __sub__ = __add__
@@ -80,7 +83,12 @@ class Scalar(_Weakrefable):
     @overload
     def __pow__(self, other: Array, mod: None = None, /) -> Array: ...
     @overload
-    def __pow__(self, other: Scalar | float, mod: None = None, /) -> Scalar: ...
+    def __pow__(
+        self,
+        other: Scalar | NumericLiteral | TemporalLiteral,
+        mod: None = None,
+        /,
+    ) -> Scalar: ...
     @overload
     def __pow__(self, other: Any, mod: None = None, /) -> Any: ...
 
