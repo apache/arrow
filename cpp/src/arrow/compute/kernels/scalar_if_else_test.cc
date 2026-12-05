@@ -3865,6 +3865,24 @@ TEST(TestChoose, Null) {
   CheckScalar("choose", {ScalarFromJSON(int64(), "null"), nulls, nulls}, nulls);
 }
 
+TEST(TestChoose, PromoteValueTypes) {
+  auto indices = ArrayFromJSON(int64(), "[0, 1]");
+  auto ints = ArrayFromJSON(int32(), "[1, 2]");
+  auto nulls = ArrayFromJSON(null(), "[null, null]");
+  CheckScalar("choose", {indices, ints, nulls}, ArrayFromJSON(int32(), "[1, null]"));
+  CheckScalar("choose", {indices, nulls, ints}, ArrayFromJSON(int32(), "[null, 2]"));
+
+  auto strings = ArrayFromJSON(utf8(), R"(["a", "b"])");
+  auto large_strings = ArrayFromJSON(large_utf8(), R"(["c", "d"])");
+  CheckScalar("choose", {indices, strings, large_strings},
+              ArrayFromJSON(large_utf8(), R"(["a", "d"])"));
+
+  auto seconds = ArrayFromJSON(timestamp(TimeUnit::SECOND), "[1, 2]");
+  auto millis = ArrayFromJSON(timestamp(TimeUnit::MILLI), "[1, 2]");
+  CheckScalar("choose", {indices, seconds, millis},
+              ArrayFromJSON(timestamp(TimeUnit::MILLI), "[1000, 2]"));
+}
+
 TEST(TestChoose, Boolean) {
   auto type = boolean();
   auto indices1 = ArrayFromJSON(int64(), "[0, 1, 0, 1, null]");
@@ -4012,6 +4030,19 @@ TEST(TestChooseKernel, DispatchBest) {
   // Other arguments promoted separately from index
   EXPECT_EQ((std::vector<TypeHolder>{int64(), int32(), int32()}),
             Check({int8(), int32(), uint8()}));
+}
+
+TEST(TestChooseKernel, RejectIncompatibleValueTypes) {
+  ASSERT_OK_AND_ASSIGN(auto function, GetFunctionRegistry()->GetFunction("choose"));
+  std::vector<TypeHolder> types{int64(), utf8(), int64(), utf8()};
+  ASSERT_RAISES(NotImplemented, function->DispatchBest(&types));
+
+  CheckDispatchExactFails(
+      "choose", {int64(), timestamp(TimeUnit::SECOND), timestamp(TimeUnit::MILLI)});
+  CheckDispatchExactFails("choose",
+                          {int64(), fixed_size_binary(2), fixed_size_binary(3)});
+  CheckDispatchExact("choose", {int64(), fixed_size_binary(2), fixed_size_binary(2)});
+  CheckDispatchExactFails("choose", {int64(), decimal128(3, 2), decimal128(4, 3)});
 }
 
 TEST(TestChooseKernel, Errors) {

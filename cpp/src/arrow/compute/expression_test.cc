@@ -1115,6 +1115,18 @@ TEST(Expression, CoalesceDictionaryTypes) {
   }
 }
 
+TEST(Expression, BindWithImplicitCastsForChooseOnTimestamp) {
+  auto seconds = timestamp(TimeUnit::SECOND);
+  auto millis = timestamp(TimeUnit::MILLI);
+  auto schema = arrow::schema(
+      {field("indices", int64()), field("seconds", seconds), field("millis", millis)});
+  ExpectBindsTo(
+      call("choose", {field_ref("indices"), field_ref("seconds"), field_ref("millis")}),
+      call("choose", {field_ref("indices"), cast(field_ref("seconds"), millis),
+                      field_ref("millis")}),
+      /*bound_out=*/nullptr, *schema);
+}
+
 TEST(Expression, BindNestedCall) {
   auto expr = add(field_ref("a"),
                   call("subtract", {call("multiply", {field_ref("b"), field_ref("c")}),

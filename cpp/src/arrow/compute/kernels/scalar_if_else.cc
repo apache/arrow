@@ -2710,12 +2710,32 @@ struct ChooseFunction : ScalarFunction {
     if (types->front().id() != Type::INT64) {
       (*types)[0] = int64();
     }
-    if (auto type = CommonNumeric(types->data() + 1, types->size() - 1)) {
-      for (auto it = types->begin() + 1; it != types->end(); it++) {
-        *it = type;
+    if (auto kernel = DispatchExactImpl(this, *types)) {
+      return kernel;
+    }
+
+    auto first_value = types->begin() + 1;
+    auto non_null = std::find_if(first_value, types->end(), [](const TypeHolder& type) {
+      return type.id() != Type::NA;
+    });
+    if (non_null != types->end()) {
+      for (auto it = first_value; it != types->end(); ++it) {
+        if (it->id() == Type::NA) {
+          *it = *non_null;
+        }
       }
     }
-    if (auto kernel = DispatchExactImpl(this, {types->front(), types->back()})) {
+
+    auto* value_types = types->data() + 1;
+    const size_t num_values = types->size() - 1;
+    if (auto type = CommonNumeric(value_types, num_values)) {
+      ReplaceTypes(type, value_types, num_values);
+    } else if (auto type = CommonTemporal(value_types, num_values)) {
+      ReplaceTypes(type, value_types, num_values);
+    } else if (auto type = CommonBinary(value_types, num_values)) {
+      ReplaceTypes(type, value_types, num_values);
+    }
+    if (auto kernel = DispatchExactImpl(this, *types)) {
       return kernel;
     }
     return arrow::compute::detail::NoMatchingKernel(this, *types);
@@ -2821,9 +2841,10 @@ void AddNestedCoalesceKernels(const std::shared_ptr<ScalarFunction>& scalar_func
 }
 
 void AddChooseKernel(const std::shared_ptr<ScalarFunction>& scalar_function,
-                     detail::GetTypeId get_id, ArrayKernelExec exec) {
+                     detail::GetTypeId get_id, ArrayKernelExec exec,
+                     const std::shared_ptr<MatchConstraint>& constraint) {
   ScalarKernel kernel(KernelSignature::Make({Type::INT64, InputType(get_id.id)}, LastType,
-                                            /*is_varargs=*/true),
+                                            /*is_varargs=*/true, constraint),
                       exec);
   kernel.null_handling = NullHandling::COMPUTED_PREALLOCATE;
   kernel.mem_allocation = MemAllocation::PREALLOCATE;
@@ -2832,10 +2853,11 @@ void AddChooseKernel(const std::shared_ptr<ScalarFunction>& scalar_function,
 }
 
 void AddPrimitiveChooseKernels(const std::shared_ptr<ScalarFunction>& scalar_function,
-                               const std::vector<std::shared_ptr<DataType>>& types) {
+                               const std::vector<std::shared_ptr<DataType>>& types,
+                               const std::shared_ptr<MatchConstraint>& constraint) {
   for (auto&& type : types) {
     auto exec = GenerateTypeAgnosticPrimitive<ChooseFunctor>(*type);
-    AddChooseKernel(scalar_function, type, std::move(exec));
+    AddChooseKernel(scalar_function, type, std::move(exec), constraint);
   }
 }
 
@@ -2941,17 +2963,22 @@ void RegisterScalarIfElse(FunctionRegistry* registry) {
   {
     auto func = std::make_shared<ChooseFunction>("choose", Arity::VarArgs(/*min_args=*/2),
                                                  choose_doc);
-    AddPrimitiveChooseKernels(func, NumericTypes());
-    AddPrimitiveChooseKernels(func, TemporalTypes());
-    AddPrimitiveChooseKernels(func, IntervalTypes());
-    AddPrimitiveChooseKernels(func, DurationTypes());
-    AddPrimitiveChooseKernels(func, {boolean(), null(), float16()});
+    auto all_value_types_match = AllTypesAreIdenticalFrom(/*first_type_index=*/1);
+    AddPrimitiveChooseKernels(func, NumericTypes(), all_value_types_match);
+    AddPrimitiveChooseKernels(func, TemporalTypes(), all_value_types_match);
+    AddPrimitiveChooseKernels(func, IntervalTypes(), all_value_types_match);
+    AddPrimitiveChooseKernels(func, DurationTypes(), all_value_types_match);
+    AddPrimitiveChooseKernels(func, {boolean(), null(), float16()},
+                              all_value_types_match);
     AddChooseKernel(func, Type::FIXED_SIZE_BINARY,
-                    ChooseFunctor<FixedSizeBinaryType>::Exec);
-    AddChooseKernel(func, Type::DECIMAL128, ChooseFunctor<FixedSizeBinaryType>::Exec);
-    AddChooseKernel(func, Type::DECIMAL256, ChooseFunctor<FixedSizeBinaryType>::Exec);
+                    ChooseFunctor<FixedSizeBinaryType>::Exec, all_value_types_match);
+    AddChooseKernel(func, Type::DECIMAL128, ChooseFunctor<FixedSizeBinaryType>::Exec,
+                    all_value_types_match);
+    AddChooseKernel(func, Type::DECIMAL256, ChooseFunctor<FixedSizeBinaryType>::Exec,
+                    all_value_types_match);
     for (const auto& ty : BaseBinaryTypes()) {
-      AddChooseKernel(func, ty, GenerateTypeAgnosticVarBinaryBase<ChooseFunctor>(ty));
+      AddChooseKernel(func, ty, GenerateTypeAgnosticVarBinaryBase<ChooseFunctor>(ty),
+                      all_value_types_match);
     }
     DCHECK_OK(registry->AddFunction(std::move(func)));
   }
