@@ -104,10 +104,11 @@ class DatasetWriterTestFixture : public testing::Test {
 
   std::unique_ptr<DatasetWriter> MakeDatasetWriter(
       uint64_t max_rows = kDefaultDatasetWriterMaxRowsQueued) {
+    write_options_.max_rows_queued = max_rows;
     EXPECT_OK_AND_ASSIGN(auto dataset_writer,
                          DatasetWriter::Make(
                              write_options_, scheduler_, [this] { paused_ = true; },
-                             [this] { paused_ = false; }, [] {}, max_rows));
+                             [this] { paused_ = false; }, [] {}));
     return dataset_writer;
   }
 
@@ -175,6 +176,25 @@ class DatasetWriterTestFixture : public testing::Test {
     EXPECT_OK_AND_ASSIGN(std::shared_ptr<RecordBatch> batch,
                          TableBatchReader(*combined_table).Next());
     return batch;
+  }
+
+  std::vector<int64_t> ReadBatchSizes(const std::string& filename) {
+    std::vector<int64_t> batch_sizes;
+    std::optional<MockFileInfo> file = FindFile(filename);
+    EXPECT_TRUE(file.has_value()) << "The file " << filename << " was not created";
+    if (!file.has_value()) {
+      return batch_sizes;
+    }
+    std::shared_ptr<io::RandomAccessFile> in_stream =
+        std::make_shared<io::BufferReader>(std::make_shared<Buffer>(file->data));
+    EXPECT_OK_AND_ASSIGN(std::shared_ptr<ipc::RecordBatchFileReader> reader,
+                         ipc::RecordBatchFileReader::Open(in_stream));
+    for (int i = 0; i < reader->num_record_batches(); i++) {
+      EXPECT_OK_AND_ASSIGN(std::shared_ptr<RecordBatch> batch,
+                           reader->ReadRecordBatch(i));
+      batch_sizes.push_back(batch->num_rows());
+    }
+    return batch_sizes;
   }
 
   void AssertFileCreated(const std::optional<MockFileInfo>& maybe_file,
@@ -464,6 +484,92 @@ TEST_F(DatasetWriterTestFixture, MinRowGroupBackpressure) {
   }
   EndWriterChecked(dataset_writer.get());
   AssertCreatedData(expected_files);
+}
+
+TEST_F(DatasetWriterTestFixture, MinRowGroupLargerThanStagingLimit) {
+  // GH-55642: a single file should reach min_rows_per_group even when that is more
+  // rows than the dataset writer would otherwise be willing to stage
+  write_options_.min_rows_per_group = 60;
+  auto dataset_writer = MakeDatasetWriter(/*max_rows=*/100);
+  for (int i = 0; i < 12; i++) {
+    dataset_writer->WriteRecordBatch(MakeBatch(10), "");
+  }
+  EndWriterChecked(dataset_writer.get());
+  AssertCreatedData({{"testdir/chunk-0.arrow", 0, 120, 2}});
+}
+
+TEST_F(DatasetWriterTestFixture, MinRowGroupEvictsLargestStaged) {
+  // GH-55642: when too many rows are staged the file with the most staged rows should
+  // be written out, not the file that happened to receive the latest batch
+  write_options_.min_rows_per_group = 50;
+  auto dataset_writer = MakeDatasetWriter(/*max_rows=*/100);
+  dataset_writer->WriteRecordBatch(MakeBatch(0, 30), "a");
+  for (int i = 0; i < 4; i++) {
+    // The last of these reaches the limit of 50 staged rows and evicts "a"
+    dataset_writer->WriteRecordBatch(MakeBatch(100 + 5 * i, 5), "b");
+  }
+  // Both files keep receiving rows after the eviction, so the 30 rows evicted from
+  // "a" form a row group smaller than min_rows_per_group that is not the last one
+  dataset_writer->WriteRecordBatch(MakeBatch(30, 10), "a");
+  dataset_writer->WriteRecordBatch(MakeBatch(120, 10), "b");
+  EndWriterChecked(dataset_writer.get());
+  AssertCreatedData(
+      {{"testdir/a/chunk-0.arrow", 0, 40, 2}, {"testdir/b/chunk-0.arrow", 100, 30, 1}});
+  ASSERT_EQ(ReadBatchSizes("testdir/a/chunk-0.arrow"), (std::vector<int64_t>{30, 10}));
+  ASSERT_EQ(ReadBatchSizes("testdir/b/chunk-0.arrow"), (std::vector<int64_t>{30}));
+}
+
+TEST_F(DatasetWriterTestFixture, MinRowGroupManyFilesWithRoomToStage) {
+  // GH-55642: every file should reach min_rows_per_group when max_rows_queued leaves
+  // enough room to stage min_rows_per_group rows for each of them
+  write_options_.min_rows_per_group = 50;
+  write_options_.max_rows_per_group = 50;
+  // 4 files * 50 rows = 200 rows staged at most, the staging limit is 1000 / 4
+  auto dataset_writer = MakeDatasetWriter(/*max_rows=*/1000);
+  for (int i = 0; i < 30; i++) {
+    for (int file = 0; file < 4; file++) {
+      dataset_writer->WriteRecordBatch(MakeBatch(0, 5), std::to_string(file));
+    }
+  }
+  EndWriterChecked(dataset_writer.get());
+  for (int file = 0; file < 4; file++) {
+    auto written = FindFile("testdir/" + std::to_string(file) + "/chunk-0.arrow");
+    ASSERT_TRUE(written.has_value());
+    int num_batches = 0;
+    auto batch = ReadAsBatch(written->data, &num_batches);
+    ASSERT_EQ(150, batch->num_rows());
+    ASSERT_EQ(3, num_batches);
+  }
+}
+
+TEST_F(DatasetWriterTestFixture, MinRowGroupUnlimitedRowsQueued) {
+  // GH-55642: with no limit on queued rows there is no limit on staged rows either
+  write_options_.min_rows_per_group = 50;
+  write_options_.max_rows_per_group = 50;
+  auto dataset_writer = MakeDatasetWriter(/*max_rows=*/0);
+  for (int i = 0; i < 30; i++) {
+    for (int file = 0; file < 8; file++) {
+      dataset_writer->WriteRecordBatch(MakeBatch(0, 5), std::to_string(file));
+    }
+  }
+  EndWriterChecked(dataset_writer.get());
+  for (int file = 0; file < 8; file++) {
+    auto written = FindFile("testdir/" + std::to_string(file) + "/chunk-0.arrow");
+    ASSERT_TRUE(written.has_value());
+    int num_batches = 0;
+    auto batch = ReadAsBatch(written->data, &num_batches);
+    ASSERT_EQ(150, batch->num_rows());
+    ASSERT_EQ(3, num_batches);
+  }
+}
+
+TEST_F(DatasetWriterTestFixture, MinRowGroupLargerThanMaxRowsQueued) {
+  // GH-55642: rows staged to reach min_rows_per_group count as queued rows so
+  // max_rows_queued can not be smaller
+  write_options_.min_rows_per_group = 60;
+  write_options_.max_rows_queued = 59;
+  ASSERT_RAISES(Invalid,
+                DatasetWriter::Make(write_options_, scheduler_, [] {}, [] {}, [] {}));
 }
 
 TEST_F(DatasetWriterTestFixture, ConcurrentWritesSameFile) {
