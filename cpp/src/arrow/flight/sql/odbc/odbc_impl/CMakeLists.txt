@@ -177,8 +177,11 @@ target_link_libraries(arrow_odbc_spi_impl_cli arrow_odbc_spi_impl)
 # Use STATIC_LINK_LIBS when Flight tests require static linkage to avoid mixing static/shared Arrow
 if(APPLE)
   # macOS - always static
+  # arrow_odbc_spi_impl does not link the iODBC library on macOS in order to support
+  # static linking and avoid collisions, so unit tests link iODBC (${ODBCINST}) here to
+  # test ODBC API symbols.
   set(ODBC_SPI_IMPL_TEST_STATIC_LIBS arrow_odbc_spi_impl arrow_flight_testing_static
-                                     ${ARROW_TEST_STATIC_LINK_LIBS})
+                                     ${ARROW_TEST_STATIC_LINK_LIBS} ${ODBCINST})
   set(ODBC_SPI_IMPL_TEST_EXTRA_LIBS "")
 elseif(ARROW_FLIGHT_TEST_LINKAGE STREQUAL "static")
   set(ODBC_SPI_IMPL_TEST_STATIC_LIBS arrow_odbc_spi_impl arrow_flight_testing_static
@@ -199,6 +202,7 @@ add_arrow_test(odbc_spi_impl_test
                accessors/string_array_accessor_test.cc
                accessors/time_array_accessor_test.cc
                accessors/timestamp_array_accessor_test.cc
+               config/configuration_test.cc
                flight_sql_connection_test.cc
                flight_sql_stream_chunk_buffer_test.cc
                parse_table_types_test.cc
