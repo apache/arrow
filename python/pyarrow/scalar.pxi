@@ -1842,8 +1842,7 @@ def scalar(value, type=None, *, from_pandas=None, MemoryPool memory_pool=None):
         options.from_pandas = from_pandas
 
     value = [value]
-    with nogil:
-        chunked = GetResultValue(ConvertPySequence(value, None, options, pool))
+    chunked = GetResultValue(ConvertPySequence(value, None, options, pool))
 
     # get the first chunk
     assert chunked.get().num_chunks() == 1

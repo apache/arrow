@@ -48,10 +48,9 @@ cdef _sequence_to_array(object sequence, object mask, object size,
     options.from_pandas = from_pandas
     options.ignore_timezone = os.environ.get('PYARROW_IGNORE_TIMEZONE', False)
 
-    with nogil:
-        chunked = GetResultValue(
-            ConvertPySequence(sequence, mask, options, pool)
-        )
+    chunked = GetResultValue(
+        ConvertPySequence(sequence, mask, options, pool)
+    )
 
     if chunked.get().num_chunks() == 1:
         return pyarrow_wrap_array(chunked.get().chunk(0))
@@ -93,9 +92,8 @@ cdef _ndarray_to_array(object values, object mask, DataType type,
         shared_ptr[CDataType] c_type = _ndarray_to_type(values, type)
         CCastOptions cast_options = CCastOptions(safe)
 
-    with nogil:
-        check_status(NdarrayToArrow(pool, values, mask, from_pandas,
-                                    c_type, cast_options, &chunked_out))
+    check_status(NdarrayToArrow(pool, values, mask, from_pandas,
+                                c_type, cast_options, &chunked_out))
 
     if chunked_out.get().num_chunks() > 1:
         return pyarrow_wrap_chunked_array(chunked_out)
