@@ -26,9 +26,9 @@
 #include <vector>
 
 #include "arrow/testing/uniform_real.h"
-#include "arrow/testing/visibility.h"
 #include "arrow/type.h"
 #include "arrow/util/float16.h"
+#include "arrow/util/visibility.h"
 
 namespace arrow {
 
@@ -39,7 +39,7 @@ namespace random {
 using SeedType = int32_t;
 constexpr SeedType kSeedMax = std::numeric_limits<SeedType>::max();
 
-class ARROW_TESTING_EXPORT RandomArrayGenerator {
+class ARROW_EXPORT RandomArrayGenerator {
  public:
   explicit RandomArrayGenerator(SeedType seed)
       : seed_distribution_(static_cast<SeedType>(1), kSeedMax), seed_rng_(seed) {}
@@ -696,14 +696,14 @@ class ARROW_TESTING_EXPORT RandomArrayGenerator {
 };
 
 /// Generate a batch with random data. See RandomArrayGenerator::BatchOf.
-ARROW_TESTING_EXPORT
+ARROW_EXPORT
 std::shared_ptr<arrow::RecordBatch> GenerateBatch(
     const FieldVector& fields, int64_t size, SeedType seed,
     int64_t alignment = kDefaultBufferAlignment,
     MemoryPool* memory_pool = default_memory_pool());
 
 /// Generate an array with random data. See RandomArrayGenerator::BatchOf.
-ARROW_TESTING_EXPORT
+ARROW_EXPORT
 std::shared_ptr<arrow::Array> GenerateArray(
     const Field& field, int64_t size, SeedType seed,
     int64_t alignment = kDefaultBufferAlignment,
@@ -715,9 +715,9 @@ std::shared_ptr<arrow::Array> GenerateArray(
 // Assorted functions
 //
 
-ARROW_TESTING_EXPORT
+ARROW_EXPORT
 void rand_day_millis(int64_t N, std::vector<DayTimeIntervalType::DayMilliseconds>* out);
-ARROW_TESTING_EXPORT
+ARROW_EXPORT
 void rand_month_day_nanos(int64_t N,
                           std::vector<MonthDayNanoIntervalType::MonthDayNanos>* out);
 
@@ -733,7 +733,7 @@ void rand_month_day_nanos(int64_t N,
 /// \param[in] seed Random seed for reproducibility
 /// \param[in] num_chars Number of Unicode code points to generate
 /// \return a generated UTF-8 encoded string
-ARROW_TESTING_EXPORT
+ARROW_EXPORT
 std::string RandomUtf8String(random::SeedType seed, int num_chars);
 
 template <typename T, typename U>
