@@ -200,6 +200,8 @@ Result<std::shared_ptr<Tensor>> FixedShapeTensorType::MakeTensor(
   }
 
   std::vector<int64_t> shape = ext_type.shape();
+  ARROW_ASSIGN_OR_RAISE(
+      auto strides, internal::ComputeStrides(ext_type.value_type(), shape, permutation));
   internal::Permute<int64_t>(permutation, &shape);
 
   std::vector<std::string> dim_names = ext_type.dim_names();
@@ -207,8 +209,6 @@ Result<std::shared_ptr<Tensor>> FixedShapeTensorType::MakeTensor(
     internal::Permute<std::string>(permutation, &dim_names);
   }
 
-  ARROW_ASSIGN_OR_RAISE(
-      auto strides, internal::ComputeStrides(ext_type.value_type(), shape, permutation));
   ARROW_ASSIGN_OR_RAISE(const auto buffer, internal::SliceTensorBuffer(
                                                *array, *ext_type.value_type(), shape));
 
@@ -340,10 +340,9 @@ Result<std::shared_ptr<Tensor>> FixedShapeTensorArray::ToTensorWithNulls() const
   std::vector<int64_t> shape = ext_type.shape();
   ARROW_ASSIGN_OR_RAISE(const int64_t cell_size, internal::ComputeShapeProduct(shape));
   shape.insert(shape.begin(), 1, this->length());
-  internal::Permute<int64_t>(permutation, &shape);
-
   ARROW_ASSIGN_OR_RAISE(auto tensor_strides,
                         internal::ComputeStrides(value_type, shape, permutation));
+  internal::Permute<int64_t>(permutation, &shape);
 
   const auto& raw_buffer = this->storage()->data()->child_data[0]->buffers[1];
   ARROW_ASSIGN_OR_RAISE(
