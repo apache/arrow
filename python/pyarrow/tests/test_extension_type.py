@@ -1738,13 +1738,13 @@ def test_tensor_class_methods(np_type_str):
     tensor_type = pa.fixed_shape_tensor(arrow_type, [2, 2, 3], permutation=[2, 0, 1])
     result = pa.ExtensionArray.from_storage(tensor_type, storage)
     expected = as_strided(flat_arr, shape=(1, 3, 2, 2),
-                          strides=(bw * 12, bw, bw * 6, bw * 2))
+                          strides=(bw * 12, bw, bw * 6, bw * 3))
     np.testing.assert_array_equal(result.to_numpy_ndarray(), expected)
 
     assert result.type.permutation == [2, 0, 1]
     assert result.type.shape == [2, 2, 3]
     assert result.to_tensor().shape == (1, 3, 2, 2)
-    assert result.to_tensor().strides == (12 * bw, 1 * bw, 6 * bw, 2 * bw)
+    assert result.to_tensor().strides == (12 * bw, 1 * bw, 6 * bw, 3 * bw)
 
     tensor_type = pa.fixed_shape_tensor(arrow_type, [2, 2, 3], permutation=[2, 1, 0])
     result = pa.ExtensionArray.from_storage(tensor_type, storage)
@@ -2533,11 +2533,13 @@ def test_variable_shape_tensor_from_numpy_dim_names_validation():
 
     # Bool / float rejected in permutation and uniform_shape
     with pytest.raises(TypeError, match="Each element of permutation must be an integer"):
-        pa.VariableShapeTensorArray.from_numpy_ndarray(arrays, permutation=[False, True])
+        pa.VariableShapeTensorArray.from_numpy_ndarray(
+            arrays, permutation=[False, True])
     with pytest.raises(TypeError, match="Each element of permutation must be an integer"):
         pa.VariableShapeTensorArray.from_numpy_ndarray(arrays, permutation=[0.0, 1.0])
     with pytest.raises(TypeError, match="Each non-None element of uniform_shape must be an integer"):
-        pa.VariableShapeTensorArray.from_numpy_ndarray(arrays, uniform_shape=[True, None])
+        pa.VariableShapeTensorArray.from_numpy_ndarray(
+            arrays, uniform_shape=[True, None])
 
 
 def test_variable_shape_tensor_type_validation_and_equality():
