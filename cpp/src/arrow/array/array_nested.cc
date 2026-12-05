@@ -1201,6 +1201,16 @@ Result<std::shared_ptr<Array>> StructArray::GetFlattenedField(int index,
   if (data_->offset != 0 || data_->length != child_data->length) {
     child_data = child_data->Slice(data_->offset, data_->length);
   }
+
+  // Unions and run-end encoded arrays cannot carry a validity bitmap
+  if (!internal::may_have_validity_bitmap(child_data->type->id())) {
+    if (child_data->type->id() != Type::NA && data_->GetNullCount() != 0) {
+      return Status::NotImplemented(
+          "Flattening a struct with nulls into a child of type ", *child_data->type);
+    }
+    return MakeArray(child_data);
+  }
+
   std::shared_ptr<Buffer> child_null_bitmap = child_data->buffers[0];
   const int64_t child_offset = child_data->offset;
 
