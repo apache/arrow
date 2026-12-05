@@ -107,8 +107,10 @@ cdef class Scalar(_Weakrefable):
         ----------
         target_type : DataType, default None
             Type to cast scalar to.
-        safe : boolean, default True
+        safe : bool, default None
             Whether to check for conversion errors such as overflow.
+            If None, a safe cast is used. Cannot be combined with
+            ``options``.
         options : CastOptions, default None
             Additional checks pass by CastOptions
         memory_pool : MemoryPool, optional
