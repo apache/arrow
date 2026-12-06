@@ -3273,6 +3273,28 @@ TEST(TestArrowReadWrite, MultiColumnRepeatedSmallPageSize) {
   CheckConfiguredRoundtrip(table, table, writer_props);
 }
 
+TEST(TestArrowReadWrite, ReadEmptyDataPages) {
+  // GH-54533: Data pages without values (num_values == 0) must be skipped rather
+  // than terminating the column chunk; both V1 and V2 fixtures start with an
+  // empty page and include another in the middle.
+  auto schema =
+      ::arrow::schema({::arrow::field("int64", ::arrow::int64(), /*nullable=*/false)});
+  auto array = ArrayFromJSON(::arrow::int64(), "[1, 2, 3]");
+  auto expected = Table::Make(schema, {std::make_shared<ChunkedArray>(array)});
+
+  for (const char* filename :
+       {"empty_data_pages_v1.parquet", "empty_data_pages_v2.parquet"}) {
+    ARROW_SCOPED_TRACE("filename = ", filename);
+    ASSERT_OK_AND_ASSIGN(auto reader,
+                         FileReader::Make(::arrow::default_memory_pool(),
+                                          ParquetFileReader::OpenFile(
+                                              test::get_data_file(filename), false)));
+    ASSERT_OK_AND_ASSIGN(auto actual, reader->ReadTable());
+    ASSERT_OK(actual->ValidateFull());
+    ::arrow::AssertTablesEqual(*expected, *actual, /*same_chunk_layout=*/false);
+  }
+}
+
 TEST(TestArrowReadWrite, TableWithDuplicateColumns) {
   // See ARROW-1974
   using ::arrow::ArrayFromVector;
