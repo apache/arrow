@@ -3872,6 +3872,12 @@ TEST(TestChoose, PromoteValueTypes) {
   CheckScalar("choose", {indices, ints, nulls}, ArrayFromJSON(int32(), "[1, null]"));
   CheckScalar("choose", {indices, nulls, ints}, ArrayFromJSON(int32(), "[null, 2]"));
 
+  CheckScalar(
+      "choose",
+      {ArrayFromJSON(int64(), "[0, 1, 2]"), ArrayFromJSON(null(), "[null, null, null]"),
+       ArrayFromJSON(int32(), "[1, 2, 3]"), ArrayFromJSON(int64(), "[10, 20, 30]")},
+      ArrayFromJSON(int64(), "[null, 2, 30]"));
+
   auto strings = ArrayFromJSON(utf8(), R"(["a", "b"])");
   auto large_strings = ArrayFromJSON(large_utf8(), R"(["c", "d"])");
   CheckScalar("choose", {indices, strings, large_strings},
@@ -4043,6 +4049,11 @@ TEST(TestChooseKernel, RejectIncompatibleValueTypes) {
                           {int64(), fixed_size_binary(2), fixed_size_binary(3)});
   CheckDispatchExact("choose", {int64(), fixed_size_binary(2), fixed_size_binary(2)});
   CheckDispatchExactFails("choose", {int64(), decimal128(3, 2), decimal128(4, 3)});
+
+  std::vector<TypeHolder> zoned{int64(), timestamp(TimeUnit::SECOND, "UTC"),
+                                timestamp(TimeUnit::SECOND, "Asia/Tokyo")};
+  CheckDispatchExactFails("choose", zoned);
+  ASSERT_RAISES(NotImplemented, function->DispatchBest(&zoned));
 }
 
 TEST(TestChooseKernel, Errors) {
@@ -4050,6 +4061,11 @@ TEST(TestChooseKernel, Errors) {
   ASSERT_RAISES(Invalid, CallFunction("choose", {ArrayFromJSON(int64(), "[]")}));
   ASSERT_RAISES(Invalid, CallFunction("choose", {ArrayFromJSON(utf8(), "[\"a\"]"),
                                                  ArrayFromJSON(int64(), "[0]")}));
+  ASSERT_RAISES(
+      NotImplemented,
+      CallFunction("choose", {ArrayFromJSON(int64(), "[0, 1]"),
+                              ScalarFromJSON(fixed_size_binary(3), R"("abc")"),
+                              ArrayFromJSON(fixed_size_binary(2), R"(["de", "fg"])")}));
   EXPECT_RAISES_WITH_MESSAGE_THAT(
       IndexError, ::testing::HasSubstr("choose: index 1 out of range"),
       CallFunction("choose",

@@ -2710,10 +2710,6 @@ struct ChooseFunction : ScalarFunction {
     if (types->front().id() != Type::INT64) {
       (*types)[0] = int64();
     }
-    if (auto kernel = DispatchExactImpl(this, *types)) {
-      return kernel;
-    }
-
     auto first_value = types->begin() + 1;
     auto non_null = std::find_if(first_value, types->end(), [](const TypeHolder& type) {
       return type.id() != Type::NA;
