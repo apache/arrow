@@ -304,7 +304,7 @@ select_binary <- function(
   binary
 }
 
-# This tests that curl and OpenSSL are present (bc we can include their headers)
+# This tests that curl, OpenSSL, and libxml2 are present (bc we can include their headers)
 # and it checks for other versions/features and raises errors that we grep for
 test_for_curl_and_openssl <- "
 #ifndef __APPLE__
@@ -319,7 +319,7 @@ test_for_curl_and_openssl <- "
 #if OPENSSL_VERSION_NUMBER < 0x30000000L
 #error OpenSSL version must be 3.0 or greater
 #endif
-#include <libxml2/libxml.h>
+#include <libxml/parser.h>
 "
 
 compile_test_program <- function(code) {
@@ -328,9 +328,11 @@ compile_test_program <- function(code) {
     openssl_root_dir <- get_macos_openssl_dir()
     openssl_dir <- paste0("-I", openssl_root_dir, "/include")
   }
+  libxml_dir <- "-I/usr/include/libxml2"
   runner <- paste(
     R_CMD_config("CXX20"),
     openssl_dir,
+    libxml_dir,
     R_CMD_config("CPPFLAGS"),
     R_CMD_config("CXX20FLAGS"),
     R_CMD_config("CXX20STD"),
@@ -372,7 +374,7 @@ has_binary_sysreqs <- function(errs) {
   } else if (any(grepl("OpenSSL version must be 3.0 or greater", errs))) {
     lg("OpenSSL found but version >= 3.0 is required")
     return(FALSE)
-  } else if (header_not_found("libxml2/libxml", errs)) {
+  } else if (header_not_found("libxml/parser", errs)) {
     lg("libxml2 not found")
     return(FALSE)
   } else if (is.null(attr(errs, "status"))) {
