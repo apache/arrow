@@ -292,7 +292,7 @@ select_binary <- function(
         }
       },
       error = function(e) {
-        lg("Unable to find libcurl and openssl")
+        lg("Unable to find libcurl and openssl and libxml2")
         NULL
       }
     )
@@ -319,6 +319,7 @@ test_for_curl_and_openssl <- "
 #if OPENSSL_VERSION_NUMBER < 0x30000000L
 #error OpenSSL version must be 3.0 or greater
 #endif
+#include <libxml2/libxml.h>
 "
 
 compile_test_program <- function(code) {
@@ -371,9 +372,12 @@ has_binary_sysreqs <- function(errs) {
   } else if (any(grepl("OpenSSL version must be 3.0 or greater", errs))) {
     lg("OpenSSL found but version >= 3.0 is required")
     return(FALSE)
+  } else if (header_not_found("libxml2/libxml", errs)) {
+    lg("libxml2 not found")
+    return(FALSE)
   } else if (is.null(attr(errs, "status"))) {
     # Successful compile = OpenSSL >= 3.0 found
-    lg("Found libcurl and OpenSSL >= 3.0")
+    lg("Found libcurl and OpenSSL >= 3.0 and libxml2")
     return(TRUE)
   }
   FALSE
