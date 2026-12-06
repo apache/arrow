@@ -24,6 +24,9 @@ from pyarrow.lib import Array, ChunkedArray
 
 from pyarrow import lib
 
+Compression: TypeAlias = Literal[
+    "gzip", "bz2", "brotli", "lz4", "lz4_frame", "lz4_raw", "zstd", "snappy"
+]
 Order: TypeAlias = Literal["ascending", "descending"]
 MapsAsPydicts: TypeAlias = Literal["lossy", "strict"]
 NullEncoding: TypeAlias = Literal["mask", "encode"]
@@ -35,6 +38,9 @@ Mask: TypeAlias = Sequence[bool | None] | NDArray[np.bool_] | Array | ChunkedArr
 Indices: TypeAlias = (
     Sequence[int | None] | NDArray[np.integer[Any]] | Array | ChunkedArray
 )
+
+class SupportPyBuffer(Protocol):
+    def __buffer__(self, flags: int, /) -> memoryview: ...
 
 class SupportsArrowStream(Protocol):
     def __arrow_c_stream__(self, requested_schema: Any = None, /) -> Any: ...
