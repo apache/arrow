@@ -219,12 +219,10 @@ class ARROW_DS_EXPORT ParquetFileFragment : public FileFragment {
   /// or std::nullopt if all row groups are selected.
   std::optional<std::vector<int>> row_groups_;
 
-  // the expressions (combined for all columns for which statistics have been
-  // processed) are stored per column group
-  std::vector<compute::Expression> statistics_expressions_;
-  // statistics status are kept track of by Parquet Schema column indices
-  // (i.e. not Arrow schema field index)
-  std::vector<bool> statistics_expressions_complete_;
+  // Lazily allocated statistics indexed by Parquet column, then by row group
+  // position in this fragment. A disengaged entry has not been read yet;
+  // an empty vector means that the column has no usable statistics.
+  std::vector<std::optional<std::vector<compute::Expression>>> statistics_expressions_;
   std::shared_ptr<parquet::FileMetaData> metadata_;
   std::shared_ptr<parquet::arrow::SchemaManifest> manifest_;
   // The FileMetaData that owns the SchemaDescriptor pointed by SchemaManifest.
