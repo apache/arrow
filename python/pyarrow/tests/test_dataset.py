@@ -5755,6 +5755,62 @@ def test_filtered_dataset(tempdir, pickle_module):
         ds.FilteredDataset(dataset, pc.field("value") + 1)
 
 
+@pytest.mark.parametrize("dataset_type", [
+    "filesystem",
+    "union",
+    "union_of_filtered",
+    "filtered",
+])
+def test_dataset_filter_pickling(tempdir, pickle_module, dataset_type):
+    t1 = pa.table({"colA": [1, 2, 6, 8], "col2": ["a", "b", "f", "g"]})
+    t2 = pa.table({"colA": [9, 10], "col2": ["h", "i"]})
+
+    ds.write_dataset(t1, tempdir / "t1", format="ipc")
+    base1 = ds.dataset(tempdir / "t1", format="ipc")
+
+    if dataset_type == "filesystem":
+        dataset = base1
+        expected_cls = ds.FileSystemDataset
+        filter_expr = pc.field("colA") < 3
+        expected = pa.table({"colA": [1, 2], "col2": ["a", "b"]})
+    elif dataset_type == "union":
+        ds.write_dataset(t2, tempdir / "t2", format="ipc")
+        base2 = ds.dataset(tempdir / "t2", format="ipc")
+        dataset = ds.dataset([base1, base2])
+        expected_cls = ds.UnionDataset
+        filter_expr = (pc.field("colA") < 3) | (pc.field("colA") == 9)
+        expected = pa.table({"colA": [1, 2, 9], "col2": ["a", "b", "h"]})
+    elif dataset_type == "union_of_filtered":
+        ds.write_dataset(t2, tempdir / "t2", format="ipc")
+        base2 = ds.dataset(tempdir / "t2", format="ipc")
+        dataset = ds.dataset([
+            base1.filter(pc.field("colA") < 6),
+            base2.filter(pc.field("colA") < 10),
+        ])
+        expected_cls = ds.UnionDataset
+        filter_expr = pc.field("col2") != "a"
+        expected = pa.table({"colA": [2, 9], "col2": ["b", "h"]})
+    elif dataset_type == "filtered":
+        dataset = ds.FilteredDataset(base1, pc.field("colA") > 1)
+        expected_cls = ds.FilteredDataset
+        filter_expr = pc.field("colA") < 8
+        expected = pa.table({"colA": [2, 6], "col2": ["b", "f"]})
+    else:
+        raise NotImplementedError
+
+    assert isinstance(dataset, expected_cls)
+    filtered = dataset.filter(filter_expr)
+    assert filtered.to_table().sort_by("colA") == expected
+
+    restored = pickle_module.loads(pickle_module.dumps(filtered))
+    assert isinstance(restored, expected_cls)
+    assert restored.to_table().sort_by("colA") == expected
+
+    # Check a filter is set, which will cause get_fragments to fail:
+    with pytest.raises(ValueError, match="Retrieving fragments of a filtered"):
+        restored.get_fragments()
+
+
 @pytest.mark.parquet
 def test_union_of_filtered_datasets_pushes_down_outer_filter(tempdir):
     """
