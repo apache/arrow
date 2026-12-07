@@ -1732,7 +1732,7 @@ def fill_null_forward(
 ) -> _ArrayOrChunkedArray: ...
 def replace_with_mask(
     values: _ArrayOrChunkedArray | _ArrayLike,
-    mask: Mask,
+    mask: Mask | Scalar | bool,
     replacements: _ScalarOrArray | _ArrayLike,
     /,
     *,

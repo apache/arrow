@@ -429,6 +429,11 @@ def test_array_wise_functions() -> None:
         ),
         pa.Int64Array,
     )
+    replacements = [10, 30, 20]
+    check(assert_type(pc.replace_with_mask(arr, True, replacements),
+                      pa.Array | pa.ChunkedArray), pa.Int64Array)
+    check(assert_type(pc.replace_with_mask(arr, pa.scalar(False), replacements),
+                      pa.Array | pa.ChunkedArray), pa.Int64Array)
 
     # Cumulative mean always returns doubles, even for integer input
     check(assert_type(pc.cumulative_mean([1, 2, 3]), pa.DoubleArray | pa.ChunkedArray),
