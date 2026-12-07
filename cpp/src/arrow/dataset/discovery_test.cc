@@ -388,6 +388,47 @@ TEST_F(FileSystemDatasetFactoryTest, FilenameNotPartOfPartitions) {
   }
 }
 
+TEST_F(FileSystemDatasetFactoryTest, HivePartitionExpressionsForSiblingFiles) {
+  auto s = schema({field("p", int32())});
+  factory_options_.partitioning = std::make_shared<HivePartitioning>(s);
+  std::vector<fs::FileInfo> files = {fs::File("p=3/a"), fs::File("p=3/b"),
+                                     fs::File("p=4/c"), fs::File("p=3/d"),
+                                     fs::File("root")};
+  MakeFileSystem(files);
+  ASSERT_OK_AND_ASSIGN(
+      factory_, FileSystemDatasetFactory::Make(fs_, files, format_, factory_options_));
+  ASSERT_OK_AND_ASSIGN(auto dataset, factory_->Finish(s));
+  ASSERT_OK_AND_ASSIGN(auto fragments, dataset->GetFragments());
+  std::vector<std::pair<std::string, compute::Expression>> actual;
+  for (const auto& maybe_fragment : fragments) {
+    ASSERT_OK_AND_ASSIGN(auto fragment, maybe_fragment);
+    actual.emplace_back(PathOf(fragment), fragment->partition_expression());
+  }
+  auto p3 = equal(field_ref("p"), literal(3));
+  auto p4 = equal(field_ref("p"), literal(4));
+  EXPECT_THAT(actual, testing::UnorderedElementsAre(
+                          testing::Pair("p=3/a", p3), testing::Pair("p=3/b", p3),
+                          testing::Pair("p=4/c", p4), testing::Pair("p=3/d", p3),
+                          testing::Pair("root", literal(true))));
+}
+
+TEST_F(FileSystemDatasetFactoryTest, HiveSubclassCanParseFilenames) {
+  struct PathPartitioning : HivePartitioning {
+    using HivePartitioning::HivePartitioning;
+    Result<compute::Expression> Parse(const std::string& path) const override {
+      return equal(field_ref("source"), literal(path));
+    }
+  };
+  auto s = schema({field("source", utf8())});
+  factory_options_.partitioning = std::make_shared<PathPartitioning>(s);
+  selector_.recursive = true;
+  MakeFactory({fs::File("dir/a"), fs::File("dir/b")});
+  ASSERT_OK_AND_ASSIGN(auto dataset, factory_->Finish(s));
+  AssertFragmentsHavePartitionExpressions(dataset,
+                                          {equal(field_ref("source"), literal("dir/a")),
+                                           equal(field_ref("source"), literal("dir/b"))});
+}
+
 TEST_F(FileSystemDatasetFactoryTest, UnparseablePartitionExpression) {
   auto s = schema({field("first", int32()), field("second", int32())});
   factory_options_.partitioning = std::make_shared<HivePartitioning>(s);

@@ -19,7 +19,10 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <typeinfo>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -283,9 +286,26 @@ Result<std::shared_ptr<Dataset>> FileSystemDatasetFactory::Finish(FinishOptions 
   }
 
   std::vector<std::shared_ptr<FileFragment>> fragments;
+  const auto* partitioner = partitioning.get();
+  const bool reuse_parent = typeid(*partitioner) == typeid(HivePartitioning);
+  std::optional<std::string_view> previous_parent;
+  compute::Expression partition;
   for (const auto& info : files_) {
-    auto fixed_path = StripPrefix(info.path(), options_.partition_base_dir);
-    ARROW_ASSIGN_OR_RAISE(auto partition, partitioning->Parse(fixed_path));
+    // Both views borrow from files_, which is stable throughout Finish().
+    const auto path =
+        fs::internal::RemoveAncestor(options_.partition_base_dir, info.path())
+            .value_or(info.path());
+    bool needs_parse = true;
+    if (reuse_parent) {
+      // The built-in Hive partitioner ignores the filename.
+      auto separator = path.rfind(fs::internal::kSep);
+      auto parent = path.substr(0, separator == std::string_view::npos ? 0 : separator);
+      needs_parse = previous_parent != parent;
+      previous_parent = parent;
+    }
+    if (needs_parse) {
+      ARROW_ASSIGN_OR_RAISE(partition, partitioning->Parse(std::string(path)));
+    }
     ARROW_ASSIGN_OR_RAISE(auto fragment, format_->MakeFragment({info, fs_}, partition));
     fragments.push_back(fragment);
   }
