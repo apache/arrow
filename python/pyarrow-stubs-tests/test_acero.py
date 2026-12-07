@@ -28,7 +28,9 @@ pytest.importorskip("pyarrow._acero")
 
 from pyarrow.acero import (  # noqa: E402
     AggregateNodeOptions,
+    AsofJoinNodeOptions,
     Declaration,
+    HashJoinNodeOptions,
     TableSourceNodeOptions,
 )
 
@@ -49,3 +51,12 @@ def test_aggregate() -> None:
 
     aggr_opts = AggregateNodeOptions([(("a", ), "sum", None, "a_sum")])
     check(assert_type(aggr_opts, AggregateNodeOptions), AggregateNodeOptions)
+
+
+def test_join() -> None:
+    hash_opts = HashJoinNodeOptions("inner", left_keys=0, right_keys=["a", 1])
+    check(assert_type(hash_opts, HashJoinNodeOptions), HashJoinNodeOptions)
+
+    asof_opts = AsofJoinNodeOptions(
+        left_on=0, left_by=[1], right_on="a", right_by=1, tolerance=1)
+    check(assert_type(asof_opts, AsofJoinNodeOptions), AsofJoinNodeOptions)

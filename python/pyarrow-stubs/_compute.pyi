@@ -66,11 +66,16 @@ _DateTimeUnit: TypeAlias = Literal[
     "microsecond",
     "nanosecond",
 ]
+_FieldRef: TypeAlias = str | int | Expression
 # Sort keys are (name, order) or (name, order, null_placement) tuples; the
 # null_placement arguments of the options are deprecated.
-_SortKey: TypeAlias = (
-    tuple[str | Expression | int, Order]
-    | tuple[str | Expression | int, Order, NullPlacement]
+_SortKey: TypeAlias = tuple[_FieldRef, Order] | tuple[_FieldRef, Order, NullPlacement]
+_AggregateOptions: TypeAlias = (  # noqa: PYI047 (used by table.pyi and _acero.pyi)
+    ScalarAggregateOptions
+    | CountOptions
+    | TDigestOptions
+    | VarianceOptions
+    | FunctionOptions
 )
 _CountMode: TypeAlias = Literal["only_valid", "only_null", "all"]
 _Form: TypeAlias = Literal["NFC", "NFKC", "NFD", "NFKD"]

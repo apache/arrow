@@ -16,32 +16,19 @@
 # under the License.
 
 from collections.abc import Collection, Iterable, Sequence
-from typing import Literal, TypeAlias
+from typing import TypeAlias
 
 # Placeholder (Any) until ipc.pyi is annotated; mypy rejects it as a type
 # when imported through pyarrow.lib.
 from pyarrow.__lib.ipc import RecordBatchReader
-from pyarrow.__lib.table import _AggregateOptions, _AggregationName
-from pyarrow._stubs_typing import NullPlacement
+from pyarrow._stubs_typing import AggregationName, JoinType, NullPlacement
 from pyarrow.lib import Table, _Weakrefable
 
-from pyarrow.compute import Expression
-from pyarrow._compute import _SortKey
+from pyarrow._compute import Expression, _AggregateOptions, _FieldRef, _SortKey
 
-_StrOrExpr: TypeAlias = str | Expression
-_IntoField: TypeAlias = str | int | Expression
-_Target: TypeAlias = _IntoField | Sequence[_IntoField]
-_Aggregate: TypeAlias = tuple[_Target, _AggregationName, _AggregateOptions | None, str]
-
-_JoinType: TypeAlias = Literal[
-    "left semi",
-    "right semi",
-    "left anti",
-    "right anti",
-    "inner",
-    "left outer",
-    "right outer",
-    "full outer",
+_FieldRefs: TypeAlias = _FieldRef | Sequence[_FieldRef]
+_Aggregate: TypeAlias = tuple[
+    _FieldRefs, AggregationName, _AggregateOptions | None, str
 ]
 
 class Declaration(_Weakrefable):
@@ -78,7 +65,7 @@ class AggregateNodeOptions(ExecNodeOptions):
     def __init__(
         self,
         aggregates: Iterable[_Aggregate],
-        keys: Iterable[str | Expression] | None = None,
+        keys: Iterable[_FieldRef] | None = None,
     ) -> None: ...
 
 class OrderByNodeOptions(ExecNodeOptions):
@@ -93,11 +80,11 @@ class OrderByNodeOptions(ExecNodeOptions):
 class HashJoinNodeOptions(ExecNodeOptions):
     def __init__(
         self,
-        join_type: _JoinType,
-        left_keys: _StrOrExpr | Sequence[_StrOrExpr],
-        right_keys: _StrOrExpr | Sequence[_StrOrExpr],
-        left_output: Sequence[_StrOrExpr] | None = None,
-        right_output: Sequence[_StrOrExpr] | None = None,
+        join_type: JoinType,
+        left_keys: _FieldRefs,
+        right_keys: _FieldRefs,
+        left_output: Sequence[_FieldRef] | None = None,
+        right_output: Sequence[_FieldRef] | None = None,
         output_suffix_for_left: str = "",
         output_suffix_for_right: str = "",
         filter_expression: Expression | None = None,
@@ -106,9 +93,9 @@ class HashJoinNodeOptions(ExecNodeOptions):
 class AsofJoinNodeOptions(ExecNodeOptions):
     def __init__(
         self,
-        left_on: _StrOrExpr,
-        left_by: _StrOrExpr | Sequence[_StrOrExpr],
-        right_on: _StrOrExpr,
-        right_by: _StrOrExpr | Sequence[_StrOrExpr],
+        left_on: _FieldRef,
+        left_by: _FieldRefs,
+        right_on: _FieldRef,
+        right_by: _FieldRefs,
         tolerance: int,
     ) -> None: ...
