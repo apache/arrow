@@ -799,9 +799,11 @@ Result<std::vector<KeyValuePartitioning::Key>> HivePartitioning::ParseKeys(
     const std::string& path) const {
   std::vector<Key> keys;
 
-  for (const auto& segment :
-       fs::internal::SplitAbstractPath(fs::internal::GetAbstractPathParent(path).first)) {
-    ARROW_ASSIGN_OR_RAISE(auto maybe_key, ParseKey(segment, hive_options_));
+  // Every separator terminates a directory component. The final component is the file.
+  for (size_t start = 0, end = path.find(fs::internal::kSep); end != std::string::npos;
+       start = end + 1, end = path.find(fs::internal::kSep, start)) {
+    ARROW_ASSIGN_OR_RAISE(auto maybe_key,
+                          ParseKey(path.substr(start, end - start), hive_options_));
     if (auto key = maybe_key) {
       keys.push_back(std::move(*key));
     }
