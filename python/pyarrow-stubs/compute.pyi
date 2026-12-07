@@ -574,7 +574,9 @@ def sign(
     /,
     *,
     memory_pool: MemoryPool | None = None,
-) -> Int8Scalar | _FloatScalar | NumericArray | ChunkedArray | Expression: ...
+) -> (
+    Int8Scalar | Int64Scalar | _FloatScalar | NumericArray | ChunkedArray | Expression
+): ...
 def sqrt(
     x: _ComputeInput | NumericLiteral,
     /,

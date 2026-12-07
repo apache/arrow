@@ -105,6 +105,9 @@ _FloatOrDecimalResult: TypeAlias = (
     | _Out
 )
 _NumericResult: TypeAlias = _NumericScalar | pa.NumericArray | _DecimalArray | _Out
+_SignResult: TypeAlias = (
+    pa.Int8Scalar | pa.Int64Scalar | _FloatScalar | pa.NumericArray | _Out
+)
 _NumericOrDurationResult: TypeAlias = (
     _NumericScalar
     | pa.DurationScalar
@@ -488,6 +491,9 @@ def test_element_wise_functions() -> None:
     )
     check(assert_type(pc.add(arr, np.int64(1)), _NumericOrTemporalResult),
           pa.Int64Array)
+
+    # Decimal input returns Int64Scalar
+    check(assert_type(pc.sign(Decimal("1.5")), _SignResult), pa.Int64Scalar)
 
     # Bit-wise functions
     check(assert_type(pc.bit_wise_and([1, 1], [1, 1]), _NumericResult), pa.Int64Array)
