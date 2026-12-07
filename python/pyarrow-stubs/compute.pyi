@@ -450,7 +450,7 @@ def stddev(
     array: _ScalarOrArray | _ArrayLike,
     /,
     *,
-    ddof: float = 0,
+    ddof: int = 0,
     skip_nulls: bool = True,
     min_count: int = 0,
     options: VarianceOptions | None = None,

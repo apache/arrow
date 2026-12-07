@@ -842,6 +842,7 @@ def test_agg_functions() -> None:
 
     if TYPE_CHECKING:
         pc.pivot_wider("a", [1, 2], key_names=["a", "b"])  # type: ignore[arg-type]
+        pc.stddev(pa.array([1.0, 2.0]), ddof=1.0)  # type: ignore[arg-type]
         # Aggregations can't be evaluated as expressions, e.g. evaluating
         # pc.sum(pc.field("a")) in ds.dataset(table).to_table(columns=...) fails:
         pc.sum(pc.field("a"))  # type: ignore[arg-type]
