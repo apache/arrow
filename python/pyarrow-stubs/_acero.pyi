@@ -36,7 +36,7 @@ class Declaration(_Weakrefable):
         self,
         factory_name: str,
         options: ExecNodeOptions,
-        inputs: list[Declaration] | None = None,
+        inputs: Iterable[Declaration] | None = None,
     ) -> None: ...
     @staticmethod
     def from_sequence(decls: Iterable[Declaration]) -> Declaration: ...

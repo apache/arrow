@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 import pyarrow as pa
+from pyarrow.compute import field
 
 from _check import assert_type, check
 
@@ -30,6 +31,7 @@ from pyarrow.acero import (  # noqa: E402
     AggregateNodeOptions,
     AsofJoinNodeOptions,
     Declaration,
+    FilterNodeOptions,
     HashJoinNodeOptions,
     TableSourceNodeOptions,
 )
@@ -40,6 +42,14 @@ def test_declaration() -> None:
     decl = Declaration("table_source", TableSourceNodeOptions(table))
     check(assert_type(decl, Declaration), Declaration)
     check(assert_type(decl.to_table(), pa.Table), pa.Table)
+
+    decl_filtered = Declaration(
+        "filter",
+        options=FilterNodeOptions(field('a') > 1),
+        inputs=[decl]
+    )
+    check(assert_type(decl_filtered, Declaration), Declaration)
+    check(assert_type(decl_filtered.to_table(), pa.Table), pa.Table)
 
     if TYPE_CHECKING:
         TableSourceNodeOptions(table.to_batches()[0])  # type: ignore[arg-type]
