@@ -1421,7 +1421,16 @@ cumulative_prod = _clone_signature(cumulative_sum)
 cumulative_prod_checked = _clone_signature(cumulative_sum)
 cumulative_max = _clone_signature(cumulative_sum)
 cumulative_min = _clone_signature(cumulative_sum)
-cumulative_mean = _clone_signature(cumulative_sum)
+
+def cumulative_mean(
+    values: _ArrayOrChunkedArray | _ArrayLike,
+    /,
+    start: float | Scalar | None = None,
+    *,
+    skip_nulls: bool = False,
+    options: CumulativeOptions | None = None,
+    memory_pool: MemoryPool | None = None,
+) -> DoubleArray | ChunkedArray: ...
 
 # ========================= Statistical functions =========================
 def winsorize(

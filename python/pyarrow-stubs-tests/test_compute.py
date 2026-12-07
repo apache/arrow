@@ -431,6 +431,10 @@ def test_array_wise_functions() -> None:
         pa.Int64Array,
     )
 
+    # Cumulative mean always returns doubles, even for integer input
+    check(assert_type(pc.cumulative_mean([1, 2, 3]), pa.DoubleArray | pa.ChunkedArray),
+          pa.DoubleArray)
+
     # Pairwise functions
     check(assert_type(pc.pairwise_diff([1, 3, 6]), _NumericOrTemporal), pa.Int64Array)
 
