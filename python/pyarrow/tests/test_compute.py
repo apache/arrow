@@ -3260,6 +3260,12 @@ def test_top_k_bottom_k():
     assert pc.bottom_k_unstable(
         table, k=2, sort_keys=("a", "b")).to_pylist() == [0, 1]
 
+    # field references are accepted as sort keys
+    assert pc.top_k_unstable(
+        table, k=2, sort_keys=[pc.field("a")]).to_pylist() == [1, 0]
+    assert pc.bottom_k_unstable(
+        table, k=2, sort_keys=[pc.field("a"), pc.field("b")]).to_pylist() == [0, 1]
+
     # null_placements "at_start" is not ignored for array input
     assert pc.top_k_unstable(arr, k=2, null_placements=[
                              "at_start"]).to_pylist() == [2, 1]
