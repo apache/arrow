@@ -26,7 +26,7 @@ from _check import assert_type, check
 # PyArrow can be built without Acero.
 pytest.importorskip("pyarrow._acero")
 
-from pyarrow._acero import (  # noqa: E402
+from pyarrow.acero import (  # noqa: E402
     AggregateNodeOptions,
     Declaration,
     TableSourceNodeOptions,
