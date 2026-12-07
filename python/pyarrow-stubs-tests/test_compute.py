@@ -244,6 +244,8 @@ def test_options() -> None:
     # Cast options
     check(assert_type(pc.CastOptions.safe(pa.int64()), pc.CastOptions),
           pc.CastOptions)
+    check(assert_type(pc.CastOptions.safe("int64"), pc.CastOptions),
+          pc.CastOptions)
     check(assert_type(pc.CastOptions.safe().is_safe(), bool), bool)
 
     check(assert_type(pc.ScalarAggregateOptions(skip_nulls=False),
@@ -286,6 +288,7 @@ def test_options() -> None:
     check(assert_type(options.serialize(), Buffer), Buffer)
 
     if TYPE_CHECKING:
+        pc.CastOptions("int64")  # type: ignore[arg-type]
         pc.RoundOptions(2, round_mode="nearest")  # type: ignore[arg-type]
         pc.SetLookupOptions(pa.scalar(2))  # type: ignore[arg-type]
         pc.SearchSortedOptions(side="middle")  # type: ignore[arg-type]

@@ -168,7 +168,7 @@ class CastOptions(FunctionOptions):
 
     def __init__(
         self,
-        target_type: DataType | str | None = None,
+        target_type: DataType | None = None,
         *,
         allow_int_overflow: bool | None = None,
         allow_time_truncate: bool | None = None,
