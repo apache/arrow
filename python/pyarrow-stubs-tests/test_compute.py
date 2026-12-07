@@ -675,10 +675,24 @@ def test_element_wise_functions() -> None:
     )
     check(
         assert_type(
+            pc.index_in_meta_binary(pa.scalar(2), [1, 2]),
+            pa.Int32Scalar | pa.Int32Array | pa.ChunkedArray,
+        ),
+        pa.Int32Scalar,
+    )
+    check(
+        assert_type(
             pc.is_in_meta_binary([1, 2, 3], [1, 2]),
             pa.BooleanScalar | pa.BooleanArray | pa.ChunkedArray,
         ),
         pa.BooleanArray,
+    )
+    check(
+        assert_type(
+            pc.is_in_meta_binary(2, [1, 2]),
+            pa.BooleanScalar | pa.BooleanArray | pa.ChunkedArray,
+        ),
+        pa.BooleanScalar,
     )
 
     # Structural transforms

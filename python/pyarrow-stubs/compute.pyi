@@ -1087,14 +1087,14 @@ match_substring_regex = _clone_signature(ends_with)
 starts_with = _clone_signature(ends_with)
 
 def index_in_meta_binary(
-    values: _ArrayOrChunkedArray | _ArrayLike,
+    values: _ScalarOrArray | _ArrayLike | _Literal,
     value_set: _ArrayOrChunkedArray | _ArrayLike,
     /,
     *,
     memory_pool: MemoryPool | None = None,
 ) -> Int32Scalar | Int32Array | ChunkedArray: ...
 def is_in_meta_binary(
-    values: _ArrayOrChunkedArray | _ArrayLike,
+    values: _ScalarOrArray | _ArrayLike | _Literal,
     value_set: _ArrayOrChunkedArray | _ArrayLike,
     /,
     *,
