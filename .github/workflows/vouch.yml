@@ -1,0 +1,116 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+name: PR Vouch Check
+
+# Runs on a schedule rather than pull_request_target because pull_request_target
+# is disabled across ASF repositories while write permission is needed to close PRs.
+on:
+  schedule:
+    - cron: "15 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Log actions without commenting or closing PRs"
+        type: boolean
+        default: true
+
+concurrency:
+  group: vouch-check
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  check:
+    name: Close Unvouched PRs
+    if: github.repository == 'apache/arrow'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/setup-vouch
+            .github/vouch_pr_unvouched.md
+          sparse-checkout-cone-mode: false
+
+      - uses: ./.github/actions/setup-vouch
+
+      - name: Check recent open PRs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: |
+          set -euo pipefail
+
+          dry_run=false
+          if [ "${GITHUB_EVENT_NAME:-}" = "workflow_dispatch" ] && [ "${DRY_RUN:-false}" = "true" ]; then
+            dry_run=true
+          fi
+
+          cutoff=$(date -u -d '24 hours ago' '+%Y-%m-%dT%H:%M:%SZ')
+          failed=0
+
+          while IFS=$'\t' read -r pr_number login assoc; do
+            if [ -z "$login" ]; then
+              continue
+            fi
+
+            case "$assoc" in
+              OWNER|MEMBER|COLLABORATOR)
+                continue
+                ;;
+            esac
+
+            require_vouch=true
+            if [ "$assoc" = "CONTRIBUTOR" ]; then
+              require_vouch=false
+            fi
+
+            if [ "$require_vouch" = "true" ]; then
+              if gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${pr_number}/events?per_page=100" \
+                --jq '.[] | select(.event == "reopened") | .actor.login // ""' \
+                | grep -ivxF -e "github-actions[bot]" -e "$login" | grep -q .; then
+                echo "Skipping PR #${pr_number} (@${login}): reopened by maintainer."
+                continue
+              fi
+            fi
+
+            if ! vouch gh-check-pr "$pr_number" \
+              --repo "$GITHUB_REPOSITORY" \
+              --vouched-repo arctosalliance/arrow-vouched \
+              --vouched-file VOUCHED.td \
+              --template-file .github/vouch_pr_unvouched.md \
+              --require-vouch="$require_vouch" \
+              --auto-close=true \
+              --dry-run="$dry_run"; then
+              echo "Failed checking PR #${pr_number} (@${login})" >&2
+              failed=$((failed + 1))
+            fi
+          done < <(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls?state=open&sort=created&direction=desc&per_page=100" \
+            --jq ".[] | select(.created_at >= \"${cutoff}\") | [.number, (.user.login // \"\"), (.author_association // \"\")] | @tsv")
+
+          if [ "$failed" -gt 0 ]; then
+            exit 1
+          fi
