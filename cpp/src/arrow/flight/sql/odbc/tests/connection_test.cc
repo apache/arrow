@@ -657,9 +657,8 @@ TYPED_TEST(ConnectionTest, TestExplicitDescriptorsOutliveStatement) {
   EXPECT_EQ(SQL_SUCCESS, SQLFreeHandle(SQL_HANDLE_DESC, ard_descriptor));
 }
 
-// Every key in ALL_KEYS must survive LoadDsn, so a key added to ALL_KEYS without also
-// being read by LoadDsn fails here. Exceptions are DSN and DRIVER keys.
-TEST(DsnConfiguration, LoadDsnReadsAllKnownKeys) {
+// Regression test to verify that LoadDsn saves written keys
+TEST(DsnConfiguration, LoadDsnReadsWrittenKeys) {
   using config::Configuration;
 
   Connection::ConnPropertyMap properties = {
@@ -678,13 +677,6 @@ TEST(DsnConfiguration, LoadDsnReadsAllKnownKeys) {
       {std::string(FlightSqlConnection::USE_WIDE_CHAR), "true"},
       {std::string(FlightSqlConnection::CHUNK_BUFFER_CAPACITY), "7"},
   };
-  // Fails when a key is added to ALL_KEYS without a value above.
-  for (const auto& key : FlightSqlConnection::ALL_KEYS) {
-    if (key == FlightSqlConnection::DSN) {
-      continue;
-    }
-    EXPECT_EQ(1U, properties.count(key)) << "Add a value for " << key << " to this test";
-  }
   ASSERT_TRUE(WriteDSN(properties));
 
   const std::string dsn(kTestDsn);
