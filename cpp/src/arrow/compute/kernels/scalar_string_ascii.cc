@@ -2222,29 +2222,25 @@ void AddAsciiStringReplaceSubstring(FunctionRegistry* registry) {
 
 #ifdef ARROW_WITH_RE2
 
-template <typename OptionsType>
 struct ExtractRegexData : KernelState {
-  explicit ExtractRegexData(OptionsType options) : options(std::move(options)) {}
-
+  template <typename OptionsType>
   static Result<std::unique_ptr<KernelState>> Init(KernelContext* ctx,
                                                    const KernelInitArgs& args) {
     if (args.inputs[0] == nullptr) {
       return nullptr;
     }
 
-    auto options = dynamic_cast<const OptionsType*>(args.options);
-    if (options) {
-      auto state = std::make_unique<ExtractRegexData>(*options);
+    if (auto options = dynamic_cast<const OptionsType*>(args.options)) {
+      auto state = std::unique_ptr<ExtractRegexData>(new ExtractRegexData());
       bool is_utf8 = is_string_or_string_view(args.inputs[0].type->id());
       state->compiled_regex =
-          std::make_unique<RE2>(state->options.pattern, MakeRE2Options(is_utf8));
+          std::make_unique<RE2>(options->pattern, MakeRE2Options(is_utf8));
       ARROW_RETURN_NOT_OK(RegexStatus(*state->compiled_regex));
       state->group_count = state->compiled_regex->NumberOfCapturingGroups();
       state->group_names.reserve(state->group_count);
-      auto name_map = state->compiled_regex->CapturingGroupNames();
-      for (int64_t i = 0; i < state->group_count; ++i) {
-        auto item =
-            name_map.find(static_cast<int32_t>(i) + 1);  // re2 starts counting from 1
+      const auto& name_map = state->compiled_regex->CapturingGroupNames();
+      for (int32_t i = 0; i < state->group_count; ++i) {
+        auto item = name_map.find(i + 1);  // re2 starts counting from 1
         if (item == name_map.end()) {
           // XXX should we instead just create fields with an empty name?
           return Status::Invalid("Regular expression contains unnamed groups");
@@ -2258,10 +2254,12 @@ struct ExtractRegexData : KernelState {
         "Attempted to initialize KernelState from null FunctionOptions");
   }
 
-  OptionsType options;
   std::unique_ptr<RE2> compiled_regex;
-  int64_t group_count = 0;
+  int32_t group_count = 0;
   std::vector<std::string> group_names{};
+
+ private:
+  explicit ExtractRegexData() = default;
 };
 
 Result<TypeHolder> ResolveExtractRegexOutput(KernelContext* ctx,
@@ -2272,8 +2270,8 @@ Result<TypeHolder> ResolveExtractRegexOutput(KernelContext* ctx,
     return nullptr;
   }
   auto owned_type = input_type->GetSharedPtr();
-  auto state = checked_cast<ExtractRegexData<ExtractRegexOptions>*>(ctx->state());
-  auto group_names = state->group_names;
+  auto state = checked_cast<ExtractRegexData*>(ctx->state());
+  const auto& group_names = state->group_names;
   FieldVector fields;
   fields.reserve(group_names.size());
   for (const auto& item : group_names) {
@@ -2284,7 +2282,7 @@ Result<TypeHolder> ResolveExtractRegexOutput(KernelContext* ctx,
 
 struct ExtractRegexBase {
   const int group_count;
-  RE2& compiled_regex;
+  const RE2& compiled_regex;
   std::vector<re2::StringPiece> found_values;
   std::vector<RE2::Arg> args;
   std::vector<const RE2::Arg*> args_pointers;
@@ -2321,7 +2319,7 @@ struct ExtractRegex : public ExtractRegexBase {
   using ExtractRegexBase::ExtractRegexBase;
 
   static Status Exec(KernelContext* ctx, const ExecSpan& batch, ExecResult* out) {
-    auto state = checked_cast<ExtractRegexData<ExtractRegexOptions>*>(ctx->state());
+    auto state = checked_cast<ExtractRegexData*>(ctx->state());
     return ExtractRegex(state->group_count, *state->compiled_regex)
         .Extract(ctx, batch, out);
   }
@@ -2380,7 +2378,7 @@ void AddAsciiStringExtractRegex(FunctionRegistry* registry) {
     ScalarKernel kernel{{ty},
                         out_ty,
                         GenerateTypeAgnosticVarBinaryBase<ExtractRegex>(ty),
-                        ExtractRegexData<ExtractRegexOptions>::Init};
+                        ExtractRegexData::Init<ExtractRegexOptions>};
     // Null values will be computed based on regex match or not
     kernel.null_handling = NullHandling::COMPUTED_NO_PREALLOCATE;
     kernel.mem_allocation = MemAllocation::NO_PREALLOCATE;
@@ -2402,7 +2400,7 @@ struct ExtractRegexSpan : ExtractRegexBase {
   using ExtractRegexBase::ExtractRegexBase;
 
   static Status Exec(KernelContext* ctx, const ExecSpan& batch, ExecResult* out) {
-    auto state = checked_cast<ExtractRegexData<ExtractRegexSpanOptions>*>(ctx->state());
+    auto state = checked_cast<ExtractRegexData*>(ctx->state());
     return ExtractRegexSpan{state->group_count, *state->compiled_regex}.Extract(
         ctx, batch, out);
   }
@@ -2480,7 +2478,7 @@ Result<TypeHolder> ResolveExtractRegexSpanOutputType(
     // No input type specified
     return nullptr;
   }
-  auto state = checked_cast<ExtractRegexData<ExtractRegexSpanOptions>*>(ctx->state());
+  auto state = checked_cast<ExtractRegexData*>(ctx->state());
   FieldVector fields;
   fields.reserve(state->group_count);
   auto index_type = is_binary_like(input_type->id()) ? int32() : int64();
@@ -2499,7 +2497,7 @@ void AddAsciiStringExtractRegexSpan(FunctionRegistry* registry) {
   for (const auto& type : BaseBinaryTypes()) {
     ScalarKernel kernel({type}, output_type,
                         GenerateTypeAgnosticVarBinaryBase<ExtractRegexSpan>(type),
-                        ExtractRegexData<ExtractRegexSpanOptions>::Init);
+                        ExtractRegexData::Init<ExtractRegexSpanOptions>);
     kernel.null_handling = NullHandling::COMPUTED_NO_PREALLOCATE;
     kernel.mem_allocation = MemAllocation::NO_PREALLOCATE;
     DCHECK_OK(func->AddKernel(std::move(kernel)));
