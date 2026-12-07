@@ -620,6 +620,7 @@ def test_element_wise_functions() -> None:
     check(assert_type(pc.ascii_ltrim(["foozfoo"], b"foo"), _StringResult),
           pa.StringArray)
     check(assert_type(pc.split_pattern([b"foozfoo"], b"t"), _ListResult), pa.ListArray)
+    check(assert_type(pc.split_pattern(b"foozfoo", b"t"), _ListResult), pa.ListScalar)
     check(
         assert_type(
             pc.extract_regex(b"a1", rb"(?P<letter>[ab])(?P<digit>\d)"),
@@ -807,6 +808,7 @@ def test_element_wise_functions() -> None:
         pc.cast(pa.table({"a": [1]}), pa.float32())  # type: ignore[arg-type]
         pc.cast(pc.field("a"), "int64")  # type: ignore[arg-type]
         pc.add(arr, np.str_("a"))  # type: ignore[arg-type]
+        pc.utf8_split_whitespace(b"a b")  # type: ignore[arg-type]
 
 
 def test_agg_functions() -> None:

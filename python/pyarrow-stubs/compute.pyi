@@ -956,7 +956,7 @@ utf8_trim_whitespace = _clone_signature(ascii_ltrim_whitespace)
 
 # ========================= String splitting =========================
 def ascii_split_whitespace(
-    strings: _ComputeInput | str | bytes,
+    strings: _ComputeInput | str,
     /,
     *,
     max_splits: int | None = None,
@@ -965,7 +965,7 @@ def ascii_split_whitespace(
     memory_pool: MemoryPool | None = None,
 ) -> _ListScalar | BaseListArray | ChunkedArray | Expression: ...
 def split_pattern(
-    strings: _ComputeInput | str,
+    strings: _ComputeInput | str | bytes,
     /,
     pattern: str | bytes,
     *,
