@@ -796,6 +796,7 @@ def test_element_wise_functions() -> None:
         pc.index_in([1, 2, 3], value_set=pa.scalar(2))  # type: ignore[arg-type]
         pc.cast(pa.table({"a": [1]}), pa.float32())  # type: ignore[arg-type]
         pc.cast(pc.field("a"), "int64")  # type: ignore[arg-type]
+        pc.add(arr, np.str_("a"))  # type: ignore[arg-type]
 
 
 def test_agg_functions() -> None:

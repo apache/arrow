@@ -265,7 +265,16 @@ _ArrayLike: TypeAlias = list[Any] | tuple[Any, ...] | NDArray[Any]
 # element-wise compute input (expressions only work with element-wise functions)
 _ComputeInput: TypeAlias = _ScalarOrArray | _ArrayLike | Expression
 # Python literals that compute functions convert to scalars
-_Literal: TypeAlias = NumericLiteral | TemporalLiteral | bool | str | bytes
+_Literal: TypeAlias = (
+    NumericLiteral
+    | TemporalLiteral
+    | bool
+    | str
+    | bytes
+    | np.bool_
+    | np.str_
+    | np.bytes_
+)
 _DecimalArray: TypeAlias = (
     Decimal32Array | Decimal64Array | Decimal128Array | Decimal256Array
 )

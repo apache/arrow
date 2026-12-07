@@ -104,9 +104,11 @@ Indices: TypeAlias = (
 )
 
 # Python literals that compute functions and the scalar operators convert to
-# scalars. float covers int, np.generic covers NumPy scalars
-NumericLiteral: TypeAlias = float | Decimal | np.generic
-TemporalLiteral: TypeAlias = dt.date | dt.time | dt.timedelta | np.generic
+# scalars. float covers int
+NumericLiteral: TypeAlias = float | Decimal | np.number[Any]
+TemporalLiteral: TypeAlias = (
+    dt.date | dt.time | dt.timedelta | np.datetime64 | np.timedelta64
+)
 
 class SupportsArrowStream(Protocol):
     def __arrow_c_stream__(self, requested_schema: Any = None, /) -> Any: ...
