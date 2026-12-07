@@ -196,7 +196,7 @@ size_t FlightSqlResultSetMetadata::GetOctetLength(int column_position) {
   SqlDataType data_type_v3 =
       GetDataTypeFromArrowFieldV3(field, metadata_settings_.use_wide_char);
 
-  // Workaround to get the precision for Decimal and Numeric types
+  // For decimals, report the declared server precision
   std::shared_ptr<DataType> arrow_type = field->type();
   if (is_decimal(arrow_type->id())) {
     int32_t precision = util::GetDecimalTypePrecision(arrow_type);
