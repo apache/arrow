@@ -3266,6 +3266,10 @@ def test_top_k_bottom_k():
     assert pc.bottom_k_unstable(arr, k=2, null_placements=[
                                 "at_start"]).to_pylist() == [2, 3]
 
+    # lists are supported
+    assert pc.top_k_unstable([1, 2, None, 0], k=2).to_pylist() == [1, 0]
+    assert pc.bottom_k_unstable([1, 2, None, 0], k=2).to_pylist() == [3, 0]
+
     for func in [pc.top_k_unstable, pc.bottom_k_unstable]:
         sort_keys = ["a"]
         with pytest.raises(ValueError, match="only supported for table-like"):
@@ -3283,6 +3287,8 @@ def test_top_k_bottom_k():
             func(table, k=2, sort_keys=["a"], null_placements="at_end")
         with pytest.raises(ValueError, match="same length"):
             func(table, k=2, sort_keys=["a", "b"], null_placements=["at_end"])
+        with pytest.raises(ValueError, match="only supported for table-like"):
+            func([1, 2, None, 0], 2, sort_keys=["a"])
 
 
 def test_array_sort_indices():

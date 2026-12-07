@@ -572,7 +572,7 @@ def _select_k_sort_keys(values, sort_keys, null_placements, order):
         raise TypeError(
             "sort_keys and null_placements must be list-like, not str")
 
-    if isinstance(values, (pa.Array, pa.ChunkedArray)):
+    if not isinstance(values, (pa.Table, pa.RecordBatch)):
         if sort_keys is not None:
             raise ValueError(
                 "sort_keys is only supported for table-like input")
