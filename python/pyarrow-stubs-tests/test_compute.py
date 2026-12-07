@@ -374,6 +374,8 @@ def test_array_wise_functions() -> None:
 
     # Containment tests
     check(assert_type(pc.indices_nonzero(1), pa.UInt64Array), pa.UInt64Array)
+    check(assert_type(pc.indices_nonzero(pa.scalar(True)), pa.UInt64Array),
+          pa.UInt64Array)
 
     # Structural transforms
     check(assert_type(pc.list_contains([[1, 2, 3]], 1), _BooleanResult),

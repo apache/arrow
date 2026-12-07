@@ -1562,7 +1562,7 @@ def take(
 
 # ========================= Containment tests =========================
 def indices_nonzero(
-    values: _ArrayOrChunkedArray | _ArrayLike | int,
+    values: _ScalarOrArray | _ArrayLike | int,
     /,
     *,
     memory_pool: MemoryPool | None = None,
