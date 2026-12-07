@@ -407,6 +407,8 @@ class TypeInferrer {
         struct_count_(0),
         arrow_scalar_count_(0),
         numpy_dtype_count_(0),
+        interval_month_count_(0),
+        interval_day_time_count_(0),
         interval_count_(0),
         uuid_count_(0),
         max_decimal_metadata_(std::numeric_limits<int32_t>::min(),
@@ -414,6 +416,8 @@ class TypeInferrer {
         decimal_type_() {
     ARROW_CHECK_OK(internal::ImportDecimalType(&decimal_type_));
     ARROW_CHECK_OK(ImportPresentIntervalTypes(&interval_types_));
+    interval_month_types_.reset(internal::NewMonthTupleType());
+    interval_day_time_types_.reset(internal::NewDayTimeTupleType());
   }
 
   /// \param[in] obj a Python object in the sequence
@@ -470,11 +474,17 @@ class TypeInferrer {
       RETURN_NOT_OK(VisitDict(obj));
     } else if (PyList_Check(obj) ||
                (PyTuple_Check(obj) &&
-                !PyObject_IsInstance(obj, PyTuple_GetItem(interval_types_.obj(), 0)))) {
+                !PyObject_IsInstance(obj, PyTuple_GetItem(interval_types_.obj(), 0)) &&
+                !PyObject_IsInstance(obj, interval_month_types_.obj()) &&
+                !PyObject_IsInstance(obj, interval_day_time_types_.obj()))) {
       RETURN_NOT_OK(VisitList(obj, keep_going));
     } else if (PyObject_IsInstance(obj, decimal_type_.obj())) {
       RETURN_NOT_OK(max_decimal_metadata_.Update(obj));
       ++decimal_count_;
+    } else if (PyObject_IsInstance(obj, interval_month_types_.obj())) {
+      ++interval_month_count_;
+    } else if (PyObject_IsInstance(obj, interval_day_time_types_.obj())) {
+      ++interval_day_time_count_;
     } else if (PyObject_IsInstance(obj, interval_types_.obj())) {
       ++interval_count_;
     } else if (internal::IsPyUuid(obj)) {
@@ -607,6 +617,10 @@ class TypeInferrer {
       *out = binary();
     } else if (unicode_count_) {
       *out = utf8();
+    } else if (interval_month_count_) {
+      *out = month_interval();
+    } else if (interval_day_time_count_) {
+      *out = day_time_interval();
     } else if (interval_count_) {
       *out = month_day_nano_interval();
     } else if (uuid_count_) {
@@ -772,6 +786,8 @@ class TypeInferrer {
   int64_t struct_count_;
   int64_t arrow_scalar_count_;
   int64_t numpy_dtype_count_;
+  int64_t interval_month_count_;
+  int64_t interval_day_time_count_;
   int64_t interval_count_;
   int64_t uuid_count_;
   std::unique_ptr<TypeInferrer> list_inferrer_;
@@ -786,6 +802,8 @@ class TypeInferrer {
   internal::DecimalMetadata max_decimal_metadata_;
 
   OwnedRefNoGIL decimal_type_;
+  OwnedRefNoGIL interval_month_types_;
+  OwnedRefNoGIL interval_day_time_types_;
   OwnedRefNoGIL interval_types_;
 };
 

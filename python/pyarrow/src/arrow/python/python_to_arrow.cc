@@ -419,6 +419,31 @@ class PyValue {
     return value;
   }
 
+  static Result<MonthIntervalType::c_type> Convert(const MonthIntervalType* /*type*/,
+                                                   const O& /*options*/, I obj) {
+    MonthIntervalType::c_type output;
+    if (PyTuple_Check(obj) && PyTuple_Size(obj) == 1) {
+      RETURN_NOT_OK(internal::CIntFromPython(PyTuple_GET_ITEM(obj, 0), &output,
+                                             "Months (tuple item #0) too large"));
+      return output;
+    }
+    return Status::TypeError("Expected a tuple of (months,)");
+  }
+
+  static Result<DayTimeIntervalType::DayMilliseconds> Convert(
+      const DayTimeIntervalType* /*type*/, const O& /*options*/, I obj) {
+    DayTimeIntervalType::DayMilliseconds output;
+    if (PyTuple_Check(obj) && PyTuple_Size(obj) == 2) {
+      RETURN_NOT_OK(internal::CIntFromPython(PyTuple_GET_ITEM(obj, 0), &output.days,
+                                             "Days (tuple item #0) too large"));
+      RETURN_NOT_OK(internal::CIntFromPython(PyTuple_GET_ITEM(obj, 1),
+                                             &output.milliseconds,
+                                             "Milliseconds (tuple item #1) too large"));
+      return output;
+    }
+    return Status::TypeError("Expected a tuple of (days, milliseconds)");
+  }
+
   static Result<MonthDayNanoIntervalType::MonthDayNanos> Convert(
       const MonthDayNanoIntervalType* /*type*/, const O& /*options*/, I obj) {
     MonthDayNanoIntervalType::MonthDayNanos output;
@@ -608,9 +633,7 @@ struct PyConverterTrait;
 
 template <typename T>
 struct PyConverterTrait<
-    T, enable_if_t<(!is_nested_type<T>::value && !is_interval_type<T>::value &&
-                    !is_extension_type<T>::value) ||
-                   std::is_same<T, MonthDayNanoIntervalType>::value>> {
+    T, enable_if_t<(!is_nested_type<T>::value && !is_extension_type<T>::value)>> {
   using type = PyPrimitiveConverter<T>;
 };
 
@@ -659,7 +682,8 @@ template <typename T>
 class PyPrimitiveConverter<
     T, enable_if_t<is_boolean_type<T>::value || is_number_type<T>::value ||
                    is_decimal_type<T>::value || is_date_type<T>::value ||
-                   is_time_type<T>::value ||
+                   is_time_type<T>::value || std::is_same<MonthIntervalType, T>::value ||
+                   std::is_same<DayTimeIntervalType, T>::value ||
                    std::is_same<MonthDayNanoIntervalType, T>::value>>
     : public PrimitiveConverter<T, PyConverter> {
  public:
