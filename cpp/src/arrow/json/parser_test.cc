@@ -261,17 +261,18 @@ TEST(BlockParserWithSchema, RequiredChildrenOfValidStruct) {
   options.explicit_schema =
       schema({field("my_struct", struct_({field("required", int64(), false)}))});
   std::shared_ptr<Array> parsed;
-  std::string null_row = "{\"my_struct\": null}\n";
+  // The null struct in row 0 is accepted, the valid struct in row 1 is rejected
   EXPECT_RAISES_WITH_MESSAGE_THAT(
       Invalid, testing::HasSubstr("a required field was absent"),
-      ParseFromString(options, null_row + R"({"my_struct": {}})", &parsed));
+      ParseFromString(options, "{\"my_struct\": null}\n{\"my_struct\": {}}", &parsed));
   EXPECT_RAISES_WITH_MESSAGE_THAT(
       Invalid, testing::HasSubstr("a required field was null"),
-      ParseFromString(options, null_row + R"({"my_struct": {"required": null}})",
+      ParseFromString(options,
+                      "{\"my_struct\": null}\n{\"my_struct\": {\"required\": null}}",
                       &parsed));
 
   options.explicit_schema =
-      schema({options.explicit_schema->field(0)->WithNullable(false)});
+      schema({field("my_struct", struct_({field("required", int64(), false)}), false)});
   EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid,
                                   testing::HasSubstr("a required field was absent"),
                                   ParseFromString(options, "{}", &parsed));

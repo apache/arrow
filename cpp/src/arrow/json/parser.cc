@@ -531,6 +531,7 @@ class RawBuilderSet {
     BuilderPtr builder = parent.kind == Kind::kArray
                              ? Cast<Kind::kArray>(parent)->value_builder()
                              : Cast<Kind::kObject>(parent)->field_builder(field_index);
+    // A slot under a null parent is masked by it, so it can be null even if required
     if (ARROW_PREDICT_FALSE(!builder.nullable && !parent_is_null)) {
       return ParseError("a required field was null");
     }
@@ -573,7 +574,6 @@ class RawBuilderSet {
         RETURN_NOT_OK(struct_builder->AppendNull());
 
         for (int i = 0; i < struct_builder->num_fields(); ++i) {
-          // Child slots are masked by the null struct, regardless of nullability.
           RETURN_NOT_OK(AppendNull(builder, i, /*parent_is_null=*/true));
         }
         break;
