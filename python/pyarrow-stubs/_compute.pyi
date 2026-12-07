@@ -143,7 +143,7 @@ def get_function(name: str) -> Function: ...
 def list_functions() -> list[str]: ...
 def call_function(
     name: str,
-    args: list[Any],
+    args: Iterable[Any],
     options: FunctionOptions | None = None,
     memory_pool: MemoryPool | None = None,
     length: int | None = None,

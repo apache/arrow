@@ -233,6 +233,7 @@ def test_functions() -> None:
     check(assert_type(pc.function_registry(), pc.FunctionRegistry),
           pc.FunctionRegistry)
 
+    check(pc.call_function("add", (2, 1)), pa.Int64Scalar)
     func = pc.get_function("add")
     assert isinstance(func, pc.ScalarFunction)
     check(assert_type(func.kernels, list[pc.ScalarKernel]), list)
