@@ -124,7 +124,8 @@ struct Comparison {
     auto to_id = expr.type()->id();
 
     if (is_floating(to_id)) {
-      if (is_integer(from_id) || is_floating(from_id)) {
+      if (is_integer(from_id) ||
+          (is_floating(from_id) && bit_width(to_id) >= bit_width(from_id))) {
         return StripOrderPreservingCasts(from);
       }
       return expr;
