@@ -2259,7 +2259,7 @@ struct ExtractRegexData : KernelState {
   std::vector<std::string> group_names{};
 
  private:
-  explicit ExtractRegexData() = default;
+  ExtractRegexData() = default;
 };
 
 Result<TypeHolder> ResolveExtractRegexOutput(KernelContext* ctx,
