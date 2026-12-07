@@ -392,7 +392,7 @@ class WinsorizeOptions(FunctionOptions):
 
 class CumulativeOptions(FunctionOptions):
     def __init__(
-        self, start: Scalar | None = None, *, skip_nulls: bool = False
+        self, start: float | Scalar | None = None, *, skip_nulls: bool = False
     ) -> None: ...
 
 class PairwiseOptions(FunctionOptions):

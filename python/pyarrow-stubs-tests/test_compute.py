@@ -258,6 +258,11 @@ def test_options() -> None:
                       pc.ScalarAggregateOptions),
           pc.ScalarAggregateOptions)
 
+    # Cumulative_* functions accept float for start parameter
+    check(assert_type(pc.CumulativeOptions(start=1.25, skip_nulls=False),
+                      pc.CumulativeOptions),
+          pc.CumulativeOptions)
+
     # Sort keys refer to a column by name or index
     check(assert_type(pc.SortOptions([("a", "ascending", "at_start")]),
                       pc.SortOptions),
