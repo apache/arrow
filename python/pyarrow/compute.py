@@ -568,14 +568,18 @@ def fill_null(values, fill_value):
 
 
 def _select_k_sort_keys(values, sort_keys, null_placements, order):
-    if isinstance(sort_keys, str) or isinstance(null_placements, str):
-        raise TypeError(
-            "sort_keys and null_placements must be list-like, not str")
+    is_array_like = not isinstance(values, (pa.Table, pa.RecordBatch))
+    if is_array_like and sort_keys is not None:
+        raise ValueError(
+            "sort_keys is only supported for table-like input")
 
-    if not isinstance(values, (pa.Table, pa.RecordBatch)):
-        if sort_keys is not None:
-            raise ValueError(
-                "sort_keys is only supported for table-like input")
+    if (isinstance(sort_keys, (str, bytes)) or
+            isinstance(null_placements, (str, bytes))):
+        raise TypeError(
+            "sort_keys and null_placements must be list-like, "
+            "not str or bytes")
+
+    if is_array_like:
         if null_placements is None:
             return [("dummy", order, "at_end")]
         else:

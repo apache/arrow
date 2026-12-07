@@ -3274,21 +3274,25 @@ def test_top_k_bottom_k():
         sort_keys = ["a"]
         with pytest.raises(ValueError, match="only supported for table-like"):
             func(arr, k=2, sort_keys=sort_keys)
+        with pytest.raises(ValueError, match="only supported for table-like"):
+            func([1, 2, None, 0], 2, sort_keys=["a"])
+        with pytest.raises(ValueError, match="only supported for table-like"):
+            func(arr, k=2, sort_keys="a")
         with pytest.raises(ValueError, match="must have one element"):
             func(arr, k=2, null_placements=["at_start", "at_end"])
-        with pytest.raises(TypeError, match="must be list-like, not str"):
+        with pytest.raises(TypeError, match="must be list-like"):
             func(arr, k=2, null_placements="at_start")
-        with pytest.raises(TypeError, match="'int' object is not iterable"):
-            func(arr, k=2, null_placements=1)
         assert sort_keys == ["a"]  # list is not mutated
         with pytest.raises(TypeError, match="must be list-like"):
             func(table, k=2, sort_keys="a")
         with pytest.raises(TypeError, match="must be list-like"):
+            func(table, k=2, sort_keys=b"a")
+        with pytest.raises(TypeError, match="must be list-like"):
             func(table, k=2, sort_keys=["a"], null_placements="at_end")
         with pytest.raises(ValueError, match="same length"):
             func(table, k=2, sort_keys=["a", "b"], null_placements=["at_end"])
-        with pytest.raises(ValueError, match="only supported for table-like"):
-            func([1, 2, None, 0], 2, sort_keys=["a"])
+        with pytest.raises(TypeError, match="'int' object is not iterable"):
+            func(arr, k=2, null_placements=1)
 
 
 def test_array_sort_indices():
