@@ -3251,7 +3251,7 @@ def test_select_k_table():
         pc.select_k_unstable(table, k=k, sort_keys=[("unknown", "ascending", "at_end")])
 
 
-def test_top_k_bottom_k_():
+def test_top_k_bottom_k():
     arr = pa.array([1, 2, None, 0])
     table = pa.table({"a": [1, 2, None], "b": [None, 0, 1]})
 
