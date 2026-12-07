@@ -155,8 +155,6 @@ _Int32Or64Result: TypeAlias = (
 _BooleanResult: TypeAlias = pa.BooleanScalar | pa.BooleanArray | _Out
 _ScalarOrArrayResult: TypeAlias = pa.Scalar | pa.Array | _Out
 
-_Filtered: TypeAlias = pa.Array | pa.ChunkedArray | pa.RecordBatch | pa.Table
-
 _Quantile: TypeAlias = pa.NumericArray | _DecimalArray
 
 _Numeric: TypeAlias = (
@@ -340,8 +338,8 @@ def test_array_wise_functions() -> None:
 
     # Filters keep the input kind: table or array
     mask = pa.array([True, False, True])
-    check(assert_type(pc.filter(table, mask), _Filtered), pa.Table)
-    check(assert_type(pc.drop_null(table), _Filtered), pa.Table)
+    check(assert_type(pc.filter(table, mask), pa.Table), pa.Table)
+    check(assert_type(pc.drop_null(table), pa.Table), pa.Table)
 
     # Python lists and tuples accepted
     check(assert_type(pc.winsorize([10, 4, 0], 0.1, 0.8), _Numeric), pa.Array)
@@ -362,9 +360,8 @@ def test_array_wise_functions() -> None:
                       pa.IntegerArray | pa.ChunkedArray), pa.Int64Array)
     check(assert_type(pc.scatter([True, True, False, True], [0, 1, 3, 2]),
                       pa.Array | pa.ChunkedArray), pa.BooleanArray)
-    taken = pc.take(arr, [0, 2])
-    check(assert_type(taken, pa.Array | pa.ChunkedArray | pa.RecordBatch | pa.Table),
-          pa.Array)
+    batch = pa.record_batch({"a": [3, 1, 2]})
+    check(assert_type(pc.take(batch, [0]), pa.RecordBatch), pa.RecordBatch)
     check(assert_type(pc.partition_nth_indices([3, 1, 2], pivot=1), pa.UInt64Array),
           pa.UInt64Array)
     check(assert_type(pc.search_sorted([1, 2, 3], [0, 1, 2]),
@@ -449,7 +446,7 @@ def test_array_wise_functions() -> None:
         pc.cumulative_sum(range(3))  # type: ignore[arg-type]
         # Vector and meta functions can't be evaluated as expressions, e.g.
         # ds.dataset(table).to_table(columns={"r": ...}) fails for them
-        pc.filter(pc.field("a"), pc.field("b"))  # type: ignore[arg-type]
+        pc.filter(pc.field("a"), pc.field("b"))  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
         pc.pairwise_diff(pa.chunked_array([[1, 3, 6]]))  # type: ignore[arg-type]
         pc.variance(range(3))  # type: ignore[arg-type]
         pc.round("abc")  # type: ignore[arg-type]

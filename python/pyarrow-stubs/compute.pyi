@@ -211,6 +211,7 @@ from pyarrow.lib import (
 
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
+_TabularT = TypeVar("_TabularT", RecordBatch, Table)
 
 # Stub-only helper: the compute functions that share a signature are
 # annotated once and the others are declared as copies of it.
@@ -1490,21 +1491,40 @@ def array_take(
     options: TakeOptions | None = None,
     memory_pool: MemoryPool | None = None,
 ) -> _ArrayOrChunkedArray: ...
+@overload
 def drop_null(
-    input: _ArrayOrChunkedArray | _ArrayLike | RecordBatch | Table,
+    input: _TabularT,
     /,
     *,
     memory_pool: MemoryPool | None = None,
-) -> _ArrayOrChunkedArray | RecordBatch | Table: ...
+) -> _TabularT: ...
+@overload
+def drop_null(
+    input: _ArrayOrChunkedArray | _ArrayLike,
+    /,
+    *,
+    memory_pool: MemoryPool | None = None,
+) -> _ArrayOrChunkedArray: ...
+@overload
 def filter(
-    input: _ArrayOrChunkedArray | _ArrayLike | RecordBatch | Table,
+    input: _TabularT,
     selection_filter: Mask,
     /,
     null_selection_behavior: NullSelectionBehavior = "drop",
     *,
     options: FilterOptions | None = None,
     memory_pool: MemoryPool | None = None,
-) -> _ArrayOrChunkedArray | RecordBatch | Table: ...
+) -> _TabularT: ...
+@overload
+def filter(
+    input: _ArrayOrChunkedArray | _ArrayLike,
+    selection_filter: Mask,
+    /,
+    null_selection_behavior: NullSelectionBehavior = "drop",
+    *,
+    options: FilterOptions | None = None,
+    memory_pool: MemoryPool | None = None,
+) -> _ArrayOrChunkedArray: ...
 def inverse_permutation(
     indices: _ArrayOrChunkedArray | _ArrayLike,
     /,
@@ -1523,13 +1543,22 @@ def scatter(
     options: ScatterOptions | None = None,
     memory_pool: MemoryPool | None = None,
 ) -> _ArrayOrChunkedArray: ...
+@overload
 def take(
-    data: _ArrayOrChunkedArray | _ArrayLike | RecordBatch | Table,
+    data: _TabularT,
     indices: Indices,
     *,
     boundscheck: bool = True,
     memory_pool: MemoryPool | None = None,
-) -> _ArrayOrChunkedArray | RecordBatch | Table: ...
+) -> _TabularT: ...
+@overload
+def take(
+    data: _ArrayOrChunkedArray | _ArrayLike,
+    indices: Indices,
+    *,
+    boundscheck: bool = True,
+    memory_pool: MemoryPool | None = None,
+) -> _ArrayOrChunkedArray: ...
 
 # ========================= Containment tests =========================
 def indices_nonzero(
