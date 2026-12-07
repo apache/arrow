@@ -1612,6 +1612,8 @@ cdef class Buffer(_Weakrefable):
         buffer.shape = self.shape
         buffer.strides = self.strides
         buffer.suboffsets = NULL
+        if isinstance(self, ResizableBuffer):
+            (<ResizableBuffer> self).exports += 1
 
 
 cdef class ResizableBuffer(Buffer):
@@ -1621,6 +1623,9 @@ cdef class ResizableBuffer(Buffer):
 
     cdef void init_rz(self, const shared_ptr[CResizableBuffer]& buffer):
         self.init(<shared_ptr[CBuffer]> buffer)
+
+    def __releasebuffer__(self, cp.Py_buffer* buffer):
+        self.exports -= 1
 
     def resize(self, int64_t new_size, shrink_to_fit=False):
         """
@@ -1634,11 +1639,24 @@ cdef class ResizableBuffer(Buffer):
             If this is true, the buffer is shrunk when new_size is less
             than the current size.
             If this is false, the buffer is never shrunk.
+
+        Raises
+        ------
+        BufferError
+            If the buffer has active exports or shared ownership, for example
+            by a memoryview, a NumPy array, a slice or an Arrow array. This
+            applies even when no reallocation is needed.
         """
+        # Converted first: __bool__ can run code that takes a new reference.
         cdef c_bool c_shrink_to_fit = shrink_to_fit
-        with nogil:
-            check_status((<CResizableBuffer*> self.buffer.get())
-                         .Resize(new_size, c_shrink_to_fit))
+        # Resizing may reallocate. Buffer protocol exports don't copy the
+        # shared_ptr, so they are counted separately. The GIL stays held so
+        # that no export can be added between this check and Resize().
+        if self.exports > 0 or self.buffer.use_count() > 1:
+            raise BufferError(
+                "Cannot resize a buffer with active exports or shared ownership")
+        check_status((<CResizableBuffer*> self.buffer.get())
+                     .Resize(new_size, c_shrink_to_fit))
 
 
 cdef shared_ptr[CResizableBuffer] _allocate_buffer(CMemoryPool* pool) except *:

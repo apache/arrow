@@ -592,6 +592,8 @@ cdef class Buffer(_Weakrefable):
 
 
 cdef class ResizableBuffer(Buffer):
+    cdef:
+        Py_ssize_t exports
 
     cdef void init_rz(self, const shared_ptr[CResizableBuffer]& buffer)
 
