@@ -2141,6 +2141,7 @@ TEST(Expression, SimplifyWithNullableRangeGuarantee) {
 
   // Nullable ranges run after non-null float bounds so `f64 > 0.0` is not folded to
   // `true` (which ignores NaN; GH-51491).
+  // TODO(GH-51491): Remove once non-null float bounds account for NaN.
   Simplify{greater(f64, cast(is_in("[10, 11]"), float64()))}
       .WithGuarantee(and_(nullable_range, greater_equal(f64, literal(1.0))))
       .Expect(greater(f64, literal(0.0)));
@@ -2152,8 +2153,8 @@ TEST(Expression, SimplifyWithNullableRangeGuarantee) {
 
   // The bounds of a nullable range are only used where no types need to be
   // reconciled: the field has the type of the bounds (as the statistics of a column
-  // have unless it is read as another type than it is stored as), the call is on the
-  // field itself and a small value set has the field's type.
+  // have unless it is read as another type than it is stored as), and the call is on
+  // the field itself.
   auto i64 = field_ref("i64");
   auto int64_10 = literal<int64_t>(10);
   auto int32_range = and_(greater_equal(i64, literal(1)), less_equal(i64, literal(5)));
@@ -2167,8 +2168,16 @@ TEST(Expression, SimplifyWithNullableRangeGuarantee) {
   Simplify{greater(cast(i32, int64()), int64_10)}
       .WithGuarantee(nullable_range)
       .ExpectUnchanged();
-  // ... an int64 value set for an int32 field
-  Simplify{is_in_int64_set}.WithGuarantee(nullable_range).ExpectUnchanged();
+  // A small int64 value set on an int32 field skips SimplifyIsIn under a nullable range,
+  // but still reaches range evaluation when it safely casts to int32.
+  Simplify{is_in_int64_set}.WithGuarantee(nullable_range).Expect(false);
+  Simplify{call("is_in", {i32}, SetLookupOptions{ArrayFromJSON(int64(), "[0, 10]")})}
+      .WithGuarantee(nullable_range)
+      .Expect(false);
+  // ... unless it cannot safely cast to int32 (kernel casts the field instead)
+  Simplify{call("is_in", {i32}, SetLookupOptions{ArrayFromJSON(int64(), "[3000000000]")})}
+      .WithGuarantee(nullable_range)
+      .ExpectUnchanged();
   // A guarantee of a shape which was recognized before is used as before
   Simplify{greater(i64, int64_10)}
       .WithGuarantee(or_(less_equal(i64, literal(5)), is_null(i64)))
@@ -2456,6 +2465,7 @@ TEST(Expression, SimplifyIsInLargeValueSet) {
   Simplify{or_(is_in_gapped, greater(u32, u32_literal(5)))}.WithGuarantee(in_gap).Expect(
       greater(u32, u32_literal(5)));
   // ... after non-null float bounds so `f64 > 0.0` is not folded to `true` (GH-51491).
+  // TODO(GH-51491): Remove once non-null float bounds account for NaN.
   Simplify{greater(f64, cast(is_in_gapped, float64()))}
       .WithGuarantee(and_(in_gap, greater_equal(f64, literal(1.0))))
       .Expect(greater(f64, literal(0.0)));

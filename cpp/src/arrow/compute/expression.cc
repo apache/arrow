@@ -1161,11 +1161,12 @@ Result<Expression> Canonicalize(Expression expr, compute::ExecContext* exec_cont
 
 namespace {
 
-// Value sets up to this length are simplified against a guarantee by filtering the
-// value set and rebinding the `is_in` call (see Inequality::SimplifyIsIn). This is
-// too expensive for longer value sets (https://github.com/apache/arrow/issues/46777),
-// for which the kernel is instead asked what the call evaluates to over the range of
-// the guarantee (see internal::RangeEvaluator), which never rebinds.
+// Value sets up to this length are first narrowed against individual guarantees by
+// filtering the value set and rebinding the `is_in` call (see Inequality::SimplifyIsIn).
+// Longer value sets, as well as small value sets left unsimplified by SimplifyIsIn, are
+// evaluated over the combined guarantee range via internal::RangeEvaluator without
+// rebinding (see SimplifyOverRange), avoiding the rebind overhead flagged in
+// https://github.com/apache/arrow/issues/46777.
 constexpr int64_t kIsInSimplificationMaxValueSet = 50;
 
 // An Expression which evaluates to `value` where `target` is valid and to null where
@@ -1540,11 +1541,6 @@ const internal::RangeEvaluator* GetRangeEvaluator(const Expression::Call& call) 
   // The range is that of a field: the call must be on the field itself, not on a
   // cast of it.
   if (!call.arguments[0].field_ref()) return nullptr;
-  if (call.function_name == "is_in" &&
-      checked_cast<const SetLookupOptions&>(*call.options).value_set.length() <=
-          kIsInSimplificationMaxValueSet) {
-    return nullptr;
-  }
   return dynamic_cast<const internal::RangeEvaluator*>(call.kernel_state.get());
 }
 
@@ -1555,8 +1551,8 @@ const internal::RangeEvaluator* GetRangeEvaluator(const Expression::Call& call) 
 /// Applying the inequalities together matters: a row group's statistics yield
 /// `x >= min and x <= max`, and neither bound on its own can rule out a value set
 /// whose hull spans the row group. This costs O(log N) per guarantee, with no
-/// rebinding. `is_in` calls with small value sets are left to
-/// Inequality::SimplifyIsIn.
+/// rebinding. Small `is_in` calls may be narrowed first by Inequality::SimplifyIsIn and
+/// still reach here if not folded away.
 Result<Expression> SimplifyOverRange(const std::vector<Inequality>& inequalities,
                                      Expression expr) {
   auto call = expr.call();
@@ -1620,6 +1616,8 @@ Result<Expression> SimplifyWithGuarantee(Expression expr,
   // simplified against a non-null float bound like `f64 >= 1.0`. Non-null float bounds
   // currently ignore NaN (GH-51491), so folding `f64 > 0.0` to `true` would drop NaN
   // rows when negated.
+  // TODO(GH-51491): Remove this reordering and the test pinning it once non-null float
+  // bounds account for NaN.
   std::stable_partition(
       conjunction_members.begin(), conjunction_members.end(),
       [](const Expression& guarantee) { return !IsNullableRangeGuarantee(guarantee); });
@@ -1672,9 +1670,9 @@ Result<Expression> SimplifyWithGuarantee(Expression expr,
     }
   }
 
-  // Calls which can be evaluated over a range (`is_in` with a large value set) are
-  // simplified last against all inequalities at once (see SimplifyOverRange and
-  // GH-51491). `inequalities` refers into `conjunction_members`.
+  // Calls which can be evaluated over a range (`is_in`) are simplified last against all
+  // inequalities at once (see SimplifyOverRange and GH-51491). `inequalities` refers
+  // into `conjunction_members`.
   if (has_range_evaluator && expr.call() && !inequalities.empty()) {
     ARROW_ASSIGN_OR_RAISE(auto simplified,
                           ModifyExpression(
