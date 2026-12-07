@@ -123,6 +123,12 @@ struct ArrowBinaryHelper<ByteArrayType, ::arrow::BinaryType> {
     }
   }
 
+  void UnsafeAppendNull() {
+    DCHECK_GT(entries_remaining_, 0);
+    --entries_remaining_;
+    builder_->UnsafeAppendNull();
+  }
+
   Status AppendNulls(int64_t length) {
     DCHECK_GE(entries_remaining_, length);
     entries_remaining_ -= length;
@@ -193,6 +199,8 @@ struct ArrowBinaryHelper<ByteArrayType, ArrowBinaryType> {
     }
   }
 
+  void UnsafeAppendNull() { builder_->UnsafeAppendNull(); }
+
   Status AppendNulls(int64_t length) { return builder_->AppendNulls(length); }
 
  private:
@@ -260,6 +268,22 @@ auto DispatchArrowBinaryHelper(typename EncodingTraits<DType>::Accumulator* acc,
     RETURN_NOT_OK(helper.Prepare(length, estimated_data_length));
     return func(&helper, std::forward<Args>(args)...);
   }
+}
+
+// The caller must reserve space for all `length` slots before appending the run.
+template <typename Builder>
+ARROW_FORCE_INLINE Status UnsafeAppendNullRun(Builder& builder, int64_t length) {
+  if (length == 1) {
+    // Avoid a bulk bitmap write for a single null.
+    if constexpr (std::is_same_v<Builder, ::arrow::BinaryDictionary32Builder>) {
+      // Append the null to the dictionary's index builder.
+      return builder.AppendNull();
+    } else {
+      builder.UnsafeAppendNull();
+      return Status::OK();
+    }
+  }
+  return builder.AppendNulls(length);
 }
 
 void CheckPageLargeEnough(int64_t remaining_bytes, int32_t value_width,
@@ -407,7 +431,7 @@ int PlainDecoder<DType>::DecodeArrow(
                            reinterpret_cast<const value_type*>(data), run_length));
                        data += run_length * sizeof(value_type);
                      } else {
-                       RETURN_NOT_OK(builder->AppendNulls(run_length));
+                       RETURN_NOT_OK(UnsafeAppendNullRun(*builder, run_length));
                      }
                      return Status::OK();
                    }));
@@ -835,7 +859,7 @@ class PlainByteArrayDecoder : public PlainDecoder<ByteArrayType> {
             values_decoded += static_cast<int>(run_length);
             return Status::OK();
           } else {
-            return builder->AppendNulls(run_length);
+            return UnsafeAppendNullRun(*builder, run_length);
           }
         }));
 
@@ -1192,7 +1216,7 @@ inline int DictDecoderImpl<FLBAType>::DecodeArrow(
                        }
                        return Status::OK();
                      } else {
-                       return builder->AppendNulls(run_length);
+                       return UnsafeAppendNullRun(*builder, run_length);
                      }
                    }));
 
@@ -1255,7 +1279,7 @@ int DictDecoderImpl<Type>::DecodeArrow(
                        }
                        return Status::OK();
                      } else {
-                       return builder->AppendNulls(run_length);
+                       return UnsafeAppendNullRun(*builder, run_length);
                      }
                    }));
 
@@ -1294,7 +1318,7 @@ class DictByteArrayDecoderImpl : public DictDecoderImpl<ByteArrayType> {
     PARQUET_THROW_NOT_OK(DecodeArrowRuns(
         num_values, null_count, valid_bits, valid_bits_offset, &result,
         [&](const ByteArray& value) { return builder->Append(value.ptr, value.len); },
-        [&](int64_t length) { return builder->AppendNulls(length); }));
+        [&](int64_t length) { return UnsafeAppendNullRun(*builder, length); }));
     return result;
   }
 
@@ -1311,7 +1335,7 @@ class DictByteArrayDecoderImpl : public DictDecoderImpl<ByteArrayType> {
               [&](const ByteArray& value) {
                 return helper->AppendValue(value.ptr, static_cast<int32_t>(value.len));
               },
-              [&](int64_t length) { return helper->AppendNulls(length); });
+              [&](int64_t length) { return UnsafeAppendNullRun(*helper, length); });
         }));
     return result;
   }
