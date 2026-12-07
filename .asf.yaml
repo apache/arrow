@@ -53,9 +53,10 @@ github:
     - HyukjinKwon
     - Reranko05
     - rustyconover
+    - taepper
 
   # Automatic Copilot reviews are disabled because they consume the
-  # pull request author's Copilot quota with no way to disable them. 
+  # pull request author's Copilot quota with no way to disable them.
   # Anyone can still request a copilot review manually. See GH-52357.
   copilot_code_review:
     enabled: false
@@ -79,6 +80,7 @@ github:
         - pearu
         - Reranko05
         - rustyconover
+        - taepper
 
 notifications:
   commits:      commits@arrow.apache.org
