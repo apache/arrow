@@ -16,7 +16,7 @@
 # under the License.
 
 from collections.abc import Callable, Hashable, Sequence
-from typing import Any, ParamSpec, TypeAlias, TypeVar
+from typing import Any, ParamSpec, TypeAlias, TypeVar, overload
 
 import numpy as np
 from numpy.typing import NDArray
@@ -215,7 +215,15 @@ _R = TypeVar("_R")
 # Stub-only helper: the compute functions that share a signature are
 # annotated once and the others are declared as copies of it.
 def _clone_signature(f: Callable[_P, _R]) -> Callable[_P, _R]: ...
-def field(*name_or_index: str | bytes | tuple[str | int, ...] | int) -> Expression: ...
+
+_FieldComponent: TypeAlias = str | bytes | int
+
+@overload
+def field(ref: str | int | tuple[_FieldComponent, ...], /) -> Expression: ...
+@overload
+def field(
+    first: _FieldComponent, second: _FieldComponent, /, *rest: _FieldComponent
+) -> Expression: ...
 def scalar(value: Any) -> Expression: ...
 
 # The inputs and outputs of the compute functions, by kind of data.

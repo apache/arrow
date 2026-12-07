@@ -174,6 +174,9 @@ def test_expression() -> None:
     check(assert_type(field, pc.Expression), pc.Expression)
     check(assert_type(pc.field("a", "b"), pc.Expression), pc.Expression)
     check(assert_type(pc.field(("a", 0)), pc.Expression), pc.Expression)
+    # bytes are only valid as components of a nested field reference
+    check(assert_type(pc.field("a", b"b"), pc.Expression), pc.Expression)
+    check(assert_type(pc.field(("a", b"b")), pc.Expression), pc.Expression)
     check(assert_type(pc.scalar(1), pc.Expression), pc.Expression)
 
     # Operators and methods build expressions
@@ -200,7 +203,8 @@ def test_expression() -> None:
         # Expressions define __eq__ and are unhashable.
         _: Hashable = field  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
         field.cast(1)  # type: ignore[arg-type]
-        pc.field(1.0)  # type: ignore[arg-type]
+        pc.field(1.0)  # type: ignore[call-overload]
+        pc.field(b"a")  # type: ignore[call-overload]
 
 
 def test_expression_substrait() -> None:
