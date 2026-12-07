@@ -307,7 +307,7 @@ _TemporalArray: TypeAlias = (
 
 # =============================== Aggregations ========================================
 def all(
-    array: _ScalarOrArray,
+    array: _ScalarOrArray | _ArrayLike,
     /,
     *,
     skip_nulls: bool = True,
@@ -319,7 +319,7 @@ def all(
 any = _clone_signature(all)
 
 def approximate_median(
-    array: _ScalarOrArray,
+    array: _ScalarOrArray | _ArrayLike,
     /,
     *,
     skip_nulls: bool = True,
@@ -328,7 +328,7 @@ def approximate_median(
     memory_pool: MemoryPool | None = None,
 ) -> DoubleScalar: ...
 def count(
-    array: _ScalarOrArray,
+    array: _ScalarOrArray | _ArrayLike,
     /,
     mode: _CountMode = "only_valid",
     *,
@@ -336,7 +336,7 @@ def count(
     memory_pool: MemoryPool | None = None,
 ) -> Int64Scalar: ...
 def count_distinct(
-    array: _ScalarOrArray,
+    array: _ScalarOrArray | _ArrayLike,
     /,
     mode: _CountMode = "only_valid",
     *,
@@ -344,7 +344,7 @@ def count_distinct(
     memory_pool: MemoryPool | None = None,
 ) -> Int64Scalar: ...
 def first(
-    array: _ScalarOrArray,
+    array: _ScalarOrArray | _ArrayLike,
     /,
     *,
     skip_nulls: bool = True,
@@ -384,7 +384,7 @@ last = _clone_signature(first)
 max = _clone_signature(first)
 
 def mean(
-    array: _ScalarOrArray,
+    array: _ScalarOrArray | _ArrayLike,
     /,
     *,
     skip_nulls: bool = True,
@@ -397,7 +397,7 @@ min = _clone_signature(first)
 min_max = _clone_signature(first_last)
 
 def mode(
-    array: _ScalarOrArray,
+    array: _ScalarOrArray | _ArrayLike,
     /,
     n: int = 1,
     *,
@@ -417,7 +417,7 @@ def pivot_wider(
     memory_pool: MemoryPool | None = None,
 ) -> StructScalar: ...
 def product(
-    array: _ScalarOrArray,
+    array: _ScalarOrArray | _ArrayLike,
     /,
     *,
     skip_nulls: bool = True,
@@ -426,7 +426,7 @@ def product(
     memory_pool: MemoryPool | None = None,
 ) -> _NumericScalar: ...
 def quantile(
-    array: _ScalarOrArray,
+    array: _ScalarOrArray | _ArrayLike,
     /,
     q: float | Sequence[float] = 0.5,
     *,
@@ -447,7 +447,7 @@ def skew(
     memory_pool: MemoryPool | None = None,
 ) -> DoubleScalar: ...
 def stddev(
-    array: _ScalarOrArray,
+    array: _ScalarOrArray | _ArrayLike,
     /,
     *,
     ddof: float = 0,
@@ -457,7 +457,7 @@ def stddev(
     memory_pool: MemoryPool | None = None,
 ) -> DoubleScalar: ...
 def sum(
-    array: _ScalarOrArray,
+    array: _ScalarOrArray | _ArrayLike,
     /,
     *,
     skip_nulls: bool = True,
@@ -466,7 +466,7 @@ def sum(
     memory_pool: MemoryPool | None = None,
 ) -> _NumericScalar: ...
 def tdigest(
-    array: _ScalarOrArray,
+    array: _ScalarOrArray | _ArrayLike,
     /,
     q: float | Sequence[float] = 0.5,
     *,

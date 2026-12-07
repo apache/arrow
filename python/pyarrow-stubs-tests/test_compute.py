@@ -830,6 +830,10 @@ def test_agg_functions() -> None:
     check(assert_type(pc.variance(np.array([1.0, 2.0, 3.0])), pa.DoubleScalar),
           pa.DoubleScalar)
     check(assert_type(pc.first_last((1, 2)), pa.StructScalar), pa.StructScalar)
+    check(assert_type(pc.all([True, False]), pa.BooleanScalar), pa.BooleanScalar)
+    check(assert_type(pc.sum([1, 2, 3]), _NumericScalar), pa.Int64Scalar)
+    check(assert_type(pc.first([1, 2]), pa.Scalar), pa.Int64Scalar)
+    check(assert_type(pc.stddev((1.0, 2.0)), pa.DoubleScalar), pa.DoubleScalar)
 
     # A Python value accepted
     check(assert_type(pc.index(arr, 2), pa.Int64Scalar), pa.Int64Scalar)
