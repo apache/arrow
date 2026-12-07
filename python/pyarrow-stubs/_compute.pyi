@@ -220,7 +220,7 @@ class JoinOptions(FunctionOptions):
     ) -> None: ...
 
 class MatchSubstringOptions(FunctionOptions):
-    def __init__(self, pattern: str, *, ignore_case: bool = False) -> None: ...
+    def __init__(self, pattern: str | bytes, *, ignore_case: bool = False) -> None: ...
 
 class PadOptions(FunctionOptions):
     def __init__(
@@ -231,18 +231,22 @@ class ZeroFillOptions(FunctionOptions):
     def __init__(self, width: int, padding: str = "0") -> None: ...
 
 class TrimOptions(FunctionOptions):
-    def __init__(self, characters: str) -> None: ...
+    def __init__(self, characters: str | bytes) -> None: ...
 
 class ReplaceSubstringOptions(FunctionOptions):
     def __init__(
-        self, pattern: str, replacement: str, *, max_replacements: int | None = None
+        self,
+        pattern: str | bytes,
+        replacement: str | bytes,
+        *,
+        max_replacements: int | None = None,
     ) -> None: ...
 
 class ExtractRegexOptions(FunctionOptions):
-    def __init__(self, pattern: str) -> None: ...
+    def __init__(self, pattern: str | bytes) -> None: ...
 
 class ExtractRegexSpanOptions(FunctionOptions):
-    def __init__(self, pattern: str) -> None: ...
+    def __init__(self, pattern: str | bytes) -> None: ...
 
 class SliceOptions(FunctionOptions):
     def __init__(self, start: int, stop: int | None = None, step: int = 1) -> None: ...
@@ -257,7 +261,7 @@ class ListSliceOptions(FunctionOptions):
     ) -> None: ...
 
 class ReplaceSliceOptions(FunctionOptions):
-    def __init__(self, start: int, stop: int, replacement: str) -> None: ...
+    def __init__(self, start: int, stop: int, replacement: str | bytes) -> None: ...
 
 class FilterOptions(FunctionOptions):
     def __init__(
@@ -320,12 +324,12 @@ class SetLookupOptions(FunctionOptions):
 
 class StrptimeOptions(FunctionOptions):
     def __init__(
-        self, format: str, unit: TimeUnit, error_is_null: bool = False
+        self, format: str | bytes, unit: TimeUnit, error_is_null: bool = False
     ) -> None: ...
 
 class StrftimeOptions(FunctionOptions):
     def __init__(
-        self, format: str = "%Y-%m-%dT%H:%M:%S", locale: str = "C"
+        self, format: str | bytes = "%Y-%m-%dT%H:%M:%S", locale: str | bytes = "C"
     ) -> None: ...
 
 class DayOfWeekOptions(FunctionOptions):
@@ -345,7 +349,7 @@ class WeekOptions(FunctionOptions):
 class AssumeTimezoneOptions(FunctionOptions):
     def __init__(
         self,
-        timezone: str,
+        timezone: str | bytes,
         *,
         ambiguous: _TimezoneResolution = "raise",
         nonexistent: _TimezoneResolution = "raise",
@@ -371,7 +375,11 @@ class SplitOptions(FunctionOptions):
 
 class SplitPatternOptions(FunctionOptions):
     def __init__(
-        self, pattern: str, *, max_splits: int | None = None, reverse: bool = False
+        self,
+        pattern: str | bytes,
+        *,
+        max_splits: int | None = None,
+        reverse: bool = False,
     ) -> None: ...
 
 class PartitionNthOptions(FunctionOptions):

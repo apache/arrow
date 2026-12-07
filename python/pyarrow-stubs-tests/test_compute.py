@@ -248,6 +248,12 @@ def test_options() -> None:
           pc.CastOptions)
     check(assert_type(pc.CastOptions.safe().is_safe(), bool), bool)
 
+    # String parameters also accept bytes
+    check(assert_type(pc.MatchSubstringOptions(b"ab"), pc.MatchSubstringOptions),
+          pc.MatchSubstringOptions)
+    check(assert_type(pc.StrftimeOptions(b"%Y", locale=b"C"), pc.StrftimeOptions),
+          pc.StrftimeOptions)
+
     check(assert_type(pc.ScalarAggregateOptions(skip_nulls=False),
                       pc.ScalarAggregateOptions),
           pc.ScalarAggregateOptions)
