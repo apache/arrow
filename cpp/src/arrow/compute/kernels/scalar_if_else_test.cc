@@ -4039,9 +4039,7 @@ TEST(TestChooseKernel, DispatchBest) {
 }
 
 TEST(TestChooseKernel, RejectIncompatibleValueTypes) {
-  ASSERT_OK_AND_ASSIGN(auto function, GetFunctionRegistry()->GetFunction("choose"));
-  std::vector<TypeHolder> types{int64(), utf8(), int64(), utf8()};
-  ASSERT_RAISES(NotImplemented, function->DispatchBest(&types));
+  CheckDispatchFails("choose", {int64(), utf8(), int64(), utf8()});
 
   CheckDispatchExactFails(
       "choose", {int64(), timestamp(TimeUnit::SECOND), timestamp(TimeUnit::MILLI)});
@@ -4050,10 +4048,8 @@ TEST(TestChooseKernel, RejectIncompatibleValueTypes) {
   CheckDispatchExact("choose", {int64(), fixed_size_binary(2), fixed_size_binary(2)});
   CheckDispatchExactFails("choose", {int64(), decimal128(3, 2), decimal128(4, 3)});
 
-  std::vector<TypeHolder> zoned{int64(), timestamp(TimeUnit::SECOND, "UTC"),
-                                timestamp(TimeUnit::SECOND, "Asia/Tokyo")};
-  CheckDispatchExactFails("choose", zoned);
-  ASSERT_RAISES(NotImplemented, function->DispatchBest(&zoned));
+  CheckDispatchFails("choose", {int64(), timestamp(TimeUnit::SECOND, "UTC"),
+                                timestamp(TimeUnit::SECOND, "Asia/Tokyo")});
 }
 
 TEST(TestChooseKernel, Errors) {
