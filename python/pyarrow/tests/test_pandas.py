@@ -770,6 +770,38 @@ class TestConvertMetadata:
             result = new_table.to_pandas()
             tm.assert_frame_equal(result, expected)
 
+    def test_structured_dtype_in_metadata(self):
+        def column(name, field_name, pandas_type, numpy_type):
+            return {
+                "name": name,
+                "field_name": field_name,
+                "pandas_type": pandas_type,
+                "numpy_type": numpy_type,
+                "metadata": None,
+            }
+
+        # Pass structured dtypes under both text form and dict form
+        for dtype in ["O,u8",
+                      "i4,u8",
+                      {"names": ["x", "y"],
+                       "formats": ["i4", "u8"]}]:
+            metadata = {
+                "index_columns": [],
+                "column_indexes": [
+                    column("", "", "object", dtype),
+                    column("", "", "int64", "int64"),
+                ],
+                "columns": [column("[0,0]", "ints", "int64", "int64")],
+            }
+            schema = pa.schema(
+                [("ints", pa.int64())],
+                metadata={b"pandas": json.dumps(metadata).encode()},
+            )
+            table = pa.Table.from_arrays([pa.array([0])], schema=schema)
+            with pytest.raises(ValueError,
+                               match="Malformed pandas metadata"):
+                table.to_pandas()
+
 
 class TestConvertPrimitiveTypes:
     """
