@@ -407,8 +407,8 @@ def mode(
     memory_pool: MemoryPool | None = None,
 ) -> StructArray: ...
 def pivot_wider(
-    pivot_keys: _ArrayOrChunkedArray | Sequence[str],
-    pivot_values: _ArrayOrChunkedArray | Sequence[Any],
+    pivot_keys: _ArrayOrChunkedArray | _ArrayLike,
+    pivot_values: _ArrayOrChunkedArray | _ArrayLike,
     /,
     key_names: Sequence[str],
     *,

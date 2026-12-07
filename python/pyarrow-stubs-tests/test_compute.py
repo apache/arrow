@@ -833,12 +833,15 @@ def test_agg_functions() -> None:
     check(assert_type(pc.all([True, False]), pa.BooleanScalar), pa.BooleanScalar)
     check(assert_type(pc.sum([1, 2, 3]), _NumericScalar), pa.Int64Scalar)
     check(assert_type(pc.first([1, 2]), pa.Scalar), pa.Int64Scalar)
+    pivoted = pc.pivot_wider(np.array(["a", "b"]), [1, 2], key_names=["a", "b"])
+    check(assert_type(pivoted, pa.StructScalar), pa.StructScalar)
     check(assert_type(pc.stddev((1.0, 2.0)), pa.DoubleScalar), pa.DoubleScalar)
 
     # A Python value accepted
     check(assert_type(pc.index(arr, 2), pa.Int64Scalar), pa.Int64Scalar)
 
     if TYPE_CHECKING:
+        pc.pivot_wider("a", [1, 2], key_names=["a", "b"])  # type: ignore[arg-type]
         # Aggregations can't be evaluated as expressions, e.g. evaluating
         # pc.sum(pc.field("a")) in ds.dataset(table).to_table(columns=...) fails:
         pc.sum(pc.field("a"))  # type: ignore[arg-type]
