@@ -25,17 +25,14 @@
 
 extern "C" {
 
-struct PyArrow_PoolBuffer;
-using PyArrow_PoolBufferPtr = PyArrow_PoolBuffer*;
-
-struct PyArrow_PoolBufferMeta {
-  int32_t offset_of_data;
-  int32_t offset_of_capacity;
+// A growable buffer from the Arrow memory pool. Compiled code reads data and
+// capacity directly; every call below keeps them in step with the buffer.
+struct PyArrow_PoolBuffer {
+  uint8_t* data;
+  int64_t capacity;  // in bytes
+  void* buffer;      // the arrow::ResizableBuffer, owned
 };
-
-// Get metadata about the PyArrow_PoolBuffer structure, such as offsets of its fields.
-ARROW_PYTHON_EXPORT
-void PyArrow_GetPoolBufferMeta(PyArrow_PoolBufferMeta* out);
+using PyArrow_PoolBufferPtr = PyArrow_PoolBuffer*;
 
 // On error these set a Python exception and report it: a null pointer from
 // PyArrow_AllocatePoolBuffer, a negative status from the others. The

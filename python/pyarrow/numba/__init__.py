@@ -111,7 +111,7 @@ A built array can be returned to Python once.
 
 from __future__ import annotations
 
-from ._utils import array_from as from_any
+from ._capsule import array_from as from_any
 from .array import register_producer
 from .array_access import decimal_to_float, is_valid, string_len
 from .builder import (

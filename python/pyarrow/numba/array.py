@@ -38,7 +38,7 @@ from numba.core.typing.context import BaseContext as TypingContext
 
 import pyarrow as pa
 
-from ._capsule import dtype_of, num_buffers, take_array_into
+from ._capsule import dtype_of, take_array_into
 from ._utils import MEMINFO, ArrowValueType, get_pyarrow_cpp_func, int64_t, nrt_dtor
 
 
@@ -192,7 +192,7 @@ def _export_into_ll(c: PythonAPI, obj: ir.Value, addr: ir.Value,
 
     # the slot now holds the producer's struct: make its null buffer slots safe
     proxy = c.context.make_helper(c.builder, array_type, ref=addr)
-    _safe_buffers_ll(c.context, c.builder, proxy, num_buffers(dtype))
+    _safe_buffers_ll(c.context, c.builder, proxy, dtype.num_buffers)
 
 
 @nbext.unbox(PyArrowArrayType)

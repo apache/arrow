@@ -29,39 +29,6 @@ from numba.core.base import BaseContext
 
 import pyarrow as pa
 
-from ._capsule import _protocol_of
-from ._capsule import no_protocol
-
-
-def array_from(obj: object) -> pa.Array:
-    """A ``pa.Array`` for *obj*, through the Arrow PyCapsule interface.
-
-    Zero copy: the capsules hand over the producer's buffers. Producers that
-    only implement ``__arrow_c_stream__`` (polars, duckdb) are read as a
-    one-column table; a single-chunk column keeps the buffers.
-
-    Parameters
-    ----------
-    obj : object
-        Arrow PyCapsule producer.
-    """
-    if isinstance(obj, pa.Array):
-        return obj
-    protocol = _protocol_of(obj)
-    if protocol == "__arrow_c_array__":
-        return pa.Array._import_from_c_capsule(*getattr(obj, protocol)())
-    if protocol is not None:
-        # a stream of record batches (duckdb) or of arrays (polars); both
-        # import zero copy, but combine_chunks() copies even for one chunk
-        chunked = pa.chunked_array(obj)
-        array = (chunked.chunk(0) if chunked.num_chunks == 1
-                 else chunked.combine_chunks())
-        if pa.types.is_struct(array.type):
-            # a record-batch stream: one struct array, one column
-            array = array.field(0)
-        return array
-    raise no_protocol(obj)
-
 
 def _is_var_width(ty: pa.DataType) -> bool:
     """True for string/binary types: elements are views, not scalars."""

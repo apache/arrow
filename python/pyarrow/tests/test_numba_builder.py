@@ -250,17 +250,6 @@ def test_var_width_offsets(builder_name, n):
     out.validate(full=True)
 
 
-def test_pool_buffer_offsets_come_from_the_cpp_layout():
-    """The offsets are read from numba.cc, not hardcoded: two sane fields."""
-    from pyarrow.numba import poolbuffer
-
-    offsets = poolbuffer._pool_buffer_offsets()
-    assert len(set(offsets)) == 2, offsets
-    assert all(0 < offset < 64 for offset in offsets), offsets
-    assert offsets == (poolbuffer._pool_buffer_offsetof_data,
-                       poolbuffer._pool_buffer_offsetof_capacity)
-
-
 def test_unfinished_builder_frees_its_buffers():
     @nb.njit
     def unfinished(n):

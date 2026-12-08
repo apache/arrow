@@ -30,67 +30,51 @@
 #include "arrow/python/common.h"
 #include "arrow/python/pyarrow.h"
 
-namespace arrow::py::internal {
 namespace {
 
-class DummyBuffer : public ResizableBuffer {
- public:
-  DummyBuffer() : ResizableBuffer(nullptr, 0) {}
+using arrow::ResizableBuffer;
 
-  Status Resize(const int64_t new_size, bool shrink_to_fit) override {
-    return Status::OK();
+ResizableBuffer* Get(PyArrow_PoolBufferPtr pool) {
+  return static_cast<ResizableBuffer*>(pool->buffer);
+}
+
+// Take the buffer out of *pool* and free the wrapper.
+std::shared_ptr<arrow::Buffer> Take(PyArrow_PoolBufferPtr pool) {
+  std::shared_ptr<arrow::Buffer> buffer(Get(pool));
+  delete pool;
+  return buffer;
+}
+
+int32_t Sync(PyArrow_PoolBufferPtr pool, const arrow::Status& status) {
+  int32_t code = arrow::py::internal::check_status(status);
+  if (code >= 0) {
+    pool->data = Get(pool)->mutable_data();
+    pool->capacity = Get(pool)->capacity();
   }
-
-  Status Reserve(const int64_t new_capacity) override { return Status::OK(); }
-
-  PyArrow_PoolBufferMeta GetInstanceMeta() const {
-    // HACK because we are not able to call offsetof on a protected member field.
-#define CUSTOM_OFFSETOF(_member)                                          \
-  static_cast<int32_t>(reinterpret_cast<const uint8_t*>(&this->_member) - \
-                       reinterpret_cast<const uint8_t*>(this))
-
-    return PyArrow_PoolBufferMeta{
-        .offset_of_data = CUSTOM_OFFSETOF(data_),
-        .offset_of_capacity = CUSTOM_OFFSETOF(capacity_),
-    };
-
-#undef CUSTOM_OFFSETOF
-  }
-};
+  return code;
+}
 
 }  // namespace
-}  // namespace arrow::py::internal
-
-void PyArrow_GetPoolBufferMeta(PyArrow_PoolBufferMeta* out) {
-  using namespace arrow;
-  *out = py::internal::DummyBuffer().GetInstanceMeta();
-}
 
 PyArrow_PoolBufferPtr PyArrow_AllocatePoolBuffer(int64_t size) {
   using namespace arrow;
   // Will raise an exception and returning a null unique_ptr on error
   auto buffer = py::GetResultValue(AllocateResizableBuffer(size));
-  return reinterpret_cast<PyArrow_PoolBufferPtr>(buffer.release());
+  if (!buffer) return nullptr;
+  auto pool = new PyArrow_PoolBuffer{nullptr, 0, buffer.release()};
+  Sync(pool, Status::OK());
+  return pool;
 }
 
-int32_t PyArrow_PoolBufferReserve(PyArrow_PoolBufferPtr buf_ptr, int64_t capacity) {
-  using namespace arrow;
-  auto buf = reinterpret_cast<ResizableBuffer*>(buf_ptr);
-  return py::internal::check_status(buf->Reserve(capacity));
+int32_t PyArrow_PoolBufferReserve(PyArrow_PoolBufferPtr pool, int64_t capacity) {
+  return Sync(pool, Get(pool)->Reserve(capacity));
 }
 
-int32_t PyArrow_PoolBufferResizeExactly(PyArrow_PoolBufferPtr buf_ptr, int64_t size) {
-  using namespace arrow;
-  auto buf = reinterpret_cast<ResizableBuffer*>(buf_ptr);
-  return py::internal::check_status(buf->Resize(size, /*shrink_to_fit=*/true));
+int32_t PyArrow_PoolBufferResizeExactly(PyArrow_PoolBufferPtr pool, int64_t size) {
+  return Sync(pool, Get(pool)->Resize(size, /*shrink_to_fit=*/true));
 }
 
-void PyArrow_PoolBufferDestroy(PyArrow_PoolBufferPtr buf_ptr) {
-  using namespace arrow;
-  auto to_destroy =
-      std::unique_ptr<ResizableBuffer>(reinterpret_cast<ResizableBuffer*>(buf_ptr));
-  ARROW_UNUSED(to_destroy);
-}
+void PyArrow_PoolBufferDestroy(PyArrow_PoolBufferPtr pool) { Take(pool); }
 
 int32_t PyArrow_MakeAndExportArray(int32_t type_id, int64_t length, int64_t null_count,
                                    int32_t num_buffers,
@@ -99,8 +83,7 @@ int32_t PyArrow_MakeAndExportArray(int32_t type_id, int64_t length, int64_t null
   // owned from here: on any error below they are freed with the vector
   BufferVector buffers(num_buffers);
   for (int32_t i = 0; i < num_buffers; ++i) {
-    buffers[i] = std::unique_ptr<ResizableBuffer>(
-        reinterpret_cast<ResizableBuffer*>(buffer_ptrs[i]));
+    buffers[i] = Take(buffer_ptrs[i]);
   }
   return py::internal::check_status([&]() -> Status {
     ARROW_ASSIGN_OR_RAISE(auto type, type_singleton(static_cast<Type::type>(type_id)));

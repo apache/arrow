@@ -31,8 +31,6 @@ Only the pieces the array builders need are exposed: ``reserve``, ``append``,
 
 from __future__ import annotations
 
-import ctypes
-
 from llvmlite import ir
 from numba import extending as nbext
 from numba import types as nbt
@@ -51,7 +49,6 @@ from ._utils import (
     ArrowValueType,
     _return_arrow_error_ll,
     get_pyarrow_cpp_func,
-    get_pyarrow_dll,
     int64_t,
 )
 
@@ -100,28 +97,9 @@ POOL, SIZE, CAPACITY, DATA = range(4)
 
 FINISHED = "cannot use an Arrow builder after finish()"
 
-
-class _PoolBufferMeta(ctypes.Structure):
-    """The C++ pool buffer's field offsets, in the order numba.cc fills them."""
-
-    _fields_ = [
-        ("offset_of_data", ctypes.c_int32),
-        ("offset_of_capacity", ctypes.c_int32),
-    ]
-
-
-def _pool_buffer_offsets() -> tuple[int, int]:
-    """``(data, capacity)`` byte offsets, read from the C++ layout."""
-    meta = _PoolBufferMeta()
-    get_pyarrow_dll().PyArrow_GetPoolBufferMeta(ctypes.byref(meta))
-    return (meta.offset_of_data, meta.offset_of_capacity)
-
-
-(_pool_buffer_offsetof_data,
- _pool_buffer_offsetof_capacity) = _offsets = _pool_buffer_offsets()
-if len(set(_offsets)) != 2 or not all(0 < o < 64 for o in _offsets):
-    raise RuntimeError(
-        f"unexpected PoolBuffer layout (data, capacity): {_offsets}")
+# {data, capacity (bytes), buffer}: ``PyArrow_PoolBuffer`` from numba.h
+POOL_BUFFER = ir.LiteralStructType([cgutils.voidptr_t, int64_t, cgutils.voidptr_t])
+POOL_DATA, POOL_CAPACITY = range(2)
 
 
 def state_ptr(context: BaseContext, builder: ir.IRBuilder,
@@ -147,14 +125,10 @@ def state_ptr(context: BaseContext, builder: ir.IRBuilder,
 def _refresh_ll(builder: ir.IRBuilder, value_type: pa.DataType,
                 state: ir.Value) -> None:
     """Publish the pool's byte capacity and data pointer into *state*."""
-    def field_ptr(offset: int, ty: ir.Type) -> ir.Value:
-        pool = builder.load(cgutils.gep(builder, state, 0, POOL))
-        return builder.inttoptr(
-            builder.add(builder.ptrtoint(pool, int64_t), int64_t(offset)),
-            ty.as_pointer())
-
-    capacity = builder.load(field_ptr(_pool_buffer_offsetof_capacity, int64_t))
-    data = builder.load(field_ptr(_pool_buffer_offsetof_data, cgutils.voidptr_t))
+    pool = builder.bitcast(builder.load(cgutils.gep(builder, state, 0, POOL)),
+                           POOL_BUFFER.as_pointer())
+    capacity = builder.load(cgutils.gep(builder, pool, 0, POOL_CAPACITY))
+    data = builder.load(cgutils.gep(builder, pool, 0, POOL_DATA))
     builder.store(get_item_capacity(builder, value_type, capacity),
                   cgutils.gep(builder, state, 0, CAPACITY))
     builder.store(data, cgutils.gep(builder, state, 0, DATA))
@@ -189,14 +163,18 @@ def init_ll(context: BaseContext, builder: ir.IRBuilder,
 
 
 def _checked_call_ll(context: BaseContext, builder: ir.IRBuilder,
+                     value_type: pa.DataType, state: ir.Value,
                      func_name: str, args: list[ir.Value]) -> None:
-    """Call a ``PyArrow_*`` helper whose negative status is an error."""
+    """Call a ``PyArrow_*`` helper on *state*'s pool and publish its new state.
+
+    A negative status is an error and leaves a Python exception set; *state*
+    is then left as it was.
+    """
     fn = get_pyarrow_cpp_func(builder, func_name)
     status = builder.call(fn, args)
-    # the helper returns the Arrow status as a signed int: negative is an error
-    # and leaves a Python exception set
     with builder.if_then(builder.icmp_signed('<', status, status.type(0))):
         _return_arrow_error_ll(context, builder)
+    _refresh_ll(builder, value_type, state)
 
 
 def grow_ll(context: BaseContext, builder: ir.IRBuilder,
@@ -227,9 +205,8 @@ def grow_ll(context: BaseContext, builder: ir.IRBuilder,
         context.call_conv.return_user_exc(
             builder, ValueError, ("cannot reserve a negative capacity",))
     _checked_call_ll(
-        context, builder, 'PyArrow_PoolBufferReserve',
+        context, builder, value_type, state, 'PyArrow_PoolBufferReserve',
         [pool, get_byte_capacity(builder, value_type, new_capacity)])
-    _refresh_ll(builder, value_type, state)
 
 
 def _make_room_ll(context: BaseContext, builder: ir.IRBuilder,
@@ -321,10 +298,9 @@ def finish_ll(context: BaseContext, builder: ir.IRBuilder,
     """
     size = builder.load(cgutils.gep(builder, state, 0, SIZE))
     _checked_call_ll(
-        context, builder, 'PyArrow_PoolBufferResizeExactly',
+        context, builder, value_type, state, 'PyArrow_PoolBufferResizeExactly',
         [builder.load(cgutils.gep(builder, state, 0, POOL)),
          get_byte_capacity(builder, value_type, size)])
-    _refresh_ll(builder, value_type, state)
     return builder.load(cgutils.gep(builder, state, 0, POOL))
 
 

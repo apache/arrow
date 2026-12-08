@@ -29,7 +29,7 @@ import numpy as np  # noqa: E402  (numba requires numpy)
 
 from pyarrow.numba import _register, is_valid, string_len  # noqa: E402
 from pyarrow.numba import decimal_to_float  # noqa: E402
-from pyarrow.numba._capsule import _dtype_hint, num_buffers  # noqa: E402
+from pyarrow.numba._capsule import _dtype_hint  # noqa: E402
 from pyarrow.numba._utils import (  # noqa: E402
     _arrow_type_to_nb_type,
     _is_var_width,
@@ -99,14 +99,6 @@ def test_builder_buffer_types():
     assert _offsets_type(pa.string()) == pa.int32()
     assert _offsets_type(pa.large_string()) == pa.int64()
     assert _offsets_type(pa.large_binary()) == pa.int64()
-
-
-def test_num_buffers_per_type():
-    assert num_buffers(pa.int64()) == 2
-    assert num_buffers(pa.bool_()) == 2
-    assert num_buffers(pa.binary(4)) == 2
-    assert num_buffers(pa.string()) == 3
-    assert num_buffers(pa.large_binary()) == 3
 
 
 def test_dtype_hint_rejects_what_it_cannot_represent():
