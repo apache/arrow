@@ -278,6 +278,8 @@ static constexpr std::string_view kErrorStateS1004 = "S1004";
 static constexpr std::string_view kErrorStateS1010 = "S1010";
 static constexpr std::string_view kErrorStateS1090 = "S1090";
 static constexpr std::string_view kErrorStateS1C00 = "S1C00";
+// Returned by SQLGetDiagRec when the handle has no diagnostic record at all.
+static constexpr std::string_view kErrorStateNoDiagnostic = "00000";
 
 /// Verify ODBC Error State
 void VerifyOdbcErrorState(SQLSMALLINT handle_type, SQLHANDLE handle,

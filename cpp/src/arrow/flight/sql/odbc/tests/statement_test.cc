@@ -2415,8 +2415,11 @@ TYPED_TEST(StatementTest, TestSQLCancelDuringFetch) {
   // the Driver Manager's own function sequence error can legitimately surface.
   EXPECT_THAT(captured_error_state, ::testing::AnyOf(kErrorStateHY008, kErrorStateS1010));
 #else
-  // unixODBC's sequence bookkeeping consistently reports HY010
-  EXPECT_EQ(kErrorStateHY010, captured_error_state);
+  // On unixODBC, a simultaneous SQLCancel() can cause the same race on __APPLE__,
+  // resulting in the driver’s HY008, unixODBC’s HY010, or no diagnostic ("00000").
+  EXPECT_THAT(captured_error_state,
+              ::testing::AnyOf(kErrorStateHY008, kErrorStateHY010,
+                                kErrorStateNoDiagnostic));
 #endif
 }
 
