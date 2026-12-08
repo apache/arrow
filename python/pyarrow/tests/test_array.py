@@ -2948,6 +2948,9 @@ def test_interval_array_from_tuple():
     assert arr.equals(expected)
     assert arr.to_pylist() == expected_list
 
+    for value in [(10,), (1, 200), (1, 2, -3)]:
+        assert pa.array([value]).type == pa.list_(pa.int64())
+
 
 @pytest.mark.pandas
 def test_interval_array_from_dateoffset():
