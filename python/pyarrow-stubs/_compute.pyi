@@ -224,11 +224,14 @@ class MatchSubstringOptions(FunctionOptions):
 
 class PadOptions(FunctionOptions):
     def __init__(
-        self, width: int, padding: str = " ", lean_left_on_odd_padding: bool = True
+        self,
+        width: int,
+        padding: str | bytes = " ",
+        lean_left_on_odd_padding: bool = True,
     ) -> None: ...
 
 class ZeroFillOptions(FunctionOptions):
-    def __init__(self, width: int, padding: str = "0") -> None: ...
+    def __init__(self, width: int, padding: str | bytes = "0") -> None: ...
 
 class TrimOptions(FunctionOptions):
     def __init__(self, characters: str | bytes) -> None: ...

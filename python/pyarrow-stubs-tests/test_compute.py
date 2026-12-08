@@ -261,6 +261,9 @@ def test_options() -> None:
           pc.JoinOptions)
     check(assert_type(pc.MatchSubstringOptions(b"ab"), pc.MatchSubstringOptions),
           pc.MatchSubstringOptions)
+    check(assert_type(pc.PadOptions(3, b"*"), pc.PadOptions), pc.PadOptions)
+    check(assert_type(pc.ZeroFillOptions(3, b"0"), pc.ZeroFillOptions),
+          pc.ZeroFillOptions)
     check(assert_type(pc.StrftimeOptions(b"%Y", locale=b"C"), pc.StrftimeOptions),
           pc.StrftimeOptions)
 
@@ -630,6 +633,9 @@ def test_element_wise_functions() -> None:
         ),
         pa.BinaryScalar,
     )
+    check(assert_type(pc.utf8_lpad(["a"], 3, b"*"), _StringResult), pa.StringArray)
+    check(assert_type(pc.utf8_zero_fill(["1"], 3, b"0"), _StringResult),
+          pa.StringArray)
     check(assert_type(pc.ascii_ltrim(["foozfoo"], b"foo"), _StringResult),
           pa.StringArray)
     check(assert_type(pc.split_pattern([b"foozfoo"], b"t"), _ListResult), pa.ListArray)
