@@ -1008,7 +1008,7 @@ def binary_join(
 def binary_join_element_wise(
     *strings: _ComputeInput | str | bytes,
     null_handling: _NullHandling = "emit_null",
-    null_replacement: str = "",
+    null_replacement: str | bytes = "",
     options: JoinOptions | None = None,
     memory_pool: MemoryPool | None = None,
 ) -> _StringOrBinaryScalar | _StringOrBinaryArray | ChunkedArray | Expression: ...

@@ -257,6 +257,8 @@ def test_options() -> None:
     check(assert_type(pc.CastOptions.safe().is_safe(), bool), bool)
 
     # String parameters also accept bytes
+    check(assert_type(pc.JoinOptions(null_replacement=b""), pc.JoinOptions),
+          pc.JoinOptions)
     check(assert_type(pc.MatchSubstringOptions(b"ab"), pc.MatchSubstringOptions),
           pc.MatchSubstringOptions)
     check(assert_type(pc.StrftimeOptions(b"%Y", locale=b"C"), pc.StrftimeOptions),
@@ -650,7 +652,8 @@ def test_element_wise_functions() -> None:
     )
     check(
         assert_type(
-            pc.binary_join_element_wise(["a", "b"], ["c", "d"], "-"),
+            pc.binary_join_element_wise(["a", "b"], ["c", "d"], "-",
+                                        null_replacement=b""),
             _StringOrBinaryResult,
         ),
         pa.Array,

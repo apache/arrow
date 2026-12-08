@@ -216,7 +216,7 @@ class JoinOptions(FunctionOptions):
     def __init__(
         self,
         null_handling: _NullHandling = "emit_null",
-        null_replacement: str = "",
+        null_replacement: str | bytes = "",
     ) -> None: ...
 
 class MatchSubstringOptions(FunctionOptions):
