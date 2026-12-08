@@ -56,10 +56,16 @@ jobs:
 
       - uses: ./.github/actions/setup-vouch
 
+      - name: Fetch VOUCHED.td
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --branch main https://github.com/arctosalliance/arrow-vouched.git "${RUNNER_TEMP}/arrow-vouched"
+          test -r "${RUNNER_TEMP}/arrow-vouched/VOUCHED.td"
+
       - name: Check recent open PRs
         env:
-          GITHUB_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
+          VOUCHED_FILE: ${{ runner.temp }}/arrow-vouched/VOUCHED.td
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: |
           set -euo pipefail
@@ -70,10 +76,12 @@ jobs:
           fi
 
           cutoff=$(date -u -d '24 hours ago' '+%Y-%m-%dT%H:%M:%SZ')
+          repo_owner="${GITHUB_REPOSITORY%%/*}"
+          repo_name="${GITHUB_REPOSITORY#*/}"
           failed=0
 
-          while IFS=$'\t' read -r pr_number login assoc; do
-            if [ -z "$login" ]; then
+          while IFS=$'\t' read -r pr_number login user_type assoc default_branch; do
+            if [ -z "$login" ] || [ "$user_type" = "Bot" ] || [[ "$login" == *"[bot]" ]]; then
               continue
             fi
 
@@ -83,33 +91,67 @@ jobs:
                 ;;
             esac
 
-            require_vouch=true
-            if [ "$assoc" = "CONTRIBUTOR" ]; then
-              require_vouch=false
-            fi
-
-            if [ "$require_vouch" = "true" ]; then
-              if gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${pr_number}/events?per_page=100" \
-                --jq '.[] | select(.event == "reopened") | .actor.login // ""' \
-                | grep -ivxF -e "github-actions[bot]" -e "$login" | grep -q .; then
-                echo "Skipping PR #${pr_number} (@${login}): reopened by maintainer."
-                continue
-              fi
-            fi
-
-            if ! vouch gh-check-pr "$pr_number" \
-              --repo "$GITHUB_REPOSITORY" \
-              --vouched-repo arctosalliance/arrow-vouched \
-              --vouched-file VOUCHED.td \
-              --template-file .github/vouch_pr_unvouched.md \
-              --require-vouch="$require_vouch" \
-              --auto-close=true \
-              --dry-run="$dry_run"; then
-              echo "Failed checking PR #${pr_number} (@${login})" >&2
+            if ! vouch_status=$(PR_AUTHOR="$login" VOUCHED_FILE="$VOUCHED_FILE" \
+              nu --no-config-file -c "use '${VOUCH_LIB_DIR}/file.nu' ['from td']; use '${VOUCH_LIB_DIR}/lib.nu' [check-user]; open --raw \$env.VOUCHED_FILE | from td | check-user \$env.PR_AUTHOR --default-platform github"); then
+              echo "Failed checking vouch status for PR #${pr_number} (@${login})" >&2
               failed=$((failed + 1))
+              continue
             fi
+
+            case "$vouch_status" in
+              vouched)
+                echo "Allowing PR #${pr_number} (@${login}): vouched."
+                continue
+                ;;
+              denounced)
+                body="This PR has been automatically closed because the author is explicitly blocked in the vouch list."
+                if [ "$dry_run" = "true" ]; then
+                  echo "(dry-run) Would close PR #${pr_number} (@${login}, denounced)."
+                  continue
+                fi
+                if ! gh pr comment "$pr_number" --repo "$GITHUB_REPOSITORY" --body "$body" \
+                  || ! gh pr close "$pr_number" --repo "$GITHUB_REPOSITORY"; then
+                  echo "Failed closing denounced PR #${pr_number} (@${login})" >&2
+                  failed=$((failed + 1))
+                fi
+                ;;
+              unknown)
+                if [ "$assoc" = "CONTRIBUTOR" ]; then
+                  echo "Allowing PR #${pr_number} (@${login}): existing contributor."
+                  continue
+                fi
+
+                if gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${pr_number}/events?per_page=100" \
+                  --jq '.[] | select(.event == "reopened") | .actor.login // ""' \
+                  | grep -ivxF -e "github-actions[bot]" -e "$login" | grep -q .; then
+                  echo "Skipping PR #${pr_number} (@${login}): reopened by maintainer."
+                  continue
+                fi
+
+                if ! body=$(PR_AUTHOR="$login" REPO_OWNER="$repo_owner" REPO_NAME="$repo_name" DEFAULT_BRANCH="$default_branch" \
+                  nu --no-config-file -c '{author: $env.PR_AUTHOR, owner: $env.REPO_OWNER, repo: $env.REPO_NAME, default_branch: $env.DEFAULT_BRANCH} | format pattern (open --raw .github/vouch_pr_unvouched.md)'); then
+                  echo "Failed rendering template for PR #${pr_number} (@${login})" >&2
+                  failed=$((failed + 1))
+                  continue
+                fi
+
+                if [ "$dry_run" = "true" ]; then
+                  echo "(dry-run) Would close PR #${pr_number} (@${login}, unvouched)."
+                  continue
+                fi
+                if ! gh pr comment "$pr_number" --repo "$GITHUB_REPOSITORY" --body "$body" \
+                  || ! gh pr close "$pr_number" --repo "$GITHUB_REPOSITORY"; then
+                  echo "Failed closing unvouched PR #${pr_number} (@${login})" >&2
+                  failed=$((failed + 1))
+                fi
+                ;;
+              *)
+                echo "Unexpected vouch status '${vouch_status}' for PR #${pr_number} (@${login})" >&2
+                failed=$((failed + 1))
+                ;;
+            esac
           done < <(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls?state=open&sort=created&direction=desc&per_page=100" \
-            --jq ".[] | select(.created_at >= \"${cutoff}\") | [.number, (.user.login // \"\"), (.author_association // \"\")] | @tsv")
+            --jq ".[] | select(.created_at >= \"${cutoff}\") | [.number, (.user.login // \"\"), (.user.type // \"\"), (.author_association // \"\"), (.base.repo.default_branch // \"main\")] | @tsv")
 
           if [ "$failed" -gt 0 ]; then
             exit 1
