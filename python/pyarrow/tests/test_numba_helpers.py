@@ -28,7 +28,6 @@ pytest.importorskip("numba")
 import numpy as np  # noqa: E402  (numba requires numpy)
 
 from pyarrow.numba import _register, is_valid, string_len  # noqa: E402
-from pyarrow.numba import decimal_to_float  # noqa: E402
 from pyarrow.numba._capsule import _dtype_hint  # noqa: E402
 from pyarrow.numba._utils import (  # noqa: E402
     _arrow_type_to_nb_type,
@@ -123,8 +122,7 @@ def test_types_attribute_is_a_hint():
 def test_compiled_only_helpers_raise_in_python():
     array = pa.array([1])
     for call in (lambda: is_valid(array, 0),
-                 lambda: string_len(b"x"),
-                 lambda: decimal_to_float((0, 1), 2)):
+                 lambda: string_len(b"x")):
         with pytest.raises(NotImplementedError,
                            match="only callable from nopython code"):
             call()

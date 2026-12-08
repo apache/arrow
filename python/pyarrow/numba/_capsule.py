@@ -41,23 +41,6 @@ def no_protocol(obj: object) -> TypeError:
                      "__arrow_c_array__ nor __arrow_c_stream__")
 
 
-_PROTOCOLS: dict[type, str | None] = {}
-_PROTOCOL_NAMES = ("__arrow_c_array__", "__arrow_c_stream__")
-
-
-def _protocol_of(obj: object) -> str | None:
-    """The PyCapsule protocol *obj* exports, decided once per class.
-    """
-    kind = type(obj)
-    if kind not in _PROTOCOLS:
-        # class array, class stream, instance array, instance stream: a
-        # class-level miss can still be a per-instance wrapper, so ask once
-        _PROTOCOLS[kind] = next(
-            (name for source in (kind, obj) for name in _PROTOCOL_NAMES
-             if getattr(source, name, None) is not None), None)
-    return _PROTOCOLS[kind]
-
-
 def _imported(obj: object) -> pa.Array | pa.ChunkedArray:
     """*obj* as pyarrow data, zero copy: an array, or a stream's chunks.
 
@@ -68,10 +51,9 @@ def _imported(obj: object) -> pa.Array | pa.ChunkedArray:
         obj = obj.column(0)
     if isinstance(obj, (pa.Array, pa.ChunkedArray)):
         return obj
-    protocol = _protocol_of(obj)
-    if protocol == "__arrow_c_array__":
+    if getattr(obj, "__arrow_c_array__", None) is not None:
         return pa.array(obj)
-    if protocol is None:
+    if getattr(obj, "__arrow_c_stream__", None) is None:
         raise no_protocol(obj)
     chunked = pa.chunked_array(obj)
     return chunked.flatten()[0] if pa.types.is_struct(chunked.type) else chunked

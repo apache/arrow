@@ -49,7 +49,7 @@ date32/64, time32/64   storage integer (days, ms, s, us)
 timestamp, duration    storage integer
 string, binary,        ``StringView``: ``string_len(v)``, ``v.valid``,
 fixed_size_binary      boxes to bytes
-decimal128             ``(high, low)``, exact; see ``decimal_to_float``
+decimal128             ``(high, low)``: the unscaled value, exact
 bool                   ``Optional[bool]``, read from the bit-packed buffer
 =====================  =================================================
 
@@ -72,8 +72,9 @@ Limits
 * A stream yielding more than one chunk raises; ``from_any()`` concatenates,
   which copies.
 * ``decimal128`` has no 128-bit arithmetic in ``@njit``: the two words are
-  exact, ``decimal_to_float()`` is a double. ``+`` on two ``(high, low)``
-  pairs concatenates the tuples, it does not add the values.
+  exact; cast with ``pyarrow.compute.cast`` first when a double is what you
+  want. ``+`` on two ``(high, low)`` pairs concatenates the tuples, it does
+  not add the values.
 * Returning an array *argument* raises
   ``NotImplementedError`` at compile time: its buffers are released when the
   call returns. Return a built array instead.
@@ -113,7 +114,7 @@ from __future__ import annotations
 
 from ._capsule import array_from as from_any
 from .array import register_producer
-from .array_access import decimal_to_float, is_valid, string_len
+from .array_access import is_valid, string_len
 from .builder import (
     BinaryBuilder,
     BoolBuilder,
@@ -148,7 +149,6 @@ __all__ = [
     "UInt16Builder",
     "UInt32Builder",
     "UInt64Builder",
-    "decimal_to_float",
     "from_any",
     "is_valid",
     "register_producer",

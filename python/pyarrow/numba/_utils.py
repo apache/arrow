@@ -18,7 +18,6 @@
 from __future__ import annotations
 
 import ctypes
-import functools
 from collections.abc import Callable
 
 import llvmlite.binding
@@ -39,8 +38,7 @@ def _is_var_width(ty: pa.DataType) -> bool:
 
 def _arrow_type_to_nb_type(ty: pa.DataType) -> nbt.Type:
     if pa.types.is_integer(ty):
-        return nbt.Integer(str(ty), bitwidth=ty.bit_width,
-                           signed=pa.types.is_signed_integer(ty))
+        return getattr(nbt, str(ty))     # int8 .. uint64 share Numba's names
     if pa.types.is_float32(ty):
         return nbt.float32
     if pa.types.is_float64(ty):
@@ -49,8 +47,7 @@ def _arrow_type_to_nb_type(ty: pa.DataType) -> nbt.Type:
         # element reads go through StringViewType, there is no scalar type
         return nbt.uint8
     if pa.types.is_decimal(ty) and ty.bit_width == 128:
-        # (high, low) of the 128-bit two's complement integer, exact;
-        # use decimal_to_float() when a double is what you want
+        # (high, low) of the 128-bit two's complement integer, exact
         return nbt.Tuple((nbt.int64, nbt.uint64))
     # temporal types are their storage integers: no unit conversion here
     if pa.types.is_date32(ty) or pa.types.is_time32(ty):
@@ -170,24 +167,21 @@ pyarrow_cpp_funcs = {
 }
 
 
-@functools.cache
-def get_pyarrow_dll() -> ctypes.CDLL:
-    """The handle every ``PyArrow_*`` symbol resolves through.
+def _register_symbols() -> None:
+    """Let compiled code call every ``PyArrow_*`` helper.
 
-    ``pyarrow.lib`` itself, not a fresh ``CDLL`` of ``libarrow_python.so``: a
-    wheel ships that file and a versioned copy next to it, and ``pyarrow.lib``
-    is linked against the versioned one. Opening it by name would map a second
-    copy and give out pointers from the wrong one.
+    The symbols resolve through ``pyarrow.lib`` itself, not a fresh ``CDLL`` of
+    ``libarrow_python.so``: a wheel ships that file and a versioned copy next
+    to it, and ``pyarrow.lib`` is linked against the versioned one. Opening it
+    by name would map a second copy and give out pointers from the wrong one.
     """
     dll = ctypes.CDLL(pa.lib.__file__)
-    # symbols must be registered before the first compilation in this process
     for func_name in pyarrow_cpp_funcs:
         llvmlite.binding.add_symbol(
             func_name, ctypes.cast(dll[func_name], ctypes.c_void_p).value)
-    return dll
 
 
-get_pyarrow_dll()  # registers the symbols before the first compilation
+_register_symbols()  # before the first compilation in this process
 
 
 def get_pyarrow_cpp_func(builder: ir.IRBuilder,

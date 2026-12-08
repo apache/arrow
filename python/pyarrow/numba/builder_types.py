@@ -41,7 +41,10 @@ import pyarrow as pa
 
 from ._utils import MEMINFO, ArrowValueType, _is_var_width, int64_t
 from .array import _array_type
-from .poolbuffer import BUFFER_STATE, TypedBufferBuilderType
+from .poolbuffer import BUFFER_STATE
+
+# a buffer's slot in BUILDER_STATE, in Arrow buffer order
+VALIDITY, OFFSETS, VALUES = range(3)
 
 
 def _data_buffer_type(arrow_type: pa.DataType) -> pa.DataType:
@@ -91,18 +94,13 @@ class ArrayBuilderType(ArrowValueType):
 
     def __init__(self, value_type: pa.DataType):
         super().__init__(value_type, f'ArrayBuilderType({value_type})')
-        # Arrow buffer order, one slot per buffer the type actually has: a
-        # fixed-width builder has no offsets buffer. The third element is the
-        # buffer's slot in BUILDER_STATE, which is always three slots wide, so
-        # the payload layout does not depend on the type.
-        buffers = [('null_bitmap_builder', TypedBufferBuilderType(pa.bool_()), 0)]
+        # slot -> Arrow type of its items, one entry per buffer the type
+        # actually has (a fixed-width builder has no offsets). BUILDER_STATE
+        # always has three slots, so the payload layout does not depend on it.
+        self.buffers = {VALIDITY: pa.bool_()}
         if _is_var_width(value_type):
-            buffers.append(('offsets_builder',
-                            TypedBufferBuilderType(_offsets_type(value_type)), 1))
-        buffers.append(('data_builder',
-                        TypedBufferBuilderType(_data_buffer_type(value_type)),
-                        2))
-        self.buffers = tuple(buffers)
+            self.buffers[OFFSETS] = _offsets_type(value_type)
+        self.buffers[VALUES] = _data_buffer_type(value_type)
         self.array_type = _array_type(value_type, True, owned=True)
 
 
@@ -126,26 +124,15 @@ class ArrayBuilderAttribute(AttributeTemplate):
         return signature(buffer_builder.array_type)
 
 
-for _name in ('null_bitmap_builder', 'offsets_builder', 'data_builder'):
-    nbext.make_attribute_wrapper(ArrayBuilderType, _name, _name)
-
-
-# {null_count, [validity, offsets, data]}: the payload of an ArrayBuilder
+# {null_count, [validity, offsets, values]}: the payload of an ArrayBuilder
 BUILDER_STATE = ir.LiteralStructType(
     [int64_t, ir.ArrayType(BUFFER_STATE, 3)])
-
-
-def _offsets_buffer_type(typ: ArrayBuilderType) -> TypedBufferBuilderType:
-    return next(buffer_type for name, buffer_type, _ in typ.buffers
-                if name == 'offsets_builder')
 
 
 @nbext.register_model(ArrayBuilderType)
 class ArrayBuilderModel(nbext.models.StructModel):
 
     def __init__(self, dmm, fe_type):
-        members = [('meminfo', MEMINFO)]
-        members += [(name, buffer_type)
-                    for name, buffer_type, _ in fe_type.buffers]
-        members.append(('null_count_ptr', nbt.CPointer(nbt.int64)))
-        super().__init__(dmm, fe_type, members)
+        # state points into the NRT payload that meminfo keeps alive
+        super().__init__(dmm, fe_type, [('meminfo', MEMINFO),
+                                        ('state', nbt.voidptr)])

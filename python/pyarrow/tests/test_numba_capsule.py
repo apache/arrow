@@ -34,7 +34,6 @@ from pyarrow.numba import _register, from_any, register_producer  # noqa: E402
 from pyarrow.numba._capsule import (  # noqa: E402
     _DTYPE_CACHE,
     _DTYPE_CACHE_LIMIT,
-    _protocol_of,
     dtype_of,
     take_array_into,
 )
@@ -210,8 +209,8 @@ def test_protocol_found_on_the_instance():
             return getattr(self._array, name)
 
     producer = Delegating(pa.array([1, 2, 3]))
-    assert _protocol_of(producer) == "__arrow_c_array__"
     assert isinstance(producer, Delegating)
+    assert from_any(producer).to_pylist() == [1, 2, 3]
     register_producer(Delegating)
     assert total(producer) == 6
 

@@ -17,7 +17,7 @@
 
 """Reading Arrow arrays: element types, nulls, producers, layouts."""
 
-from decimal import Decimal, localcontext
+from decimal import Decimal
 
 import pytest
 
@@ -30,7 +30,6 @@ from numba.core.errors import TypingError  # noqa: E402
 
 from pyarrow.numba import _register  # noqa: E402  (registers the extension)
 from pyarrow.numba import (  # noqa: E402
-    decimal_to_float,
     from_any,
     is_valid,
     string_len,
@@ -256,10 +255,6 @@ def test_decimal128_reads_exactly():
     array = pa.array(values, type=pa.decimal128(20, 2))
 
     @nb.njit
-    def as_float(a, i):
-        return decimal_to_float(a[i], 2)
-
-    @nb.njit
     def ordered(a, i, j):
         return a[i] < a[j]
 
@@ -268,33 +263,22 @@ def test_decimal128_reads_exactly():
         return None if raw is None else Decimal(raw[0] * 2 ** 64 + raw[1])
 
     assert [unscaled(i) for i in range(3)] == [Decimal(1234567), None, Decimal(-1)]
-    assert as_float(array, 0) == float(values[0])
-    assert as_float(array, 2) == float(values[2])
     assert ordered(array, 2, 0)          # -0.01 < 12345.67
 
 
 @pytest.mark.parametrize("unscaled", [
     1234567, 2 ** 63 + 5, -1, -(2 ** 80) + 7, 2 ** 100,
 ], ids=["small", "high_bit", "minus_one", "wide_negative", "wide_positive"])
-def test_decimal_words_and_float(unscaled):
-    """Every branch of decimal_to_float, and the exact two-word value."""
+def test_decimal_words(unscaled):
+    """The exact two-word value, for every sign and width."""
     array = pa.array([Decimal(unscaled)], type=pa.decimal128(38, 0))
 
     @nb.njit
     def words(a):
         return a[0]
 
-    @nb.njit
-    def as_float(a):
-        return decimal_to_float(a[0], 0)
-
     high, low = words(array)
     assert Decimal(high * 2 ** 64 + low) == Decimal(unscaled)
-    assert as_float(array) == float(unscaled)
-
-    with localcontext() as ctx:
-        ctx.prec = 60
-        assert Decimal(high * 2 ** 64 + low).scaleb(0) == Decimal(unscaled)
 
 
 PANDAS_PRODUCER = pytest.param(
@@ -360,18 +344,8 @@ def test_helpers_reject_other_types():
     def lengths(value):
         return string_len(value)
 
-    @nb.njit
-    def three_words(value):
-        return decimal_to_float((1, 2, 3), 0)
-
-    @nb.njit
-    def float_scale(value):
-        return decimal_to_float((1, 2), 1.5)
-
-    for kernel, argument in ((lengths, 1), (three_words, 1),
-                             (float_scale, 1)):
-        with pytest.raises(TypingError):
-            kernel(argument)
+    with pytest.raises(TypingError):
+        lengths(1)
 
 
 def test_stream_producer_reads_one_chunk():

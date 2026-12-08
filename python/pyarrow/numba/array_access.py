@@ -17,8 +17,8 @@
 
 """Reading Arrow array elements in compiled code.
 
-Indexing, ``len`` and ``is_valid``; the view a string or binary element is
-read as; and ``decimal_to_float``.
+Indexing, ``len`` and ``is_valid``; and the view a string or binary element
+is read as.
 """
 
 from __future__ import annotations
@@ -26,7 +26,6 @@ from __future__ import annotations
 import operator
 from collections.abc import Callable
 
-import numpy as np
 from llvmlite import ir
 from numba import extending as nbext
 from numba import types as nbt
@@ -280,44 +279,6 @@ def box_string_view(typ: StringViewType, val: ir.Value, c: PythonAPI) -> ir.Valu
         with null:
             c.builder.store(c.pyapi.make_none(), out)
     return c.builder.load(out)
-
-
-def decimal_to_float(words: tuple[int, int], scale: int) -> float:
-    """A double for a ``(high, low)`` decimal128 value.
-
-    Exact only to 53 bits, which is all a double holds; ``words`` itself is
-    the exact value: ``high * 2**64 + low``, unscaled by ``scale``.
-
-    Parameters
-    ----------
-    words : tuple[int, int]
-        ``(high, low)`` words of the unscaled value, as ``a[i]`` returns them.
-    scale : int
-        Scale of the decimal type.
-    """
-    raise NotImplementedError("only callable from nopython code")
-
-
-@nbext.overload(decimal_to_float)
-def decimal_to_float_impl(words, scale):
-    if not isinstance(words, nbt.BaseTuple) or len(words) != 2:
-        return
-    if not isinstance(scale, nbt.Integer):
-        return
-
-    def impl(words, scale):
-        high, low = words
-        # the halves separately would cancel to 0 for a value like -1, so the
-        # 64-bit cases are converted from the low word alone
-        if high == 0:
-            unscaled = np.float64(low)
-        elif high == -1 and low >= 9223372036854775808:
-            unscaled = np.float64(np.int64(low))
-        else:
-            unscaled = np.float64(high) * 2.0**64 + np.float64(low)
-        return unscaled * 10.0 ** (-scale)
-
-    return impl
 
 
 def string_len(view: object) -> int:

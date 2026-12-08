@@ -60,7 +60,7 @@ class NumbaRead:
 
     def setup(self, arrow_type):
         nb = numba_module()
-        from pyarrow.numba import decimal_to_float, string_len
+        from pyarrow.numba import string_len
         from pyarrow.numba._utils import _is_var_width
 
         self.array = pa.array(values(arrow_type), type=READ_TYPES[arrow_type])
@@ -76,10 +76,11 @@ class NumbaRead:
         elif pa.types.is_decimal(READ_TYPES[arrow_type]):
             @nb.njit
             def scan(a):
-                total = 0.0
+                total = 0
                 for i in range(len(a)):
-                    if a[i] is not None:
-                        total += decimal_to_float(a[i], 2)
+                    v = a[i]
+                    if v is not None:
+                        total += v[0]
                 return total
         elif _is_var_width(READ_TYPES[arrow_type]):
             @nb.njit
