@@ -2346,6 +2346,9 @@ TYPED_TEST(StatementTest, TestSQLCancelDuringFetch) {
   std::atomic<int> rows_fetched{0};
   std::atomic<SQLRETURN> final_rc{SQL_SUCCESS};
   std::string captured_error_state;
+  // cancel_mutex prevents a late SQLCancel() from overwriting the real fetch error.
+  std::mutex cancel_mutex;
+  bool stop_cancelling = false;
   std::thread fetch_thread([&]() {
     fetch_started = true;
     SQLINTEGER val;
@@ -2353,12 +2356,16 @@ TYPED_TEST(StatementTest, TestSQLCancelDuringFetch) {
       SQLRETURN rc = SQLFetch(this->stmt);
       if (rc != SQL_SUCCESS) {
         final_rc = rc;
+        std::lock_guard<std::mutex> lock(cancel_mutex);
+        stop_cancelling = true;
         captured_error_state = GetOdbcErrorState(SQL_HANDLE_STMT, this->stmt);
         break;
       }
       rc = SQLGetData(this->stmt, 1, SQL_C_LONG, &val, 0, nullptr);
       if (rc != SQL_SUCCESS) {
         final_rc = rc;
+        std::lock_guard<std::mutex> lock(cancel_mutex);
+        stop_cancelling = true;
         captured_error_state = GetOdbcErrorState(SQL_HANDLE_STMT, this->stmt);
         break;
       }
@@ -2380,16 +2387,15 @@ TYPED_TEST(StatementTest, TestSQLCancelDuringFetch) {
     std::this_thread::yield();
   }
 
-  // The mock server fetches rows so quickly that SQLCancel may not be called
-  // before the fetch finishes. Instead, keep calling SQLCancel in a loop
-  // until the fetch stops, re-checking fetch_done right after each call so we
-  // stop as soon as possible to avoid redundant calls.
+  // The mock server returns rows so quickly that SQLCancel()
+  // may not run before the fetch finishes. Keep calling it until
+  // the fetch stops, with each call protected by cancel_mutex.
   while (!fetch_done.load()) {
-    SQLCancel(this->stmt);
-    if (fetch_done.load()) {
+    std::lock_guard<std::mutex> lock(cancel_mutex);
+    if (stop_cancelling) {
       break;
     }
-    std::this_thread::yield();
+    SQLCancel(this->stmt);
   }
 
   fetch_thread.join();
