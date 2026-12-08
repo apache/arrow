@@ -1205,7 +1205,7 @@ def strftime(
     timestamps: _ComputeInput | TemporalLiteral,
     /,
     format: str | bytes = "%Y-%m-%dT%H:%M:%S",
-    locale: str = "C",
+    locale: str | bytes = "C",
     *,
     options: StrftimeOptions | None = None,
     memory_pool: MemoryPool | None = None,

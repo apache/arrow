@@ -22,6 +22,8 @@ from decimal import Decimal
 from types import EllipsisType
 from typing import TYPE_CHECKING, TypeAlias
 
+import pytest
+
 import pyarrow as pa
 import pyarrow.compute as pc
 from pyarrow.lib import BaseListArray, Buffer
@@ -209,6 +211,7 @@ def test_expression() -> None:
 
 
 def test_expression_substrait() -> None:
+    pytest.importorskip("pyarrow._substrait")
     schema = pa.schema([("a", pa.int64())])
     message = pc.field("a").to_substrait(schema)
     check(assert_type(message, memoryview), memoryview)
@@ -733,7 +736,7 @@ def test_element_wise_functions() -> None:
     )
     check(
         assert_type(
-            pc.strftime(pc.field("ts"), format=b"%Y-%m-%d"),
+            pc.strftime(pc.field("ts"), format=b"%Y-%m-%d", locale=b"C"),
             pa.StringScalar | pa.StringArray | _Out,
         ),
         pc.Expression,
