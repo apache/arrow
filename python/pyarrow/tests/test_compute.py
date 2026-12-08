@@ -3266,6 +3266,15 @@ def test_top_k_bottom_k():
     assert pc.bottom_k_unstable(
         table, k=2, sort_keys=[pc.field("a"), pc.field("b")]).to_pylist() == [0, 1]
 
+    # null_placements is applied per key
+    tied = pa.table({"a": [1, None, 0, 0], "b": [1, 0, None, 1]})
+    assert pc.top_k_unstable(
+        tied, k=2, sort_keys=["a", "b"],
+        null_placements=["at_end", "at_start"]).to_pylist() == [0, 2]
+    assert pc.bottom_k_unstable(
+        tied, k=2, sort_keys=["a", "b"],
+        null_placements=["at_end", "at_start"]).to_pylist() == [2, 3]
+
     # null_placements "at_start" is not ignored for array input
     assert pc.top_k_unstable(arr, k=2, null_placements=[
                              "at_start"]).to_pylist() == [2, 1]
