@@ -4371,6 +4371,11 @@ def month_interval():
       null,
       1M
     ]
+
+    or a scalar from a ``pa.Month`` value with inferred type:
+
+    >>> pa.scalar(pa.Month([4]))
+    <pyarrow.MonthIntervalScalar: Month(months=4)>
     """
     return primitive_type(_Type_INTERVAL_MONTHS)
 
@@ -4396,6 +4401,11 @@ def day_time_interval():
       null,
       1d200ms
     ]
+
+    or a scalar from a ``pa.DayTime`` value with inferred type:
+
+    >>> pa.scalar(pa.DayTime([1, 200]))
+    <pyarrow.DayTimeIntervalScalar: DayTime(days=1, milliseconds=200)>
     """
     return primitive_type(_Type_INTERVAL_DAY_TIME)
 

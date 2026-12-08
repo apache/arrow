@@ -682,9 +682,7 @@ template <typename T>
 class PyPrimitiveConverter<
     T, enable_if_t<is_boolean_type<T>::value || is_number_type<T>::value ||
                    is_decimal_type<T>::value || is_date_type<T>::value ||
-                   is_time_type<T>::value || std::is_same<MonthIntervalType, T>::value ||
-                   std::is_same<DayTimeIntervalType, T>::value ||
-                   std::is_same<MonthDayNanoIntervalType, T>::value>>
+                   is_time_type<T>::value || is_interval_type<T>::value>>
     : public PrimitiveConverter<T, PyConverter> {
  public:
   Status Append(PyObject* value) override {
