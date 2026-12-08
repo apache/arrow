@@ -2711,9 +2711,18 @@ TEST_F(TestConvertArrowSchema, ParquetFiniteVector) {
       {::arrow::float16(),
        PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Float16(),
                            ParquetType::FIXED_LEN_BYTE_ARRAY, 2)},
+      {::arrow::decimal32(9, 2),
+       PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Decimal(9, 2),
+                           ParquetType::FIXED_LEN_BYTE_ARRAY, 4)},
+      {::arrow::decimal64(18, 2),
+       PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Decimal(18, 2),
+                           ParquetType::FIXED_LEN_BYTE_ARRAY, 8)},
       {::arrow::decimal128(10, 2),
        PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Decimal(10, 2),
                            ParquetType::FIXED_LEN_BYTE_ARRAY, 5)},
+      {::arrow::decimal256(40, 2),
+       PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Decimal(40, 2),
+                           ParquetType::FIXED_LEN_BYTE_ARRAY, 17)},
   };
   for (const auto& c : cases) {
     SCOPED_TRACE(c.value_type->ToString());
@@ -2728,6 +2737,27 @@ TEST_F(TestConvertArrowSchema, ParquetFiniteVector) {
       ASSERT_NO_FATAL_FAILURE(CheckFlatSchema(
           {MakeFiniteVectorNode("v", Repetition::REQUIRED, c.element, 3)}));
     }
+  }
+
+  // Decimals stored as INT32 / INT64 are also eligible FINITE_VECTOR elements
+  auto int_decimal_writer_props =
+      WriterProperties::Builder().enable_store_decimal_as_integer()->build();
+  std::vector<Case> int_decimal_cases = {
+      {::arrow::decimal32(9, 2),
+       PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Decimal(9, 2),
+                           ParquetType::INT32)},
+      {::arrow::decimal64(18, 2),
+       PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Decimal(18, 2),
+                           ParquetType::INT64)},
+  };
+  for (const auto& c : int_decimal_cases) {
+    SCOPED_TRACE(c.value_type->ToString());
+    auto arrow_schema =
+        ::arrow::schema({::arrow::field("v", ::arrow::fixed_size_list(c.value_type, 2))});
+    ASSERT_OK(ToParquetSchema(arrow_schema.get(), *int_decimal_writer_props,
+                              *vector_props(), &result_schema_));
+    ASSERT_NO_FATAL_FAILURE(CheckFlatSchema(
+        {MakeFiniteVectorNode("v", Repetition::OPTIONAL, c.element, 2)}));
   }
 }
 

@@ -731,6 +731,31 @@ class PARQUET_NO_EXPORT ListViewReader : public ListReader<IndexType> {
   }
 };
 
+// Clear the validity bitmap of a zero-initialized padding array produced by
+// MakeArrayOfNull when the corresponding Arrow field is non-nullable, so
+// non-nullable fields do not carry nulls. Skips types whose zero-initialized
+// representation is not valid when non-null (e.g. dictionary with an empty
+// dictionary, null, union, run-end encoded).
+void ClearPaddingNulls(const Field& field, ArrayData* data) {
+  if (field.nullable()) {
+    return;
+  }
+  const DataType* storage = data->type.get();
+  while (storage->id() == ::arrow::Type::EXTENSION) {
+    storage = checked_cast<const ExtensionType&>(*storage).storage_type().get();
+  }
+  if (storage->id() == ::arrow::Type::NA || storage->id() == ::arrow::Type::DICTIONARY ||
+      storage->id() == ::arrow::Type::RUN_END_ENCODED ||
+      ::arrow::is_union(storage->id())) {
+    return;
+  }
+  data->buffers[0] = nullptr;
+  data->null_count = 0;
+  for (int i = 0; i < storage->num_fields(); ++i) {
+    ClearPaddingNulls(*storage->field(i), data->child_data[i].get());
+  }
+}
+
 class PARQUET_NO_EXPORT FixedSizeListReader : public ListReader<int32_t> {
  public:
   FixedSizeListReader(std::shared_ptr<ReaderContext> ctx, std::shared_ptr<Field> field,
@@ -775,12 +800,13 @@ class PARQUET_NO_EXPORT FixedSizeListReader : public ListReader<int32_t> {
         RETURN_NOT_OK(validate_offsets(start, length, has_elements));
 
         const int64_t child_length = length * list_size;
-        // Valid runs reuse the decoded child slice; null runs materialize null
-        // children to preserve the fixed-size list shape.
+        // Valid runs reuse the decoded child slice; null runs materialize
+        // zero-initialized padding to preserve the fixed-size list shape.
         if (!has_elements) {
           ARROW_ASSIGN_OR_RAISE(
               auto null_array,
               ::arrow::MakeArrayOfNull(type.value_type(), child_length, ctx_->pool));
+          ClearPaddingNulls(*type.value_field(), null_array->data().get());
           child_arrays.push_back(std::move(null_array));
           return Status::OK();
         }
@@ -800,6 +826,10 @@ class PARQUET_NO_EXPORT FixedSizeListReader : public ListReader<int32_t> {
       data->child_data[0] = child_array_with_padding->data();
     } else {
       RETURN_NOT_OK(validate_offsets(/*start=*/0, data->length, /*valid=*/true));
+    }
+    if (!field()->nullable()) {
+      data->buffers[0] = nullptr;
+      data->null_count = 0;
     }
     data->buffers.resize(1);
     std::shared_ptr<Array> result = ::arrow::MakeArray(data);

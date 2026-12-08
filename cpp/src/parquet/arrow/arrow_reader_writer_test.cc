@@ -3716,9 +3716,21 @@ static const std::vector<FixedSizeListTestCase> kFiniteVectorTestCases = {
     {.type = ::arrow::fixed_size_list(::arrow::int64(), /*list_size=*/2), .json = R"([
           {"root": null},
           {"root": null}])"},
+    {.type = ::arrow::fixed_size_list(::arrow::decimal32(9, 2), /*list_size=*/2),
+     .json = R"([
+          {"root": ["1.25", "-3.50"]},
+          {"root": null}])"},
+    {.type = ::arrow::fixed_size_list(::arrow::decimal64(18, 2), /*list_size=*/2),
+     .json = R"([
+          {"root": ["1234567890123456.78", "-0.01"]},
+          {"root": null}])"},
     {.type = ::arrow::fixed_size_list(::arrow::decimal128(10, 2), /*list_size=*/2),
      .json = R"([
           {"root": ["1.25", "-3.50"]},
+          {"root": null}])"},
+    {.type = ::arrow::fixed_size_list(::arrow::decimal256(40, 2), /*list_size=*/2),
+     .json = R"([
+          {"root": ["12345678901234567890123456789012345678.90", "-1.00"]},
           {"root": null}])"},
     // Only the inner FixedSizeList is a FINITE_VECTOR
     {.type = ::arrow::fixed_size_list(
@@ -3824,6 +3836,108 @@ TEST(TestFiniteVectorReadWrite, SchemaInFile) {
   auto expected =
       ::arrow::TableFromJSON(::arrow::schema({::arrow::field("v", expected_type)}),
                              {R"([{"v": [1, 2, 3]}, {"v": null}])"});
+  ::arrow::AssertTablesEqual(*expected, *result, /*same_chunk_layout=*/false);
+
+  // Padding for null vector slots must not introduce nulls into a non-nullable element
+  // child array.
+  const auto& fsl =
+      checked_cast<const ::arrow::FixedSizeListArray&>(*result->column(0)->chunk(0));
+  ASSERT_EQ(fsl.null_count(), 1);
+  ASSERT_EQ(fsl.values()->null_count(), 0);
+  ASSERT_EQ(fsl.values()->null_bitmap(), nullptr);
+}
+
+TEST(TestFiniteVectorReadWrite, NonNullableUnderNullableStructHasNoChildNulls) {
+  auto vector_type = ::arrow::fixed_size_list(
+      ::arrow::field("element", ::arrow::float32(), /*nullable=*/false), 2);
+  auto struct_type =
+      ::arrow::struct_({::arrow::field("v", vector_type, /*nullable=*/false)});
+  auto table = ::arrow::TableFromJSON(::arrow::schema({::arrow::field("s", struct_type)}),
+                                      {R"([
+                                           {"s": {"v": [1.0, 2.0]}},
+                                           {"s": null},
+                                           {"s": {"v": [3.0, 4.0]}},
+                                           {"s": null}])"});
+
+  for (bool store_schema : {false, true}) {
+    SCOPED_TRACE(store_schema);
+    std::shared_ptr<Table> result;
+    ASSERT_NO_FATAL_FAILURE(DoSimpleRoundtrip(table, /*use_threads=*/false,
+                                              table->num_rows(), {}, &result,
+                                              FiniteVectorWriterProperties(store_schema)));
+    ASSERT_OK(result->ValidateFull());
+    ::arrow::AssertTablesEqual(*table, *result, /*same_chunk_layout=*/false);
+
+    const auto& struct_arr =
+        checked_cast<const ::arrow::StructArray&>(*result->column(0)->chunk(0));
+    ASSERT_EQ(struct_arr.null_count(), 2);
+    const auto& vec_arr =
+        checked_cast<const ::arrow::FixedSizeListArray&>(*struct_arr.field(0));
+    ASSERT_EQ(vec_arr.null_count(), 0);
+    ASSERT_EQ(vec_arr.null_bitmap(), nullptr);
+    ASSERT_EQ(vec_arr.values()->null_count(), 0);
+    ASSERT_EQ(vec_arr.values()->null_bitmap(), nullptr);
+  }
+}
+
+TEST(TestFiniteVectorReadWrite, StoreDecimalAsInteger) {
+  auto schema = ::arrow::schema({
+      ::arrow::field("d32", ::arrow::fixed_size_list(::arrow::decimal32(9, 2), 2)),
+      ::arrow::field("d64", ::arrow::fixed_size_list(::arrow::decimal64(18, 2), 2)),
+  });
+  auto table = ::arrow::TableFromJSON(schema, {R"([
+      {"d32": ["1.25", "-3.50"], "d64": ["1234567890123456.78", "-0.01"]},
+      {"d32": null, "d64": null}])"});
+
+  auto writer_props =
+      WriterProperties::Builder().enable_store_decimal_as_integer()->build();
+  auto arrow_props = FiniteVectorWriterProperties(/*store_schema=*/true);
+  ASSERT_OK_AND_ASSIGN(auto buffer, WriteTableToBuffer(table, table->num_rows(),
+                                                       writer_props, arrow_props));
+
+  auto parquet_reader = ParquetFileReader::Open(std::make_shared<BufferReader>(buffer));
+  const SchemaDescriptor* parquet_schema = parquet_reader->metadata()->schema();
+  ASSERT_EQ(parquet_schema->Column(0)->physical_type(), ParquetType::INT32);
+  ASSERT_EQ(parquet_schema->Column(1)->physical_type(), ParquetType::INT64);
+  ASSERT_TRUE(parquet_schema->group_node()->field(0)->logical_type()->Equals(
+      *LogicalType::FiniteVector(2)));
+  ASSERT_TRUE(parquet_schema->group_node()->field(1)->logical_type()->Equals(
+      *LogicalType::FiniteVector(2)));
+
+  ASSERT_OK_AND_ASSIGN(auto reader, OpenFile(std::make_shared<BufferReader>(buffer),
+                                             ::arrow::default_memory_pool()));
+  std::shared_ptr<Table> result;
+  ASSERT_OK(reader->ReadTable(&result));
+  ASSERT_OK(result->ValidateFull());
+  ::arrow::AssertTablesEqual(*table, *result, /*same_chunk_layout=*/false);
+}
+
+TEST(TestFiniteVectorReadWrite, WriteRecordBatch) {
+  auto schema = ::arrow::schema({
+      ::arrow::field("v", ::arrow::fixed_size_list(::arrow::float32(), 2)),
+  });
+  auto batch1 = ::arrow::RecordBatchFromJSON(schema, R"([
+      {"v": [1.5, -2.0]},
+      {"v": null}])");
+  auto batch2 = ::arrow::RecordBatchFromJSON(schema, R"([
+      {"v": [3.0, 4.25]}])");
+
+  auto sink = CreateOutputStream();
+  ASSERT_OK_AND_ASSIGN(
+      auto writer, FileWriter::Open(*schema, ::arrow::default_memory_pool(), sink,
+                                    default_writer_properties(),
+                                    FiniteVectorWriterProperties(/*store_schema=*/true)));
+  ASSERT_OK(writer->WriteRecordBatch(*batch1));
+  ASSERT_OK(writer->WriteRecordBatch(*batch2));
+  ASSERT_OK(writer->Close());
+  ASSERT_OK_AND_ASSIGN(auto buffer, sink->Finish());
+
+  ASSERT_OK_AND_ASSIGN(auto reader, OpenFile(std::make_shared<BufferReader>(buffer),
+                                             ::arrow::default_memory_pool()));
+  std::shared_ptr<Table> result;
+  ASSERT_OK(reader->ReadTable(&result));
+  ASSERT_OK(result->ValidateFull());
+  ASSERT_OK_AND_ASSIGN(auto expected, ::arrow::Table::FromRecordBatches({batch1, batch2}));
   ::arrow::AssertTablesEqual(*expected, *result, /*same_chunk_layout=*/false);
 }
 

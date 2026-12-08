@@ -232,12 +232,12 @@ class PARQUET_EXPORT LogicalType {
   static std::shared_ptr<const LogicalType> Variant(
       int8_t specVersion = kVariantSpecVersion);
 
-  static std::shared_ptr<const LogicalType> Geometry(std::string crs = "");
-
   /// \brief Create a FiniteVector logical type
   /// \param[in] num_elements the number of elements in each non-null vector,
   /// must be greater than zero
   static std::shared_ptr<const LogicalType> FiniteVector(int32_t num_elements);
+
+  static std::shared_ptr<const LogicalType> Geometry(std::string crs = "");
 
   static std::shared_ptr<const LogicalType> Geography(
       std::string crs = "", LogicalType::EdgeInterpolationAlgorithm algorithm =
