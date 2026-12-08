@@ -24,9 +24,11 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <set>
 #include <sstream>
 #include <type_traits>
@@ -2845,6 +2847,233 @@ TEST(TestArrowReadWrite, GetRecordBatchReaderNoColumns) {
   ASSERT_EQ(actual_batch->num_rows(), num_rows);
 }
 
+// GH-39808: bytes cached by PreBuffer() for a decoded row group must be
+// releasable, else Dataset.to_batches accumulates memory over the reader's life.
+TEST(TestArrowReadWrite, EvictPreBufferedDataBefore) {
+  ArrowReaderProperties properties = default_arrow_reader_properties();
+  // Control pre-buffering explicitly so row-group reads preserve the cache.
+  properties.set_pre_buffer(false);
+  const int num_rows = 1024;
+  const int row_group_size = 256;
+  const int num_columns = 3;
+  const std::vector<int> row_groups = {0, 1, 2, 3};
+  const std::vector<int> column_indices = {0, 1, 2};
+
+  std::shared_ptr<Table> table;
+  ASSERT_NO_FATAL_FAILURE(MakeDoubleTable(num_columns, num_rows, 1, &table));
+
+  std::shared_ptr<Buffer> buffer;
+  ASSERT_NO_FATAL_FAILURE(WriteTableToBuffer(table, row_group_size,
+                                             default_arrow_writer_properties(), &buffer));
+
+  std::unique_ptr<FileReader> reader;
+  FileReaderBuilder builder;
+  ASSERT_OK(builder.Open(std::make_shared<BufferReader>(buffer)));
+  ASSERT_OK(builder.properties(properties)->Build(&reader));
+  ASSERT_EQ(reader->num_row_groups(), static_cast<int>(row_groups.size()));
+
+  auto options = ::arrow::io::CacheOptions::LazyDefaults();
+  options.hole_size_limit = 0;
+  options.range_size_limit = 1;
+  reader->parquet_reader()->PreBuffer(row_groups, column_indices,
+                                      ::arrow::io::IOContext(), options);
+  ASSERT_OK(reader->parquet_reader()->WhenBuffered(row_groups, column_indices).status());
+
+  std::shared_ptr<Table> rg_table;
+  ASSERT_OK(reader->ReadRowGroup(/*i=*/0, column_indices, &rg_table));
+  AssertTablesEqual(*table->Slice(0, row_group_size), *rg_table,
+                    /*same_chunk_layout=*/false);
+  ASSERT_OK(reader->parquet_reader()->WhenBuffered(row_groups, column_indices).status());
+
+  const int64_t rg1_min =
+      reader->parquet_reader()->metadata()->RowGroup(1)->file_offset();
+
+  reader->parquet_reader()->EvictPreBufferedDataBefore(rg1_min);
+  ASSERT_RAISES(Invalid,
+                reader->parquet_reader()->WhenBuffered({0}, column_indices).status());
+  ASSERT_OK(reader->parquet_reader()->WhenBuffered({1, 2, 3}, column_indices).status());
+  ASSERT_OK(reader->ReadRowGroup(/*i=*/1, column_indices, &rg_table));
+  AssertTablesEqual(*table->Slice(row_group_size, row_group_size), *rg_table,
+                    /*same_chunk_layout=*/false);
+
+  reader->parquet_reader()->EvictPreBufferedDataBefore(
+      std::numeric_limits<int64_t>::max());
+  ASSERT_RAISES(Invalid,
+                reader->parquet_reader()->WhenBuffered({1}, column_indices).status());
+  std::shared_ptr<ChunkedArray> reread_column;
+  ASSERT_OK(reader->RowGroup(1)->Column(0)->Read(&reread_column));
+  ::arrow::AssertChunkedEquivalent(
+      *table->column(0)->Slice(row_group_size, row_group_size), *reread_column);
+
+  // Re-evicting the same window frees nothing more.
+  reader->parquet_reader()->EvictPreBufferedDataBefore(rg1_min);
+
+  // A reader that never called PreBuffer is a no-op.
+  std::unique_ptr<FileReader> no_prebuffer_reader;
+  FileReaderBuilder no_prebuffer_builder;
+  ASSERT_OK(no_prebuffer_builder.Open(std::make_shared<BufferReader>(buffer)));
+  ASSERT_OK(no_prebuffer_builder.Build(&no_prebuffer_reader));
+  no_prebuffer_reader->parquet_reader()->EvictPreBufferedDataBefore(rg1_min);
+}
+
+// GH-39808: with coalescing a single cache entry can span adjacent row groups.
+// Offset-based eviction frees such an entry once end_offset passes its end.
+TEST(TestArrowReadWrite, EvictPreBufferedDataBeforeReleasesCrossRowGroupEntry) {
+  ArrowReaderProperties properties = default_arrow_reader_properties();
+  properties.set_pre_buffer(true);
+  const int num_rows = 1024;
+  const int row_group_size = 256;  // 4 row groups
+  const int num_columns = 2;
+  const std::vector<int> row_groups = {0, 1, 2, 3};
+  const std::vector<int> column_indices = {0, 1};
+
+  std::shared_ptr<Table> table;
+  ASSERT_NO_FATAL_FAILURE(MakeDoubleTable(num_columns, num_rows, 1, &table));
+
+  std::shared_ptr<Buffer> buffer;
+  ASSERT_NO_FATAL_FAILURE(WriteTableToBuffer(table, row_group_size,
+                                             default_arrow_writer_properties(), &buffer));
+
+  std::unique_ptr<FileReader> reader;
+  FileReaderBuilder builder;
+  ASSERT_OK(builder.Open(std::make_shared<BufferReader>(buffer)));
+  ASSERT_OK(builder.properties(properties)->Build(&reader));
+
+  // Huge limits coalesce every column chunk of every row group into ONE entry
+  // spanning all row-group boundaries.
+  ::arrow::io::CacheOptions options = ::arrow::io::CacheOptions::LazyDefaults();
+  options.hole_size_limit = static_cast<int64_t>(buffer->size());
+  options.range_size_limit = static_cast<int64_t>(buffer->size()) + 1;
+  reader->parquet_reader()->PreBuffer(row_groups, column_indices,
+                                      ::arrow::io::IOContext(), options);
+  ASSERT_OK(reader->parquet_reader()->WhenBuffered(row_groups, column_indices).status());
+
+  // Any offset short of the spanning entry's end frees nothing.
+  ASSERT_OK_AND_ASSIGN(auto rg3_ranges,
+                       reader->parquet_reader()->GetReadRanges({3}, column_indices));
+  int64_t rg3_min = std::numeric_limits<int64_t>::max();
+  for (const auto& r : rg3_ranges) rg3_min = std::min(rg3_min, r.offset);
+  reader->parquet_reader()->EvictPreBufferedDataBefore(rg3_min);
+  ASSERT_OK(reader->parquet_reader()->WhenBuffered(row_groups, column_indices).status());
+
+  // An offset past the whole file frees the spanning entry.
+  reader->parquet_reader()->EvictPreBufferedDataBefore(
+      static_cast<int64_t>(buffer->size()));
+  ASSERT_RAISES(
+      Invalid,
+      reader->parquet_reader()->WhenBuffered(row_groups, column_indices).status());
+}
+
+TEST(TestArrowReadWrite, GetRecordBatchGeneratorReleasesPreBufferedRowGroups) {
+  ArrowReaderProperties properties = default_arrow_reader_properties();
+  properties.set_pre_buffer(true);
+  properties.set_batch_size(256);
+
+  const int num_rows = 1024;
+  const int row_group_size = 256;
+  const int num_columns = 2;
+
+  std::shared_ptr<Table> table;
+  ASSERT_NO_FATAL_FAILURE(MakeDoubleTable(num_columns, num_rows, 1, &table));
+
+  std::shared_ptr<Buffer> buffer;
+  ASSERT_NO_FATAL_FAILURE(WriteTableToBuffer(table, row_group_size,
+                                             default_arrow_writer_properties(), &buffer));
+
+  // General FileReaders retain their cache because callers may create another
+  // generator for the same row group.
+  ASSERT_FALSE(properties.auto_evict_read_cache());
+  std::shared_ptr<FileReader> retaining_reader;
+  {
+    std::unique_ptr<FileReader> unique_reader;
+    FileReaderBuilder builder;
+    ASSERT_OK(builder.Open(std::make_shared<BufferReader>(buffer)));
+    ASSERT_OK(builder.properties(properties)->Build(&unique_reader));
+    retaining_reader = std::move(unique_reader);
+  }
+  ASSERT_OK_AND_ASSIGN(
+      auto retaining_generator,
+      retaining_reader->GetRecordBatchGenerator(retaining_reader, {0}, {0}));
+  auto retained_fut = retaining_generator();
+  ASSERT_OK_AND_ASSIGN(auto retained_batch, retained_fut.result());
+  ASSERT_NE(retained_batch, nullptr);
+  auto retained_end_fut = retaining_generator();
+  ASSERT_OK_AND_ASSIGN(auto retained_end, retained_end_fut.result());
+  ASSERT_EQ(retained_end, nullptr);
+  ASSERT_OK(retaining_reader->parquet_reader()->WhenBuffered({0}, {0}).status());
+
+  properties.set_auto_evict_read_cache(true);
+  properties.set_batch_size(row_group_size / 2);
+  auto options = ::arrow::io::CacheOptions::Defaults();
+  options.hole_size_limit = 0;
+  options.range_size_limit = 1;
+  properties.set_cache_options(options);
+
+  struct EvictionCase {
+    std::vector<int> row_groups;
+    int64_t rows_to_readahead;
+    // After each delivered row group, the first row group that is still cached.
+    std::vector<int> first_cached;
+  };
+  const std::vector<EvictionCase> cases = {
+      {{0, 1, 2, 3}, 2 * row_group_size, {1, 2, 3, 4}},
+      // Row group 1 is read last, so it must outlive row groups 0 and 3.
+      {{2, 0, 3, 1}, 0, {0, 1, 1, 4}},
+  };
+  for (const auto& [row_groups, rows_to_readahead, first_cached] : cases) {
+    ARROW_SCOPED_TRACE("row_groups = ", ::testing::PrintToString(row_groups));
+    std::shared_ptr<FileReader> reader;
+    {
+      std::unique_ptr<FileReader> unique_reader;
+      FileReaderBuilder builder;
+      ASSERT_OK(builder.Open(std::make_shared<BufferReader>(buffer)));
+      ASSERT_OK(builder.properties(properties)->Build(&unique_reader));
+      reader = std::move(unique_reader);
+    }
+    ASSERT_EQ(reader->num_row_groups(), num_rows / row_group_size);
+
+    ASSERT_OK_AND_ASSIGN(
+        auto batch_generator,
+        reader->GetRecordBatchGenerator(reader, row_groups, {0, 1},
+                                        /*cpu_executor=*/nullptr, rows_to_readahead));
+    std::vector<std::shared_ptr<::arrow::RecordBatch>> batches;
+    for (int i = 0; i < 2 * reader->num_row_groups(); ++i) {
+      auto fut = batch_generator();
+      ASSERT_OK_AND_ASSIGN(auto batch, fut.result());
+      ASSERT_NE(batch, nullptr);
+      ASSERT_EQ(batch->num_rows(), row_group_size / 2);
+      batches.push_back(std::move(batch));
+      // Inspect before the queued batch can advance to the next row group.
+      if (i % 2 == 0) {
+        for (int row_group = 0; row_group < reader->num_row_groups(); ++row_group) {
+          for (int column : {0, 1}) {
+            auto status =
+                reader->parquet_reader()->WhenBuffered({row_group}, {column}).status();
+            if (row_group < first_cached[i / 2]) {
+              ASSERT_RAISES(Invalid, status);
+            } else {
+              ASSERT_OK(status);
+            }
+          }
+        }
+      }
+    }
+    // Generator is drained.
+    auto fut_end = batch_generator();
+    ASSERT_OK_AND_ASSIGN(auto end_batch, fut_end.result());
+    ASSERT_EQ(end_batch, nullptr);
+
+    std::vector<std::shared_ptr<Table>> expected_tables;
+    for (int row_group : row_groups) {
+      expected_tables.push_back(table->Slice(row_group * row_group_size, row_group_size));
+    }
+    ASSERT_OK_AND_ASSIGN(auto expected, ::arrow::ConcatenateTables(expected_tables));
+    ASSERT_OK_AND_ASSIGN(
+        auto actual, ::arrow::Table::FromRecordBatches(batches[0]->schema(), batches));
+    AssertTablesEqual(*expected, *actual, /*same_chunk_layout=*/false);
+  }
+}
+
 TEST(TestArrowReadWrite, GetRecordBatchGenerator) {
   ArrowReaderProperties properties = default_arrow_reader_properties();
   const int num_rows = 1024;
@@ -2989,6 +3218,28 @@ TEST(TestArrowReadWrite, ReadCoalescedColumnSubset) {
     auto expected = Table::Make(ex_schema, ex_columns);
     ASSERT_NO_FATAL_FAILURE(::arrow::AssertTablesEqual(*expected, *result));
   }
+}
+
+TEST(TestArrowReadWrite, CloseReleasesPreBufferedData) {
+  std::shared_ptr<Table> table;
+  ASSERT_NO_FATAL_FAILURE(MakeDoubleTable(1, 100, 1, &table));
+  std::shared_ptr<Buffer> buffer;
+  ASSERT_NO_FATAL_FAILURE(
+      WriteTableToBuffer(table, 100, default_arrow_writer_properties(), &buffer));
+
+  FileReaderBuilder builder;
+  ASSERT_OK(builder.Open(std::make_shared<BufferReader>(buffer)));
+  ArrowReaderProperties properties;
+  properties.set_pre_buffer(true);
+  std::unique_ptr<FileReader> reader;
+  ASSERT_OK(builder.properties(properties)->Build(&reader));
+  const auto use_count = buffer.use_count();
+
+  // Pre-buffered data refers to the buffer because BufferReader is zero-copy.
+  ASSERT_OK(reader->ReadTable());
+  ASSERT_GT(buffer.use_count(), use_count);
+  reader->parquet_reader()->Close();
+  ASSERT_EQ(use_count, buffer.use_count());
 }
 
 TEST(TestArrowReadWrite, ListLargeRecords) {

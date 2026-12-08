@@ -34,6 +34,7 @@
 #include "arrow/type_traits.h"
 #include "arrow/util/alp/alp_codec_internal.h"
 #include "arrow/util/alp/alp_constants_internal.h"
+#include "arrow/util/bit_run_reader.h"
 #include "arrow/util/bit_stream_utils_internal.h"
 #include "arrow/util/bit_util.h"
 #include "arrow/util/bitmap_ops.h"
@@ -63,6 +64,7 @@ using arrow::Status;
 using arrow::internal::AddWithOverflow;
 using arrow::internal::checked_cast;
 using arrow::internal::SafeSignedSubtract;
+using arrow::internal::VisitSetBitRunsVoid;
 using arrow::util::SafeLoad;
 using arrow::util::SafeLoadAs;
 
@@ -124,6 +126,100 @@ class EncoderImpl : virtual public Encoder {
   int64_t unencoded_byte_array_data_bytes_ = 0;
 };
 
+// A valid run in an Arrow fixed-width values buffer is contiguous in bytes.
+int64_t AppendFixedWidthArray(const ::arrow::Array& array, const uint8_t* values,
+                              int64_t byte_width, ::arrow::BufferBuilder& sink) {
+  const int64_t num_valid = array.length() - array.null_count();
+  if (num_valid == 0 || byte_width == 0) {
+    return num_valid;
+  }
+  if (num_valid == array.length()) {
+    PARQUET_THROW_NOT_OK(sink.Append(values, num_valid * byte_width));
+  } else {
+    PARQUET_THROW_NOT_OK(sink.Reserve(num_valid * byte_width));
+    VisitSetBitRunsVoid(array.null_bitmap_data(), array.offset(), array.length(),
+                        [&](int64_t start, int64_t length) {
+                          sink.UnsafeAppend(values + start * byte_width,
+                                            length * byte_width);
+                        });
+  }
+  return num_valid;
+}
+
+template <typename DType>
+int64_t AppendNumericArray(const ::arrow::Array& values, ::arrow::BufferBuilder& sink) {
+  using ArrowType = typename EncodingTraits<DType>::ArrowType;
+  using ArrayType = typename ::arrow::TypeTraits<ArrowType>::ArrayType;
+  if (values.type_id() != ArrowType::type_id) {
+    throw ParquetException("Expected ", ArrowType::type_name(), " array, got ",
+                           values.type()->ToString());
+  }
+
+  const auto& array = checked_cast<const ArrayType&>(values);
+  return AppendFixedWidthArray(array,
+                               reinterpret_cast<const uint8_t*>(array.raw_values()),
+                               sizeof(typename ArrayType::value_type), sink);
+}
+
+template <typename Encoder, typename T>
+void PutSpacedRuns(Encoder* encoder, const T* src, int num_values,
+                   const uint8_t* valid_bits, int64_t valid_bits_offset) {
+  if (valid_bits == nullptr || num_values == 0) {
+    return encoder->Put(src, num_values);
+  }
+  VisitSetBitRunsVoid(valid_bits, valid_bits_offset, num_values,
+                      [&](int64_t start, int64_t length) {
+                        encoder->Put(src + start, static_cast<int>(length));
+                      });
+}
+
+template <typename T>
+int64_t AppendSpacedValues(::arrow::BufferBuilder& sink, const T* src, int num_values,
+                           const uint8_t* valid_bits, int64_t valid_bits_offset) {
+  if (num_values <= 0) {
+    return 0;
+  }
+  if (valid_bits == nullptr) {
+    PARQUET_THROW_NOT_OK(sink.Append(src, num_values * static_cast<int64_t>(sizeof(T))));
+    return num_values;
+  }
+  const int64_t count =
+      ::arrow::internal::CountSetBits(valid_bits, valid_bits_offset, num_values);
+  if (count != 0) {
+    const int64_t bytes = count * static_cast<int64_t>(sizeof(T));
+    PARQUET_THROW_NOT_OK(sink.Reserve(bytes));
+    T* out = reinterpret_cast<T*>(sink.mutable_data() + sink.length());
+    ::arrow::util::internal::SpacedCompress(src, num_values, valid_bits,
+                                            valid_bits_offset, out);
+    sink.UnsafeAdvance(bytes);
+  }
+  return count;
+}
+
+int64_t AppendSpacedFLBA(::arrow::BufferBuilder& sink, const FLBA* src, int num_values,
+                         const uint8_t* valid_bits, int64_t valid_bits_offset,
+                         int byte_width) {
+  if (num_values == 0) {
+    return 0;
+  }
+  const int64_t num_valid =
+      valid_bits == nullptr
+          ? num_values
+          : ::arrow::internal::CountSetBits(valid_bits, valid_bits_offset, num_values);
+  if (num_valid == 0 || byte_width == 0) {
+    return num_valid;
+  }
+  PARQUET_THROW_NOT_OK(sink.Reserve(num_valid * byte_width));
+  VisitSetBitRunsVoid(valid_bits, valid_bits_offset, num_values,
+                      [&](int64_t start, int64_t length) {
+                        for (int64_t i = start; i < start + length; ++i) {
+                          DCHECK(src[i].ptr != nullptr) << "Value ptr cannot be NULL";
+                          sink.UnsafeAppend(src[i].ptr, byte_width);
+                        }
+                      });
+  return num_valid;
+}
+
 // ----------------------------------------------------------------------
 // PLAIN encoder
 
@@ -151,15 +247,13 @@ class PlainEncoder : public EncoderImpl, virtual public TypedEncoder<DType> {
 
   void PutSpaced(const T* src, int num_values, const uint8_t* valid_bits,
                  int64_t valid_bits_offset) override {
-    if (valid_bits != NULLPTR) {
-      PARQUET_ASSIGN_OR_THROW(auto buffer, ::arrow::AllocateBuffer(num_values * sizeof(T),
-                                                                   this->memory_pool()));
-      T* data = buffer->template mutable_data_as<T>();
-      int num_valid_values = ::arrow::util::internal::SpacedCompress<T>(
-          src, num_values, valid_bits, valid_bits_offset, data);
-      Put(data, num_valid_values);
+    if constexpr (std::is_same_v<T, FLBA>) {
+      AppendSpacedFLBA(sink_, src, num_values, valid_bits, valid_bits_offset,
+                       type_length_);
+    } else if constexpr (std::is_same_v<T, ByteArray>) {
+      PutSpacedRuns(this, src, num_values, valid_bits, valid_bits_offset);
     } else {
-      Put(src, num_values);
+      AppendSpacedValues(sink_, src, num_values, valid_bits, valid_bits_offset);
     }
   }
 
@@ -215,61 +309,14 @@ inline void PlainEncoder<ByteArrayType>::Put(const ByteArray* src, int num_value
   }
 }
 
-template <typename ArrayType>
-void DirectPutImpl(const ::arrow::Array& values, ::arrow::BufferBuilder* sink) {
-  if (values.type_id() != ArrayType::TypeClass::type_id) {
-    std::string type_name = ArrayType::TypeClass::type_name();
-    throw ParquetException("direct put to " + type_name + " from " +
-                           values.type()->ToString() + " not supported");
-  }
-
-  using value_type = typename ArrayType::value_type;
-  constexpr auto value_size = sizeof(value_type);
-  auto raw_values = checked_cast<const ArrayType&>(values).raw_values();
-
-  if (values.null_count() == 0) {
-    // no nulls, just dump the data
-    PARQUET_THROW_NOT_OK(sink->Append(raw_values, values.length() * value_size));
-  } else {
-    PARQUET_THROW_NOT_OK(
-        sink->Reserve((values.length() - values.null_count()) * value_size));
-
-    for (int64_t i = 0; i < values.length(); i++) {
-      if (values.IsValid(i)) {
-        sink->UnsafeAppend(&raw_values[i], value_size);
-      }
-    }
-  }
-}
-
-template <>
-void PlainEncoder<Int32Type>::Put(const ::arrow::Array& values) {
-  DirectPutImpl<::arrow::Int32Array>(values, &sink_);
-}
-
-template <>
-void PlainEncoder<Int64Type>::Put(const ::arrow::Array& values) {
-  DirectPutImpl<::arrow::Int64Array>(values, &sink_);
+template <typename DType>
+void PlainEncoder<DType>::Put(const ::arrow::Array& values) {
+  AppendNumericArray<DType>(values, sink_);
 }
 
 template <>
 void PlainEncoder<Int96Type>::Put(const ::arrow::Array& values) {
   ParquetException::NYI("direct put to Int96");
-}
-
-template <>
-void PlainEncoder<FloatType>::Put(const ::arrow::Array& values) {
-  DirectPutImpl<::arrow::FloatArray>(values, &sink_);
-}
-
-template <>
-void PlainEncoder<DoubleType>::Put(const ::arrow::Array& values) {
-  DirectPutImpl<::arrow::DoubleArray>(values, &sink_);
-}
-
-template <typename DType>
-void PlainEncoder<DType>::Put(const ::arrow::Array& values) {
-  ParquetException::NYI("direct put of " + values.type()->ToString());
 }
 
 void AssertVarLengthBinary(const ::arrow::Array& values) {
@@ -308,32 +355,19 @@ template <>
 inline void PlainEncoder<FLBAType>::Put(const ::arrow::Array& values) {
   AssertFixedSizeBinary(values, descr_->type_length());
   const auto& data = checked_cast<const ::arrow::FixedSizeBinaryArray&>(values);
-
-  if (data.null_count() == 0) {
-    // no nulls, just dump the data
-    PARQUET_THROW_NOT_OK(
-        sink_.Append(data.raw_values(), data.length() * data.byte_width()));
-  } else {
-    const int64_t total_bytes =
-        data.length() * data.byte_width() - data.null_count() * data.byte_width();
-    PARQUET_THROW_NOT_OK(sink_.Reserve(total_bytes));
-    for (int64_t i = 0; i < data.length(); i++) {
-      if (data.IsValid(i)) {
-        sink_.UnsafeAppend(data.Value(i), data.byte_width());
-      }
-    }
-  }
+  AppendFixedWidthArray(data, data.raw_values(), data.byte_width(), sink_);
 }
 
 template <>
 inline void PlainEncoder<FLBAType>::Put(const FixedLenByteArray* src, int num_values) {
-  if (descr_->type_length() == 0) {
+  const int64_t byte_width = descr_->type_length();
+  if (byte_width == 0) {
     return;
   }
+  PARQUET_THROW_NOT_OK(sink_.Reserve(num_values * byte_width));
   for (int i = 0; i < num_values; ++i) {
-    // Write the result to the output stream
     DCHECK(src[i].ptr != nullptr) << "Value ptr cannot be NULL";
-    PARQUET_THROW_NOT_OK(sink_.Append(src[i].ptr, descr_->type_length()));
+    sink_.UnsafeAppend(src[i].ptr, byte_width);
   }
 }
 
@@ -352,16 +386,19 @@ class PlainEncoder<BooleanType> : public EncoderImpl, virtual public BooleanEnco
 
   void PutSpaced(const bool* src, int num_values, const uint8_t* valid_bits,
                  int64_t valid_bits_offset) override {
-    if (valid_bits != NULLPTR) {
-      PARQUET_ASSIGN_OR_THROW(auto buffer, ::arrow::AllocateBuffer(num_values * sizeof(T),
-                                                                   this->memory_pool()));
-      T* data = buffer->mutable_data_as<T>();
-      int num_valid_values = ::arrow::util::internal::SpacedCompress<T>(
-          src, num_values, valid_bits, valid_bits_offset, data);
-      Put(data, num_valid_values);
-    } else {
-      Put(src, num_values);
+    const int64_t num_valid =
+        valid_bits == nullptr
+            ? num_values
+            : ::arrow::internal::CountSetBits(valid_bits, valid_bits_offset, num_values);
+    if (num_valid == 0) {
+      return;
     }
+    PARQUET_THROW_NOT_OK(sink_.Reserve(num_valid));
+    VisitSetBitRunsVoid(
+        valid_bits, valid_bits_offset, num_values, [&](int64_t first, int64_t length) {
+          const bool* ptr = src + first;
+          sink_.UnsafeAppend</*count_falses=*/false>(length, [&] { return *ptr++; });
+        });
   }
 
   void Put(const ::arrow::Array& values) override {
@@ -371,19 +408,16 @@ class PlainEncoder<BooleanType> : public EncoderImpl, virtual public BooleanEnco
     }
     const auto& data = checked_cast<const ::arrow::BooleanArray&>(values);
 
-    if (data.null_count() == 0) {
-      // no nulls, just dump the data
-      PARQUET_THROW_NOT_OK(sink_.Reserve(data.length()));
-      sink_.UnsafeAppend(data.data()->GetValues<uint8_t>(1, 0), data.offset(),
-                         data.length());
-    } else {
-      PARQUET_THROW_NOT_OK(sink_.Reserve(data.length() - data.null_count()));
-      for (int64_t i = 0; i < data.length(); i++) {
-        if (data.IsValid(i)) {
-          sink_.UnsafeAppend(data.Value(i));
-        }
-      }
+    const int64_t num_valid = data.length() - data.null_count();
+    if (num_valid == 0) {
+      return;
     }
+    PARQUET_THROW_NOT_OK(sink_.Reserve(num_valid));
+    const auto* bits = data.data()->GetValues<uint8_t>(1, 0);
+    VisitSetBitRunsVoid(num_valid == data.length() ? nullptr : data.null_bitmap_data(),
+                        data.offset(), data.length(), [&](int64_t start, int64_t length) {
+                          sink_.UnsafeAppend(bits, data.offset() + start, length);
+                        });
   }
 
  private:
@@ -524,12 +558,7 @@ class DictEncoderImpl : public EncoderImpl, virtual public DictEncoder<DType> {
 
   void PutSpaced(const T* src, int num_values, const uint8_t* valid_bits,
                  int64_t valid_bits_offset) override {
-    ::arrow::internal::VisitSetBitRunsVoid(valid_bits, valid_bits_offset, num_values,
-                                           [&](int64_t position, int64_t length) {
-                                             for (int64_t i = 0; i < length; i++) {
-                                               Put(SafeLoad(src + i + position));
-                                             }
-                                           });
+    PutSpacedRuns(this, src, num_values, valid_bits, valid_bits_offset);
   }
 
   using TypedEncoder<DType>::Put;
@@ -746,39 +775,18 @@ void DictEncoderImpl<Int96Type>::PutDictionary(const ::arrow::Array& values) {
 
 template <typename DType>
 void DictEncoderImpl<DType>::Put(const ::arrow::Array& values) {
-  using ArrayType = typename ::arrow::CTypeTraits<typename DType::c_type>::ArrayType;
+  using ArrowType = typename EncodingTraits<DType>::ArrowType;
+  using ArrayType = typename ::arrow::TypeTraits<ArrowType>::ArrayType;
+  if constexpr (std::is_same_v<DType, FLBAType>) {
+    AssertFixedSizeBinary(values, type_length_);
+  }
   const auto& data = checked_cast<const ArrayType&>(values);
-  if (data.null_count() == 0) {
-    // no nulls, just dump the data
-    for (int64_t i = 0; i < data.length(); i++) {
-      Put(data.Value(i));
-    }
-  } else {
-    for (int64_t i = 0; i < data.length(); i++) {
-      if (data.IsValid(i)) {
-        Put(data.Value(i));
-      }
-    }
-  }
-}
-
-template <>
-void DictEncoderImpl<FLBAType>::Put(const ::arrow::Array& values) {
-  AssertFixedSizeBinary(values, type_length_);
-  const auto& data = checked_cast<const ::arrow::FixedSizeBinaryArray&>(values);
-  if (data.null_count() == 0) {
-    // no nulls, just dump the data
-    for (int64_t i = 0; i < data.length(); i++) {
-      Put(FixedLenByteArray(data.Value(i)));
-    }
-  } else {
-    std::vector<uint8_t> empty(type_length_, 0);
-    for (int64_t i = 0; i < data.length(); i++) {
-      if (data.IsValid(i)) {
-        Put(FixedLenByteArray(data.Value(i)));
-      }
-    }
-  }
+  VisitSetBitRunsVoid(data.null_count() == 0 ? nullptr : data.null_bitmap_data(),
+                      data.offset(), data.length(), [&](int64_t start, int64_t length) {
+                        for (int64_t i = start; i < start + length; ++i) {
+                          Put(T{data.Value(i)});
+                        }
+                      });
 }
 
 template <>
@@ -890,15 +898,12 @@ class ByteStreamSplitEncoderBase : public EncoderImpl,
 
   void PutSpaced(const T* src, int num_values, const uint8_t* valid_bits,
                  int64_t valid_bits_offset) override {
-    if (valid_bits != NULLPTR) {
-      PARQUET_ASSIGN_OR_THROW(auto buffer, ::arrow::AllocateBuffer(num_values * sizeof(T),
-                                                                   this->memory_pool()));
-      T* data = buffer->template mutable_data_as<T>();
-      int num_valid_values = ::arrow::util::internal::SpacedCompress<T>(
-          src, num_values, valid_bits, valid_bits_offset, data);
-      Put(data, num_valid_values);
+    if constexpr (std::is_same_v<DType, FLBAType>) {
+      num_values_in_buffer_ += AppendSpacedFLBA(sink_, src, num_values, valid_bits,
+                                                valid_bits_offset, byte_width_);
     } else {
-      Put(src, num_values);
+      num_values_in_buffer_ +=
+          AppendSpacedValues(sink_, src, num_values, valid_bits, valid_bits_offset);
     }
   }
 
@@ -915,7 +920,6 @@ template <typename DType>
 class ByteStreamSplitEncoder : public ByteStreamSplitEncoderBase<DType> {
  public:
   using T = typename DType::c_type;
-  using ArrowType = typename EncodingTraits<DType>::ArrowType;
 
   ByteStreamSplitEncoder(const ColumnDescriptor* descr,
                          ::arrow::MemoryPool* pool = ::arrow::default_memory_pool())
@@ -936,14 +940,7 @@ class ByteStreamSplitEncoder : public ByteStreamSplitEncoderBase<DType> {
   }
 
   void Put(const ::arrow::Array& values) override {
-    if (values.type_id() != ArrowType::type_id) {
-      throw ParquetException(std::string() + "direct put from " +
-                             values.type()->ToString() + " not supported");
-    }
-    const auto& data = *values.data();
-    this->PutSpaced(data.GetValues<typename ArrowType::c_type>(1),
-                    static_cast<int>(data.length), data.GetValues<uint8_t>(0, 0),
-                    data.offset);
+    this->num_values_in_buffer_ += AppendNumericArray<DType>(values, this->sink_);
   }
 };
 
@@ -980,22 +977,8 @@ class ByteStreamSplitEncoder<FLBAType> : public ByteStreamSplitEncoderBase<FLBAT
   void Put(const ::arrow::Array& values) override {
     AssertFixedSizeBinary(values, byte_width_);
     const auto& data = checked_cast<const ::arrow::FixedSizeBinaryArray&>(values);
-    if (data.null_count() == 0) {
-      // no nulls, just buffer the data
-      PARQUET_THROW_NOT_OK(sink_.Append(data.raw_values(), data.length() * byte_width_));
-      this->num_values_in_buffer_ += data.length();
-    } else {
-      const int64_t num_values = data.length() - data.null_count();
-      const int64_t total_bytes = num_values * byte_width_;
-      PARQUET_THROW_NOT_OK(sink_.Reserve(total_bytes));
-      // TODO use VisitSetBitRunsVoid
-      for (int64_t i = 0; i < data.length(); i++) {
-        if (data.IsValid(i)) {
-          sink_.UnsafeAppend(data.Value(i), byte_width_);
-        }
-      }
-      this->num_values_in_buffer_ += num_values;
-    }
+    num_values_in_buffer_ +=
+        AppendFixedWidthArray(data, data.raw_values(), byte_width_, sink_);
   }
 };
 
@@ -1012,7 +995,6 @@ template <typename DType>
 class AlpEncoder : public EncoderImpl, virtual public TypedEncoder<DType> {
  public:
   using T = typename DType::c_type;
-  using ArrowType = typename EncodingTraits<DType>::ArrowType;
   using TypedEncoder<DType>::Put;
 
   static_assert(std::is_same_v<T, float> || std::is_same_v<T, double>,
@@ -1062,27 +1044,11 @@ class AlpEncoder : public EncoderImpl, virtual public TypedEncoder<DType> {
 
   void PutSpaced(const T* src, int num_values, const uint8_t* valid_bits,
                  int64_t valid_bits_offset) override {
-    if (valid_bits != NULLPTR) {
-      PARQUET_ASSIGN_OR_THROW(auto buffer, ::arrow::AllocateBuffer(num_values * sizeof(T),
-                                                                   this->memory_pool()));
-      T* data = buffer->template mutable_data_as<T>();
-      const int num_valid_values = ::arrow::util::internal::SpacedCompress<T>(
-          src, num_values, valid_bits, valid_bits_offset, data);
-      Put(data, num_valid_values);
-    } else {
-      Put(src, num_values);
-    }
+    AppendSpacedValues(sink_, src, num_values, valid_bits, valid_bits_offset);
   }
 
   void Put(const ::arrow::Array& values) override {
-    if (values.type_id() != ArrowType::type_id) {
-      throw ParquetException(std::string() + "direct put from " +
-                             values.type()->ToString() + " not supported");
-    }
-    const auto& data = *values.data();
-    this->PutSpaced(data.GetValues<typename ArrowType::c_type>(1),
-                    static_cast<int>(data.length), data.GetValues<uint8_t>(0, 0),
-                    data.offset);
+    AppendNumericArray<DType>(values, sink_);
   }
 
  private:
@@ -1209,14 +1175,14 @@ void DeltaBitPackEncoder<DType>::Put(const T* src, int num_values) {
 
   int idx = 0;
   if (total_value_count_ == 0) {
-    current_value_ = src[0];
+    current_value_ = SafeLoad(src);
     first_value_ = current_value_;
     idx = 1;
   }
   total_value_count_ += num_values;
 
   while (idx < num_values) {
-    T value = src[idx];
+    T value = SafeLoad(src + idx);
     // Calculate deltas. The possible overflow is handled by use of unsigned integers
     // making subtraction operations well-defined and correct even in case of overflow.
     // Encoded integers will wrap back around on decoding.
@@ -1325,57 +1291,27 @@ std::shared_ptr<Buffer> DeltaBitPackEncoder<DType>::FlushValues() {
   return SliceBuffer(std::move(buffer), offset_bytes);
 }
 
-template <>
-void DeltaBitPackEncoder<Int32Type>::Put(const ::arrow::Array& values) {
+template <typename DType>
+void DeltaBitPackEncoder<DType>::Put(const ::arrow::Array& values) {
+  using ArrowType = typename EncodingTraits<DType>::ArrowType;
   const ::arrow::ArrayData& data = *values.data();
-  if (values.type_id() != ::arrow::Type::INT32) {
-    throw ParquetException("Expected Int32TArray, got ", values.type()->ToString());
+  if (values.type_id() != ArrowType::type_id) {
+    throw ParquetException("Expected ", ArrowType::type_name(), " array, got ",
+                           values.type()->ToString());
   }
   if (data.length > std::numeric_limits<int32_t>::max()) {
     throw ParquetException("Array cannot be longer than ",
                            std::numeric_limits<int32_t>::max());
   }
-
-  if (values.null_count() == 0) {
-    Put(data.GetValues<int32_t>(1), static_cast<int>(data.length));
-  } else {
-    PutSpaced(data.GetValues<int32_t>(1), static_cast<int>(data.length),
-              data.GetValues<uint8_t>(0, 0), data.offset);
-  }
-}
-
-template <>
-void DeltaBitPackEncoder<Int64Type>::Put(const ::arrow::Array& values) {
-  const ::arrow::ArrayData& data = *values.data();
-  if (values.type_id() != ::arrow::Type::INT64) {
-    throw ParquetException("Expected Int64TArray, got ", values.type()->ToString());
-  }
-  if (data.length > std::numeric_limits<int32_t>::max()) {
-    throw ParquetException("Array cannot be longer than ",
-                           std::numeric_limits<int32_t>::max());
-  }
-  if (values.null_count() == 0) {
-    Put(data.GetValues<int64_t>(1), static_cast<int>(data.length));
-  } else {
-    PutSpaced(data.GetValues<int64_t>(1), static_cast<int>(data.length),
-              data.GetValues<uint8_t>(0, 0), data.offset);
-  }
+  const auto* valid_bits = values.null_count() == 0 ? nullptr : values.null_bitmap_data();
+  PutSpaced(data.GetValues<T>(1), static_cast<int>(data.length), valid_bits, data.offset);
 }
 
 template <typename DType>
 void DeltaBitPackEncoder<DType>::PutSpaced(const T* src, int num_values,
                                            const uint8_t* valid_bits,
                                            int64_t valid_bits_offset) {
-  if (valid_bits != NULLPTR) {
-    PARQUET_ASSIGN_OR_THROW(auto buffer, ::arrow::AllocateBuffer(num_values * sizeof(T),
-                                                                 this->memory_pool()));
-    T* data = buffer->template mutable_data_as<T>();
-    int num_valid_values = ::arrow::util::internal::SpacedCompress<T>(
-        src, num_values, valid_bits, valid_bits_offset, data);
-    Put(data, num_valid_values);
-  } else {
-    Put(src, num_values);
-  }
+  PutSpacedRuns(this, src, num_values, valid_bits, valid_bits_offset);
 }
 
 // ----------------------------------------------------------------------
@@ -1385,8 +1321,7 @@ class DeltaLengthByteArrayEncoder : public EncoderImpl,
                                     virtual public TypedEncoder<ByteArrayType> {
  public:
   explicit DeltaLengthByteArrayEncoder(const ColumnDescriptor* descr, MemoryPool* pool)
-      : EncoderImpl(descr, Encoding::DELTA_LENGTH_BYTE_ARRAY,
-                    pool = ::arrow::default_memory_pool()),
+      : EncoderImpl(descr, Encoding::DELTA_LENGTH_BYTE_ARRAY, pool),
         sink_(pool),
         length_encoder_(nullptr, pool) {}
 
@@ -1469,26 +1404,21 @@ void DeltaLengthByteArrayEncoder::Put(const T* src, int num_values) {
   if (sink_.length() + total_increment_size > std::numeric_limits<int32_t>::max()) {
     throw ParquetException("excess expansion in DELTA_LENGTH_BYTE_ARRAY");
   }
-  PARQUET_THROW_NOT_OK(sink_.Reserve(total_increment_size));
-  for (int idx = 0; idx < num_values; idx++) {
-    sink_.UnsafeAppend(src[idx].ptr, src[idx].len);
+  if (total_increment_size > 0) {
+    PARQUET_THROW_NOT_OK(sink_.Reserve(total_increment_size));
+    for (int idx = 0; idx < num_values; idx++) {
+      if (src[idx].len > 0) {
+        sink_.UnsafeAppend(src[idx].ptr, src[idx].len);
+      }
+    }
+    unencoded_byte_array_data_bytes_ += total_increment_size;
   }
-  unencoded_byte_array_data_bytes_ += total_increment_size;
 }
 
 void DeltaLengthByteArrayEncoder::PutSpaced(const T* src, int num_values,
                                             const uint8_t* valid_bits,
                                             int64_t valid_bits_offset) {
-  if (valid_bits != NULLPTR) {
-    PARQUET_ASSIGN_OR_THROW(auto buffer, ::arrow::AllocateBuffer(num_values * sizeof(T),
-                                                                 this->memory_pool()));
-    T* data = buffer->template mutable_data_as<T>();
-    int num_valid_values = ::arrow::util::internal::SpacedCompress<T>(
-        src, num_values, valid_bits, valid_bits_offset, data);
-    Put(data, num_valid_values);
-  } else {
-    Put(src, num_values);
-  }
+  PutSpacedRuns(this, src, num_values, valid_bits, valid_bits_offset);
 }
 
 std::shared_ptr<Buffer> DeltaLengthByteArrayEncoder::FlushValues() {
@@ -1756,34 +1686,18 @@ class RleBooleanEncoder final : public EncoderImpl, virtual public BooleanEncode
                              values.type()->ToString());
     }
     const auto& boolean_array = checked_cast<const ::arrow::BooleanArray&>(values);
-    if (values.null_count() == 0) {
-      for (int i = 0; i < boolean_array.length(); ++i) {
-        // null_count == 0, so just call Value directly is ok.
-        buffered_append_values_.push_back(boolean_array.Value(i));
-      }
-    } else {
-      PARQUET_THROW_NOT_OK(::arrow::VisitArraySpanInline<::arrow::BooleanType>(
-          *boolean_array.data(),
-          [&](bool value) {
-            buffered_append_values_.push_back(value);
-            return Status::OK();
-          },
-          []() { return Status::OK(); }));
-    }
+    VisitSetBitRunsVoid(values.null_count() == 0 ? nullptr : values.null_bitmap_data(),
+                        values.offset(), values.length(),
+                        [&](int64_t start, int64_t length) {
+                          for (int64_t i = start; i < start + length; ++i) {
+                            buffered_append_values_.push_back(boolean_array.Value(i));
+                          }
+                        });
   }
 
   void PutSpaced(const T* src, int num_values, const uint8_t* valid_bits,
                  int64_t valid_bits_offset) override {
-    if (valid_bits != NULLPTR) {
-      PARQUET_ASSIGN_OR_THROW(auto buffer, ::arrow::AllocateBuffer(num_values * sizeof(T),
-                                                                   this->memory_pool()));
-      T* data = buffer->mutable_data_as<T>();
-      int num_valid_values = ::arrow::util::internal::SpacedCompress<T>(
-          src, num_values, valid_bits, valid_bits_offset, data);
-      Put(data, num_valid_values);
-    } else {
-      Put(src, num_values);
-    }
+    PutSpacedRuns(this, src, num_values, valid_bits, valid_bits_offset);
   }
 
   void Put(const std::vector<bool>& src, int num_values) override;

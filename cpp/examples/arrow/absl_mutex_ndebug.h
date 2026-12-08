@@ -14,25 +14,25 @@
 // KIND, either express or implied.  See the License for the
 // specific language governing permissions and limitations
 // under the License.
+
 #pragma once
 
-#include <algorithm>
-#include <cstdint>
-
-#include "parquet/platform.h"
-
-namespace parquet::internal {
-
-/// Builds a  bitmap where each set bit indicates the corresponding level is greater
-/// than rhs.
-uint64_t PARQUET_EXPORT GreaterThanBitmap(const int16_t* levels, int64_t num_levels,
-                                          int16_t rhs);
-
-struct MinMax {
-  int16_t min;
-  int16_t max;
-};
-
-MinMax PARQUET_EXPORT FindMinMax(const int16_t* levels, int64_t num_levels);
-
-}  // namespace parquet::internal
+// Force-included into the flight-grpc-example sources (including the
+// protoc-generated ones, which we can't edit). Same workaround as
+// arrow/flight/transport/grpc/customize_grpc.h, added in GH-45885:
+// Abseil built with NDEBUG (e.g. conda-forge) doesn't export
+// Mutex::Dtor(), so debug TUs that inline ~Mutex() (via
+// grpc::CompletionQueue) fail to link.
+// See https://github.com/abseil/abseil-cpp/issues/1624
+// and https://github.com/conda-forge/abseil-cpp-feedstock/issues/104
+#if __has_include(<absl/synchronization/mutex.h>)
+#  ifndef NDEBUG
+#    define ARROW_EXAMPLE_NO_NDEBUG
+#    define NDEBUG
+#  endif
+#  include <absl/synchronization/mutex.h>
+#  ifdef ARROW_EXAMPLE_NO_NDEBUG
+#    undef NDEBUG
+#    undef ARROW_EXAMPLE_NO_NDEBUG
+#  endif
+#endif
