@@ -657,7 +657,7 @@ TYPED_TEST(ConnectionTest, TestExplicitDescriptorsOutliveStatement) {
   EXPECT_EQ(SQL_SUCCESS, SQLFreeHandle(SQL_HANDLE_DESC, ard_descriptor));
 }
 
-// Regression test to verify that LoadDsn saves written keys
+// Regression test to verify that LoadDsn reads written keys
 TEST(DsnConfiguration, LoadDsnReadsWrittenKeys) {
   using config::Configuration;
 
