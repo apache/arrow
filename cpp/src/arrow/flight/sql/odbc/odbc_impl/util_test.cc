@@ -68,16 +68,23 @@ void TestArrayConversion(const std::vector<std::string>& input,
 }
 
 // The converted timestamp must keep the unit of the time array: today's date plus
-// the time of day, with the input values otherwise untouched.
+// the time of day, with the input values otherwise untouched. If is_valid is not
+// empty, it marks the null slots of the input, which must stay null.
 template <typename TimeArrowType>
 void TestTimeToTimestampConversion(
     const std::shared_ptr<DataType>& time_type,
-    const std::vector<typename TimeArrowType::c_type>& input) {
+    const std::vector<typename TimeArrowType::c_type>& input,
+    const std::vector<bool>& is_valid = {}) {
   const auto unit = arrow::internal::checked_cast<const TimeType&>(*time_type).unit();
 
   std::shared_ptr<Array> original_array;
-  ArrayFromVector<TimeArrowType, typename TimeArrowType::c_type>(time_type, input,
-                                                                 &original_array);
+  if (is_valid.empty()) {
+    ArrayFromVector<TimeArrowType, typename TimeArrowType::c_type>(time_type, input,
+                                                                   &original_array);
+  } else {
+    ArrayFromVector<TimeArrowType, typename TimeArrowType::c_type>(
+        time_type, is_valid, input, &original_array);
+  }
 
   const auto seconds_from_epoch = GetTodayTimeFromEpoch();
   const int64_t units_per_second =
@@ -89,12 +96,18 @@ void TestTimeToTimestampConversion(
   }
 
   std::shared_ptr<Array> expected;
-  ArrayFromVector<TimestampType, int64_t>(timestamp(unit), expected_data, &expected);
+  if (is_valid.empty()) {
+    ArrayFromVector<TimestampType, int64_t>(timestamp(unit), expected_data, &expected);
+  } else {
+    ArrayFromVector<TimestampType, int64_t>(timestamp(unit), is_valid, expected_data,
+                                            &expected);
+  }
 
   auto converted_array = convertArray(original_array, CDataType_TIMESTAMP);
 
   ASSERT_TRUE(converted_array->type()->Equals(*timestamp(unit)))
       << converted_array->type()->ToString();
+  ASSERT_EQ(expected->null_count(), converted_array->null_count());
   AssertConvertedArray(expected, converted_array, input.size(), Type::TIMESTAMP);
 }
 
@@ -116,6 +129,26 @@ TEST(Utils, Time64MicrosToTimeStampArray) {
 TEST(Utils, Time64NanosToTimeStampArray) {
   TestTimeToTimestampConversion<Time64Type>(time64(TimeUnit::NANO),
                                             {45296123456789, 86399999999999});
+}
+
+TEST(Utils, TimeWithNullsToTimeStampArray) {
+  TestTimeToTimestampConversion<Time32Type>(time32(TimeUnit::MILLI),
+                                            {45296123, 0, 86399999}, {true, false, true});
+  TestTimeToTimestampConversion<Time64Type>(
+      time64(TimeUnit::NANO), {45296123456789, 0, 86399999999999}, {true, false, true});
+}
+
+// Midnight is the start of today, i.e. a time of day of zero.
+TEST(Utils, MidnightTimeToTimeStampArray) {
+  TestTimeToTimestampConversion<Time32Type>(time32(TimeUnit::SECOND), {0});
+  TestTimeToTimestampConversion<Time32Type>(time32(TimeUnit::MILLI), {0});
+  TestTimeToTimestampConversion<Time64Type>(time64(TimeUnit::MICRO), {0});
+  TestTimeToTimestampConversion<Time64Type>(time64(TimeUnit::NANO), {0});
+}
+
+TEST(Utils, EmptyTimeToTimeStampArray) {
+  TestTimeToTimestampConversion<Time32Type>(time32(TimeUnit::MILLI), {});
+  TestTimeToTimestampConversion<Time64Type>(time64(TimeUnit::NANO), {});
 }
 
 TEST(Utils, StringToDateArray) {

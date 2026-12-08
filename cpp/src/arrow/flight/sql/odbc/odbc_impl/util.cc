@@ -916,6 +916,8 @@ std::shared_ptr<Array> ConvertTimeToTodayTimestamp(
   const auto unit =
       arrow::internal::checked_cast<const TimeType&>(*original_array->type()).unit();
 
+  // There is no direct time32 -> int64 cast kernel, so time32 goes through int32
+  // first (a zero-copy cast) before being widened to int64.
   std::shared_ptr<Array> as_int = original_array;
   if (original_array->type_id() == Type::TIME32) {
     as_int = CheckConversion(arrow::compute::Cast(as_int, arrow::int32()));
