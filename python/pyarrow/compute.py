@@ -665,8 +665,8 @@ def bottom_k_unstable(
     k : int
         The number of `k` elements to keep.
     sort_keys : List-like
-        Column key names to order by when input is table-like data.
-        Not supported for array-like input.
+        Column names or field references to order by when input is table-like
+        data. Required for table-like input, not supported for array-like input.
     null_placements : List-like of "at_start" or "at_end", optional
         Whether nulls and NaNs are placed at the start or at the end,
         for each key in `sort_keys` or single element for array input.
