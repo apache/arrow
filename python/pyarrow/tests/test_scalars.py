@@ -91,12 +91,16 @@ def test_basics(value, ty, klass, pickle_module):
     assert s.is_valid is True
     assert s != None  # noqa: E711
 
+    # test non-null pickle roundtrip
+    restored = pickle_module.loads(pickle_module.dumps(s))
+    assert s.equals(restored)
+
     s = pa.scalar(None, type=s.type)
     assert s.is_valid is False
     assert s.as_py() is None
     assert s != pa.scalar(value, type=ty)
 
-    # test pickle roundtrip
+    # test null pickle roundtrip
     restored = pickle_module.loads(pickle_module.dumps(s))
     assert s.equals(restored)
 
