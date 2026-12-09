@@ -21,8 +21,12 @@ from io import IOBase
 from typing import Any, Literal, NamedTuple, Self
 
 import pandas as pd
-from _typeshed import StrPath
-from pyarrow._stubs_typing import SupportPyBuffer, SupportsArrowStream
+from pyarrow._stubs_typing import (
+    IpcSink,
+    IpcSource,
+    SupportPyBuffer,
+    SupportsArrowStream,
+)
 from pyarrow.lib import (
     Buffer,
     BufferReader,
@@ -158,7 +162,7 @@ class _RecordBatchStreamWriter(_CRecordBatchWriter):
     def _metadata_version(self) -> MetadataVersion: ...
     def _open(
         self,
-        sink: StrPath | NativeFile | IOBase,
+        sink: IpcSink,
         schema: Schema,
         options: IpcWriteOptions = ...,
     ) -> None: ...
@@ -204,7 +208,7 @@ class _RecordBatchStreamReader(RecordBatchReader):
     def stats(self) -> ReadStats: ...
     def _open(
         self,
-        source: StrPath | NativeFile | IOBase | SupportPyBuffer,
+        source: IpcSource,
         options: IpcReadOptions = ...,
         memory_pool: MemoryPool | None = None,
     ) -> None: ...
@@ -212,7 +216,7 @@ class _RecordBatchStreamReader(RecordBatchReader):
 class _RecordBatchFileWriter(_RecordBatchStreamWriter):
     def _open(
         self,
-        sink: StrPath | NativeFile | IOBase,
+        sink: IpcSink,
         schema: Schema,
         options: IpcWriteOptions = ...,
         metadata: Mapping[str | bytes, str | bytes] | KeyValueMetadata | None = None,
@@ -241,7 +245,7 @@ class _RecordBatchFileReader(_ReadPandasMixin, _Weakrefable):
     def metadata(self) -> dict[bytes, bytes] | None: ...
     def _open(
         self,
-        source: StrPath | NativeFile | IOBase | SupportPyBuffer,
+        source: IpcSource,
         footer_offset: int | None = None,
         options: IpcReadOptions = ...,
         memory_pool: MemoryPool | None = None,

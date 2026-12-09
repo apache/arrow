@@ -16,6 +16,7 @@
 # under the License.
 
 import io
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pyarrow as pa
@@ -157,6 +158,19 @@ def test_ipc() -> None:
 
     if TYPE_CHECKING:
         pa.RecordBatchReader.from_stream([1, 2])  # type: ignore[arg-type]
+        ipc.open_stream(1)  # type: ignore[arg-type]
+
+
+def test_ipc_paths(tmp_path: Path) -> None:
+    # Sources and sinks also accept paths, as str or os.PathLike
+    path = tmp_path / "data.arrow"
+    batch = pa.record_batch([pa.array([1, 2])], names=["a"])
+    with ipc.new_file(path, batch.schema) as writer:
+        writer.write_batch(batch)
+    check(assert_type(ipc.open_file(str(path)), ipc.RecordBatchFileReader),
+          ipc.RecordBatchFileReader)
+    check(assert_type(ipc.RecordBatchFileReader(path), ipc.RecordBatchFileReader),
+          ipc.RecordBatchFileReader)
 
 
 def test_csv_and_json() -> None:

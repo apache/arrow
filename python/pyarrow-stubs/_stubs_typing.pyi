@@ -16,12 +16,13 @@
 # under the License.
 
 import datetime as dt
+from io import IOBase
 from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
 from typing import Any, Literal, Protocol, TypeAlias
 
 import numpy as np
-from _typeshed import SupportsRead, SupportsWrite
+from _typeshed import StrPath, SupportsRead, SupportsWrite
 from numpy.typing import NDArray
 from pyarrow.lib import (
     Array,
@@ -143,6 +144,10 @@ class SupportPyBuffer(Protocol):
 # Needed for NativeFile.download()
 # Though it only writes to the stream, it checks for a read method
 class SupportsReadWrite(SupportsRead[bytes], SupportsWrite[bytes], Protocol): ...
+
+# Sources and sinks of the IPC readers and writers
+IpcSource: TypeAlias = StrPath | bytes | lib.NativeFile | IOBase | SupportPyBuffer
+IpcSink: TypeAlias = StrPath | lib.NativeFile | IOBase
 
 class SupportsArrowStream(Protocol):
     def __arrow_c_stream__(self, requested_schema: Any = None, /) -> Any: ...
