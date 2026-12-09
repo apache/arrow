@@ -84,6 +84,61 @@ size set in :class:`ArrowReaderProperties`.
    For reading multi-file datasets or pushing down filters to prune row groups,
    see :ref:`Tabular Datasets<cpp-dataset>`.
 
+Selecting rows by position
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The experimental synchronous scan builder applies row-group selection first.
+A :class:`RowSelection` describes consecutive logical records to skip or select
+in the concatenated row groups, in the order supplied. For example, to read
+records 10 through 19 from row group 2:
+
+.. code-block:: cpp
+
+   using parquet::RowSelection;
+   using parquet::RowSelector;
+   ARROW_ASSIGN_OR_RAISE(
+       auto batches,
+       reader->GetRecordBatchReaderBuilder()
+           .WithRowGroups({2})
+           .WithProjection({0, 2})
+           .WithRowSelection(RowSelection({RowSelector::Skip(10), RowSelector::Select(10)}))
+           .Build());
+
+Omitting the row groups scans the entire file in order. Projection indices are
+Parquet leaf columns. Omitting the selection reads every row in the chosen
+groups. An explicit empty selection reads zero rows. A short selection skips the
+remaining rows. The builder owns its settings and the file reader must outlive
+the resulting batch reader.
+
+Overlong selections follow the synchronous parquet-rs 60.2 Auto policy. A
+trailing skip is ignored. With an average normalized run length below 32,
+a batch that needs rows beyond the input raises a read error. At 32 or above,
+a select can return a short batch at EOF. A skip that is executed must find
+all its rows. For example, selecting 49 rows from a 48-row group returns all
+48. Skipping 48 and selecting one raises an error when reading.
+
+To construct the same runs from half-open ranges for a group of 100 rows, use
+``RowSelection::FromConsecutiveRanges({{10, 20}}, 100)``. It adds the final
+80-row skip explicitly. Given the page locations from one column chunk's offset
+index, a row-group-local selection's ``ScanRanges`` method returns the byte range
+of each selected data page, including its header.
+
+Row selection omits wholly unselected row groups. Within a partially selected
+row group, each projected leaf column uses its Parquet ``OffsetIndex``, when
+available, to locate the data pages containing selected logical rows.
+The reader retains the original page ordinals for each indexed column.
+Pre-buffering and decoding share this filtered offset index. Pre-buffering
+also includes any dictionary prefix. The selection logic is shared with
+``ScanRanges``. Each decoder uses the original page boundaries to skip
+logical rows between retained pages and decodes partial pages.
+An indexed list page ends on a record boundary, so returning its last record
+does not require reading the next page. Pre-buffering can
+coalesce nearby byte ranges according to the configured cache options. Columns
+without a usable offset index use sequential record skipping.
+Partial selections do not attach column-chunk
+statistics to output arrays because those statistics describe unfiltered data.
+The asynchronous batch generator and Dataset predicate evaluation are unchanged.
+
 Performance and Memory Efficiency
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

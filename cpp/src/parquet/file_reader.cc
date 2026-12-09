@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <ostream>
 #include <string>
 #include <unordered_map>
@@ -49,6 +50,7 @@
 #include "parquet/page_index.h"
 #include "parquet/platform.h"
 #include "parquet/properties.h"
+#include "parquet/row_selection_internal.h"
 #include "parquet/schema.h"
 #include "parquet/types.h"
 
@@ -179,22 +181,16 @@ namespace {
 
 /// Compute the section of the file that should be read for the given
 /// row group and column chunk.
-::arrow::io::ReadRange ComputeColumnChunkRange(FileMetaData* file_metadata,
-                                               int64_t source_size, int row_group_index,
-                                               int column_index) {
-  std::unique_ptr<RowGroupMetaData> row_group_metadata =
-      file_metadata->RowGroup(row_group_index);
-  std::unique_ptr<ColumnChunkMetaData> column_metadata =
-      row_group_metadata->ColumnChunk(column_index);
-
-  int64_t col_start = column_metadata->data_page_offset();
-  if (column_metadata->has_dictionary_page() &&
-      column_metadata->dictionary_page_offset() > 0 &&
-      col_start > column_metadata->dictionary_page_offset()) {
-    col_start = column_metadata->dictionary_page_offset();
+::arrow::io::ReadRange ComputeColumnChunkRange(const ColumnChunkMetaData& column,
+                                               const ApplicationVersion& version,
+                                               int64_t source_size) {
+  int64_t col_start = column.data_page_offset();
+  if (column.has_dictionary_page() && column.dictionary_page_offset() > 0 &&
+      col_start > column.dictionary_page_offset()) {
+    col_start = column.dictionary_page_offset();
   }
 
-  int64_t col_length = column_metadata->total_compressed_size();
+  int64_t col_length = column.total_compressed_size();
   int64_t col_end;
   if (col_start < 0 || col_length < 0) {
     throw ParquetException("Invalid column metadata (corrupt file?)");
@@ -205,7 +201,6 @@ namespace {
   }
 
   // PARQUET-816 workaround for old files created by older parquet-mr
-  const ApplicationVersion& version = file_metadata->writer_version();
   if (version.VersionLt(ApplicationVersion::PARQUET_816_FIXED_VERSION())) {
     // The Parquet MR writer had a bug in 1.2.8 and below where it didn't include the
     // dictionary page header size in total_compressed_size and total_uncompressed_size
@@ -216,6 +211,31 @@ namespace {
   }
 
   return {col_start, col_length};
+}
+
+::arrow::io::ReadRange ComputeColumnChunkRange(FileMetaData* metadata,
+                                               int64_t source_size, int row_group,
+                                               int column) {
+  return ComputeColumnChunkRange(*metadata->RowGroup(row_group)->ColumnChunk(column),
+                                 metadata->writer_version(), source_size);
+}
+
+bool CanReadIndexedPages(const OffsetIndex& index, ::arrow::io::ReadRange chunk,
+                         int64_t num_rows) {
+  const auto& pages = index.page_locations();
+  if (pages.empty() || pages.front().first_row_index != 0) return false;
+  int64_t previous_end = chunk.offset;
+  int64_t previous_row = -1;
+  for (const auto& page : pages) {
+    if (page.first_row_index <= previous_row || page.first_row_index >= num_rows ||
+        page.offset < previous_end || page.compressed_page_size <= 0 ||
+        page.compressed_page_size > chunk.offset + chunk.length - page.offset) {
+      return false;
+    }
+    previous_row = page.first_row_index;
+    previous_end = page.offset + page.compressed_page_size;
+  }
+  return true;
 }
 
 }  // namespace
@@ -242,28 +262,116 @@ class SerializedRowGroup : public RowGroupReader::Contents {
 
   const ReaderProperties* properties() const override { return &properties_; }
 
-  std::unique_ptr<PageReader> GetColumnPageReader(int i) override {
-    // Read column chunk from the file
-    auto col = row_group_metadata_->ColumnChunk(i);
-    const ColumnDescriptor* descr = row_group_metadata_->schema()->Column(i);
+  void SetRowSelection(std::shared_ptr<FileMetaData> metadata,
+                       std::shared_ptr<const std::vector<int>> columns,
+                       std::shared_ptr<const RowSelection> rows) {
+    offset_indexes_ = std::make_unique<OffsetIndexes>();
+    offset_indexes_->metadata = std::move(metadata);
+    offset_indexes_->columns = std::move(columns);
+    offset_indexes_->rows = std::move(rows);
+  }
 
-    ::arrow::io::ReadRange col_range =
-        ComputeColumnChunkRange(file_metadata_, source_size_, row_group_ordinal_, i);
+  // Append this group's ranges. ReadRangeCache coalesces them across columns
+  // and row groups according to the scan's cache options.
+  void CalculateOffsetRanges(const std::vector<int>& columns,
+                             std::vector<::arrow::io::ReadRange>* ranges) {
+    for (int column : columns) {
+      auto index = GetFilteredOffsetIndex(column);
+      if (!index) {
+        ranges->push_back(ColumnRange(*metadata()->ColumnChunk(column)));
+        continue;
+      }
+      const auto dictionary = index->dictionary_range();
+      if (dictionary.length > 0) ranges->push_back(dictionary);
+      for (size_t i = 0; i < index->page_count(); ++i) {
+        ranges->push_back(index->page_range(i));
+      }
+    }
+  }
+
+  std::unique_ptr<PageReader> GetColumnPageReader(int i) override {
+    auto index = GetFilteredOffsetIndex(i);
+    auto col = row_group_metadata_->ColumnChunk(i);
+    if (index) {
+      // Bound each stream to one page so header lookahead and buffered reads
+      // cannot fetch an intervening page.
+      auto reader = OpenPageReader(i, *col, nullptr);
+      internal::SetFilteredOffsetIndex(
+          reader.get(), std::move(index),
+          [cache = cached_source_, source = source_, props = properties_](
+              ::arrow::io::ReadRange bytes) mutable -> std::shared_ptr<ArrowInputStream> {
+            if (cache) {
+              PARQUET_ASSIGN_OR_THROW(auto buffer, cache->Read(bytes));
+              if (buffer) {
+                return std::make_shared<::arrow::io::BufferReader>(*std::move(buffer));
+              }
+            }
+            return props.GetStream(source, bytes.offset, bytes.length);
+          });
+      return reader;
+    }
+    const auto col_range = ColumnRange(*col);
     std::shared_ptr<ArrowInputStream> stream;
-    if (cached_source_ && prebuffered_column_chunks_bitmap_ != nullptr &&
+    if (cached_source_ && prebuffered_column_chunks_bitmap_ &&
         ::arrow::bit_util::GetBit(prebuffered_column_chunks_bitmap_->data(), i)) {
-      // PARQUET-1698: if read coalescing is enabled, read from pre-buffered
-      // segments.
       PARQUET_ASSIGN_OR_THROW(auto buffer, cached_source_->Read(col_range));
       if (buffer) {
         stream = std::make_shared<::arrow::io::BufferReader>(*std::move(buffer));
       }
     }
-    if (stream == nullptr) {
+    if (!stream) {
       stream = properties_.GetStream(source_, col_range.offset, col_range.length);
     }
 
-    std::unique_ptr<ColumnCryptoMetaData> crypto_metadata = col->crypto_metadata();
+    return OpenPageReader(i, *col, std::move(stream));
+  }
+
+ private:
+  ::arrow::io::ReadRange ColumnRange(const ColumnChunkMetaData& column) const {
+    return ComputeColumnChunkRange(column, file_metadata_->writer_version(),
+                                   source_size_);
+  }
+
+  // A group can be opened concurrently by several leaf readers. Decode the
+  // projected indexes together, either at pre-buffer time or on first access.
+  struct OffsetIndexes {
+    std::shared_ptr<FileMetaData> metadata;
+    std::shared_ptr<const std::vector<int>> columns;
+    std::shared_ptr<const RowSelection> rows;
+    std::once_flag once;
+    std::unordered_map<int, std::shared_ptr<const internal::FilteredOffsetIndex>>
+        by_column;
+  };
+
+  std::shared_ptr<const internal::FilteredOffsetIndex> GetFilteredOffsetIndex(
+      int column) {
+    if (!offset_indexes_) return nullptr;
+    auto& indexes = *offset_indexes_;
+    std::call_once(indexes.once, [&] {
+      auto reader = PageIndexReader::Make(source_.get(), indexes.metadata, properties_,
+                                          file_metadata_->file_decryptor().get());
+      reader->WillNeed({row_group_ordinal_}, *indexes.columns, {.offset_index = true});
+      auto group = reader->RowGroup(row_group_ordinal_);
+      if (!group) return;
+      for (int col : *indexes.columns) {
+        auto index = group->GetOffsetIndex(col);
+        if (!index) continue;
+        const auto chunk = ColumnRange(*metadata()->ColumnChunk(col));
+        if (CanReadIndexedPages(*index, chunk, metadata()->num_rows())) {
+          auto filtered = std::make_shared<internal::FilteredOffsetIndex>(
+              std::move(index), *indexes.rows, chunk.offset, metadata()->num_rows());
+          indexes.by_column.emplace(col, std::move(filtered));
+        }
+      }
+    });
+    const auto it = indexes.by_column.find(column);
+    return it == indexes.by_column.end() ? nullptr : it->second;
+  }
+
+  std::unique_ptr<PageReader> OpenPageReader(int i, const ColumnChunkMetaData& col,
+                                             std::shared_ptr<ArrowInputStream> stream) {
+    const ColumnDescriptor* descr = row_group_metadata_->schema()->Column(i);
+    std::unique_ptr<ColumnCryptoMetaData> crypto_metadata = col.crypto_metadata();
 
     // Prior to Arrow 3.0.0, is_compressed was always set to false in column headers,
     // even if compression was used. See ARROW-17100.
@@ -272,7 +380,7 @@ class SerializedRowGroup : public RowGroupReader::Contents {
 
     // Column is encrypted only if crypto_metadata exists.
     if (!crypto_metadata) {
-      return PageReader::Open(stream, col->num_values(), col->compression(), properties_,
+      return PageReader::Open(stream, col.num_values(), col.compression(), properties_,
                               *descr, always_compressed);
     }
 
@@ -291,15 +399,13 @@ class SerializedRowGroup : public RowGroupReader::Contents {
       throw ParquetException("Encrypted files cannot contain more than 32767 columns");
     }
 
-    CryptoContext ctx{col->has_dictionary_page(),
-                      static_cast<int16_t>(row_group_ordinal_), static_cast<int16_t>(i),
-                      std::move(meta_decryptor_factory),
+    CryptoContext ctx{col.has_dictionary_page(), static_cast<int16_t>(row_group_ordinal_),
+                      static_cast<int16_t>(i), std::move(meta_decryptor_factory),
                       std::move(data_decryptor_factory)};
-    return PageReader::Open(stream, col->num_values(), col->compression(), properties_,
+    return PageReader::Open(stream, col.num_values(), col.compression(), properties_,
                             *descr, always_compressed, &ctx);
   }
 
- private:
   std::shared_ptr<ArrowInputFile> source_;
   // Will be nullptr if PreBuffer() is not called.
   std::shared_ptr<::arrow::io::internal::ReadRangeCache> cached_source_;
@@ -309,6 +415,7 @@ class SerializedRowGroup : public RowGroupReader::Contents {
   ReaderProperties properties_;
   int row_group_ordinal_;
   const std::shared_ptr<const Buffer> prebuffered_column_chunks_bitmap_;
+  std::unique_ptr<OffsetIndexes> offset_indexes_;
 };
 
 // ----------------------------------------------------------------------
@@ -387,6 +494,16 @@ class SerializedFile : public ParquetFileReader::Contents {
     file_metadata_ = std::move(metadata);
   }
 
+  std::shared_ptr<Buffer> BufferedColumns(const std::vector<int>& columns) const {
+    PARQUET_ASSIGN_OR_THROW(
+        auto bitmap,
+        AllocateEmptyBitmap(file_metadata_->num_columns(), properties_.memory_pool()));
+    for (int col : columns) {
+      ::arrow::bit_util::SetBit(bitmap->mutable_data(), col);
+    }
+    return bitmap;
+  }
+
   void PreBuffer(const std::vector<int>& row_groups,
                  const std::vector<int>& column_indices,
                  const ::arrow::io::IOContext& ctx,
@@ -395,16 +512,7 @@ class SerializedFile : public ParquetFileReader::Contents {
         std::make_shared<::arrow::io::internal::ReadRangeCache>(source_, ctx, options);
     std::vector<::arrow::io::ReadRange> ranges;
     prebuffered_column_chunks_.clear();
-    int num_cols = file_metadata_->num_columns();
-    // a bitmap for buffered columns.
-    std::shared_ptr<Buffer> buffer_columns;
-    if (!row_groups.empty()) {
-      PARQUET_THROW_NOT_OK(AllocateEmptyBitmap(num_cols, properties_.memory_pool())
-                               .Value(&buffer_columns));
-      for (int col : column_indices) {
-        ::arrow::bit_util::SetBit(buffer_columns->mutable_data(), col);
-      }
-    }
+    auto buffer_columns = row_groups.empty() ? nullptr : BufferedColumns(column_indices);
     for (int row : row_groups) {
       prebuffered_column_chunks_[row] = buffer_columns;
       for (int col : column_indices) {
@@ -413,6 +521,54 @@ class SerializedFile : public ParquetFileReader::Contents {
       }
     }
     PARQUET_THROW_NOT_OK(cached_source_->Cache(ranges));
+  }
+
+  void BindRowGroupReaders(const std::vector<int>& row_groups, std::vector<int> columns,
+                           const ArrowReaderProperties& props,
+                           std::vector<internal::RowGroupSelection>* selections) {
+    if (columns.empty() || row_groups.empty()) return;
+    std::sort(columns.begin(), columns.end());
+    columns.erase(std::unique(columns.begin(), columns.end()), columns.end());
+    auto projection = std::make_shared<const std::vector<int>>(std::move(columns));
+    std::shared_ptr<::arrow::io::internal::ReadRangeCache> cache;
+    if (props.pre_buffer()) {
+      cache = std::make_shared<::arrow::io::internal::ReadRangeCache>(
+          source_, props.io_context(), props.cache_options());
+    }
+
+    auto buffered = cache ? BufferedColumns(*projection) : nullptr;
+    std::unordered_map<int, std::vector<internal::RowGroupSelection*>> visits;
+    for (size_t i = 0; i < row_groups.size(); ++i) {
+      visits[row_groups[i]].push_back(&(*selections)[i]);
+    }
+    std::vector<::arrow::io::ReadRange> ranges;
+    for (auto& [rg, group] : visits) {
+      auto contents = std::make_unique<SerializedRowGroup>(
+          source_, cache, source_size_, file_metadata_.get(), rg, properties_, buffered);
+      const int64_t num_rows = contents->metadata()->num_rows();
+      if (!cache) {
+        // Without a shared pre-buffer, full visits use the ordinary reader.
+        std::erase_if(group, [&](const auto* visit) {
+          return visit->num_selected_rows == num_rows;
+        });
+        if (group.empty()) continue;
+      }
+      // Filter once per physical group. Each visit keeps its own logical cursor.
+      auto rows = group.front()->rows;
+      int64_t selected = group.front()->num_selected_rows;
+      for (size_t i = 1; i < group.size() && selected < num_rows; ++i) {
+        rows = std::make_shared<RowSelection>(rows->Union(*group[i]->rows));
+        selected = rows->row_count();
+      }
+      if (!cache || selected < num_rows) {
+        contents->SetRowSelection(file_metadata_, projection, std::move(rows));
+      }
+      if (cache) contents->CalculateOffsetRanges(*projection, &ranges);
+      auto reader = std::make_shared<RowGroupReader>(std::move(contents));
+      for (auto* visit : group) visit->reader = reader;
+    }
+    if (!cache) return;
+    PARQUET_THROW_NOT_OK(cache->Cache(std::move(ranges)));
   }
 
   Result<std::vector<::arrow::io::ReadRange>> GetReadRanges(
@@ -912,6 +1068,15 @@ std::shared_ptr<RowGroupReader> ParquetFileReader::RowGroup(int i) {
     throw ParquetException(ss.str());
   }
   return contents_->GetRowGroup(i);
+}
+
+void internal::RowGroupSelection::BindReaders(
+    ParquetFileReader* reader, const std::vector<int>& row_groups,
+    const std::vector<int>& columns, const ArrowReaderProperties& props,
+    std::vector<RowGroupSelection>* selections) {
+  if (auto* file = dynamic_cast<SerializedFile*>(reader->contents_.get())) {
+    file->BindRowGroupReaders(row_groups, columns, props, selections);
+  }
 }
 
 void ParquetFileReader::PreBuffer(const std::vector<int>& row_groups,
