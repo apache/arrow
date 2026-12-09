@@ -18,15 +18,17 @@
 import datetime as dt
 import enum
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
-from typing import TypeAlias, overload
+from typing import ClassVar, overload
 
 from _typeshed import StrPath
-from fsspec import AbstractFileSystem
 
-from .lib import KeyValueMetadata, NativeFile, _Weakrefable
+# Placeholder (Any) until io.pyi is annotated; mypy rejects it as a type
+# when imported through pyarrow.lib.
+from pyarrow.__lib.io import NativeFile
+from pyarrow._stubs_typing import KeyValueMetadataInput
+from pyarrow.lib import KeyValueMetadata, _Weakrefable
 
-class FileType(enum.IntFlag):
+class FileType(enum.IntEnum):
     NotFound = 0
     Unknown = 1
     File = 2
@@ -51,7 +53,7 @@ class FileInfo(_Weakrefable):
     @property
     def base_name(self) -> str: ...
     @property
-    def size(self) -> int: ...
+    def size(self) -> int | None: ...
     @property
     def extension(self) -> str: ...
     @property
@@ -68,20 +70,21 @@ class FileSelector(_Weakrefable):
     ) -> None: ...
 
 class FileSystem(_Weakrefable):
+    __hash__: ClassVar[None]  # type: ignore[assignment]
     @staticmethod
-    def from_uri(uri: str | StrPath) -> tuple[FileSystem, str]: ...
-    def equals(self, other: FileSystem | object) -> bool: ...
+    def from_uri(uri: StrPath) -> tuple[FileSystem, str]: ...
+    def equals(self, other: FileSystem) -> bool: ...
     @property
     def type_name(self) -> str: ...
     @overload
     def get_file_info(self, paths_or_selector: str) -> FileInfo: ...
     @overload
     def get_file_info(
-        self, paths_or_selector: list[str] | FileSelector
+        self, paths_or_selector: list[str] | tuple[str, ...] | FileSelector
     ) -> list[FileInfo]: ...
     @overload
     def get_file_info(
-        self, paths_or_selector: str | list[str] | FileSelector
+        self, paths_or_selector: str | list[str] | tuple[str, ...] | FileSelector
     ) -> FileInfo | list[FileInfo]: ...
     def create_dir(self, path: str, *, recursive: bool = True) -> None: ...
     def delete_dir(self, path: str) -> None: ...
@@ -103,14 +106,14 @@ class FileSystem(_Weakrefable):
         path: str,
         compression: str | None = "detect",
         buffer_size: int | None = None,
-        metadata: Mapping[str | bytes, str | bytes] | KeyValueMetadata | None = None,
+        metadata: KeyValueMetadataInput | KeyValueMetadata | None = None,
     ) -> NativeFile: ...
     def open_append_stream(
         self,
         path: str,
         compression: str | None = "detect",
         buffer_size: int | None = None,
-        metadata: Mapping[str | bytes, str | bytes] | KeyValueMetadata | None = None,
+        metadata: KeyValueMetadataInput | KeyValueMetadata | None = None,
     ) -> NativeFile: ...
     def normalize_path(self, path: str) -> str: ...
 
@@ -128,7 +131,7 @@ class _MockFileSystem(FileSystem):
     def __init__(self, current_time: dt.datetime | None = None) -> None: ...
 
 class PyFileSystem(FileSystem):
-    def __init__(self, handler: FileSystemHandler | None) -> None: ...
+    def __init__(self, handler: FileSystemHandler) -> None: ...
     @property
     def handler(self) -> FileSystemHandler: ...
 
@@ -136,7 +139,7 @@ class FileSystemHandler(ABC):
     @abstractmethod
     def get_type_name(self) -> str: ...
     @abstractmethod
-    def get_file_info(self, paths: str | list[str]) -> FileInfo | list[FileInfo]: ...
+    def get_file_info(self, paths: list[str]) -> list[FileInfo]: ...
     @abstractmethod
     def get_file_info_selector(self, selector: FileSelector) -> list[FileInfo]: ...
     @abstractmethod
@@ -144,7 +147,7 @@ class FileSystemHandler(ABC):
     @abstractmethod
     def delete_dir(self, path: str) -> None: ...
     @abstractmethod
-    def delete_dir_contents(self, path: str, missing_dir_ok: bool) -> None: ...
+    def delete_dir_contents(self, path: str, missing_dir_ok: bool = False) -> None: ...
     @abstractmethod
     def delete_root_dir_contents(self) -> None: ...
     @abstractmethod
@@ -158,18 +161,20 @@ class FileSystemHandler(ABC):
     @abstractmethod
     def open_input_file(self, path: str) -> NativeFile: ...
     @abstractmethod
-    def open_output_stream(self, path: str, metadata: dict[str, str]) -> NativeFile: ...
+    def open_output_stream(
+        self, path: str, metadata: KeyValueMetadata | None
+    ) -> NativeFile: ...
     @abstractmethod
-    def open_append_stream(self, path: str, metadata: dict[str, str]) -> NativeFile: ...
+    def open_append_stream(
+        self, path: str, metadata: KeyValueMetadata | None
+    ) -> NativeFile: ...
     @abstractmethod
     def normalize_path(self, path: str) -> str: ...
-
-_SupportedFileSystem: TypeAlias = AbstractFileSystem | FileSystem
 
 def _copy_files(
     source_fs: FileSystem,
     source_path: str,
-    destination_fs: _SupportedFileSystem | None,
+    destination_fs: FileSystem,
     destination_path: str,
     chunk_size: int,
     use_threads: bool,
@@ -177,7 +182,7 @@ def _copy_files(
 def _copy_files_selector(
     source_fs: FileSystem,
     source_sel: FileSelector,
-    destination_fs: _SupportedFileSystem | None,
+    destination_fs: FileSystem,
     destination_base_dir: str,
     chunk_size: int,
     use_threads: bool,

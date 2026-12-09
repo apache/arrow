@@ -15,6 +15,14 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from typing import ClassVar, TypeAlias, TypeVar, overload
+
+from _typeshed import StrPath
+from fsspec import AbstractFileSystem
+
+# Placeholder (Any) until io.pyi is annotated; mypy rejects it as a type
+# when imported through pyarrow.lib.
+from pyarrow.__lib.io import NativeFile
 from pyarrow._azurefs import AzureFileSystem as AzureFileSystem
 from pyarrow._fs import (
     FileInfo as FileInfo,
@@ -26,7 +34,6 @@ from pyarrow._fs import (
     PyFileSystem as PyFileSystem,
     SubTreeFileSystem as SubTreeFileSystem,
     _MockFileSystem as _MockFileSystem,
-    _SupportedFileSystem,
 )
 from pyarrow._gcsfs import GcsFileSystem as GcsFileSystem
 from pyarrow._hdfs import HadoopFileSystem as HadoopFileSystem
@@ -42,29 +49,60 @@ from pyarrow._s3fs import (
     initialize_s3 as initialize_s3,
     resolve_s3_region as resolve_s3_region,
 )
+from pyarrow.lib import KeyValueMetadata
+
+_SupportedFileSystem: TypeAlias = AbstractFileSystem | FileSystem
+_FileT = TypeVar("_FileT")
 
 FileStats = FileInfo
 
 def copy_files(
-    source: str,
-    destination: str,
-    source_filesystem: _SupportedFileSystem | None = None,
-    destination_filesystem: _SupportedFileSystem | None = None,
+    source: StrPath,
+    destination: StrPath,
+    source_filesystem: _SupportedFileSystem | str | None = None,
+    destination_filesystem: _SupportedFileSystem | str | None = None,
     *,
     chunk_size: int = ...,
     use_threads: bool = True,
 ) -> None: ...
 def _ensure_filesystem(
-    filesystem: FileSystem | str | object, *, use_mmap: bool = False
+    filesystem: _SupportedFileSystem | str, *, use_mmap: bool = False
 ) -> FileSystem: ...
-def _resolve_filesystem_and_path(
-    path: str | object,
-    filesystem: FileSystem | str | object | None = None,
+@overload
+def _resolve_filesystem_and_path(  # type: ignore[overload-overlap]
+    path: StrPath,
+    filesystem: _SupportedFileSystem | str | None = None,
     *,
     memory_map: bool = False,
 ) -> tuple[FileSystem, str]: ...
+@overload
+def _resolve_filesystem_and_path(
+    path: _FileT,
+    filesystem: None = None,
+    *,
+    memory_map: bool = False,
+) -> tuple[None, _FileT]: ...
 
-# All abstract methods are implemented via fsspec delegation.
-class FSSpecHandler(FileSystemHandler):  # type: ignore[misc]
-    fs: _SupportedFileSystem
-    def __init__(self, fs: _SupportedFileSystem) -> None: ...
+class FSSpecHandler(FileSystemHandler):
+    __hash__: ClassVar[None]  # type: ignore[assignment]
+    fs: AbstractFileSystem
+    def __init__(self, fs: AbstractFileSystem) -> None: ...
+    def get_type_name(self) -> str: ...
+    def normalize_path(self, path: str) -> str: ...
+    def get_file_info(self, paths: list[str]) -> list[FileInfo]: ...
+    def get_file_info_selector(self, selector: FileSelector) -> list[FileInfo]: ...
+    def create_dir(self, path: str, recursive: bool) -> None: ...
+    def delete_dir(self, path: str) -> None: ...
+    def delete_dir_contents(self, path: str, missing_dir_ok: bool = False) -> None: ...
+    def delete_root_dir_contents(self) -> None: ...
+    def delete_file(self, path: str) -> None: ...
+    def move(self, src: str, dest: str) -> None: ...
+    def copy_file(self, src: str, dest: str) -> None: ...
+    def open_input_stream(self, path: str) -> NativeFile: ...
+    def open_input_file(self, path: str) -> NativeFile: ...
+    def open_output_stream(
+        self, path: str, metadata: KeyValueMetadata | None
+    ) -> NativeFile: ...
+    def open_append_stream(
+        self, path: str, metadata: KeyValueMetadata | None
+    ) -> NativeFile: ...

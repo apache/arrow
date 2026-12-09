@@ -15,36 +15,272 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from collections.abc import Hashable
+import datetime as dt
+import io
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
+import pyarrow as pa
 import pyarrow.fs as fs
 
 from _check import assert_type, check
 
 
+class _MinimalHandler(fs.FileSystemHandler):
+    def __init__(self, inner: fs.FileSystem) -> None:
+        self._inner = inner
+
+    def get_type_name(self) -> str:
+        return "minimal"
+
+    def get_file_info(self, paths: list[str]) -> list[fs.FileInfo]:
+        return self._inner.get_file_info(paths)
+
+    def get_file_info_selector(
+        self, selector: fs.FileSelector
+    ) -> list[fs.FileInfo]:
+        return self._inner.get_file_info(selector)
+
+    def create_dir(self, path: str, recursive: bool) -> None:
+        self._inner.create_dir(path, recursive=recursive)
+
+    def delete_dir(self, path: str) -> None:
+        self._inner.delete_dir(path)
+
+    def delete_dir_contents(
+        self, path: str, missing_dir_ok: bool = False
+    ) -> None:
+        self._inner.delete_dir_contents(path, missing_dir_ok=missing_dir_ok)
+
+    def delete_root_dir_contents(self) -> None:
+        self._inner.delete_dir_contents("", accept_root_dir=True)
+
+    def delete_file(self, path: str) -> None:
+        self._inner.delete_file(path)
+
+    def move(self, src: str, dest: str) -> None:
+        self._inner.move(src, dest)
+
+    def copy_file(self, src: str, dest: str) -> None:
+        self._inner.copy_file(src, dest)
+
+    def open_input_stream(self, path: str) -> pa.lib.NativeFile:
+        return self._inner.open_input_stream(path)
+
+    def open_input_file(self, path: str) -> pa.lib.NativeFile:
+        return self._inner.open_input_file(path)
+
+    def open_output_stream(
+        self, path: str, metadata: pa.KeyValueMetadata | None
+    ) -> pa.lib.NativeFile:
+        return self._inner.open_output_stream(path, metadata=metadata)
+
+    def open_append_stream(
+        self, path: str, metadata: pa.KeyValueMetadata | None
+    ) -> pa.lib.NativeFile:
+        return self._inner.open_append_stream(path, metadata=metadata)
+
+    def normalize_path(self, path: str) -> str:
+        return self._inner.normalize_path(path)
+
+
 def test_local_filesystem(tmp_path: Path) -> None:
-    local = fs.LocalFileSystem()
+    local = fs.LocalFileSystem(use_mmap=False)
     check(assert_type(local, fs.LocalFileSystem), fs.LocalFileSystem)
     check(assert_type(local.type_name, str), str)
+    check(assert_type(local.equals(fs.LocalFileSystem()), bool), bool)
 
-    info = local.get_file_info(str(tmp_path))
-    check(assert_type(info, fs.FileInfo), fs.FileInfo)
-    check(assert_type(info.type, fs.FileType), fs.FileType)
-    check(assert_type(info.path, str), str)
+    file_path = str(tmp_path / "data.bin")
+    md: dict[str, str] = {"Content-Type": "application/octet-stream"}
+    with local.open_output_stream(file_path, metadata=md) as out:
+        out.write(b"hello")
+    with local.open_append_stream(
+        file_path, metadata=pa.KeyValueMetadata({"k": "v"})
+    ) as app:
+        app.write(b" world")
+    with local.open_input_stream(file_path, compression=None) as inp:
+        assert inp.read() == b"hello world"
+    with local.open_input_file(file_path) as ra:
+        assert ra.read() == b"hello world"
+
+    dir_info = local.get_file_info(str(tmp_path))
+    check(assert_type(dir_info, fs.FileInfo), fs.FileInfo)
+    check(assert_type(dir_info.type, fs.FileType), fs.FileType)
+    check(assert_type(dir_info.is_file, bool), bool)
+    check(assert_type(dir_info.path, str), str)
+    check(assert_type(dir_info.base_name, str), str)
+    check(assert_type(dir_info.extension, str), str)
+    assert_type(dir_info.size, int | None)
+    assert dir_info.size is None
+    assert_type(dir_info.mtime, dt.datetime | None)
+    assert_type(dir_info.mtime_ns, int | None)
+
+    file_info = local.get_file_info(file_path)
+    assert_type(file_info.size, int | None)
+    assert file_info.size == 11
+
+    constructed = fs.FileInfo(
+        "a/b.txt", fs.FileType.File, mtime=1.5, size=10
+    )
+    check(assert_type(constructed, fs.FileInfo), fs.FileInfo)
+    check(assert_type(fs.FileStats("a/b.txt"), fs.FileInfo), fs.FileInfo)
 
     selector = fs.FileSelector(str(tmp_path), recursive=True)
-    infos = local.get_file_info(selector)
-    check(assert_type(infos, list[fs.FileInfo]), list)
+    infos_sel = local.get_file_info(selector)
+    check(assert_type(infos_sel, list[fs.FileInfo]), list)
+    infos_list = local.get_file_info([file_path])
+    check(assert_type(infos_list, list[fs.FileInfo]), list)
+    infos_tuple = local.get_file_info((file_path,))
+    check(assert_type(infos_tuple, list[fs.FileInfo]), list)
+
+    subdir = str(tmp_path / "sub")
+    local.create_dir(subdir, recursive=True)
+    copied = str(tmp_path / "sub" / "copy.bin")
+    moved = str(tmp_path / "sub" / "moved.bin")
+    local.copy_file(file_path, copied)
+    local.move(copied, moved)
+    local.delete_file(moved)
+    local.delete_dir_contents(subdir, missing_dir_ok=True)
+    local.delete_dir(subdir)
+    check(assert_type(local.normalize_path(file_path), str), str)
 
     sub = fs.SubTreeFileSystem(str(tmp_path), local)
     check(assert_type(sub, fs.SubTreeFileSystem), fs.SubTreeFileSystem)
+    check(assert_type(sub.base_path, str), str)
+    check(assert_type(sub.base_fs, fs.FileSystem), fs.FileSystem)
 
     resolved_fs, resolved_path = fs.FileSystem.from_uri(tmp_path.as_uri())
     check(assert_type(resolved_fs, fs.FileSystem), fs.FileSystem)
     check(assert_type(resolved_path, str), str)
 
+    resolved_fs2, resolved_path2 = fs.FileSystem.from_uri(tmp_path)
+    check(assert_type(resolved_fs2, fs.FileSystem), fs.FileSystem)
+    check(assert_type(resolved_path2, str), str)
+
+    dest_file = tmp_path / "copied.bin"
+    fs.copy_files(Path(file_path), dest_file)
+    fs.copy_files(
+        file_path,
+        "copied2.bin",
+        source_filesystem=local,
+        destination_filesystem=tmp_path.as_uri(),
+    )
+
+    ensured = fs._ensure_filesystem(tmp_path.as_uri())
+    check(assert_type(ensured, fs.FileSystem), fs.FileSystem)
+
+    r_fs, r_path = fs._resolve_filesystem_and_path(tmp_path)
+    check(assert_type(r_fs, fs.FileSystem), fs.FileSystem)
+    check(assert_type(r_path, str), str)
+
+    buf = io.BytesIO(b"abc")
+    r_none, r_buf = fs._resolve_filesystem_and_path(buf)
+    assert_type(r_none, None)
+    assert r_none is None
+    check(assert_type(r_buf, io.BytesIO), io.BytesIO)
+
+
+def test_mock_and_py_filesystem() -> None:
+    mock = fs._MockFileSystem(dt.datetime.now(dt.timezone.utc))
+    check(assert_type(mock, fs._MockFileSystem), fs._MockFileSystem)
+
+    handler = _MinimalHandler(mock)
+    pyfs = fs.PyFileSystem(handler)
+    check(assert_type(pyfs, fs.PyFileSystem), fs.PyFileSystem)
+    check(assert_type(pyfs.handler, fs.FileSystemHandler), fs.FileSystemHandler)
+    check(assert_type(pyfs.type_name, str), str)
+
+
+def test_fsspec_handler() -> None:
+    fsspec = pytest.importorskip("fsspec")
+    mem_fs = fsspec.filesystem("memory")
+    handler = fs.FSSpecHandler(mem_fs)
+    check(assert_type(handler, fs.FSSpecHandler), fs.FSSpecHandler)
+    pyfs = fs.PyFileSystem(handler)
+    check(assert_type(pyfs, fs.PyFileSystem), fs.PyFileSystem)
+    check(assert_type(handler.get_type_name(), str), str)
+
+
+def test_optional_filesystems() -> None:
+    if TYPE_CHECKING:
+        s3 = fs.S3FileSystem(
+            region="us-east-1",
+            scheme=None,
+            default_metadata={"Content-Type": "text/plain"},
+            proxy_options={
+                "scheme": "http",
+                "host": "localhost",
+                "port": 8080,
+                "username": None,
+            },
+            retry_strategy=fs.AwsStandardS3RetryStrategy(max_attempts=5),
+        )
+        assert_type(s3, fs.S3FileSystem)
+        assert_type(s3.region, str)
+        assert_type(fs.S3FileSystem(proxy_options="http://localhost:8080"),
+                    fs.S3FileSystem)
+        assert_type(fs.AwsDefaultS3RetryStrategy(), fs.AwsDefaultS3RetryStrategy)
+        fs.initialize_s3(fs.S3LogLevel.Error, num_event_loop_threads=2)
+        assert_type(fs.resolve_s3_region("bucket"), str)
+
+        gcs = fs.GcsFileSystem(
+            anonymous=True,
+            scheme=None,
+            default_metadata={"Content-Type": "text/plain"},
+            retry_time_limit=dt.timedelta(seconds=10),
+        )
+        assert_type(gcs, fs.GcsFileSystem)
+        assert_type(gcs.default_bucket_location, str)
+        assert_type(gcs.project_id, str | None)
+
+        azure = fs.AzureFileSystem(
+            "myaccount",
+            blob_storage_scheme=None,
+            dfs_storage_scheme="https",
+        )
+        assert_type(azure, fs.AzureFileSystem)
+
+        hdfs = fs.HadoopFileSystem(
+            "localhost",
+            8020,
+            kerb_ticket=Path("/tmp/ticket"),
+            extra_conf={"k": "v"},
+        )
+        assert_type(hdfs, fs.HadoopFileSystem)
+        assert_type(
+            fs.HadoopFileSystem.from_uri("hdfs://localhost:8020"),
+            fs.HadoopFileSystem,
+        )
+
 
 def test_invalid_usage() -> None:
+    local = fs.LocalFileSystem()
     if TYPE_CHECKING:
         fs.FileSelector(123)  # type: ignore[arg-type]
+        local.equals(None)  # type: ignore[arg-type]
+        local.equals("local")  # type: ignore[arg-type]
+        fs.PyFileSystem(None)  # type: ignore[arg-type]
+
+        # FileSystem defines __eq__ without __hash__
+        _: Hashable = local  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
+
+        # Required arguments and keyword-only enforcement
+        fs.AzureFileSystem()  # type: ignore[call-arg]  # ty: ignore[missing-argument]  # noqa: E501
+        fs.AzureFileSystem("acct", "key")  # type: ignore[call-arg]  # ty: ignore[too-many-positional-arguments]  # noqa: E501
+        fs.HadoopFileSystem()  # type: ignore[call-arg]  # ty: ignore[missing-argument]  # noqa: E501
+        fs.HadoopFileSystem.from_uri(3)  # type: ignore[arg-type]
+
+        # S3FileSystem rejects tuples, invalid proxy dicts, invalid metadata, schemes
+        fs.S3FileSystem(
+            proxy_options=("http", "localhost", 9090)  # type: ignore[arg-type]
+        )
+        fs.S3FileSystem(
+            proxy_options={"host": "localhost", "port": 9090}  # type: ignore[arg-type]  # ty: ignore[missing-typed-dict-key]  # noqa: E501
+        )
+        fs.S3FileSystem(
+            default_metadata=["foo", "bar"]  # type: ignore[list-item]
+        )
+        fs.S3FileSystem(scheme="ftp")  # type: ignore[arg-type]

@@ -16,13 +16,15 @@
 # under the License.
 
 from _typeshed import StrPath
+from pyarrow._fs import FileSystem
+from pyarrow._stubs_typing import MetadataMapping
 
-from ._fs import FileSystem
+def _have_libhdfs() -> bool: ...
 
 class HadoopFileSystem(FileSystem):
     def __init__(
         self,
-        host: str | None = None,
+        host: str,
         port: int = 8020,
         *,
         user: str | None = None,
@@ -30,7 +32,7 @@ class HadoopFileSystem(FileSystem):
         buffer_size: int = 0,
         default_block_size: int | None = None,
         kerb_ticket: StrPath | None = None,
-        extra_conf: dict[str, str] | None = None,
+        extra_conf: MetadataMapping | None = None,
     ) -> None: ...
     @staticmethod
-    def from_uri(uri: str | int) -> HadoopFileSystem: ...  # type: ignore[override]
+    def from_uri(uri: str) -> HadoopFileSystem: ...  # type: ignore[override]

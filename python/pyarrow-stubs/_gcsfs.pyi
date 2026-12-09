@@ -16,9 +16,11 @@
 # under the License.
 
 import datetime as dt
+from typing import Literal
 
-from ._fs import FileSystem
-from .lib import KeyValueMetadata
+from pyarrow._fs import FileSystem
+from pyarrow._stubs_typing import KeyValueMetadataInput
+from pyarrow.lib import KeyValueMetadata
 
 class GcsFileSystem(FileSystem):
     def __init__(
@@ -29,13 +31,13 @@ class GcsFileSystem(FileSystem):
         target_service_account: str | None = None,
         credential_token_expiration: dt.datetime | None = None,
         default_bucket_location: str = "US",
-        scheme: str = "https",
+        scheme: Literal["http", "https"] | None = None,
         endpoint_override: str | None = None,
-        default_metadata: dict[str, str] | KeyValueMetadata | None = None,
+        default_metadata: KeyValueMetadataInput | KeyValueMetadata | None = None,
         retry_time_limit: dt.timedelta | None = None,
         project_id: str | None = None,
     ) -> None: ...
     @property
     def default_bucket_location(self) -> str: ...
     @property
-    def project_id(self) -> str: ...
+    def project_id(self) -> str | None: ...

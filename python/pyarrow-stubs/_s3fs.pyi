@@ -16,19 +16,18 @@
 # under the License.
 
 import enum
+from typing import Literal, NotRequired, TypedDict
 
-from collections.abc import Mapping, Sequence
-from typing import Any, Literal, NotRequired, Required, TypedDict
-
-from ._fs import FileSystem
-from .lib import KeyValueMetadata
+from pyarrow._fs import FileSystem
+from pyarrow._stubs_typing import KeyValueMetadataInput
+from pyarrow.lib import KeyValueMetadata
 
 class _ProxyOptions(TypedDict):
-    scheme: Required[Literal["http", "https"]]
-    host: Required[str]
-    port: Required[int]
-    username: NotRequired[str]
-    password: NotRequired[str]
+    scheme: Literal["http", "https"]
+    host: str
+    port: int
+    username: NotRequired[str | None]
+    password: NotRequired[str | None]
 
 class S3LogLevel(enum.IntEnum):
     Off = 0
@@ -65,26 +64,22 @@ class S3FileSystem(FileSystem):
         region: str | None = None,
         request_timeout: float | None = None,
         connect_timeout: float | None = None,
-        scheme: Literal["http", "https"] = "https",
+        scheme: Literal["http", "https"] | None = None,
         endpoint_override: str | None = None,
         background_writes: bool = True,
-        default_metadata: (
-            Mapping[Any, Any] | Sequence[Any] | KeyValueMetadata | None
-        ) = None,
+        default_metadata: KeyValueMetadataInput | KeyValueMetadata | None = None,
         role_arn: str | None = None,
         session_name: str | None = None,
         external_id: str | None = None,
         load_frequency: int = 900,
-        proxy_options: (
-            _ProxyOptions | Mapping[Any, Any] | tuple[Any, ...] | str | None
-        ) = None,
+        proxy_options: _ProxyOptions | str | None = None,
+        allow_delayed_open: bool = False,
         allow_bucket_creation: bool = False,
         allow_bucket_deletion: bool = False,
-        allow_delayed_open: bool = False,
         check_directory_existence_before_creation: bool = False,
-        tls_ca_file_path: str | None = None,
         retry_strategy: S3RetryStrategy = ...,
         force_virtual_addressing: bool = False,
+        tls_ca_file_path: str | None = None,
     ) -> None: ...
     @property
     def region(self) -> str: ...

@@ -151,9 +151,10 @@ executionEnvironments = [
 reportMissingModuleSource = false
 
 [tool.ty.analysis]
-# Modules that will be annotated in later PRs (GH-32609), and the optional
-# sparse dependency, which has no type hints. Treat them as Any.
+# Modules that will be annotated in later PRs (GH-32609), and optional
+# dependencies without type hints. Treat them as Any.
 replace-imports-with-any = [
+    "fsspec",
     "pyarrow.interchange.**",
     "sparse",
 ]
@@ -173,6 +174,7 @@ include = [
 [tool.ty.overrides.rules]
 # Some array and scalar classes override methods with a different signature at
 # runtime. Expression.__eq__ and __ne__ return an Expression rather than a bool.
+# HadoopFileSystem.from_uri returns HadoopFileSystem instead of (FileSystem, str).
 incompatible-method-override = "ignore"
 
 [[tool.ty.overrides]]
