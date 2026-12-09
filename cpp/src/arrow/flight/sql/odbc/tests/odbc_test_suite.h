@@ -278,7 +278,11 @@ static constexpr std::string_view kErrorStateS1004 = "S1004";
 static constexpr std::string_view kErrorStateS1010 = "S1010";
 static constexpr std::string_view kErrorStateS1090 = "S1090";
 static constexpr std::string_view kErrorStateS1C00 = "S1C00";
-// Returned by SQLGetDiagRec when the handle has no diagnostic record at all.
+// When SQLGetDiagRec finds no diagnostic record, it returns SQL_NO_DATA without
+// touching the caller's buffer, which GetOdbcErrorState() leaves zero-initialized: the
+// observed result is an empty string. Some Driver Managers instead report the generic
+// "no error" SQLSTATE in that case.
+static constexpr std::string_view kErrorStateEmpty = "";
 static constexpr std::string_view kErrorStateNoDiagnostic = "00000";
 
 /// Verify ODBC Error State
