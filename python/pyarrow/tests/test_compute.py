@@ -3257,6 +3257,65 @@ def test_select_k_table():
         pc.select_k_unstable(table, k=k, sort_keys=[("unknown", "ascending", "at_end")])
 
 
+def test_top_k_bottom_k():
+    arr = pa.array([1, 2, None, 0])
+    table = pa.table({"a": [1, 2, None], "b": [None, 0, 1]})
+
+    # null_placements defaults to "at_end" for every key
+    assert pc.top_k_unstable(table, k=2, sort_keys=["a"]).to_pylist() == [1, 0]
+    assert pc.bottom_k_unstable(
+        table, k=2, sort_keys=("a", "b")).to_pylist() == [0, 1]
+
+    # field references are accepted as sort keys
+    assert pc.top_k_unstable(
+        table, k=2, sort_keys=[pc.field("a")]).to_pylist() == [1, 0]
+    assert pc.bottom_k_unstable(
+        table, k=2, sort_keys=[pc.field("a"), pc.field("b")]).to_pylist() == [0, 1]
+
+    # null_placements is applied per key
+    tied = pa.table({"a": [1, None, 0, 0], "b": [1, 0, None, 1]})
+    assert pc.top_k_unstable(
+        tied, k=2, sort_keys=["a", "b"],
+        null_placements=["at_end", "at_start"]).to_pylist() == [0, 2]
+    assert pc.bottom_k_unstable(
+        tied, k=2, sort_keys=["a", "b"],
+        null_placements=["at_end", "at_start"]).to_pylist() == [2, 3]
+
+    # null_placements "at_start" is not ignored for array input
+    assert pc.top_k_unstable(arr, k=2, null_placements=[
+                             "at_start"]).to_pylist() == [2, 1]
+    assert pc.bottom_k_unstable(arr, k=2, null_placements=[
+                                "at_start"]).to_pylist() == [2, 3]
+
+    # lists are supported
+    assert pc.top_k_unstable([1, 2, None, 0], k=2).to_pylist() == [1, 0]
+    assert pc.bottom_k_unstable([1, 2, None, 0], k=2).to_pylist() == [3, 0]
+
+    for func in [pc.top_k_unstable, pc.bottom_k_unstable]:
+        sort_keys = ["a"]
+        with pytest.raises(ValueError, match="only supported for table-like"):
+            func(arr, k=2, sort_keys=sort_keys)
+        with pytest.raises(ValueError, match="only supported for table-like"):
+            func([1, 2, None, 0], 2, sort_keys=["a"])
+        with pytest.raises(ValueError, match="only supported for table-like"):
+            func(arr, k=2, sort_keys="a")
+        with pytest.raises(ValueError, match="must have one element"):
+            func(arr, k=2, null_placements=["at_start", "at_end"])
+        with pytest.raises(TypeError, match="must be list-like"):
+            func(arr, k=2, null_placements="at_start")
+        assert sort_keys == ["a"]  # list is not mutated
+        with pytest.raises(TypeError, match="must be list-like"):
+            func(table, k=2, sort_keys="a")
+        with pytest.raises(TypeError, match="must be list-like"):
+            func(table, k=2, sort_keys=b"a")
+        with pytest.raises(TypeError, match="must be list-like"):
+            func(table, k=2, sort_keys=["a"], null_placements="at_end")
+        with pytest.raises(ValueError, match="same length"):
+            func(table, k=2, sort_keys=["a", "b"], null_placements=["at_end"])
+        with pytest.raises(TypeError, match="'int' object is not iterable"):
+            func(arr, k=2, null_placements=1)
+
+
 def test_array_sort_indices():
     arr = pa.array([1, 2, None, 0])
     result = pc.array_sort_indices(arr)
