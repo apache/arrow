@@ -179,9 +179,24 @@ def test_local_filesystem(tmp_path: Path) -> None:
     check(assert_type(r_path, str), str)
 
     buf = io.BytesIO(b"abc")
-    r_none, r_buf = fs._resolve_filesystem_and_path(buf)
-    check(assert_type(r_none, None), type(None))
-    check(assert_type(r_buf, io.BytesIO), io.BytesIO)
+    resolved_buf = fs._resolve_filesystem_and_path(buf)
+    check(
+        assert_type(
+            resolved_buf, tuple[fs.FileSystem, str] | tuple[None, io.BytesIO]
+        ),
+        tuple,
+    )
+    assert resolved_buf == (None, buf)
+
+    def _resolve_union(
+        source: Path | io.BytesIO, maybe_fs: fs.FileSystem | None
+    ) -> tuple[fs.FileSystem, str] | tuple[None, Path | io.BytesIO]:
+        return fs._resolve_filesystem_and_path(source, maybe_fs)
+
+    r_u_fs, r_u_path = _resolve_union(tmp_path, local)
+    assert r_u_fs is not None
+    check(assert_type(r_u_fs, fs.FileSystem), fs.FileSystem)
+    check(assert_type(r_u_path, str | Path | io.BytesIO), str)
 
 
 def test_mock_and_py_filesystem() -> None:

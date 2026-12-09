@@ -61,7 +61,7 @@ def _ensure_filesystem(
     filesystem: _SupportedFileSystem | str, *, use_mmap: bool = False
 ) -> FileSystem: ...
 @overload
-def _resolve_filesystem_and_path(  # type: ignore[overload-overlap]
+def _resolve_filesystem_and_path(
     path: StrPath,
     filesystem: _SupportedFileSystem | str | None = None,
     *,
@@ -70,10 +70,10 @@ def _resolve_filesystem_and_path(  # type: ignore[overload-overlap]
 @overload
 def _resolve_filesystem_and_path(
     path: _FileT,
-    filesystem: None = None,
+    filesystem: _SupportedFileSystem | str | None = None,
     *,
     memory_map: bool = False,
-) -> tuple[None, _FileT]: ...
+) -> tuple[FileSystem, str] | tuple[None, _FileT]: ...
 def copy_files(
     source: StrPath,
     destination: StrPath,
