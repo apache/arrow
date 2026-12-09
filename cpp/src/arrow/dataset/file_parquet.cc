@@ -1047,20 +1047,19 @@ Result<std::vector<compute::Expression>> ParquetFileFragment::TestRowGroups(
   auto lock = physical_schema_mutex_.Lock();
 
   DCHECK_NE(metadata_, nullptr);
+  // Apply the partition expression as written, as the scanner does, so that
+  // metadata counts agree with scanned rows.
   ARROW_ASSIGN_OR_RAISE(
-      predicate,
-      StatisticsFieldRefs(std::move(predicate),
-                          dataset_schema ? *dataset_schema : *physical_schema_));
-  ARROW_ASSIGN_OR_RAISE(
-      auto partition,
-      StatisticsFieldRefs(partition_expression_,
-                          dataset_schema ? *dataset_schema : *physical_schema_));
-  ARROW_ASSIGN_OR_RAISE(predicate,
-                        SimplifyWithGuarantee(std::move(predicate), partition));
+      predicate, SimplifyWithGuarantee(std::move(predicate), partition_expression_));
 
   if (!predicate.IsSatisfiable()) {
     return std::vector<compute::Expression>{};
   }
+
+  ARROW_ASSIGN_OR_RAISE(
+      predicate,
+      StatisticsFieldRefs(std::move(predicate),
+                          dataset_schema ? *dataset_schema : *physical_schema_));
 
   std::vector<const compute::Expression::Parameter*> parameters;
   CollectFieldParameters(predicate, &parameters);

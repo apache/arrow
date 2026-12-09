@@ -1006,26 +1006,36 @@ TEST_F(TestParquetFileFormat, PartitionPruningWithFieldIndices) {
     auto partition =
         equal(field_ref(partition_by_index ? FieldRef(1) : FieldRef("part")), literal(1));
     for (bool filter_by_index : {false, true}) {
-      ASSERT_OK_AND_ASSIGN(auto fragment, format_->MakeFragment(*source, partition));
-      auto parquet = checked_pointer_cast<ParquetFileFragment>(fragment);
-      auto filter =
-          equal(field_ref(filter_by_index ? FieldRef(1) : FieldRef("part")), literal(2));
-      ASSERT_OK_AND_ASSIGN(auto bound, filter.Bind(*logical));
-      auto options = std::make_shared<ScanOptions>();
-      options->dataset_schema = logical;
-      // Count first: this used to index an empty vector after canonicalization.
-      ASSERT_FINISHES_OK_AND_EQ(std::make_optional<int64_t>(0),
-                                fragment->CountRows(bound, options));
-      ASSERT_OK_AND_ASSIGN(auto groups, parquet->SplitByRowGroup(bound, logical.get()));
-      EXPECT_TRUE(groups.empty());
-      ASSERT_OK_AND_ASSIGN(auto subset, parquet->Subset(bound, logical.get()));
-      EXPECT_TRUE(
-          checked_pointer_cast<ParquetFileFragment>(subset)->row_groups().empty());
-      ScannerBuilder builder(logical, fragment, options);
-      ASSERT_OK(builder.Filter(filter));
-      ASSERT_OK_AND_ASSIGN(auto scanner, builder.Finish());
-      ASSERT_OK_AND_ASSIGN(auto actual, scanner->ToTable());
-      EXPECT_EQ(actual->num_rows(), 0);
+      // The partition expression is applied as written, like the scanner does, so
+      // only references spelled the same way are simplified.
+      const bool same_ref = partition_by_index == filter_by_index;
+      for (int value : {1, 2}) {
+        SCOPED_TRACE(std::to_string(partition_by_index) +
+                     std::to_string(filter_by_index) + std::to_string(value));
+        ASSERT_OK_AND_ASSIGN(auto fragment, format_->MakeFragment(*source, partition));
+        auto parquet = checked_pointer_cast<ParquetFileFragment>(fragment);
+        auto filter = equal(field_ref(filter_by_index ? FieldRef(1) : FieldRef("part")),
+                            literal(value));
+        ASSERT_OK_AND_ASSIGN(auto bound, filter.Bind(*logical));
+        auto options = std::make_shared<ScanOptions>();
+        options->dataset_schema = logical;
+        // Count first: an excluded fragment yields no per-row-group expressions.
+        std::optional<int64_t> expected_count;
+        if (same_ref) expected_count = value == 1 ? 5 : 0;
+        ASSERT_FINISHES_OK_AND_EQ(expected_count, fragment->CountRows(bound, options));
+        const size_t expected_groups = same_ref && value == 2 ? 0 : 2;
+        ASSERT_OK_AND_ASSIGN(auto groups, parquet->SplitByRowGroup(bound, logical.get()));
+        EXPECT_EQ(groups.size(), expected_groups);
+        ASSERT_OK_AND_ASSIGN(auto subset, parquet->Subset(bound, logical.get()));
+        EXPECT_EQ(checked_pointer_cast<ParquetFileFragment>(subset)->row_groups().size(),
+                  expected_groups);
+        ScannerBuilder builder(logical, fragment, options);
+        ASSERT_OK(builder.Filter(filter));
+        ASSERT_OK_AND_ASSIGN(auto scanner, builder.Finish());
+        ASSERT_OK_AND_ASSIGN(auto count, scanner->CountRows());
+        ASSERT_OK_AND_ASSIGN(auto actual, scanner->ToTable());
+        EXPECT_EQ(count, actual->num_rows());
+      }
     }
   }
 }

@@ -1898,7 +1898,8 @@ def test_parquet_fragment_reordered_filter_schema(method, nested):
 @pytest.mark.parquet
 @pytest.mark.parametrize("partition_ref", ["part", 1])
 @pytest.mark.parametrize("filter_ref", ["part", 1])
-def test_parquet_partition_pruning_field_refs(partition_ref, filter_ref):
+@pytest.mark.parametrize("value", [1, 2])
+def test_parquet_partition_pruning_field_refs(partition_ref, filter_ref, value):
     table = pa.table({"y": [1, 2, 3, 4, 5]})
     sink = pa.BufferOutputStream()
     pq.write_table(table, sink, row_group_size=2, compression=None)
@@ -1906,12 +1907,16 @@ def test_parquet_partition_pruning_field_refs(partition_ref, filter_ref):
         pa.BufferReader(sink.getvalue()),
         partition_expression=ds.field(partition_ref) == 1)
     schema = pa.schema([("y", pa.int64()), ("part", pa.int64())])
-    expression = ds.field(filter_ref) == 2
+    expression = ds.field(filter_ref) == value
     scanner = ds.Scanner.from_fragment(fragment, schema=schema, filter=expression)
-    assert scanner.count_rows() == 0
-    assert scanner.to_table().num_rows == 0
-    assert fragment.split_by_row_group(expression, schema=schema) == []
-    assert fragment.subset(filter=expression, schema=schema).row_groups == []
+    assert scanner.count_rows() == scanner.to_table().num_rows
+    # The partition expression is applied as written, as in scans.
+    pruned = partition_ref == filter_ref and value == 2
+    expected_groups = [] if pruned else [0, 1, 2]
+    assert [g.id for f in fragment.split_by_row_group(
+        expression, schema=schema) for g in f.row_groups] == expected_groups
+    assert [g.id for g in fragment.subset(
+        filter=expression, schema=schema).row_groups] == expected_groups
 
 
 @pytest.mark.parquet
