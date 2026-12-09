@@ -259,7 +259,7 @@ _NumericOrTemporalScalar: TypeAlias = _NumericScalar | _TemporalScalar
 # instances, as these classes aren't generic. So the compute functions accept
 # any Array or ChunkedArray, and only the return types say which kind of array
 # the result is, e.g. a StringArray for a string input.
-_ScalarOrArray: TypeAlias = Scalar | Array | ChunkedArray
+_ScalarOrArray: TypeAlias = Scalar | ArrayOrChunkedArray
 # Python values that compute functions convert to arrays. Other values are
 # converted to scalars.
 _ArrayLike: TypeAlias = list[Any] | tuple[Any, ...] | NDArray[Any]
