@@ -384,6 +384,13 @@ template <typename Op>
 std::shared_ptr<ScalarFunction> MakeCompareFunction(std::string name, FunctionDoc doc) {
   auto func = std::make_shared<CompareFunction>(name, Arity::Binary(), std::move(doc));
 
+  // Comparing two NullType inputs always produces null Boolean values. The default
+  // intersection null handling propagates the output validity, so no value computation
+  // is needed.
+  DCHECK_OK(func->AddKernel(
+      {null(), null()}, boolean(),
+      [](KernelContext*, const ExecSpan&, ExecResult*) { return Status::OK(); }));
+
   DCHECK_OK(func->AddKernel(
       {boolean(), boolean()}, boolean(),
       applicator::ScalarBinary<BooleanType, BooleanType, BooleanType, Op>::Exec));
