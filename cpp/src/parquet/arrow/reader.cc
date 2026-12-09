@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cstring>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <span>
 #include <unordered_set>
@@ -87,20 +88,23 @@ namespace bit_util = arrow::bit_util;
 namespace parquet::arrow {
 namespace {
 
-::arrow::Result<std::shared_ptr<ArrayData>> ChunksToSingle(const ChunkedArray& chunked) {
+::arrow::Result<std::shared_ptr<ArrayData>> ChunksToSingle(const ChunkedArray& chunked,
+                                                           MemoryPool* pool) {
   switch (chunked.num_chunks()) {
     case 0: {
       ARROW_ASSIGN_OR_RAISE(std::shared_ptr<Array> array,
-                            ::arrow::MakeArrayOfNull(chunked.type(), 0));
+                            ::arrow::MakeArrayOfNull(chunked.type(), 0, pool));
       return array->data();
     }
     case 1:
       return chunked.chunk(0)->data();
-    default:
-      // ARROW-3762(wesm): If item reader yields a chunked array, we reject as
-      // this is not yet implemented
-      return Status::NotImplemented(
-          "Nested data conversions not implemented for chunked array outputs");
+    default: {
+      // GH-32723: A leaf reader can yield several chunks, e.g. one per row group for
+      // dictionaries. Concatenate fails if the merged data overflows the type.
+      ARROW_ASSIGN_OR_RAISE(std::shared_ptr<Array> array,
+                            ::arrow::Concatenate(chunked.chunks(), pool));
+      return array->data();
+    }
   }
 }
 
@@ -670,7 +674,8 @@ class ListReader : public ColumnReaderImpl {
           validity_buffer->Resize(bit_util::BytesForBits(validity_io.values_read)));
       validity_buffer->ZeroPadding();
     }
-    ARROW_ASSIGN_OR_RAISE(std::shared_ptr<ArrayData> item_chunk, ChunksToSingle(**out));
+    ARROW_ASSIGN_OR_RAISE(std::shared_ptr<ArrayData> item_chunk,
+                          ChunksToSingle(**out, ctx_->pool));
 
     std::vector<std::shared_ptr<Buffer>> buffers{
         validity_io.null_count > 0 ? validity_buffer : nullptr, offsets_buffer};
@@ -922,7 +927,8 @@ Status StructReader::BuildArray(int64_t length_upper_bound,
   for (auto& child : children_) {
     std::shared_ptr<ChunkedArray> field;
     RETURN_NOT_OK(child->BuildArray(validity_io.values_read, &field));
-    ARROW_ASSIGN_OR_RAISE(std::shared_ptr<ArrayData> array_data, ChunksToSingle(*field));
+    ARROW_ASSIGN_OR_RAISE(std::shared_ptr<ArrayData> array_data,
+                          ChunksToSingle(*field, ctx_->pool));
     children_array_data.push_back(std::move(array_data));
   }
 
@@ -1085,7 +1091,7 @@ Status GetReader(const SchemaField& field, const std::shared_ptr<Field>& arrow_f
       if (!schema_child_type.Equals(reader_child_type)) {
         child_field = child_field->WithType(child_reader->field()->type());
       }
-      child_fields.push_back(child_field);
+      child_fields.push_back(std::move(child_field));
       child_readers.emplace_back(std::move(child_reader));
     }
     if (child_fields.empty()) {
@@ -1220,27 +1226,40 @@ class RowGroupGenerator {
   explicit RowGroupGenerator(std::shared_ptr<FileReaderImpl> arrow_reader,
                              ::arrow::internal::Executor* cpu_executor,
                              std::vector<int> row_groups, std::vector<int> column_indices,
-                             int64_t min_rows_in_flight)
+                             int64_t min_rows_in_flight,
+                             std::vector<int64_t> evict_before_offsets)
       : arrow_reader_(std::move(arrow_reader)),
         cpu_executor_(cpu_executor),
         row_groups_(std::move(row_groups)),
         column_indices_(std::move(column_indices)),
         min_rows_in_flight_(min_rows_in_flight),
+        evict_before_offsets_(std::move(evict_before_offsets)),
         rows_in_flight_(0),
         index_(0),
-        readahead_index_(0) {}
+        readahead_index_(0) {
+    DCHECK(evict_before_offsets_.empty() ||
+           evict_before_offsets_.size() == row_groups_.size() + 1);
+  }
 
   ::arrow::Future<RecordBatchGenerator> operator()() {
     if (index_ >= row_groups_.size()) {
       return ::arrow::AsyncGeneratorEnd<RecordBatchGenerator>();
     }
-    index_++;
+    const size_t request_index = index_++;
     FillReadahead();
-    ReadRequest next = std::move(in_flight_reads_.front());
     DCHECK(!in_flight_reads_.empty());
+    ReadRequest next = std::move(in_flight_reads_.front());
     in_flight_reads_.pop();
     rows_in_flight_ -= next.num_rows;
-    return next.read;
+    if (evict_before_offsets_.empty()) {
+      return next.read;
+    }
+    auto reader = arrow_reader_;
+    return next.read.Then([reader, offset = evict_before_offsets_[request_index + 1]](
+                              RecordBatchGenerator generator) {
+      reader->parquet_reader()->EvictPreBufferedDataBefore(offset);
+      return generator;
+    });
   }
 
  private:
@@ -1257,8 +1276,7 @@ class RowGroupGenerator {
   }
 
   void FetchNext() {
-    size_t row_group_index = readahead_index_++;
-    int row_group = row_groups_[row_group_index];
+    int row_group = row_groups_[readahead_index_++];
     std::vector<int> column_indices = column_indices_;
     auto reader = arrow_reader_;
     int64_t num_rows =
@@ -1316,6 +1334,7 @@ class RowGroupGenerator {
   std::vector<int> row_groups_;
   std::vector<int> column_indices_;
   int64_t min_rows_in_flight_;
+  std::vector<int64_t> evict_before_offsets_;
   std::queue<ReadRequest> in_flight_reads_;
   int64_t rows_in_flight_;
   size_t index_;
@@ -1338,10 +1357,27 @@ FileReaderImpl::GetRecordBatchGenerator(std::shared_ptr<FileReader> reader,
                        reader_properties_.cache_options());
     END_PARQUET_CATCH_EXCEPTIONS
   }
+  std::vector<int64_t> evict_before_offsets;
+  if (reader_properties_.pre_buffer() && reader_properties_.auto_evict_read_cache() &&
+      !column_indices.empty() && !row_group_indices.empty()) {
+    const int64_t kNoMoreRanges = std::numeric_limits<int64_t>::max();
+    evict_before_offsets.resize(row_group_indices.size() + 1, kNoMoreRanges);
+    for (int64_t i = static_cast<int64_t>(row_group_indices.size()) - 1; i >= 0; --i) {
+      ARROW_ASSIGN_OR_RAISE(
+          auto ranges, reader_->GetReadRanges({row_group_indices[static_cast<size_t>(i)]},
+                                              column_indices));
+      int64_t rg_min = kNoMoreRanges;
+      for (const auto& range : ranges) {
+        rg_min = std::min(rg_min, range.offset);
+      }
+      evict_before_offsets[static_cast<size_t>(i)] =
+          std::min(evict_before_offsets[static_cast<size_t>(i + 1)], rg_min);
+    }
+  }
   ::arrow::AsyncGenerator<RowGroupGenerator::RecordBatchGenerator> row_group_generator =
       RowGroupGenerator(::arrow::internal::checked_pointer_cast<FileReaderImpl>(reader),
                         cpu_executor, row_group_indices, column_indices,
-                        rows_to_readahead);
+                        rows_to_readahead, std::move(evict_before_offsets));
   ::arrow::AsyncGenerator<std::shared_ptr<::arrow::RecordBatch>> concatenated =
       ::arrow::MakeConcatenatedGenerator(std::move(row_group_generator));
   WRAP_ASYNC_GENERATOR(std::move(concatenated));

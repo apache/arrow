@@ -4371,6 +4371,9 @@ def test_expression_construction():
     with pytest.raises(TypeError):
         field.isin(1)
 
+    with pytest.raises(TypeError, match="Argument 'other' has incorrect type"):
+        field.equals(None)
+
     with pytest.raises(pa.ArrowInvalid):
         field != object()
 
@@ -4628,3 +4631,44 @@ def test_winsorize():
     result = pc.winsorize(
         arr, options=pc.WinsorizeOptions(lower_limit=0.1, upper_limit=0.8))
     assert result.to_pylist() == [8, 4, 8, 8, 5, 3, 7, 2, 2, 6]
+
+
+def test_interval_between():
+    arr1 = pa.array(
+        [datetime.datetime(2020, 1, 1), None, datetime.datetime(1900, 12, 13)],
+        type=pa.timestamp('s')
+    )
+    arr2 = pa.array(
+        [datetime.datetime(2020, 5, 5), datetime.datetime(2020, 10, 1),
+         datetime.datetime(2020, 1, 1)],
+        type=pa.timestamp('s')
+    )
+    result = pc.month_day_nano_interval_between(arr1, arr2)
+    assert isinstance(result, pa.MonthDayNanoIntervalArray)
+    assert isinstance(result[0], pa.MonthDayNanoIntervalScalar)
+
+    result = pc.month_interval_between(arr1, arr2)
+    assert isinstance(result, pa.MonthIntervalArray)
+    assert isinstance(result[0], pa.MonthIntervalScalar)
+    assert str(result[0]) == "Month(months=4)"
+    assert result.to_pylist() == [pa.Month([4]), None, pa.Month([1429])]
+    assert result[1:].to_pylist() == [None, pa.Month([1429])]
+    assert result[:0].to_pylist() == []
+
+    result = pc.month_interval_between(arr2, arr1)
+    assert result.to_pylist() == [pa.Month([-4]), None, pa.Month([-1429])]
+
+    result = pc.day_time_interval_between(arr1, arr2)
+    assert isinstance(result, pa.DayTimeIntervalArray)
+    assert isinstance(result[0], pa.DayTimeIntervalScalar)
+    assert str(result[0]) == "DayTime(days=125, milliseconds=0)"
+    assert result.to_pylist() == [pa.DayTime([125, 0]),
+                                  None,
+                                  pa.DayTime([43483, 0])]
+    assert result[1:].to_pylist() == [None, pa.DayTime([43483, 0])]
+    assert result[:0].to_pylist() == []
+
+    result = pc.day_time_interval_between(arr2, arr1)
+    assert result.to_pylist() == [pa.DayTime([-125, 0]),
+                                  None,
+                                  pa.DayTime([-43483, 0])]

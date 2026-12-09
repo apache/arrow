@@ -23,7 +23,7 @@ import weakref
 try:
     import numpy as np
 except ImportError:
-    np = None
+    np = None  # type: ignore[assignment]
 import pytest
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -420,10 +420,9 @@ def test_to_pandas_empty_table():
     tm.assert_frame_equal(result, df.iloc[:0])
 
 
-@pytest.mark.pandas
-@pytest.mark.nopandas
+@pytest.mark.numpy
 def test_chunked_array_asarray():
-    # ensure this is tested both when pandas is present or not (ARROW-6564)
+    # Run with or without pandas (ARROW-6564).
 
     data = [
         pa.array([0]),
@@ -892,6 +891,23 @@ def test_recordbatch_from_struct_array():
             pa.array([None, 1.0], type=pa.float32()),
         ], ["ints", "floats"]
     ))
+
+
+def test_recordbatch_from_struct_array_with_list_offsets():
+    struct_type = pa.struct([("x", pa.int64()), ("y", pa.int64())])
+
+    list0 = [{"x": 1, "y": 2}, {"x": 3, "y": 4}]
+    list1 = [{"x": 5, "y": 6}]
+    list2 = [{"x": 7, "y": 8}, {"x": 9, "y": 10}]
+
+    arr = pa.array([list0, list1, list2], type=pa.list_(struct_type))
+
+    elem0 = arr[0]
+    batch = pa.RecordBatch.from_struct_array(elem0.values)
+
+    assert len(batch) == 2
+    assert batch.column("x").to_pylist() == [1, 3]
+    assert batch.column("y").to_pylist() == [2, 4]
 
 
 def test_recordbatch_to_struct_array():
