@@ -580,21 +580,17 @@ def _select_k_sort_keys(values, sort_keys, null_placements, order):
             "not str or bytes")
 
     if is_array_like:
-        if null_placements is None:
-            return [("dummy", order, "at_end")]
-        else:
-            null_placements = list(null_placements)
-            if len(null_placements) != 1:
-                raise ValueError(
-                    "null_placements must have one element for array input")
-            return [("dummy", order, null_placements[0])]
-
-    sort_keys = list(sort_keys) if sort_keys is not None else []
-    if null_placements is None:
-        null_placements = ["at_end"] * len(sort_keys)
+        sort_keys = ["dummy"]
     else:
-        null_placements = list(null_placements)
+        sort_keys = list(sort_keys) if sort_keys is not None else []
+    if null_placements is None:
+        return [(key, order, "at_end") for key in sort_keys]
+
+    null_placements = list(null_placements)
     if len(null_placements) != len(sort_keys):
+        if is_array_like:
+            raise ValueError(
+                "null_placements must have one element for array input")
         raise ValueError(
             "sort_keys and null_placements must have the same length")
     return [(key, order, null_placements[i]) for i, key in enumerate(sort_keys)]
