@@ -120,6 +120,9 @@ class NumericConverter : public PrimitiveConverter {
     if (in->type_id() == Type::NA) {
       return MakeArrayOfNull(out_type_, in->length(), pool_).Value(out);
     }
+    if (in->type_id() != Type::DICTIONARY) {
+      return GenericConversionError(*out_type_, " from ", *in->type());
+    }
     const auto& dict_array = GetDictionaryArray(in);
 
     using Builder = typename TypeTraits<T>::BuilderType;
@@ -159,6 +162,9 @@ class DecimalConverter : public PrimitiveConverter {
   Status Convert(const std::shared_ptr<Array>& in, std::shared_ptr<Array>* out) override {
     if (in->type_id() == Type::NA) {
       return MakeArrayOfNull(out_type_, in->length(), pool_).Value(out);
+    }
+    if (in->type_id() != Type::DICTIONARY) {
+      return GenericConversionError(*out_type_, " from ", *in->type());
     }
     const auto& dict_array = GetDictionaryArray(in);
 
@@ -238,6 +244,9 @@ class BinaryConverter : public PrimitiveConverter {
   Status Convert(const std::shared_ptr<Array>& in, std::shared_ptr<Array>* out) override {
     if (in->type_id() == Type::NA) {
       return MakeArrayOfNull(out_type_, in->length(), pool_).Value(out);
+    }
+    if (in->type_id() != Type::DICTIONARY) {
+      return GenericConversionError(*out_type_, " from ", *in->type());
     }
     const auto& dict_array = GetDictionaryArray(in);
 
