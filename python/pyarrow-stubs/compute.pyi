@@ -1147,7 +1147,7 @@ def coalesce(
     *values: _ComputeInput | _Literal, memory_pool: MemoryPool | None = None
 ) -> _ScalarOrArray | Expression: ...
 def if_else(
-    cond: _ComputeInput | bool | np.generic,
+    cond: _ComputeInput | bool | np.bool_,
     left: _ComputeInput | _Literal,
     right: _ComputeInput | _Literal,
     /,

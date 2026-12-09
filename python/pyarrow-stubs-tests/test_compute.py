@@ -845,6 +845,7 @@ def test_element_wise_functions() -> None:
         pc.add("a", 1)  # type: ignore[arg-type]
         pc.sqrt(dt.timedelta(days=1))  # type: ignore[arg-type]
         pc.if_else("yes", 1, 2)  # type: ignore[arg-type]
+        pc.if_else(np.int_(1), 1, 2)  # type: ignore[arg-type]
         pc.index_in([1, 2, 3], value_set=pa.scalar(2))  # type: ignore[arg-type]
         pc.cast(pa.table({"a": [1]}), pa.float32())  # type: ignore[arg-type]
         pc.cast(pc.field("a"), "int64")  # type: ignore[arg-type]
