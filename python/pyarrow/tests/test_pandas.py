@@ -237,6 +237,16 @@ class TestConvertMetadata:
         )
         _check_pandas_roundtrip(df, preserve_index=True)
 
+    def test_column_index_pyarrow_extension_dtype(self):
+        df = pd.DataFrame(
+            np.random.randn(5, 3),
+            columns=pd.array(["a", "b", "c"], dtype=pd.ArrowDtype(pa.large_string()))
+        )
+        _check_pandas_roundtrip(df, preserve_index=True)
+
+        df.columns = pd.array([1, 2, 3], pd.ArrowDtype(pa.int64()))
+        _check_pandas_roundtrip(df, preserve_index=True)
+
     def test_range_index_shortcut(self):
         # ARROW-1639
         index_name = 'foo'
