@@ -20,10 +20,9 @@ from typing import IO, Any, Literal
 
 import pandas as pd
 from _typeshed import StrPath
-from pyarrow import lib
-from pyarrow.lib import Table
+from pyarrow.lib import ChunkedArray, NativeFile, Table
 
-from ._feather import FeatherError as FeatherError
+from pyarrow._feather import FeatherError as FeatherError
 
 class FeatherDataset:
     path_or_paths: str | list[str]
@@ -40,22 +39,22 @@ class FeatherDataset:
 
 def check_chunked_overflow(name: str, col: Any) -> None: ...
 def write_feather(
-    df: pd.DataFrame | Table | lib.ChunkedArray,
-    dest: StrPath | IO[Any] | lib.NativeFile,
+    df: pd.DataFrame | Table | ChunkedArray,
+    dest: StrPath | IO[Any] | NativeFile,
     compression: Literal["zstd", "lz4", "uncompressed", "snappy"] | None = None,
     compression_level: int | None = None,
     chunksize: int | None = None,
     version: Literal[1, 2] = 2,
 ) -> None: ...
 def read_feather(
-    source: StrPath | IO[Any] | lib.NativeFile,
+    source: StrPath | IO[Any] | NativeFile,
     columns: list[str] | None = None,
     use_threads: bool = True,
     memory_map: bool = False,
     **kwargs: Any,
 ) -> pd.DataFrame: ...
 def read_table(
-    source: StrPath | IO[Any] | lib.NativeFile,
+    source: StrPath | IO[Any] | NativeFile,
     columns: Iterable[str | int] | None = None,
     memory_map: bool = False,
     use_threads: bool = True,

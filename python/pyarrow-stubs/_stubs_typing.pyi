@@ -32,6 +32,7 @@ from pyarrow.lib import (
     Int32Scalar,
     Int64Scalar,
     Int8Scalar,
+    NativeFile,
     UInt16Scalar,
     UInt32Scalar,
     UInt64Scalar,
@@ -146,8 +147,8 @@ class SupportsPyBuffer(Protocol):
 class SupportsReadWrite(SupportsRead[bytes], SupportsWrite[bytes], Protocol): ...
 
 # Sources and sinks of the IPC readers and writers
-IpcSource: TypeAlias = StrPath | bytes | lib.NativeFile | IOBase | SupportsPyBuffer
-IpcSink: TypeAlias = StrPath | lib.NativeFile | IOBase
+IpcSource: TypeAlias = StrPath | bytes | NativeFile | IOBase | SupportsPyBuffer
+IpcSink: TypeAlias = StrPath | NativeFile | IOBase
 
 class SupportsArrowStream(Protocol):
     def __arrow_c_stream__(self, requested_schema: Any = None, /) -> Any: ...

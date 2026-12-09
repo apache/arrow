@@ -17,7 +17,7 @@
 
 from typing import IO, Any, Literal, Self
 
-from .lib import (
+from pyarrow.lib import (
     Buffer,
     KeyValueMetadata,
     MemoryPool,

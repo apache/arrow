@@ -20,7 +20,7 @@ from typing import IO, Any, Literal, Self
 
 from _typeshed import StrPath
 
-from .lib import Buffer, NativeFile, Table, _Weakrefable
+from pyarrow.lib import Buffer, NativeFile, Table, _Weakrefable
 
 class FeatherError(Exception): ...
 

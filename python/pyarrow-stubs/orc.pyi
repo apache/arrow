@@ -20,8 +20,8 @@ from typing import IO, Any, Literal, Self
 
 from _typeshed import StrPath
 
-from . import _orc
-from .lib import KeyValueMetadata, NativeFile, RecordBatch, Schema, Table
+from pyarrow import _orc
+from pyarrow.lib import KeyValueMetadata, NativeFile, RecordBatch, Schema, Table
 
 class ORCFile:
     reader: _orc.ORCReader

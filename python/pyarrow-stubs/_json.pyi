@@ -19,7 +19,14 @@ from typing import IO, Any, Literal
 
 from _typeshed import StrPath
 
-from .lib import MemoryPool, NativeFile, RecordBatchReader, Schema, Table, _Weakrefable
+from pyarrow.lib import (
+    MemoryPool,
+    NativeFile,
+    RecordBatchReader,
+    Schema,
+    Table,
+    _Weakrefable,
+)
 
 class ReadOptions(_Weakrefable):
     use_threads: bool
