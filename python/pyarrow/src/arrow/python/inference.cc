@@ -472,11 +472,7 @@ class TypeInferrer {
       RETURN_NOT_OK(VisitNdarray(obj, keep_going));
     } else if (PyDict_Check(obj)) {
       RETURN_NOT_OK(VisitDict(obj));
-    } else if (PyList_Check(obj) ||
-               (PyTuple_Check(obj) &&
-                !PyObject_IsInstance(obj, PyTuple_GetItem(interval_types_.obj(), 0)) &&
-                !PyObject_IsInstance(obj, interval_month_types_.obj()) &&
-                !PyObject_IsInstance(obj, interval_day_time_types_.obj()))) {
+    } else if (PyList_Check(obj)) {
       RETURN_NOT_OK(VisitList(obj, keep_going));
     } else if (PyObject_IsInstance(obj, decimal_type_.obj())) {
       RETURN_NOT_OK(max_decimal_metadata_.Update(obj));
@@ -487,6 +483,8 @@ class TypeInferrer {
       ++interval_day_time_count_;
     } else if (PyObject_IsInstance(obj, interval_types_.obj())) {
       ++interval_count_;
+    } else if (PyTuple_Check(obj)) {
+      RETURN_NOT_OK(VisitList(obj, keep_going));
     } else if (internal::IsPyUuid(obj)) {
       ++uuid_count_;
       *keep_going = make_unions_;
