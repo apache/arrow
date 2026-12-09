@@ -49,6 +49,7 @@ from pyarrow._s3fs import (
     initialize_s3 as initialize_s3,
     resolve_s3_region as resolve_s3_region,
 )
+from pyarrow._stubs_typing import MetadataMapping
 from pyarrow.lib import KeyValueMetadata
 
 _SupportedFileSystem: TypeAlias = AbstractFileSystem | FileSystem
@@ -56,15 +57,6 @@ _FileT = TypeVar("_FileT")
 
 FileStats = FileInfo
 
-def copy_files(
-    source: StrPath,
-    destination: StrPath,
-    source_filesystem: _SupportedFileSystem | str | None = None,
-    destination_filesystem: _SupportedFileSystem | str | None = None,
-    *,
-    chunk_size: int = ...,
-    use_threads: bool = True,
-) -> None: ...
 def _ensure_filesystem(
     filesystem: _SupportedFileSystem | str, *, use_mmap: bool = False
 ) -> FileSystem: ...
@@ -82,6 +74,15 @@ def _resolve_filesystem_and_path(
     *,
     memory_map: bool = False,
 ) -> tuple[None, _FileT]: ...
+def copy_files(
+    source: StrPath,
+    destination: StrPath,
+    source_filesystem: _SupportedFileSystem | str | None = None,
+    destination_filesystem: _SupportedFileSystem | str | None = None,
+    *,
+    chunk_size: int = ...,
+    use_threads: bool = True,
+) -> None: ...
 
 class FSSpecHandler(FileSystemHandler):
     __hash__: ClassVar[None]  # type: ignore[assignment]
@@ -101,8 +102,8 @@ class FSSpecHandler(FileSystemHandler):
     def open_input_stream(self, path: str) -> NativeFile: ...
     def open_input_file(self, path: str) -> NativeFile: ...
     def open_output_stream(
-        self, path: str, metadata: KeyValueMetadata | None
+        self, path: str, metadata: MetadataMapping | KeyValueMetadata | None
     ) -> NativeFile: ...
     def open_append_stream(
-        self, path: str, metadata: KeyValueMetadata | None
+        self, path: str, metadata: MetadataMapping | KeyValueMetadata | None
     ) -> NativeFile: ...

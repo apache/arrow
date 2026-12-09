@@ -151,10 +151,9 @@ executionEnvironments = [
 reportMissingModuleSource = false
 
 [tool.ty.analysis]
-# Modules that will be annotated in later PRs (GH-32609), and optional
-# dependencies without type hints. Treat them as Any.
+# Modules that will be annotated in later PRs (GH-32609), and the optional
+# sparse dependency, which has no type hints. Treat them as Any.
 replace-imports-with-any = [
-    "fsspec",
     "pyarrow.interchange.**",
     "sparse",
 ]

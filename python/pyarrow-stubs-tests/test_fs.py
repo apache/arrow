@@ -19,6 +19,7 @@ from collections.abc import Hashable
 import datetime as dt
 import io
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import pytest
@@ -67,20 +68,20 @@ class _MinimalHandler(fs.FileSystemHandler):
     def copy_file(self, src: str, dest: str) -> None:
         self._inner.copy_file(src, dest)
 
-    def open_input_stream(self, path: str) -> pa.lib.NativeFile:
+    def open_input_stream(self, path: str) -> pa.NativeFile:
         return self._inner.open_input_stream(path)
 
-    def open_input_file(self, path: str) -> pa.lib.NativeFile:
+    def open_input_file(self, path: str) -> pa.NativeFile:
         return self._inner.open_input_file(path)
 
     def open_output_stream(
         self, path: str, metadata: pa.KeyValueMetadata | None
-    ) -> pa.lib.NativeFile:
+    ) -> pa.NativeFile:
         return self._inner.open_output_stream(path, metadata=metadata)
 
     def open_append_stream(
         self, path: str, metadata: pa.KeyValueMetadata | None
-    ) -> pa.lib.NativeFile:
+    ) -> pa.NativeFile:
         return self._inner.open_append_stream(path, metadata=metadata)
 
     def normalize_path(self, path: str) -> str:
@@ -101,7 +102,9 @@ def test_local_filesystem(tmp_path: Path) -> None:
         file_path, metadata=pa.KeyValueMetadata({"k": "v"})
     ) as app:
         app.write(b" world")
-    with local.open_input_stream(file_path, compression=None) as inp:
+    with local.open_input_stream(
+        file_path, compression=None, buffer_size=1024
+    ) as inp:
         assert inp.read() == b"hello world"
     with local.open_input_file(file_path) as ra:
         assert ra.read() == b"hello world"
@@ -113,13 +116,12 @@ def test_local_filesystem(tmp_path: Path) -> None:
     check(assert_type(dir_info.path, str), str)
     check(assert_type(dir_info.base_name, str), str)
     check(assert_type(dir_info.extension, str), str)
-    assert_type(dir_info.size, int | None)
-    assert dir_info.size is None
-    assert_type(dir_info.mtime, dt.datetime | None)
-    assert_type(dir_info.mtime_ns, int | None)
+    check(assert_type(dir_info.size, int | None), type(None))
+    check(assert_type(dir_info.mtime, dt.datetime | None), dt.datetime)
+    check(assert_type(dir_info.mtime_ns, int | None), int)
 
     file_info = local.get_file_info(file_path)
-    assert_type(file_info.size, int | None)
+    check(assert_type(file_info.size, int | None), int)
     assert file_info.size == 11
 
     constructed = fs.FileInfo(
@@ -178,8 +180,7 @@ def test_local_filesystem(tmp_path: Path) -> None:
 
     buf = io.BytesIO(b"abc")
     r_none, r_buf = fs._resolve_filesystem_and_path(buf)
-    assert_type(r_none, None)
-    assert r_none is None
+    check(assert_type(r_none, None), type(None))
     check(assert_type(r_buf, io.BytesIO), io.BytesIO)
 
 
@@ -203,51 +204,86 @@ def test_fsspec_handler() -> None:
     check(assert_type(pyfs, fs.PyFileSystem), fs.PyFileSystem)
     check(assert_type(handler.get_type_name(), str), str)
 
+    with handler.open_output_stream("test.bin", metadata={}) as out:
+        out.write(b"data")
 
-def test_optional_filesystems() -> None:
     if TYPE_CHECKING:
-        s3 = fs.S3FileSystem(
-            region="us-east-1",
-            scheme=None,
-            default_metadata={"Content-Type": "text/plain"},
-            proxy_options={
-                "scheme": "http",
-                "host": "localhost",
-                "port": 8080,
-                "username": None,
-            },
-            retry_strategy=fs.AwsStandardS3RetryStrategy(max_attempts=5),
-        )
-        assert_type(s3, fs.S3FileSystem)
-        assert_type(s3.region, str)
-        assert_type(fs.S3FileSystem(proxy_options="http://localhost:8080"),
-                    fs.S3FileSystem)
-        assert_type(fs.AwsDefaultS3RetryStrategy(), fs.AwsDefaultS3RetryStrategy)
+        _: Hashable = handler  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
+
+
+def test_s3_filesystem() -> None:
+    pytest.importorskip("pyarrow._s3fs")
+
+    metadata: dict[str, str] = {"Content-Type": "text/plain"}
+    proxy_opts = {"scheme": "http", "host": "localhost", "port": 8080}
+    retry = fs.AwsStandardS3RetryStrategy(max_attempts=5)
+    check(assert_type(retry, fs.AwsStandardS3RetryStrategy),
+          fs.AwsStandardS3RetryStrategy)
+    check(assert_type(fs.AwsDefaultS3RetryStrategy(),
+                      fs.AwsDefaultS3RetryStrategy),
+          fs.AwsDefaultS3RetryStrategy)
+    check(assert_type(fs.S3LogLevel(2), fs.S3LogLevel), fs.S3LogLevel)
+
+    s3 = fs.S3FileSystem(
+        anonymous=True,
+        region="us-east-1",
+        scheme=None,
+        default_metadata=metadata,
+        proxy_options=proxy_opts,
+        retry_strategy=retry,
+    )
+    check(assert_type(s3, fs.S3FileSystem), fs.S3FileSystem)
+    check(assert_type(s3.region, str), str)
+
+    s3_uri_proxy = fs.S3FileSystem(
+        anonymous=True,
+        region="us-east-1",
+        proxy_options="http://localhost:8080",
+    )
+    check(assert_type(s3_uri_proxy, fs.S3FileSystem), fs.S3FileSystem)
+
+    if TYPE_CHECKING:
         fs.initialize_s3(fs.S3LogLevel.Error, num_event_loop_threads=2)
         assert_type(fs.resolve_s3_region("bucket"), str)
 
-        gcs = fs.GcsFileSystem(
-            anonymous=True,
-            scheme=None,
-            default_metadata={"Content-Type": "text/plain"},
-            retry_time_limit=dt.timedelta(seconds=10),
-        )
-        assert_type(gcs, fs.GcsFileSystem)
-        assert_type(gcs.default_bucket_location, str)
-        assert_type(gcs.project_id, str | None)
 
-        azure = fs.AzureFileSystem(
-            "myaccount",
-            blob_storage_scheme=None,
-            dfs_storage_scheme="https",
-        )
-        assert_type(azure, fs.AzureFileSystem)
+def test_gcs_filesystem() -> None:
+    pytest.importorskip("pyarrow._gcsfs")
 
+    metadata: dict[bytes, bytes] = {b"Content-Type": b"text/plain"}
+    gcs = fs.GcsFileSystem(
+        anonymous=True,
+        scheme=None,
+        default_metadata=metadata,
+        retry_time_limit=dt.timedelta(seconds=10),
+    )
+    check(assert_type(gcs, fs.GcsFileSystem), fs.GcsFileSystem)
+    check(assert_type(gcs.default_bucket_location, str), str)
+    check(assert_type(gcs.project_id, str | None), type(None))
+
+    gcs_proj = fs.GcsFileSystem(anonymous=True, project_id="test-project")
+    check(assert_type(gcs_proj.project_id, str | None), str)
+
+
+def test_azure_filesystem() -> None:
+    pytest.importorskip("pyarrow._azurefs")
+
+    azure = fs.AzureFileSystem(
+        "myaccount",
+        blob_storage_scheme=None,
+        dfs_storage_scheme="https",
+    )
+    check(assert_type(azure, fs.AzureFileSystem), fs.AzureFileSystem)
+
+
+def test_hadoop_filesystem() -> None:
+    if TYPE_CHECKING:
+        extra_conf: dict[str, str] = {"k": "v"}
         hdfs = fs.HadoopFileSystem(
             "localhost",
             8020,
             kerb_ticket=Path("/tmp/ticket"),
-            extra_conf={"k": "v"},
+            extra_conf=extra_conf,
         )
         assert_type(hdfs, fs.HadoopFileSystem)
         assert_type(
@@ -273,12 +309,14 @@ def test_invalid_usage() -> None:
         fs.HadoopFileSystem()  # type: ignore[call-arg]  # ty: ignore[missing-argument]  # noqa: E501
         fs.HadoopFileSystem.from_uri(3)  # type: ignore[arg-type]
 
-        # S3FileSystem rejects tuples, invalid proxy dicts, invalid metadata, schemes
+        # S3FileSystem rejects tuples, non-dict mappings, invalid metadata, schemes
         fs.S3FileSystem(
             proxy_options=("http", "localhost", 9090)  # type: ignore[arg-type]
         )
         fs.S3FileSystem(
-            proxy_options={"host": "localhost", "port": 9090}  # type: ignore[arg-type]  # ty: ignore[missing-typed-dict-key]  # noqa: E501
+            proxy_options=MappingProxyType(  # type: ignore[arg-type]
+                {"scheme": "http", "host": "localhost", "port": 8080}
+            )
         )
         fs.S3FileSystem(
             default_metadata=["foo", "bar"]  # type: ignore[list-item]
