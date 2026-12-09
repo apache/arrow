@@ -80,7 +80,8 @@ class NumbaRead:
                 for i in range(len(a)):
                     v = a[i]
                     if v is not None:
-                        total += v[0]
+                        high, low = v
+                        total += low
                 return total
         elif _is_var_width(READ_TYPES[arrow_type]):
             @nb.njit

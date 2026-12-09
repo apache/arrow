@@ -20,7 +20,7 @@
 A buffer's state (pool, size, capacity, data pointer) is a ``BUFFER_STATE``
 slot in the payload of the array builder that owns it; that builder's NRT
 destructor frees the pool. Values (or bits, for booleans) are appended one at
-a time, and growth doubles the capacity.
+a time; a full buffer grows to twice the size it needs.
 """
 
 from __future__ import annotations
@@ -75,7 +75,6 @@ def init_ll(builder: ir.IRBuilder, value_type: pa.DataType, slot: ir.Value,
         Pool buffer the slot owns from here.
     """
     builder.store(pool, cgutils.gep(builder, slot, 0, POOL))
-    builder.store(ir.Constant(int64_t, 0), cgutils.gep(builder, slot, 0, SIZE))
     _refresh_ll(builder, value_type, slot)
 
 

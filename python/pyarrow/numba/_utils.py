@@ -56,7 +56,6 @@ def _arrow_type_to_nb_type(ty: pa.DataType) -> nbt.Type:
             or pa.types.is_timestamp(ty) or pa.types.is_duration(ty)):
         return nbt.int64
     if pa.types.is_boolean(ty):
-        # bit-packed values: readable as validity, not as elements
         return nbt.boolean
     raise TypeError(f'Unsupported PyArrow type {ty}')
 

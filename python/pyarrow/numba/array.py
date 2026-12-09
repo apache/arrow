@@ -93,8 +93,7 @@ for _field in ("length", "null_count", "offset"):
     nbext.make_attribute_wrapper(PyArrowArrayType, _field, _field)
 
 
-# The C ABI's ten fields; _capsule.ArrowArray is the authority. Everything is
-# word-sized, so a mismatch only shows up as wrong data, not a crash.
+# The C ABI's ten fields, in the order of ArrowArray in arrow/c/abi.h.
 _ARRAY_FIELDS = (
     ("length", nbt.int64),
     ("null_count", nbt.int64),

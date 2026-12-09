@@ -74,8 +74,6 @@ def array_from(obj: object, concat: bool = True) -> pa.Array:
     concat : bool, default True
         Whether to copy a multi-chunk stream into one array.
     """
-    if isinstance(obj, pa.Array):
-        return obj
     data = _imported(obj)
     if isinstance(data, pa.Array):
         return data
