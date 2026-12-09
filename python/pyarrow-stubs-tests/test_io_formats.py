@@ -131,6 +131,9 @@ def test_ipc() -> None:
     batch = pa.record_batch([pa.array([1, 2])], names=["a"])
     sink = pa.BufferOutputStream()
     opts = ipc.IpcWriteOptions(compression="zstd")
+    check(assert_type(opts.metadata_version, ipc.MetadataVersion),
+          ipc.MetadataVersion)
+    check(assert_type(opts.compression, str | None), str)
     with ipc.new_stream(sink, batch.schema, options=opts) as writer:
         writer.write_batch(batch)
     buf = sink.getvalue()
@@ -139,6 +142,21 @@ def test_ipc() -> None:
         check(assert_type(reader.schema, pa.Schema), pa.Schema)
         table = reader.read_all()
         check(assert_type(table, pa.Table), pa.Table)
+
+    # File footer metadata is read back as a dict of bytes
+    sink = pa.BufferOutputStream()
+    with ipc.new_file(sink, batch.schema, metadata={b"k": b"v"}) as writer:
+        writer.write_batch(batch)
+    with ipc.open_file(sink.getvalue()) as file_reader:
+        metadata = file_reader.metadata
+        check(assert_type(metadata, dict[bytes, bytes] | None), dict)
+
+    # Any object with __arrow_c_stream__
+    check(assert_type(pa.RecordBatchReader.from_stream(table), pa.RecordBatchReader),
+          pa.RecordBatchReader)
+
+    if TYPE_CHECKING:
+        pa.RecordBatchReader.from_stream([1, 2])  # type: ignore[arg-type]
 
 
 def test_csv_and_json() -> None:

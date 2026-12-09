@@ -21,7 +21,8 @@ from io import IOBase
 from typing import Any, Literal, NamedTuple, Self
 
 import pandas as pd
-from pyarrow._stubs_typing import SupportPyBuffer
+from _typeshed import StrPath
+from pyarrow._stubs_typing import SupportPyBuffer, SupportsArrowStream
 from pyarrow.lib import (
     Buffer,
     BufferReader,
@@ -80,10 +81,13 @@ class IpcReadOptions(_Weakrefable):
     ) -> None: ...
 
 class IpcWriteOptions(_Weakrefable):
-    metadata_version: Any
+    metadata_version: MetadataVersion
     allow_64bit: bool
     use_legacy_format: bool
-    compression: Any
+    @property
+    def compression(self) -> str | None: ...
+    @compression.setter
+    def compression(self, value: Codec | str | None) -> None: ...
     use_threads: bool
     emit_dictionary_deltas: bool
     unify_dictionaries: bool
@@ -154,7 +158,7 @@ class _RecordBatchStreamWriter(_CRecordBatchWriter):
     def _metadata_version(self) -> MetadataVersion: ...
     def _open(
         self,
-        sink: Any,
+        sink: StrPath | NativeFile | IOBase,
         schema: Schema,
         options: IpcWriteOptions = ...,
     ) -> None: ...
@@ -177,7 +181,7 @@ class RecordBatchReader(_ReadPandasMixin, _Weakrefable):
     def close(self) -> None: ...
     def __enter__(self) -> Self: ...
     def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None: ...
-    def cast(self, target_schema: Schema) -> Self: ...
+    def cast(self, target_schema: Schema) -> RecordBatchReader: ...
     def _export_to_c(self, out_ptr: int) -> None: ...
     @staticmethod
     def _import_from_c(in_ptr: int) -> RecordBatchReader: ...
@@ -187,7 +191,9 @@ class RecordBatchReader(_ReadPandasMixin, _Weakrefable):
     @staticmethod
     def _import_from_c_capsule(stream: CapsuleType) -> RecordBatchReader: ...
     @staticmethod
-    def from_stream(data: Any, schema: Schema | None = None) -> RecordBatchReader: ...
+    def from_stream(
+        data: SupportsArrowStream, schema: Schema | None = None
+    ) -> RecordBatchReader: ...
     @staticmethod
     def from_batches(
         schema: Schema, batches: Iterable[RecordBatch]
@@ -198,20 +204,28 @@ class _RecordBatchStreamReader(RecordBatchReader):
     def stats(self) -> ReadStats: ...
     def _open(
         self,
-        source: Any,
-        options: IpcReadOptions | None = ...,
+        source: StrPath | NativeFile | IOBase | SupportPyBuffer,
+        options: IpcReadOptions = ...,
         memory_pool: MemoryPool | None = None,
-    ) -> Self: ...
+    ) -> None: ...
 
-class _RecordBatchFileWriter(_RecordBatchStreamWriter): ...
+class _RecordBatchFileWriter(_RecordBatchStreamWriter):
+    def _open(
+        self,
+        sink: StrPath | NativeFile | IOBase,
+        schema: Schema,
+        options: IpcWriteOptions = ...,
+        metadata: Mapping[str | bytes, str | bytes] | KeyValueMetadata | None = None,
+    ) -> None: ...
 
 class RecordBatchWithMetadata(NamedTuple):
     batch: RecordBatch
-    custom_metadata: KeyValueMetadata
+    custom_metadata: KeyValueMetadata | None
 
 class _RecordBatchFileReader(_ReadPandasMixin, _Weakrefable):
     @property
     def num_record_batches(self) -> int: ...
+    def count_rows(self) -> int: ...
     def get_batch(self, i: int) -> RecordBatch: ...
 
     get_record_batch = get_batch
@@ -224,14 +238,14 @@ class _RecordBatchFileReader(_ReadPandasMixin, _Weakrefable):
     @property
     def stats(self) -> ReadStats: ...
     @property
-    def metadata(self) -> KeyValueMetadata | None: ...
+    def metadata(self) -> dict[bytes, bytes] | None: ...
     def _open(
         self,
-        source: Any,
+        source: StrPath | NativeFile | IOBase | SupportPyBuffer,
         footer_offset: int | None = None,
-        options: IpcReadOptions | None = ...,
+        options: IpcReadOptions = ...,
         memory_pool: MemoryPool | None = None,
-    ) -> Self: ...
+    ) -> None: ...
 
 def get_tensor_size(tensor: Tensor) -> int: ...
 def get_record_batch_size(batch: RecordBatch) -> int: ...
