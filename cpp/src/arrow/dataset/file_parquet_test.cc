@@ -332,8 +332,8 @@ TEST_F(TestParquetFileFormat, PredicatePushdownWithCast) {
     auto source = GetFileSource(reader.get());
     auto expected = TableFromJSON(dataset_schema, {test.expected});
     ASSERT_OK_AND_ASSIGN(auto control, format_->MakeFragment(*source));
-    ASSERT_OK_AND_ASSIGN(auto expected_count,
-                         control->CountRows(string_filter, options).result());
+    ASSERT_FINISHES_OK_AND_ASSIGN(auto expected_count,
+                                  control->CountRows(string_filter, options));
     if (batch->column(0)->null_count() == 0) {
       ASSERT_EQ(expected_count, std::make_optional<int64_t>(0));
     }
