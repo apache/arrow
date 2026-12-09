@@ -15,7 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import datetime as dt
 from collections.abc import Sequence
+from decimal import Decimal
 from typing import Any, Literal, Protocol, TypeAlias
 
 import numpy as np
@@ -31,9 +33,81 @@ NullPlacement: TypeAlias = Literal["at_start", "at_end"]
 NullSelectionBehavior: TypeAlias = Literal["drop", "emit_null"]
 TimeUnit: TypeAlias = Literal["s", "ms", "us", "ns"]
 
+JoinType: TypeAlias = Literal[
+    "left semi",
+    "right semi",
+    "left anti",
+    "right anti",
+    "inner",
+    "left outer",
+    "right outer",
+    "full outer",
+]
+
+_Aggregation: TypeAlias = Literal[
+    "all",
+    "any",
+    "approximate_median",
+    "count",
+    "count_all",
+    "count_distinct",
+    "distinct",
+    "first",
+    "first_last",
+    "kurtosis",
+    "last",
+    "list",
+    "max",
+    "mean",
+    "min",
+    "min_max",
+    "one",
+    "pivot_wider",
+    "product",
+    "skew",
+    "stddev",
+    "sum",
+    "tdigest",
+    "variance",
+]
+_AggregationPrefixed: TypeAlias = Literal[
+    "hash_all",
+    "hash_any",
+    "hash_approximate_median",
+    "hash_count",
+    "hash_count_all",
+    "hash_count_distinct",
+    "hash_distinct",
+    "hash_first",
+    "hash_first_last",
+    "hash_kurtosis",
+    "hash_last",
+    "hash_list",
+    "hash_max",
+    "hash_mean",
+    "hash_min",
+    "hash_min_max",
+    "hash_one",
+    "hash_pivot_wider",
+    "hash_product",
+    "hash_skew",
+    "hash_stddev",
+    "hash_sum",
+    "hash_tdigest",
+    "hash_variance",
+]
+AggregationName: TypeAlias = _Aggregation | _AggregationPrefixed | str
+
 Mask: TypeAlias = Sequence[bool | None] | NDArray[np.bool_] | Array | ChunkedArray
 Indices: TypeAlias = (
     Sequence[int | None] | NDArray[np.integer[Any]] | Array | ChunkedArray
+)
+
+# Python literals that compute functions and the scalar operators convert to
+# scalars. float covers int
+NumericLiteral: TypeAlias = float | Decimal | np.number[Any]
+TemporalLiteral: TypeAlias = (
+    dt.date | dt.time | dt.timedelta | np.datetime64 | np.timedelta64
 )
 
 class SupportsArrowStream(Protocol):
