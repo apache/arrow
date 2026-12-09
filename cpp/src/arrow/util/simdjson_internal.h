@@ -25,6 +25,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <simdjson.h>
@@ -283,6 +284,7 @@ inline Result<simdjson::ondemand::json_type> GetJsonType(
 // Result<bool> because peeking the nonRootScalar can fail (parsed lazily)
 ARROW_EXPORT Result<bool> IsJsonNull(simdjson::ondemand::value& value);
 
+// Unwrap JSON value as the given type (for example `int64_t` or `std::string_view`)
 template <typename SimdjsonValueType>
 Result<SimdjsonValueType> GetJsonAs(simdjson::ondemand::value& value) {
   ARROW_ASSIGN_OR_RAISE(auto json_type, GetJsonType(value));
@@ -301,6 +303,63 @@ Result<SimdjsonValueType> GetJsonAs(simdjson::ondemand::value& value) {
     }
     return typed_value;
   }
+}
+
+namespace detail {
+
+template <typename T>
+struct JsonToVariantTraits;
+
+template <>
+struct JsonToVariantTraits<std::string> {
+  using UnwrapType = std::string_view;
+  static constexpr auto kJsonType = simdjson::ondemand::json_type::string;
+};
+
+template <>
+struct JsonToVariantTraits<int64_t> {
+  using UnwrapType = int64_t;
+  static constexpr auto kJsonType = simdjson::ondemand::json_type::number;
+};
+
+// TODO implement JsonToVariantTraits for other types when necessary (bool...)
+
+template <typename Variant, typename... Ts>
+struct JsonToVariantImpl;
+
+template <typename Variant>
+struct JsonToVariantImpl<Variant> {
+  static Result<Variant> Unwrap(simdjson::ondemand::json_type type,
+                                simdjson::ondemand::value& value) {
+    return Status::Invalid("Unexpected JSON type ",
+                           ::arrow::internal::JsonTypeName(type));
+  }
+};
+
+template <typename Variant, typename T, typename... OtherTs>
+struct JsonToVariantImpl<Variant, T, OtherTs...> {
+  static Result<Variant> Unwrap(simdjson::ondemand::json_type type,
+                                simdjson::ondemand::value& value) {
+    using Traits = JsonToVariantTraits<T>;
+    if (type == Traits::kJsonType) {
+      ARROW_ASSIGN_OR_RAISE(auto unwrapped,
+                            GetJsonAs<typename Traits::UnwrapType>(value));
+      return Variant(T(std::move(unwrapped)));
+    }
+    // Try other types
+    return JsonToVariantImpl<Variant, OtherTs...>::Unwrap(type, value);
+  }
+};
+
+}  // namespace detail
+
+// Unwrap JSON value as a variant of the given types
+// (for example `std::variant<int64_t, std::string>`)
+template <typename... Ts>
+Result<std::variant<Ts...>> GetJsonAsVariant(simdjson::ondemand::value& value) {
+  ARROW_ASSIGN_OR_RAISE(
+      auto type, ResolveSimdjsonResult(value.type(), "Failed to determine JSON type"));
+  return detail::JsonToVariantImpl<std::variant<Ts...>, Ts...>::Unwrap(type, value);
 }
 
 template <typename T>
