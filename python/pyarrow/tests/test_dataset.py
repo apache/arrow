@@ -661,7 +661,6 @@ def test_head(dataset, dataset_reader):
     result = fragment.head(1024, columns=['i64']).to_pydict()
     assert result == {'i64': list(range(5))}
 
-# ARROW-#55295: Check for negative num_rows
 
 
 @pytest.mark.parquet
