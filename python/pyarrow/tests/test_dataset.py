@@ -662,7 +662,6 @@ def test_head(dataset, dataset_reader):
     assert result == {'i64': list(range(5))}
 
 
-
 @pytest.mark.parquet
 def test_head_negative_num_rows(dataset):
     with pytest.raises(pa.ArrowInvalid, match="num_rows must be non-negative"):
