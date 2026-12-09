@@ -247,6 +247,13 @@ def test_functions() -> None:
     check(assert_type(func.kernels, list[pc.ScalarKernel]), list)
     check(assert_type(func.kernels[0], pc.ScalarKernel), pc.ScalarKernel)
 
+    in_types = {"x": pa.int64()}
+    pc.register_scalar_function(
+        lambda ctx, x: x, "stubs_test_identity",
+        {"summary": "identity", "description": "Return the input."},
+        in_types, pa.int64(),
+    )
+
 
 def test_options() -> None:
     # Cast options
