@@ -77,6 +77,9 @@ def test_array() -> None:
     bool_mask = cast(pa.BooleanArray, pa.array([True, False, True]))
     check(assert_type(arr.filter(bool_mask), pa.Int64Array), pa.Int64Array)
 
+    chunked = pa.chunked_array([[0, 1, 2]])
+    check(assert_type(arr.take(chunked), pa.ChunkedArray), pa.ChunkedArray)
+
 
 def test_array_constructors() -> None:
     check(assert_type(pa.array([1, 2]), pa.Array), pa.Int64Array)

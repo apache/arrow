@@ -37,6 +37,7 @@ from pyarrow._stubs_typing import (
     Indices,
     MapsAsPydicts,
     Mask,
+    NonChunkedIndices,
     NullEncoding,
     NullPlacement,
     NullSelectionBehavior,
@@ -211,7 +212,10 @@ class Array(_PandasConvertible[pd.Series]):
     @overload
     def __getitem__(self, key: builtins.slice) -> Self: ...
     def slice(self, offset: int = 0, length: int | None = None) -> Self: ...
-    def take(self, indices: Indices) -> Self: ...
+    @overload
+    def take(self, indices: ChunkedArray) -> ChunkedArray: ...
+    @overload
+    def take(self, indices: NonChunkedIndices) -> Self: ...
     def drop_null(self) -> Self: ...
     def filter(
         self,

@@ -15,9 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import Mapping, Sequence
 import datetime as dt
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import Any, Literal, Protocol, TypeAlias
 
@@ -100,9 +99,8 @@ _AggregationPrefixed: TypeAlias = Literal[
 AggregationName: TypeAlias = _Aggregation | _AggregationPrefixed | str
 
 Mask: TypeAlias = Sequence[bool | None] | NDArray[np.bool_] | Array | ChunkedArray
-Indices: TypeAlias = (
-    Sequence[int | None] | NDArray[np.integer[Any]] | Array | ChunkedArray
-)
+NonChunkedIndices: TypeAlias = Sequence[int | None] | NDArray[np.integer[Any]] | Array
+Indices: TypeAlias = NonChunkedIndices | ChunkedArray
 
 # Python literals that compute functions and the scalar operators convert to
 # scalars. float covers int
