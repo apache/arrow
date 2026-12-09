@@ -21,7 +21,7 @@ from io import IOBase
 from typing import Any, Literal, Self, SupportsIndex, TypeAlias, overload
 
 from _typeshed import StrPath, SupportsRead
-from pyarrow._stubs_typing import Compression, SupportPyBuffer, SupportsReadWrite
+from pyarrow._stubs_typing import Compression, SupportsPyBuffer, SupportsReadWrite
 from pyarrow.lib import (
     Device,
     DeviceAllocationType,
@@ -56,20 +56,20 @@ class NativeFile(_Weakrefable):
     def tell(self) -> int: ...
     def seek(self, position: int, whence: int = 0) -> int: ...
     def flush(self) -> None: ...
-    def write(self, data: bytes | SupportPyBuffer) -> int: ...
+    def write(self, data: bytes | SupportsPyBuffer) -> int: ...
     def read(self, nbytes: int | None = None) -> bytes: ...
     def get_stream(self, file_offset: int, nbytes: int) -> NativeFile: ...
     def read_at(self, nbytes: int, offset: int) -> bytes: ...
     def read1(self, nbytes: int | None = None) -> bytes: ...
     def readall(self) -> bytes: ...
-    def readinto(self, b: SupportPyBuffer) -> int: ...
+    def readinto(self, b: SupportsPyBuffer) -> int: ...
     def readline(self, size: int | None = None) -> bytes: ...
     def readlines(self, hint: int | None = None) -> list[bytes]: ...
     def __iter__(self) -> Self: ...
     def __next__(self) -> bytes: ...
     def read_buffer(self, nbytes: int | None = None) -> Buffer: ...
     def truncate(self) -> None: ...
-    def writelines(self, lines: Iterable[bytes | SupportPyBuffer]) -> None: ...
+    def writelines(self, lines: Iterable[bytes | SupportsPyBuffer]) -> None: ...
     def download(
         self,
         stream_or_path: StrPath | SupportsReadWrite,
@@ -169,7 +169,7 @@ class BufferOutputStream(NativeFile):
 class MockOutputStream(NativeFile): ...
 
 class BufferReader(NativeFile):
-    def __init__(self, obj: Buffer | bytes | SupportPyBuffer) -> None: ...
+    def __init__(self, obj: Buffer | bytes | SupportsPyBuffer) -> None: ...
 
 class CompressedInputStream(NativeFile):
     def __init__(
@@ -205,15 +205,15 @@ class BufferedOutputStream(NativeFile):
 
 class TransformInputStream(NativeFile):
     def __init__(
-        self, stream: NativeFile, transform_func: Callable[[Buffer], SupportPyBuffer]
+        self, stream: NativeFile, transform_func: Callable[[Buffer], SupportsPyBuffer]
     ) -> None: ...
 
 def transcoding_input_stream(
     stream: NativeFile, src_encoding: str, dest_encoding: str
 ) -> TransformInputStream: ...
-def py_buffer(obj: SupportPyBuffer) -> Buffer: ...
+def py_buffer(obj: SupportsPyBuffer) -> Buffer: ...
 def foreign_buffer(address: int, size: int, base: object | None = None) -> Buffer: ...
-def as_buffer(o: Buffer | SupportPyBuffer) -> Buffer: ...
+def as_buffer(o: Buffer | SupportsPyBuffer) -> Buffer: ...
 
 # ---------------------------------------------------------------------
 
@@ -261,28 +261,28 @@ class Codec(_Weakrefable):
     @overload
     def compress(
         self,
-        buf: Buffer | bytes | SupportPyBuffer,
+        buf: Buffer | bytes | SupportsPyBuffer,
         asbytes: Literal[False] = False,
         memory_pool: MemoryPool | None = None,
     ) -> Buffer: ...
     @overload
     def compress(
         self,
-        buf: Buffer | bytes | SupportPyBuffer,
+        buf: Buffer | bytes | SupportsPyBuffer,
         asbytes: Literal[True],
         memory_pool: MemoryPool | None = None,
     ) -> bytes: ...
     @overload
     def compress(
         self,
-        buf: Buffer | bytes | SupportPyBuffer,
+        buf: Buffer | bytes | SupportsPyBuffer,
         asbytes: bool = False,
         memory_pool: MemoryPool | None = None,
     ) -> Buffer | bytes: ...
     @overload
     def decompress(
         self,
-        buf: Buffer | bytes | SupportPyBuffer,
+        buf: Buffer | bytes | SupportsPyBuffer,
         decompressed_size: int | None = None,
         asbytes: Literal[False] = False,
         memory_pool: MemoryPool | None = None,
@@ -290,7 +290,7 @@ class Codec(_Weakrefable):
     @overload
     def decompress(
         self,
-        buf: Buffer | bytes | SupportPyBuffer,
+        buf: Buffer | bytes | SupportsPyBuffer,
         decompressed_size: int | None = None,
         asbytes: Literal[True] = ...,
         memory_pool: MemoryPool | None = None,
@@ -298,7 +298,7 @@ class Codec(_Weakrefable):
     @overload
     def decompress(
         self,
-        buf: Buffer | bytes | SupportPyBuffer,
+        buf: Buffer | bytes | SupportsPyBuffer,
         decompressed_size: int | None = None,
         asbytes: bool = False,
         memory_pool: MemoryPool | None = None,
@@ -306,28 +306,28 @@ class Codec(_Weakrefable):
 
 @overload
 def compress(
-    buf: Buffer | bytes | SupportPyBuffer,
+    buf: Buffer | bytes | SupportsPyBuffer,
     codec: Compression = "lz4",
     asbytes: Literal[False] = False,
     memory_pool: MemoryPool | None = None,
 ) -> Buffer: ...
 @overload
 def compress(
-    buf: Buffer | bytes | SupportPyBuffer,
+    buf: Buffer | bytes | SupportsPyBuffer,
     codec: Compression = "lz4",
     asbytes: Literal[True] = ...,
     memory_pool: MemoryPool | None = None,
 ) -> bytes: ...
 @overload
 def compress(
-    buf: Buffer | bytes | SupportPyBuffer,
+    buf: Buffer | bytes | SupportsPyBuffer,
     codec: Compression = "lz4",
     asbytes: bool = False,
     memory_pool: MemoryPool | None = None,
 ) -> Buffer | bytes: ...
 @overload
 def decompress(
-    buf: Buffer | bytes | SupportPyBuffer,
+    buf: Buffer | bytes | SupportsPyBuffer,
     decompressed_size: int | None = None,
     codec: Compression = "lz4",
     asbytes: Literal[False] = False,
@@ -335,7 +335,7 @@ def decompress(
 ) -> Buffer: ...
 @overload
 def decompress(
-    buf: Buffer | bytes | SupportPyBuffer,
+    buf: Buffer | bytes | SupportsPyBuffer,
     decompressed_size: int | None = None,
     codec: Compression = "lz4",
     asbytes: Literal[True] = ...,
@@ -343,7 +343,7 @@ def decompress(
 ) -> bytes: ...
 @overload
 def decompress(
-    buf: Buffer | bytes | SupportPyBuffer,
+    buf: Buffer | bytes | SupportsPyBuffer,
     decompressed_size: int | None = None,
     codec: Compression = "lz4",
     asbytes: bool = False,

@@ -138,7 +138,7 @@ KeyValueMetadataInput: TypeAlias = (
     MetadataMapping | Iterable[tuple[str | bytes, str | bytes]]
 )
 
-class SupportPyBuffer(Protocol):
+class SupportsPyBuffer(Protocol):
     def __buffer__(self, flags: int, /) -> memoryview: ...
 
 # Needed for NativeFile.download()
@@ -146,7 +146,7 @@ class SupportPyBuffer(Protocol):
 class SupportsReadWrite(SupportsRead[bytes], SupportsWrite[bytes], Protocol): ...
 
 # Sources and sinks of the IPC readers and writers
-IpcSource: TypeAlias = StrPath | bytes | lib.NativeFile | IOBase | SupportPyBuffer
+IpcSource: TypeAlias = StrPath | bytes | lib.NativeFile | IOBase | SupportsPyBuffer
 IpcSink: TypeAlias = StrPath | lib.NativeFile | IOBase
 
 class SupportsArrowStream(Protocol):
