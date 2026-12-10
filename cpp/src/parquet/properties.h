@@ -240,6 +240,25 @@ struct PARQUET_EXPORT BloomFilterOptions {
   bool fold = true;
 };
 
+/// \brief Delta encoding mode for PFOR vectors.
+enum class PforDeltaMode {
+  /// Always store raw values without delta encoding.
+  kDisabled,
+  /// Choose per vector between raw values and sequential differences (packing mode 0).
+  kSequential,
+};
+
+/// \brief Per-column options for PFOR encoding.
+struct PARQUET_EXPORT PforOptions {
+  /// Delta encoding mode for PFOR vectors. Defaults to PforDeltaMode::kSequential.
+  PforDeltaMode delta_mode = PforDeltaMode::kSequential;
+
+  bool operator==(const PforOptions& other) const {
+    return delta_mode == other.delta_mode;
+  }
+  bool operator!=(const PforOptions& other) const { return !(*this == other); }
+};
+
 class PARQUET_EXPORT ColumnProperties {
  public:
   ColumnProperties(Encoding::type encoding = DEFAULT_ENCODING,
@@ -326,6 +345,10 @@ class PARQUET_EXPORT ColumnProperties {
 
   bool bloom_filter_enabled() const { return bloom_filter_options_.has_value(); }
 
+  void set_pfor_options(const PforOptions& pfor_options) { pfor_options_ = pfor_options; }
+
+  const PforOptions& pfor_options() const { return pfor_options_; }
+
  private:
   Encoding::type encoding_;
   Compression::type codec_;
@@ -335,6 +358,7 @@ class PARQUET_EXPORT ColumnProperties {
   std::shared_ptr<CodecOptions> codec_options_;
   bool page_index_enabled_;
   std::optional<BloomFilterOptions> bloom_filter_options_;
+  PforOptions pfor_options_;
 };
 
 // EXPERIMENTAL: Options for content-defined chunking.
@@ -881,6 +905,26 @@ class PARQUET_EXPORT WriterProperties {
       return this->disable_write_page_index(path->ToDotString());
     }
 
+    /// \brief Set PFOR encoding options for all columns.
+    ///
+    /// Has an effect only on columns whose encoding is Encoding::PFOR.
+    Builder* pfor_options(const PforOptions& options) {
+      default_column_properties_.set_pfor_options(options);
+      return this;
+    }
+
+    /// \brief Set PFOR encoding options for the column specified by `path`.
+    Builder* pfor_options(const std::string& path, const PforOptions& options) {
+      pfor_options_[path] = options;
+      return this;
+    }
+
+    /// \brief Set PFOR encoding options for the column specified by `path`.
+    Builder* pfor_options(const std::shared_ptr<schema::ColumnPath>& path,
+                          const PforOptions& options) {
+      return this->pfor_options(path->ToDotString(), options);
+    }
+
     /// \brief Set the level to write size statistics for all columns. Default is
     /// PageAndColumnChunk.
     ///
@@ -928,6 +972,9 @@ class PARQUET_EXPORT WriterProperties {
           get(item.first).set_bloom_filter_options(resolved_options);
         }
       }
+      for (const auto& item : pfor_options_) {
+        get(item.first).set_pfor_options(item.second);
+      }
 
       return std::shared_ptr<WriterProperties>(new WriterProperties(
           pool_, dictionary_pagesize_limit_, write_batch_size_, max_row_group_length_,
@@ -973,6 +1020,7 @@ class PARQUET_EXPORT WriterProperties {
 
     bool content_defined_chunking_enabled_;
     CdcOptions content_defined_chunking_options_;
+    std::unordered_map<std::string, PforOptions> pfor_options_;
   };
 
   inline MemoryPool* memory_pool() const { return pool_; }
@@ -1091,6 +1139,11 @@ class PARQUET_EXPORT WriterProperties {
   std::optional<BloomFilterOptions> bloom_filter_options(
       const std::shared_ptr<schema::ColumnPath>& path) const {
     return column_properties(path).bloom_filter_options();
+  }
+
+  /// \brief PFOR encoding options for the column at `path`.
+  const PforOptions& pfor_options(const std::shared_ptr<schema::ColumnPath>& path) const {
+    return column_properties(path).pfor_options();
   }
 
   inline FileEncryptionProperties* file_encryption_properties() const {

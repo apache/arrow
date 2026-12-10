@@ -328,6 +328,60 @@ TEST(TestWriterProperties, PforEncodingSelectedExplicitly) {
   ASSERT_EQ(DEFAULT_ENCODING, col_props->encoding(ColumnPath::FromDotString("b")));
 }
 
+// The delta mode is part of PFOR rather than an encoding of its own, so it
+// defaults to sequential.
+TEST(TestWriterProperties, PforDeltaSequentialByDefault) {
+  auto props = WriterProperties::Builder().build();
+
+  ASSERT_EQ(PforDeltaMode::kSequential,
+            props->pfor_options(ColumnPath::FromDotString("a")).delta_mode);
+}
+
+TEST(TestWriterProperties, PforDeltaCanBeDisabledForAllColumns) {
+  auto props = WriterProperties::Builder()
+                   .pfor_options(PforOptions{PforDeltaMode::kDisabled})
+                   ->build();
+
+  ASSERT_EQ(PforDeltaMode::kDisabled,
+            props->pfor_options(ColumnPath::FromDotString("a")).delta_mode);
+  ASSERT_EQ(PforDeltaMode::kDisabled,
+            props->pfor_options(ColumnPath::FromDotString("b")).delta_mode);
+}
+
+TEST(TestWriterProperties, PforDeltaCanBeDisabledForOneColumn) {
+  auto props = WriterProperties::Builder()
+                   .pfor_options("a", PforOptions{PforDeltaMode::kDisabled})
+                   ->build();
+
+  ASSERT_EQ(PforDeltaMode::kDisabled,
+            props->pfor_options(ColumnPath::FromDotString("a")).delta_mode);
+  ASSERT_EQ(PforDeltaMode::kSequential,
+            props->pfor_options(ColumnPath::FromDotString("b")).delta_mode);
+}
+
+TEST(TestWriterProperties, PforDeltaPerColumnOverridesGlobal) {
+  auto props = WriterProperties::Builder()
+                   .pfor_options(PforOptions{PforDeltaMode::kDisabled})
+                   ->pfor_options("a", PforOptions{PforDeltaMode::kSequential})
+                   ->build();
+
+  ASSERT_EQ(PforDeltaMode::kSequential,
+            props->pfor_options(ColumnPath::FromDotString("a")).delta_mode);
+  ASSERT_EQ(PforDeltaMode::kDisabled,
+            props->pfor_options(ColumnPath::FromDotString("b")).delta_mode);
+}
+
+TEST(TestWriterProperties, PforDeltaDisabledStillBuildsWithPfor) {
+  auto props = WriterProperties::Builder()
+                   .pfor_options(PforOptions{PforDeltaMode::kDisabled})
+                   ->encoding(Encoding::PFOR)
+                   ->build();
+
+  ASSERT_EQ(Encoding::PFOR, props->encoding(ColumnPath::FromDotString("a")));
+  ASSERT_EQ(PforDeltaMode::kDisabled,
+            props->pfor_options(ColumnPath::FromDotString("a")).delta_mode);
+}
+
 struct WriterPropertiesTestCase {
   WriterPropertiesTestCase(std::shared_ptr<WriterProperties> props, std::string label)
       : properties(std::move(props)), label(std::move(label)) {}

@@ -106,6 +106,10 @@ void WriterProperties::Builder::CopyColumnSpecificProperties(
     if (col_props.bloom_filter_options().has_value()) {
       this->enable_bloom_filter(col_path, col_props.bloom_filter_options().value());
     }
+
+    if (col_props.pfor_options() != default_column_properties_.pfor_options()) {
+      this->pfor_options(col_path, col_props.pfor_options());
+    }
   }
 }
 
