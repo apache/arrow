@@ -162,6 +162,9 @@ class PforEncodedVector {
 /// mode from the vector's header.
 struct PforEncodeOptions {
   bool delta_enabled = true;
+  /// Choose the delta mode for every vector that can take it, whatever it costs.
+  /// For tests and benchmarks; no writer option sets it.
+  bool force_delta = false;
 };
 
 /// \brief PFOR compression and decompression algorithms

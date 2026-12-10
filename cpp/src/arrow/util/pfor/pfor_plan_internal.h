@@ -345,11 +345,13 @@ int64_t EstimateDeltaCostBits(const T* values, int32_t num_elements) {
 /// \param[out] delta_scratch scratch for num_elements differences; on return it
 ///             holds the differences if the plan chose the delta mode, and is
 ///             clobbered either way
+/// \param[in] force_delta choose delta regardless of its estimated or exact cost
 ///
 /// The cheaper of the plain and the delta plan is kept.
 template <typename T>
 PforVectorPlan<T> ChooseVectorPlan(const T* values, int32_t num_elements,
-                                   T* delta_scratch, bool delta_enabled) {
+                                   T* delta_scratch, bool delta_enabled,
+                                   bool force_delta = false) {
   const FrameChoice<T> raw = ChooseFrameAndWidth<T>(values, num_elements);
 
   PforVectorPlan<T> plan;
@@ -361,7 +363,7 @@ PforVectorPlan<T> ChooseVectorPlan(const T* values, int32_t num_elements,
 
   // One value has no difference, and a plan that costs nothing cannot be
   // improved on.
-  if (!delta_enabled || num_elements < 2 || raw.cost_bits == 0) {
+  if (!delta_enabled || (!force_delta && (num_elements < 2 || raw.cost_bits == 0))) {
     return plan;
   }
 
@@ -370,8 +372,8 @@ PforVectorPlan<T> ChooseVectorPlan(const T* values, int32_t num_elements,
 
   // Skip the delta search when the sampled estimate is not below the plain cost.
   // The estimate is a sample, so this can skip a delta plan that would be cheaper.
-  if (EstimateDeltaCostBits<T>(values, num_elements) + start_value_bits >=
-      plan.cost_bits) {
+  if (!force_delta && EstimateDeltaCostBits<T>(values, num_elements) + start_value_bits >=
+                          plan.cost_bits) {
     return plan;
   }
 
@@ -382,7 +384,7 @@ PforVectorPlan<T> ChooseVectorPlan(const T* values, int32_t num_elements,
       ChooseFrameAndWidth<T>(delta_scratch, num_elements, delta_bounds);
 
   const int64_t delta_cost = delta.cost_bits + start_value_bits;
-  if (delta_cost < plan.cost_bits) {
+  if (force_delta || delta_cost < plan.cost_bits) {
     plan.delta = true;
     plan.frame_of_reference = delta.frame_of_reference;
     plan.start_value = values[0];
