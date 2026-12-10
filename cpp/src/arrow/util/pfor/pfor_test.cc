@@ -1251,4 +1251,147 @@ TYPED_TEST(PforTest, DeltaEstimateAdmitsTheSawtooth) {
   EXPECT_LE(plan.bit_width, 5);
 }
 
+// ----------------------------------------------------------------------
+// Forced Delta Tests
+
+// The planner correctly chooses raw PFOR for this data, so the flag is the only
+// way to reach the delta round trip on it.
+TYPED_TEST(PforTest, ForceDeltaBypassesThePlannerChoice) {
+  using T = TypeParam;
+  std::vector<T> values = this->RandomValues(64, 100, 163, 11);
+  const PforEncodeOptions options{.delta_enabled = true, .force_delta = true};
+  const auto n = static_cast<int32_t>(values.size());
+  auto encoded = PforCompression<T>::EncodeVector(values.data(), n, options);
+  ASSERT_TRUE(encoded.info().is_delta());
+
+  const int64_t size = PforCompression<T>::SerializedVectorSize(encoded, n);
+  std::vector<uint8_t> buffer(size);
+  ASSERT_OK(PforCompression<T>::SerializeVector(encoded, n, buffer));
+  std::vector<T> decoded(values.size());
+  ASSERT_OK(PforCompression<T>::DecodeVector(buffer, n, decoded.data()));
+  ASSERT_EQ(values, decoded);
+}
+
+namespace {
+
+/// A named column shape, for DeltaEstimateAgreesWithExactSearch.
+template <typename T>
+struct NamedColumn {
+  std::string name;
+  std::vector<T> values;
+};
+
+/// The distributions in pfor_benchmark.cc, plus the extremes.
+template <typename T>
+std::vector<NamedColumn<T>> DeltaDecisionColumns() {
+  static constexpr int32_t kN = static_cast<int32_t>(PforConstants::kPforVectorSize);
+  using UnsignedT = typename PforTypeTraits<T>::UnsignedType;
+  std::vector<NamedColumn<T>> columns;
+  auto add = [&columns](std::string name, std::vector<T> values) {
+    columns.push_back({std::move(name), std::move(values)});
+  };
+  auto make = [](auto fn) {
+    std::vector<T> v(kN);
+    for (int32_t i = 0; i < kN; ++i) v[i] = fn(i);
+    return v;
+  };
+
+  add("constant", std::vector<T>(kN, static_cast<T>(-7)));
+  add("ascending", make([](int32_t i) { return static_cast<T>(1'000'000 + i); }));
+  add("descending", make([](int32_t i) { return static_cast<T>(1'000'000 - i); }));
+  add("monotonic_with_gaps", make([](int32_t i) {
+        return static_cast<T>(500'000 + i * 3 + (i % 64 == 0 ? 4096 : 0));
+      }));
+  add("timestamps",
+      make([](int32_t i) { return static_cast<T>(1'700'000'000 + i * 17 + (i % 7)); }));
+  // A ramp that resets: small positive differences with a handful of large
+  // negative ones, which need a frame above the minimum difference.
+  add("sawtooth",
+      make([](int32_t i) { return static_cast<T>((i % 200) * 13 + 100'000); }));
+  add("cluster_far_from_zero",
+      make([](int32_t i) { return static_cast<T>(1'000'000 + (i % 37)); }));
+  add("two_clusters", make([](int32_t i) {
+        return static_cast<T>(i % 2 == 0 ? 100 + (i % 8) : 900'000 + (i % 8));
+      }));
+  add("cluster_with_outliers", make([](int32_t i) {
+        return static_cast<T>(i % 97 == 0 ? 1'000'000 + i : 500 + (i % 11));
+      }));
+  add("type_extremes", make([](int32_t i) {
+        return i % 2 == 0 ? std::numeric_limits<T>::lowest() + static_cast<T>(i)
+                          : std::numeric_limits<T>::max() - static_cast<T>(i);
+      }));
+  // A random walk, and independent draws at several spreads. The walk is where
+  // differencing pays; the draws are where it must be declined.
+  for (uint32_t seed : {1u, 7u, 42u, 1234u}) {
+    std::mt19937 rng(seed);
+    std::uniform_int_distribution<int32_t> step(-40, 40);
+    auto walk = static_cast<UnsignedT>(0);
+    std::vector<T> values(kN);
+    for (int32_t i = 0; i < kN; ++i) {
+      walk += static_cast<UnsignedT>(static_cast<T>(step(rng)));
+      std::memcpy(&values[i], &walk, sizeof(T));
+    }
+    add("random_walk_" + std::to_string(seed), std::move(values));
+  }
+  for (T spread : {static_cast<T>(1), static_cast<T>(1000), static_cast<T>(1'000'000)}) {
+    for (uint32_t seed : {3u, 99u}) {
+      std::vector<T> values(kN);
+      std::mt19937 rng(seed);
+      std::uniform_int_distribution<T> dist(static_cast<T>(0), spread);
+      for (auto& v : values) v = dist(rng);
+      add("noise_" + std::to_string(static_cast<int64_t>(spread)) + "_" +
+              std::to_string(seed),
+          std::move(values));
+    }
+  }
+  return columns;
+}
+
+/// What ChooseVectorPlan would decide without the sampled delta estimate: both
+/// modes costed in full by the planner itself, the cheaper kept.
+template <typename T>
+PforVectorPlan<T> ChooseVectorPlanExact(const T* values, int32_t num_elements,
+                                        T* delta_scratch) {
+  const PforVectorPlan<T> raw = ChooseVectorPlan<T>(values, num_elements, delta_scratch,
+                                                    /*delta_enabled=*/false);
+  if (num_elements < 2 || raw.cost_bits == 0) return raw;
+  const PforVectorPlan<T> delta =
+      ChooseVectorPlan<T>(values, num_elements, delta_scratch, /*delta_enabled=*/true,
+                          /*force_delta=*/true);
+  return delta.cost_bits < raw.cost_bits ? delta : raw;
+}
+
+}  // namespace
+
+// The planner runs the delta search only when the sampled delta estimate is
+// below the plain cost, so it can in principle skip a vector the search would
+// have won. Check that it does not on any of these columns: same mode, width,
+// frame, exception count and cost as costing both modes in full. An estimate
+// that becomes too pessimistic shows up here as a lost delta rather than as a
+// silent loss of compression.
+TYPED_TEST(PforTest, DeltaEstimateAgreesWithExactSearch) {
+  using T = TypeParam;
+  int delta_chosen = 0;
+  for (const auto& column : DeltaDecisionColumns<T>()) {
+    SCOPED_TRACE(column.name);
+    const auto n = static_cast<int32_t>(column.values.size());
+    std::vector<T> scratch(n);
+    const PforVectorPlan<T> planned =
+        ChooseVectorPlan<T>(column.values.data(), n, scratch.data(),
+                            /*delta_enabled=*/true);
+    const PforVectorPlan<T> exact =
+        ChooseVectorPlanExact<T>(column.values.data(), n, scratch.data());
+
+    EXPECT_EQ(exact.delta, planned.delta);
+    EXPECT_EQ(exact.cost_bits, planned.cost_bits);
+    EXPECT_EQ(exact.bit_width, planned.bit_width);
+    EXPECT_EQ(exact.frame_of_reference, planned.frame_of_reference);
+    EXPECT_EQ(exact.num_exceptions, planned.num_exceptions);
+    if (planned.delta) ++delta_chosen;
+  }
+  // The set of columns has to exercise both answers, or the agreement above
+  // only shows that the estimate skips the delta search everywhere.
+  EXPECT_GT(delta_chosen, 0);
+}
+
 }  // namespace arrow::util::pfor
