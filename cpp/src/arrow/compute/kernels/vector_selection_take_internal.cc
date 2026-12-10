@@ -149,7 +149,7 @@ Result<std::shared_ptr<ArrayData>> GetTakeIndicesFromBitmapImpl(
                                                         filter.length, visit_run));
   } else {
     // The filter has no nulls, so we need only look for true values
-    RETURN_NOT_OK(::arrow::internal::VisitSetBitRuns(
+    RETURN_NOT_OK(::arrow::internal::VisitSetBitRuns</*kInlineNextRun=*/true>(
         filter_data, filter.offset, filter.length, [&](int64_t offset, int64_t length) {
           // Append the consecutive run of indices
           RETURN_NOT_OK(builder.Reserve(length));

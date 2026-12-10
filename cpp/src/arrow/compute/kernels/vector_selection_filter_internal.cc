@@ -244,9 +244,15 @@ class PrimitiveFilterImpl {
     const auto filter_offset = filter_.offset;
     if (filter_.null_count == 0 && values_null_count_ == 0) {
       // Fast filter when values and filter are not null
-      ::arrow::internal::VisitSetBitRunsVoid(
+      ::arrow::internal::VisitSetBitRunsVoid</*kInlineNextRun=*/true>(
           filter_data, filter_.offset, values_length_,
-          [&](int64_t position, int64_t length) { WriteValueSegment(position, length); });
+          [&](int64_t position, int64_t length) {
+            if (length == 1) {
+              WriteValue(position);
+            } else {
+              WriteValueSegment(position, length);
+            }
+          });
       return;
     }
 
@@ -584,7 +590,7 @@ Status BinaryFilterNonNullImpl(KernelContext* ctx, const ArraySpan& values,
     RETURN_NOT_OK(std::move(status));
   } else {
     const auto filter_data = filter.buffers[1].data;
-    RETURN_NOT_OK(arrow::internal::VisitSetBitRuns(
+    RETURN_NOT_OK(arrow::internal::VisitSetBitRuns</*kInlineNextRun=*/true>(
         filter_data, filter.offset, filter.length, std::move(emit_segment)));
   }
 

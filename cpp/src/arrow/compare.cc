@@ -648,9 +648,9 @@ class RangeDataEqualsImpl {
         right_.GetValues<offset_type>(offsets_buffer_index) + right_start_idx_;
 
     const auto compare_runs = [&](int64_t i, int64_t length) {
+      const auto delta = left_offsets[i] - right_offsets[i];
       for (int64_t j = i; j < i + length; ++j) {
-        if (left_offsets[j + 1] - left_offsets[j] !=
-            right_offsets[j + 1] - right_offsets[j]) {
+        if (left_offsets[j + 1] - right_offsets[j + 1] != delta) {
           return false;
         }
       }
@@ -682,8 +682,13 @@ class RangeDataEqualsImpl {
       result_ = compare_runs(0, range_length_);
       return;
     }
-    internal::SetBitRunReader reader(left_null_bitmap, left_.offset + left_start_idx_,
-                                     range_length_);
+    const int64_t bit_offset = left_.offset + left_start_idx_;
+    if (range_length_ == 1) {
+      // Dense unions compare one child value at a time. Compare() checked validity.
+      result_ = !bit_util::GetBit(left_null_bitmap, bit_offset) || compare_runs(0, 1);
+      return;
+    }
+    internal::SetBitRunReader reader(left_null_bitmap, bit_offset, range_length_);
     while (true) {
       const auto run = reader.NextRun();
       if (run.length == 0) {
