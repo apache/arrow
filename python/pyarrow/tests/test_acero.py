@@ -76,13 +76,17 @@ def test_declaration():
 
 @pytest.mark.parametrize("invalid_declaration", [0.0, None])
 def test_declaration_from_sequence_invalid_type(invalid_declaration):
-    with pytest.raises(TypeError, match="Expected a Declaration"):
+    with pytest.raises(
+        TypeError, match="decls must contain Declaration objects, got"
+    ):
         Declaration.from_sequence([invalid_declaration])
 
 
 @pytest.mark.parametrize("invalid_declaration", [0, 0.0, None])
 def test_declaration_invalid_input(invalid_declaration: object) -> None:
-    with pytest.raises(TypeError, match="Expected a Declaration"):
+    with pytest.raises(
+        TypeError, match="inputs must contain Declaration objects, got"
+    ):
         Declaration(
             "filter", options=FilterNodeOptions(field("a") > 1),
             inputs=[invalid_declaration])
