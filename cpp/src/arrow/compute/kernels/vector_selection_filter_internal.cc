@@ -243,8 +243,9 @@ class PrimitiveFilterImpl {
     const auto* filter_data = filter_.buffers[1].data;
     const auto filter_offset = filter_.offset;
     if (filter_.null_count == 0 && values_null_count_ == 0) {
-      // Fast filter when values and filter are not null
-      ::arrow::internal::VisitSetBitRunsVoid(
+      // Even with no nulls, the predicate can select isolated rows. Inline the scan
+      // to avoid a reader call per match in that case. Consecutive matches copy as a run.
+      ::arrow::internal::VisitSetBitRunsVoid</*kInlineNextRun=*/true>(
           filter_data, filter_.offset, values_length_,
           [&](int64_t position, int64_t length) { WriteValueSegment(position, length); });
       return;

@@ -208,101 +208,156 @@ class BaseSetBitRunReader {
   /// \param[in] length number of bits to copy
   ARROW_NOINLINE
   BaseSetBitRunReader(const uint8_t* bitmap, int64_t start_offset, int64_t length)
-      : bitmap_(util::MakeNonNull(bitmap)),
-        length_(length),
-        remaining_(length_),
-        current_word_(0),
-        current_num_bits_(0) {
+      : bitmap_(util::MakeNonNull(bitmap)), length_(length), bits_remaining_(length) {
     if (Reverse) {
       bitmap_ += (start_offset + length) / 8;
-      const int8_t end_bit_offset = static_cast<int8_t>((start_offset + length) % 8);
+      const auto end_bit_offset = static_cast<int8_t>((start_offset + length) % 8);
       if (length > 0 && end_bit_offset) {
         // Get LSBs from last byte
         ++bitmap_;
-        current_num_bits_ =
-            static_cast<int32_t>(std::min<int64_t>(length, end_bit_offset));
-        current_word_ = LoadPartialWord(8 - end_bit_offset, current_num_bits_);
+        word_length_ = static_cast<int32_t>(std::min<int64_t>(length, end_bit_offset));
+        bits_remaining_ -= word_length_;
+        SetRunBoundaries(LoadPartialWord(8 - end_bit_offset, word_length_));
       }
     } else {
       bitmap_ += start_offset / 8;
-      const int8_t bit_offset = static_cast<int8_t>(start_offset % 8);
+      const auto bit_offset = static_cast<int8_t>(start_offset % 8);
       if (length > 0 && bit_offset) {
         // Get MSBs from first byte
-        current_num_bits_ =
-            static_cast<int32_t>(std::min<int64_t>(length, 8 - bit_offset));
-        current_word_ = LoadPartialWord(bit_offset, current_num_bits_);
+        word_length_ = static_cast<int32_t>(std::min<int64_t>(length, 8 - bit_offset));
+        bits_remaining_ -= word_length_;
+        SetRunBoundaries(LoadPartialWord(bit_offset, word_length_));
       }
     }
   }
 
-  ARROW_NOINLINE
-  SetBitRun NextRun() {
-    int64_t pos = 0;
-    int64_t len = 0;
-    if (current_num_bits_) {
-      const auto run = FindCurrentRun();
-      assert(remaining_ >= 0);
-      if (run.length && current_num_bits_) {
-        // The run ends in current_word_
-        return AdjustRun(run);
-      }
-      pos = run.position;
-      len = run.length;
+  SetBitRun NextRun() { return NextRunInline(); }
+
+  ARROW_FORCE_INLINE SetBitRun NextRunInline() {
+    if (run_ends_ != 0) {
+      return PopRun();
     }
-    if (!len) {
-      // We didn't get any ones in current_word_, so we can skip any zeros
-      // in the following words
-      SkipNextZeros();
-      if (remaining_ == 0) {
-        return {0, 0};
-      }
-      assert(current_num_bits_);
-      pos = position();
-    } else if (!current_num_bits_) {
-      if (ARROW_PREDICT_TRUE(remaining_ >= 64)) {
-        current_word_ = LoadFullWord();
-        current_num_bits_ = 64;
-      } else if (remaining_ > 0) {
-        current_word_ = LoadPartialWord(/*bit_offset=*/0, remaining_);
-        current_num_bits_ = static_cast<int32_t>(remaining_);
-      } else {
-        // No bits remaining, perhaps we found a run?
-        return AdjustRun({pos, len});
-      }
-      // If current word starts with a zero, we got a full run
-      if (!(current_word_ & kFirstBit)) {
-        return AdjustRun({pos, len});
-      }
+    if (bits_remaining_ == 0) {
+      return {.position = 0, .length = 0};
     }
-    // Current word should now start with a set bit
-    len += CountNextOnes();
-    return AdjustRun({pos, len});
+    return Refill();
   }
 
- protected:
-  int64_t position() const {
-    if (Reverse) {
-      return remaining_;
+ private:
+  static int FirstSetBit(uint64_t word) {
+    if constexpr (Reverse) {
+      return std::countl_zero(word);
     } else {
-      return length_ - remaining_;
+      return std::countr_zero(word);
     }
   }
 
-  SetBitRun AdjustRun(SetBitRun run) {
-    if (Reverse) {
-      assert(run.position >= run.length);
-      run.position -= run.length;
+  static uint64_t ClearFirstSetBit(uint64_t word, int bit) {
+    if constexpr (Reverse) {
+      return word ^ ((uint64_t{1} << 63) >> bit);
+    } else {
+      return word & (word - 1);
     }
-    return run;
+  }
+
+  void SetRunBoundaries(uint64_t word) {
+    // Each mask marks the first or last set bit of every run in scan order.
+    // The run reaching the end of this word may extend into the next word.
+    if constexpr (Reverse) {
+      run_starts_ = word & ~(word >> 1);
+      run_ends_ = word & ~(word << 1);
+    } else {
+      run_starts_ = word & ~(word << 1);
+      run_ends_ = word & ~(word >> 1);
+    }
+  }
+
+  SetBitRun MakeRun(int64_t start, int64_t length) const {
+    if constexpr (Reverse) {
+      return {.position = length_ - start - length, .length = length};
+    } else {
+      return {.position = start, .length = length};
+    }
+  }
+
+  ARROW_FORCE_INLINE SetBitRun PopRun() {
+    const int first = FirstSetBit(run_starts_);
+    // Equal masks mean every pending run in the word is a single set bit.
+    const int last = run_starts_ == run_ends_ ? first : FirstSetBit(run_ends_);
+    run_starts_ = ClearFirstSetBit(run_starts_, first);
+    run_ends_ = ClearFirstSetBit(run_ends_, last);
+    const int64_t start = length_ - bits_remaining_ - word_length_ + first;
+    const int64_t length = last - first + 1;
+    if (last + 1 == word_length_ && bits_remaining_ > 0) {
+      return ExtendRun(start, length);
+    }
+    return MakeRun(start, length);
+  }
+
+  ARROW_NOINLINE SetBitRun Refill() {
+    while (bits_remaining_ >= 64) {
+      const uint64_t word = LoadFullWord();
+      bits_remaining_ -= 64;
+      if (word != 0) {
+        word_length_ = 64;
+        if (word == UINT64_MAX) {
+          return ExtendRun(length_ - bits_remaining_ - 64, 64);
+        }
+        SetRunBoundaries(word);
+        return PopRun();
+      }
+    }
+    if (bits_remaining_ > 0) {
+      word_length_ = static_cast<int32_t>(bits_remaining_);
+      const uint64_t word = LoadPartialWord(0, bits_remaining_);
+      bits_remaining_ = 0;
+      if (word != 0) {
+        SetRunBoundaries(word);
+        return PopRun();
+      }
+    }
+    return {.position = 0, .length = 0};
+  }
+
+  ARROW_NOINLINE SetBitRun ExtendRun(int64_t start, int64_t length) {
+    while (bits_remaining_ >= 64) {
+      const uint64_t word = LoadFullWord();
+      bits_remaining_ -= 64;
+      if (word != UINT64_MAX) {
+        word_length_ = 64;
+        return ExtendRunInWord(word, start, length);
+      }
+      length += 64;
+    }
+    if (bits_remaining_ > 0) {
+      word_length_ = static_cast<int32_t>(bits_remaining_);
+      const uint64_t word = LoadPartialWord(0, bits_remaining_);
+      bits_remaining_ = 0;
+      return ExtendRunInWord(word, start, length);
+    }
+    return MakeRun(start, length);
+  }
+
+  SetBitRun ExtendRunInWord(uint64_t word, int64_t start, int64_t length) {
+    const int ones = FirstSetBit(~word);
+    // Keep the runs after the leading ones for subsequent calls to NextRun.
+    if (ones < word_length_) {
+      SetRunBoundaries(word);
+      if (ones > 0) {
+        run_starts_ = ClearFirstSetBit(run_starts_, 0);
+        run_ends_ = ClearFirstSetBit(run_ends_, ones - 1);
+      }
+    }
+    return MakeRun(start, length + ones);
   }
 
   uint64_t LoadFullWord() {
     uint64_t word;
-    if (Reverse) {
+    if constexpr (Reverse) {
       bitmap_ -= 8;
     }
     memcpy(&word, bitmap_, 8);
-    if (!Reverse) {
+    if constexpr (!Reverse) {
       bitmap_ += 8;
     }
     return bit_util::ToLittleEndian(word);
@@ -312,7 +367,7 @@ class BaseSetBitRunReader {
     assert(num_bits > 0);
     uint64_t word = 0;
     const int64_t num_bytes = bit_util::BytesForBits(num_bits);
-    if (Reverse) {
+    if constexpr (Reverse) {
       // Read in the most significant bytes of the word
       bitmap_ -= num_bytes;
       memcpy(reinterpret_cast<char*>(&word) + 8 - num_bytes, bitmap_, num_bytes);
@@ -327,141 +382,13 @@ class BaseSetBitRunReader {
     }
   }
 
-  void SkipNextZeros() {
-    assert(current_num_bits_ == 0);
-    while (ARROW_PREDICT_TRUE(remaining_ >= 64)) {
-      current_word_ = LoadFullWord();
-      const auto num_zeros = CountFirstZeros(current_word_);
-      if (num_zeros < 64) {
-        // Run of zeros ends here
-        current_word_ = ConsumeBits(current_word_, num_zeros);
-        current_num_bits_ = 64 - num_zeros;
-        remaining_ -= num_zeros;
-        assert(remaining_ >= 0);
-        assert(current_num_bits_ >= 0);
-        return;
-      }
-      remaining_ -= 64;
-    }
-    // Run of zeros continues in last bitmap word
-    if (remaining_ > 0) {
-      current_word_ = LoadPartialWord(/*bit_offset=*/0, remaining_);
-      current_num_bits_ = static_cast<int32_t>(remaining_);
-      const auto num_zeros =
-          std::min<int32_t>(current_num_bits_, CountFirstZeros(current_word_));
-      current_word_ = ConsumeBits(current_word_, num_zeros);
-      current_num_bits_ -= num_zeros;
-      remaining_ -= num_zeros;
-      assert(remaining_ >= 0);
-      assert(current_num_bits_ >= 0);
-    }
-  }
-
-  int64_t CountNextOnes() {
-    assert(current_word_ & kFirstBit);
-
-    int64_t len;
-    if (~current_word_) {
-      const auto num_ones = CountFirstZeros(~current_word_);
-      assert(num_ones <= current_num_bits_);
-      assert(num_ones <= remaining_);
-      remaining_ -= num_ones;
-      current_word_ = ConsumeBits(current_word_, num_ones);
-      current_num_bits_ -= num_ones;
-      if (current_num_bits_) {
-        // Run of ones ends here
-        return num_ones;
-      }
-      len = num_ones;
-    } else {
-      // current_word_ is all ones
-      remaining_ -= 64;
-      current_num_bits_ = 0;
-      len = 64;
-    }
-
-    while (ARROW_PREDICT_TRUE(remaining_ >= 64)) {
-      current_word_ = LoadFullWord();
-      const auto num_ones = CountFirstZeros(~current_word_);
-      len += num_ones;
-      remaining_ -= num_ones;
-      if (num_ones < 64) {
-        // Run of ones ends here
-        current_word_ = ConsumeBits(current_word_, num_ones);
-        current_num_bits_ = 64 - num_ones;
-        return len;
-      }
-    }
-    // Run of ones continues in last bitmap word
-    if (remaining_ > 0) {
-      current_word_ = LoadPartialWord(/*bit_offset=*/0, remaining_);
-      current_num_bits_ = static_cast<int32_t>(remaining_);
-      const auto num_ones = CountFirstZeros(~current_word_);
-      assert(num_ones <= current_num_bits_);
-      assert(num_ones <= remaining_);
-      current_word_ = ConsumeBits(current_word_, num_ones);
-      current_num_bits_ -= num_ones;
-      remaining_ -= num_ones;
-      len += num_ones;
-    }
-    return len;
-  }
-
-  SetBitRun FindCurrentRun() {
-    // Skip any pending zeros
-    const auto num_zeros = CountFirstZeros(current_word_);
-    if (num_zeros >= current_num_bits_) {
-      remaining_ -= current_num_bits_;
-      current_word_ = 0;
-      current_num_bits_ = 0;
-      return {0, 0};
-    }
-    assert(num_zeros <= remaining_);
-    current_word_ = ConsumeBits(current_word_, num_zeros);
-    current_num_bits_ -= num_zeros;
-    remaining_ -= num_zeros;
-    const int64_t pos = position();
-    // Count any ones
-    const auto num_ones = CountFirstZeros(~current_word_);
-    assert(num_ones <= current_num_bits_);
-    assert(num_ones <= remaining_);
-    current_word_ = ConsumeBits(current_word_, num_ones);
-    current_num_bits_ -= num_ones;
-    remaining_ -= num_ones;
-    return {pos, num_ones};
-  }
-
-  inline int CountFirstZeros(uint64_t word);
-  inline uint64_t ConsumeBits(uint64_t word, int32_t num_bits);
-
   const uint8_t* bitmap_;
   const int64_t length_;
-  int64_t remaining_;
-  uint64_t current_word_;
-  int32_t current_num_bits_;
-
-  static constexpr uint64_t kFirstBit = Reverse ? 0x8000000000000000ULL : 1;
+  int64_t bits_remaining_;  // Bits beyond the current word.
+  uint64_t run_starts_{0};
+  uint64_t run_ends_{0};
+  int32_t word_length_{0};
 };
-
-template <>
-inline int BaseSetBitRunReader<false>::CountFirstZeros(uint64_t word) {
-  return std::countr_zero(word);
-}
-
-template <>
-inline int BaseSetBitRunReader<true>::CountFirstZeros(uint64_t word) {
-  return std::countl_zero(word);
-}
-
-template <>
-inline uint64_t BaseSetBitRunReader<false>::ConsumeBits(uint64_t word, int32_t num_bits) {
-  return word >> num_bits;
-}
-
-template <>
-inline uint64_t BaseSetBitRunReader<true>::ConsumeBits(uint64_t word, int32_t num_bits) {
-  return word << num_bits;
-}
 
 using SetBitRunReader = BaseSetBitRunReader</*Reverse=*/false>;
 using ReverseSetBitRunReader = BaseSetBitRunReader</*Reverse=*/true>;
@@ -491,7 +418,6 @@ inline Status VisitBitRuns(const uint8_t* bitmap, int64_t offset, int64_t length
 // XXX: Try to make this function small so the compiler can inline and optimize
 // the `visit` function, which is normally a hot loop with vectorizable code.
 // - don't inline SetBitRunReader constructor, it doesn't hurt performance
-// - un-inline NextRun hurts 'many null' cases a bit, but improves normal cases
 template <typename Visit>
 inline Status VisitSetBitRuns(const uint8_t* bitmap, int64_t offset, int64_t length,
                               Visit&& visit) {
@@ -510,7 +436,7 @@ inline Status VisitSetBitRuns(const uint8_t* bitmap, int64_t offset, int64_t len
   return Status::OK();
 }
 
-template <typename Visit>
+template <bool kInlineNextRun = false, typename Visit>
 inline void VisitSetBitRunsVoid(const uint8_t* bitmap, int64_t offset, int64_t length,
                                 Visit&& visit) {
   if (bitmap == NULLPTR) {
@@ -520,7 +446,7 @@ inline void VisitSetBitRunsVoid(const uint8_t* bitmap, int64_t offset, int64_t l
   }
   SetBitRunReader reader(bitmap, offset, length);
   while (true) {
-    const auto run = reader.NextRun();
+    const auto run = kInlineNextRun ? reader.NextRunInline() : reader.NextRun();
     if (run.length == 0) {
       break;
     }
