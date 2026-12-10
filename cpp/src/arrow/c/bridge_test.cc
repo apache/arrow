@@ -1106,9 +1106,9 @@ TEST_F(TestArrayExport, Union) {
 
 TEST_F(TestArrayExport, RunEndEncoded) {
   auto factory = []() -> Result<std::shared_ptr<Array>> {
-    ARROW_ASSIGN_OR_RAISE(
-        auto array, json::ArrayFromJSONString(run_end_encoded(int32(), int8()),
-                                              "[1, 2, 2, 3, null, null, null, 4]"));
+    ARROW_ASSIGN_OR_RAISE(auto array,
+                          json::ArrayFromJSONString(run_end_encoded(int32(), int8()),
+                                                    "[1, 2, 2, 3, null, null, null, 4]"));
     RETURN_NOT_OK(array->ValidateFull());
     return array;
   };
@@ -4168,9 +4168,9 @@ TEST_F(TestArrayRoundtrip, RunEndEncoded) {
           auto ree_array, json::ArrayFromJSONString(run_end_encoded(int32(), int8()),
                                                     "[1, 2, 2, 3, null, null, null, 4]"));
       RETURN_NOT_OK(ree_array->ValidateFull());
-    auto sliced = ree_array->Slice(1, 5);
-    RETURN_NOT_OK(sliced->ValidateFull());
-    return sliced;
+      auto sliced = ree_array->Slice(1, 5);
+      RETURN_NOT_OK(sliced->ValidateFull());
+      return sliced;
     };
     TestWithArrayFactory(factory);
   }

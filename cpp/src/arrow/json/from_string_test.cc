@@ -1563,9 +1563,9 @@ TEST(TestREEArrayFromJSONString, Basics) {
 }
 
 TEST(TestREEArrayFromJSONString, PreservesFloatBits) {
-  ASSERT_OK_AND_ASSIGN(auto array,
-                       ArrayFromJSONString(run_end_encoded(int32(), float64()),
-                                           "[-0.0, 0.0, 0.0, -0.0]"));
+  ASSERT_OK_AND_ASSIGN(
+      auto array,
+      ArrayFromJSONString(run_end_encoded(int32(), float64()), "[-0.0, 0.0, 0.0, -0.0]"));
   ASSERT_OK(array->ValidateFull());
   const auto& ree = checked_cast<const RunEndEncodedArray&>(*array);
   ASSERT_OK_AND_ASSIGN(auto run_ends, ArrayFromJSONString(int32(), "[1, 3, 4]"));
