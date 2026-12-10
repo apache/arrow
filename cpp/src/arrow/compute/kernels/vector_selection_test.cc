@@ -493,7 +493,7 @@ std::shared_ptr<Array> CompareAndFilter(const std::shared_ptr<Array>& array, Fn&
 
   for (int64_t i = 0; i < array->length(); ++i) {
     if (array->IsNull(i)) {
-      // Nulls are filtered out (comparison with null is false)
+      // Nulls are filtered out: comparison with null yields null, which Filter drops
       continue;
     }
     CType value = typed_array->Value(i);
