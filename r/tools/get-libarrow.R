@@ -196,6 +196,7 @@ download_binary <- function(lib) {
 #   available, to override what this function may discover by default.
 #   Possible values are:
 #    * "linux-x86_64"
+#    * "linux-arm64"
 #    * "darwin-arm64"
 #    * "darwin-x86_64"
 #   These string values, along with `NULL`, are the potential return values of
