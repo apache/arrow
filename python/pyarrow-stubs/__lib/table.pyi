@@ -39,6 +39,7 @@ from pyarrow.__lib.ipc import RecordBatchReader
 from pyarrow._compute import CastOptions, _AggregateOptions
 from pyarrow._stubs_typing import (
     AggregationName,
+    ArrayConstructorInput,
     ArrayOrChunkedArray,
     Indices,
     JoinType,
@@ -53,7 +54,6 @@ from pyarrow._stubs_typing import (
     SupportsArrowArray,
     SupportsArrowDeviceArray,
     SupportsArrowStream,
-    SupportsPyArrowArray,
 )
 from pyarrow.lib import (
     Array,
@@ -77,16 +77,7 @@ from pyarrow._compute import Expression
 from pyarrow.interchange.dataframe import _PyArrowDataFrame
 
 _ChunkedArrayConstructorInput: TypeAlias = (
-    Iterable[
-        Array
-        | Iterable[Any]
-        | SupportsArrowArray
-        | SupportsArrowDeviceArray
-        | SupportsPyArrowArray
-    ]
-    | Array
-    | SupportsArrowArray
-    | SupportsArrowStream
+    Iterable[ArrayConstructorInput] | Array | SupportsArrowArray | SupportsArrowStream
 )
 
 _UnarySelector: TypeAlias = str
@@ -401,14 +392,7 @@ class Table(_Tabular[ChunkedArray]):
     # When no schema, arrays should also support indexing
     @staticmethod
     def from_arrays(
-        arrays: Sequence[
-            ArrayOrChunkedArray
-            | Iterable[Any]
-            | SupportsArrowArray
-            | SupportsArrowDeviceArray
-            | SupportsPyArrowArray
-        ]
-        | NDArray[Any],
+        arrays: Sequence[ArrayConstructorInput | ChunkedArray] | NDArray[Any],
         names: Sequence[str] | None = None,
         schema: Schema | None = None,
         metadata: MetadataMapping | None = None,

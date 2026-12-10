@@ -23,7 +23,6 @@ from typing import (
     Generic,
     Self,
     SupportsIndex,
-    TypeAlias,
     TypeVar,
     overload,
 )
@@ -34,6 +33,7 @@ from numpy.typing import NDArray
 
 from pyarrow._compute import CastOptions
 from pyarrow._stubs_typing import (
+    ArrayConstructorInput,
     ArrayOrChunkedArray,
     Indices,
     MapsAsPydicts,
@@ -45,9 +45,6 @@ from pyarrow._stubs_typing import (
     NullSelectionBehavior,
     NumericLiteral,
     Order,
-    SupportsArrowArray,
-    SupportsArrowDeviceArray,
-    SupportsPyArrowArray,
     TemporalLiteral,
 )
 from pyarrow.lib import (
@@ -67,19 +64,11 @@ from pyarrow.lib import (
 )
 from typing_extensions import CapsuleType
 
-_ArrayConstructorInput: TypeAlias = (
-    Array
-    | Iterable[Any]
-    | SupportsArrowArray
-    | SupportsArrowDeviceArray
-    | SupportsPyArrowArray
-)
-
 # Return type Array, as most callers get that.
 # At runtime it returns ChunkedArray only for binary overflow or when
 # __arrow_array__ returns 2+ chunks (GH-55499)
 def array(
-    obj: _ArrayConstructorInput,
+    obj: ArrayConstructorInput,
     type: Any | None = None,
     mask: Array | Iterable[bool] | NDArray[np.bool_] | None = None,
     size: int | None = None,
@@ -91,7 +80,7 @@ def array(
 def asarray(values: ChunkedArray, type: Any | None = None) -> ChunkedArray: ...
 @overload
 def asarray(
-    values: _ArrayConstructorInput,
+    values: ArrayConstructorInput,
     type: Any | None = None,
 ) -> Array: ...
 def nulls(
@@ -173,7 +162,7 @@ class Array(_PandasConvertible[pd.Series]):
     def value_counts(self) -> StructArray: ...
     @staticmethod
     def from_pandas(
-        obj: _ArrayConstructorInput,
+        obj: ArrayConstructorInput,
         mask: Array | Iterable[bool] | NDArray[np.bool_] | None = None,
         type: DataType | str | None = None,
         safe: bool = True,

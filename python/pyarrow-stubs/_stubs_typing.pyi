@@ -16,7 +16,7 @@
 # under the License.
 
 import datetime as dt
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
 from typing import Any, Literal, Protocol, TypeAlias
 
@@ -143,6 +143,14 @@ class SupportsArrowDeviceArray(Protocol):
     def __arrow_c_device_array__(
         self, requested_schema: Any = None, /, **kwargs: Any
     ) -> Any: ...
+
+ArrayConstructorInput: TypeAlias = (
+    Array
+    | Iterable[Any]
+    | SupportsArrowArray
+    | SupportsArrowDeviceArray
+    | SupportsPyArrowArray
+)
 
 class SupportsArrowSchema(Protocol):
     def __arrow_c_schema__(self) -> Any: ...
