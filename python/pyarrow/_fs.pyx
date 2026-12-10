@@ -21,7 +21,7 @@ from cpython.datetime cimport datetime, PyDateTime_DateTime
 
 from pyarrow.includes.common cimport *
 from pyarrow.includes.libarrow_python cimport PyDateTime_to_TimePoint
-from pyarrow.lib import _detect_compression, frombytes, tobytes
+from pyarrow.lib import ArrowInvalid, _detect_compression, frombytes, tobytes
 from pyarrow.lib cimport *
 from pyarrow.util import _stringify_path
 
@@ -408,6 +408,17 @@ cdef class FileSelector(_Weakrefable):
         return f"<FileSelector base_dir={self.base_dir!r} recursive={self.recursive}>"
 
 
+# URI schemes whose filesystems ship in the pyarrow-cloudfs package for PyPI
+# wheels, mapped to the pyarrow.fs name that records why they are missing.
+_CLOUDFS_SCHEMES = {
+    "s3": "S3FileSystem",
+    "gs": "GcsFileSystem",
+    "gcs": "GcsFileSystem",
+    "abfs": "AzureFileSystem",
+    "abfss": "AzureFileSystem",
+}
+
+
 cdef class FileSystem(_Weakrefable):
     """
     Abstract file system API.
@@ -499,8 +510,28 @@ cdef class FileSystem(_Weakrefable):
         """
         if isinstance(uri, str) and uri.startswith(("fsspec+", "hf://")):
             return FileSystem._fsspec_from_uri(uri)
-        else:
+        try:
             return FileSystem._native_from_uri(uri)
+        except ArrowInvalid as exc:
+            if "Unrecognized filesystem type" not in str(exc):
+                raise
+            uri_str = frombytes(uri) if isinstance(uri, bytes) else uri
+            scheme = (uri_str.partition("://")[0].lower()
+                      if isinstance(uri_str, str) else None)
+            name = _CLOUDFS_SCHEMES.get(scheme)
+            if name is None:
+                raise
+            # S3, GCS and Azure support can ship separately, as the
+            # pyarrow-cloudfs package. Importing pyarrow.fs loads it if
+            # installed, which registers the scheme.
+            import pyarrow.fs
+            if name not in pyarrow.fs._not_imported:
+                return FileSystem._native_from_uri(uri)
+            reason = pyarrow.fs._not_imported_reasons.get(name)
+            if reason is None:
+                # pyarrow was built without this filesystem.
+                raise
+            raise ArrowInvalid(f"{exc} ({reason})") from None
 
     cdef init(self, const shared_ptr[CFileSystem]& wrapped):
         self.wrapped = wrapped
