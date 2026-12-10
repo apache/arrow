@@ -829,6 +829,13 @@ def test_sanitized_spark_field_names_nested():
     assert map_item_type[0].name == 'value_field'
 
 
+def test_sanitized_spark_field_names_empty_struct():
+    # An empty struct is left as is, so the writer reports that it can't be written
+    table = pa.table({'struct': pa.array([{}], type=pa.struct([]))})
+    with pytest.raises(pa.ArrowNotImplementedError, match='no child field'):
+        _roundtrip_table(table, write_table_kwargs={'flavor': 'spark'})
+
+
 @pytest.mark.pandas
 def test_multithreaded_read():
     df = alltypes_sample(size=10000)

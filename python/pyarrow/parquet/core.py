@@ -741,7 +741,7 @@ def _sanitize_spark_field_recursive(field):
     sanitized_type = field.type
     type_changed = False
 
-    if pa.types.is_struct(field.type):
+    if pa.types.is_struct(field.type) and field.type.num_fields > 0:
         sanitized_fields, changed = zip(
             *[_sanitize_spark_field_recursive(f) for f in field.type])
         if any(changed):
