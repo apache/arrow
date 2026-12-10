@@ -313,6 +313,16 @@ class Array(_PandasConvertible[pd.Series]):
     __xor__ = __add__
     __lshift__ = __add__
     __rshift__ = __add__
+    __radd__ = __add__
+    __rsub__ = __add__
+    __rmul__ = __add__
+    __rtruediv__ = __add__
+    __rpow__ = __add__
+    __rand__ = __add__
+    __ror__ = __add__
+    __rxor__ = __add__
+    __rlshift__ = __add__
+    __rrshift__ = __add__
     @overload
     def __pow__(self, other: ChunkedArray, mod: None = None, /) -> ChunkedArray: ...
     @overload
