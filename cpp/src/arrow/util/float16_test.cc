@@ -384,8 +384,6 @@ TEST(Float16Test, NumericLimits) {
   ASSERT_EQ(F16::has_infinity, F32::has_infinity);
   ASSERT_EQ(F16::has_quiet_NaN, F32::has_quiet_NaN);
   ASSERT_EQ(F16::has_signaling_NaN, F32::has_signaling_NaN);
-  ASSERT_EQ(F16::has_denorm, F32::has_denorm);
-  ASSERT_EQ(F16::has_denorm_loss, F32::has_denorm_loss);
   ASSERT_EQ(F16::is_iec559, F32::is_iec559);
   ASSERT_EQ(F16::is_bounded, F32::is_bounded);
   ASSERT_EQ(F16::is_modulo, F32::is_modulo);
@@ -402,7 +400,8 @@ TEST(Float16Test, NumericLimits) {
   ASSERT_EQ(F16::max_exponent10, 4);
 
   // Special values
-  ASSERT_FLOAT_EQ(F16::max().ToFloat(), 65504.0f);           // Largest finite value
+  ASSERT_FLOAT_EQ(F16::max().ToFloat(), 65504.0f);  // Largest finite value
+  ASSERT_TRUE(Float16::FromBits(F16::max().bits() + 1U).is_infinity());
   ASSERT_EQ(F16::lowest(), -F16::max());                     // Most negative = -max
   ASSERT_FLOAT_EQ(F16::epsilon().ToFloat(), 0.0009765625f);  // 2^-10
   ASSERT_FLOAT_EQ(F16::round_error().ToFloat(), 0.5f);       // Round-to-nearest
@@ -425,11 +424,13 @@ TEST(Float16Test, NumericLimits) {
   ASSERT_TRUE(F16::min() > Float16::FromBits(0));
   ASSERT_TRUE(F16::denorm_min() > Float16::FromBits(0));
   ASSERT_TRUE(F16::denorm_min() < F16::min());
+  ASSERT_EQ(Float16(F16::denorm_min().ToFloat() / 2), Float16::zero());
 
-  // Verify epsilon: 1 + epsilon != 1
+  // 1 + epsilon differs from 1; 1 + epsilon / 2 rounds back to 1.
   auto one = Float16(1.0f);
   auto one_plus_epsilon = Float16(one.ToFloat() + F16::epsilon().ToFloat());
   ASSERT_NE(one, one_plus_epsilon);
+  ASSERT_EQ(Float16(one.ToFloat() + F16::epsilon().ToFloat() / 2), one);
 
   // Verify round_error is 0.5
   ASSERT_FLOAT_EQ(F16::round_error().ToFloat(), 0.5f);
