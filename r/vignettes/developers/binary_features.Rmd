@@ -140,9 +140,8 @@ Each platform has its own configuration file:
 ## R-universe builds
 
 [R-universe](https://apache.r-universe.dev/arrow) builds the Arrow R package
-for users who want newer versions than CRAN. On every platform the build
-downloads the prebuilt libarrow binary, so it has the feature set described
-above.
+for users who want newer versions than CRAN. The build normally downloads the
+prebuilt libarrow binary, so it has the feature set described above.
 
 ## Checking installed features
 
