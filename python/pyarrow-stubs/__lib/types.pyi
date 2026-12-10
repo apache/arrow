@@ -38,9 +38,9 @@ from pyarrow._stubs_typing import (
     Int32Type,
     Int64Type,
     IntegerType,
+    KeyValueMetadataInput,
     LargeBinaryType,
     LargeStringType,
-    MetadataMapping,
     MonthDayNanoIntervalType,
     MonthIntervalType,
     NullType,
@@ -283,9 +283,7 @@ def register_extension_type(ext_type: BaseExtensionType) -> None: ...
 def unregister_extension_type(type_name: str) -> None: ...
 
 _FieldName: TypeAlias = str | bytes
-_StrOrBytes: TypeAlias = str | bytes
-_MetadataIterable: TypeAlias = Iterable[tuple[_StrOrBytes, _StrOrBytes]]
-_KeyValueMetadataInput: TypeAlias = MetadataMapping | _MetadataIterable
+_KeyValueMetadataInput: TypeAlias = KeyValueMetadataInput
 _DataTypeAlias: TypeAlias = Literal[
     "null",
     "bool",

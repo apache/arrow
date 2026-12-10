@@ -129,6 +129,9 @@ MetadataMapping: TypeAlias = (
     | Mapping[bytes, str | bytes]
     | Mapping[str | bytes, str | bytes]
 )
+KeyValueMetadataInput: TypeAlias = (
+    MetadataMapping | Iterable[tuple[str | bytes, str | bytes]]
+)
 
 class SupportsArrowStream(Protocol):
     def __arrow_c_stream__(self, requested_schema: Any = None, /) -> Any: ...
