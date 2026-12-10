@@ -3713,7 +3713,7 @@ def test_array_from_numpy_str_utf8():
     assert arr.equals(expected)
 
     # UTF8 validation failures
-    vec = np.array([('mañana').encode('utf-16-le')])
+    vec = np.array([('mañana').encode('latin-1')])
     with pytest.raises(ValueError):
         pa.array(vec, pa.string())
 
