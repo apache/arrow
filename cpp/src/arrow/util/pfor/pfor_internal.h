@@ -25,11 +25,12 @@
 // num_elements i32, then one u32 offset per vector, counted from the start of the
 // offset array, then the vectors.
 //
-// Vector: frame_of_reference T, width byte, num_exceptions u16, the packed
-// residuals, the exception positions u16 and the exception values T. Bits 0..6 of
-// the width byte are the width, 0 to 64; bit 7 is reserved and must be 0. Packing
-// mode 0, the only one, packs the residuals sequentially, least significant bit
-// first.
+// Vector: frame_of_reference T, width byte, num_exceptions u16, the start value T
+// (delta vectors only), the packed residuals, the exception positions u16 and the
+// exception values T. Bits 0..6 of the width byte are the width, 0 to 64; bit 7
+// marks a delta vector, whose packed values are backward differences summed from
+// the start value after the exceptions are patched in. Packing mode 0, the only
+// one, packs the residuals sequentially, least significant bit first.
 
 #pragma once
 
@@ -41,6 +42,7 @@
 #include "arrow/result.h"
 #include "arrow/status.h"
 #include "arrow/util/endian.h"
+#include "arrow/util/logging.h"
 #include "arrow/util/pfor/pfor_constants_internal.h"
 #include "arrow/util/ubsan.h"
 #include "arrow/util/visibility.h"
@@ -52,23 +54,35 @@ template <typename T>
 class PforVectorInfo {
  public:
   static constexpr uint8_t kBitWidthMask = 0x7F;
+  static constexpr uint8_t kDeltaFlag = 0x80;
 
   PforVectorInfo() = default;
   PforVectorInfo(T frame_of_reference, uint8_t bit_width,
-                 PforConstants::ExceptionCountType num_exceptions)
+                 PforConstants::ExceptionCountType num_exceptions, bool is_delta = false)
       : frame_of_reference_(frame_of_reference),
         bit_width_(bit_width),
-        num_exceptions_(num_exceptions) {}
+        num_exceptions_(num_exceptions),
+        is_delta_(is_delta) {}
 
   T frame_of_reference() const { return frame_of_reference_; }
   uint8_t bit_width() const { return bit_width_; }
   PforConstants::ExceptionCountType num_exceptions() const { return num_exceptions_; }
+  bool is_delta() const { return is_delta_; }
+
+  /// \brief Bytes of the vector header, the start value of a delta vector
+  /// included.
+  int64_t stored_bytes() const {
+    return kStoredSize + (is_delta_ ? static_cast<int64_t>(sizeof(T)) : 0);
+  }
 
   /// \brief Store this info to a byte buffer (little-endian)
   void Store(std::span<uint8_t> dest) const {
+    // A width above the maximum would spill into the delta flag.
+    ARROW_DCHECK_LE(bit_width_, PforTypeTraits<T>::kMaxBitWidth);
     uint8_t* ptr = dest.data();
     util::SafeStore(ptr, bit_util::ToLittleEndian(frame_of_reference_));
-    ptr[sizeof(T)] = static_cast<uint8_t>(bit_width_ & kBitWidthMask);
+    ptr[sizeof(T)] =
+        static_cast<uint8_t>((bit_width_ & kBitWidthMask) | (is_delta_ ? kDeltaFlag : 0));
     util::SafeStore(ptr + sizeof(T) + 1, bit_util::ToLittleEndian(num_exceptions_));
   }
 
@@ -82,10 +96,8 @@ class PforVectorInfo {
     const uint8_t* ptr = src.data();
     info.frame_of_reference_ = bit_util::FromLittleEndian(util::SafeLoadAs<T>(ptr));
     const uint8_t packed_bit_width = ptr[sizeof(T)];
-    if ((packed_bit_width & ~kBitWidthMask) != 0) {
-      return Status::Invalid("PFOR vector sets the reserved bit of its bit width byte");
-    }
-    info.bit_width_ = packed_bit_width;
+    info.bit_width_ = static_cast<uint8_t>(packed_bit_width & kBitWidthMask);
+    info.is_delta_ = (packed_bit_width & kDeltaFlag) != 0;
     info.num_exceptions_ = bit_util::FromLittleEndian(
         util::SafeLoadAs<PforConstants::ExceptionCountType>(ptr + sizeof(T) + 1));
     if (info.bit_width_ > PforTypeTraits<T>::kMaxBitWidth) {
@@ -105,6 +117,7 @@ class PforVectorInfo {
   T frame_of_reference_ = 0;
   uint8_t bit_width_ = 0;
   PforConstants::ExceptionCountType num_exceptions_ = 0;
+  bool is_delta_ = false;
 
   static_assert(kStoredSize == sizeof(frame_of_reference_) + sizeof(bit_width_) +
                                    sizeof(num_exceptions_),
@@ -133,20 +146,22 @@ class PforEncodedVector {
   const std::vector<T>& exception_values() const { return exception_values_; }
   std::vector<T>& mutable_exception_values() { return exception_values_; }
 
+  /// \brief First value of the vector; stored only when info().is_delta().
+  T start_value() const { return start_value_; }
+  void set_start_value(T start_value) { start_value_ = start_value; }
+
  private:
   PforVectorInfo<T> info_;
+  T start_value_ = 0;
   std::vector<uint8_t> packed_values_;
   std::vector<PforConstants::PositionType> exception_positions_;
   std::vector<T> exception_values_;
 };
 
-/// \brief Result of the optimal bit width search
-struct BitWidthResult {
-  uint8_t bit_width = 0;
-  PforConstants::ExceptionCountType num_exceptions = 0;
-  /// Packed bits plus exception bits. The fixed vector header and the page's
-  /// offset-table entry are left out, since every width pays them.
-  int64_t cost_bits = 0;
+/// \brief What the encoder may choose for a page. A decoder learns each vector's
+/// mode from the vector's header.
+struct PforEncodeOptions {
+  bool delta_enabled = true;
 };
 
 /// \brief PFOR compression and decompression algorithms
@@ -157,18 +172,18 @@ class ARROW_EXPORT PforCompression {
  public:
   using UnsignedT = typename PforTypeTraits<T>::UnsignedType;
 
-  /// \brief The width that minimises packed bits plus exception bits.
-  static BitWidthResult FindOptimalBitWidth(const UnsignedT* residuals,
-                                            int32_t num_elements);
-
   /// \brief Encode a single vector of integers
+  ///
+  /// The cost model decides per vector whether to difference the values first;
+  /// see ChooseVectorPlan.
   ///
   /// \param[in] values input integer values
   /// \param[in] num_elements number of elements (up to vector_size)
-  /// \pre num_elements > 0; the frame of reference is values[0] reduced over the
-  ///      rest, so there is no answer for an empty vector
+  /// \param[in] options what the encoder is allowed to choose
+  /// \pre num_elements > 0; there is no frame of reference for an empty vector
   /// \return the encoded vector with all sections
-  static PforEncodedVector<T> EncodeVector(const T* values, int32_t num_elements);
+  static PforEncodedVector<T> EncodeVector(const T* values, int32_t num_elements,
+                                           const PforEncodeOptions& options = {});
 
   /// \brief Decode a single vector from compressed data
   ///

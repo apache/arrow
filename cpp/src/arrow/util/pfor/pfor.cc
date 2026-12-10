@@ -31,6 +31,7 @@
 #include "arrow/util/endian.h"
 #include "arrow/util/logging.h"
 #include "arrow/util/macros.h"
+#include "arrow/util/pfor/pfor_plan_internal.h"
 #include "arrow/util/ubsan.h"
 
 namespace arrow::util::pfor {
@@ -53,103 +54,60 @@ void StoreLittleEndianArray(const T* values, int64_t num_values, uint8_t* output
 }  // namespace
 
 template <typename T>
-BitWidthResult PforCompression<T>::FindOptimalBitWidth(const UnsignedT* residuals,
-                                                       int32_t num_elements) {
-  constexpr uint8_t max_bits = PforTypeTraits<T>::kMaxBitWidth;
-  constexpr int32_t position_bits =
-      static_cast<int32_t>(sizeof(PforConstants::PositionType)) * 8;
-  constexpr int32_t value_bits = sizeof(T) * 8;
-
-  // Four accumulators, so that repeated bins do not serialize the
-  // read-modify-write.
-  std::array<int32_t, 65> h0{}, h1{}, h2{}, h3{};
-  int32_t i = 0;
-  for (; i + 4 <= num_elements; i += 4) {
-    ++h0[PforTypeTraits<T>::BitsRequired(residuals[i])];
-    ++h1[PforTypeTraits<T>::BitsRequired(residuals[i + 1])];
-    ++h2[PforTypeTraits<T>::BitsRequired(residuals[i + 2])];
-    ++h3[PforTypeTraits<T>::BitsRequired(residuals[i + 3])];
-  }
-  for (; i < num_elements; ++i) ++h0[PforTypeTraits<T>::BitsRequired(residuals[i])];
-  std::array<int32_t, 65> histogram{};
-  for (int b = 0; b <= 64; ++b) histogram[b] = h0[b] + h1[b] + h2[b] + h3[b];
-
-  int64_t best_cost = std::numeric_limits<int64_t>::max();
-  uint8_t best_bit_width = max_bits;
-  PforConstants::ExceptionCountType best_num_exceptions = 0;
-
-  int64_t exceptions_above = num_elements;
-
-  for (uint8_t b = 0; b <= max_bits; ++b) {
-    exceptions_above -= histogram[b];
-
-    // The count must fit in kMaxVectorSize. The full width has no exceptions.
-    if (exceptions_above > PforConstants::kMaxVectorSize) {
-      continue;
-    }
-
-    int64_t packing_cost = static_cast<int64_t>(num_elements) * b;
-    int64_t exception_cost = exceptions_above * (position_bits + value_bits);
-    int64_t total_cost = packing_cost + exception_cost;
-
-    if (total_cost < best_cost) {
-      best_cost = total_cost;
-      best_bit_width = b;
-      best_num_exceptions =
-          static_cast<PforConstants::ExceptionCountType>(exceptions_above);
-    }
-  }
-
-  return {best_bit_width, best_num_exceptions, best_cost};
-}
-
-template <typename T>
 PforEncodedVector<T> PforCompression<T>::EncodeVector(const T* values,
-                                                      int32_t num_elements) {
+                                                      int32_t num_elements,
+                                                      const PforEncodeOptions& options) {
   ARROW_DCHECK(num_elements > 0);
 
-  T min_val = values[0];
-  for (int32_t i = 1; i < num_elements; ++i) {
-    if (values[i] < min_val) min_val = values[i];
-  }
-
-  // Vectors up to kPforVectorSize use the stack.
-  const auto unsigned_min = static_cast<UnsignedT>(min_val);
+  // ChooseVectorPlan writes the differences here, and the residuals overwrite
+  // them in place, since residual i is computed from element i only. Vectors up
+  // to kPforVectorSize use the stack.
   constexpr int32_t kFull = static_cast<int32_t>(PforConstants::kPforVectorSize);
-  UnsignedT stack_residuals[kFull];
-  std::vector<UnsignedT> heap_residuals;
-  UnsignedT* residuals = stack_residuals;
+  T stack_scratch[kFull];
+  std::vector<T> heap_scratch;
+  T* scratch = stack_scratch;
   if (num_elements > kFull) {
-    heap_residuals.resize(num_elements);
-    residuals = heap_residuals.data();
-  }
-  for (int32_t i = 0; i < num_elements; ++i) {
-    residuals[i] = static_cast<UnsignedT>(values[i]) - unsigned_min;
+    heap_scratch.resize(num_elements);
+    scratch = heap_scratch.data();
   }
 
-  const BitWidthResult width = FindOptimalBitWidth(residuals, num_elements);
-  const uint8_t bit_width = width.bit_width;
-  const PforConstants::ExceptionCountType num_exceptions = width.num_exceptions;
+  const PforVectorPlan<T> plan =
+      ChooseVectorPlan<T>(values, num_elements, scratch, options.delta_enabled);
+  const T* source = plan.delta ? scratch : values;
 
-  // Collect the exceptions, leaving 0 in their slots.
   PforEncodedVector<T> result;
-  result.mutable_info() = PforVectorInfo<T>(min_val, bit_width, num_exceptions);
+  result.mutable_info() = PforVectorInfo<T>(plan.frame_of_reference, plan.bit_width,
+                                            plan.num_exceptions, plan.delta);
+  result.set_start_value(plan.start_value);
 
-  if (num_exceptions > 0) {
-    result.mutable_exception_positions().reserve(num_exceptions);
-    result.mutable_exception_values().reserve(num_exceptions);
+  // Subtract the frame and collect the exceptions.
+  auto* residuals = reinterpret_cast<UnsignedT*>(scratch);
+  const auto unsigned_frame = static_cast<UnsignedT>(plan.frame_of_reference);
+  const uint8_t bit_width = plan.bit_width;
 
-    UnsignedT mask = (bit_width >= PforTypeTraits<T>::kMaxBitWidth)
-                         ? static_cast<UnsignedT>(-1)
-                         : (static_cast<UnsignedT>(1) << bit_width) - 1;
+  if (plan.num_exceptions > 0) {
+    result.mutable_exception_positions().reserve(plan.num_exceptions);
+    result.mutable_exception_values().reserve(plan.num_exceptions);
+
+    const UnsignedT mask = (bit_width >= PforTypeTraits<T>::kMaxBitWidth)
+                               ? static_cast<UnsignedT>(-1)
+                               : (static_cast<UnsignedT>(1) << bit_width) - 1;
 
     for (int32_t i = 0; i < num_elements; ++i) {
-      if (residuals[i] > mask) {
+      const T value = source[i];
+      UnsignedT residual = static_cast<UnsignedT>(value) - unsigned_frame;
+      if (residual > mask) {
         result.mutable_exception_positions().push_back(
             static_cast<PforConstants::PositionType>(i));
-        result.mutable_exception_values().push_back(values[i]);
-        residuals[i] = 0;
+        // In a delta vector the exception is a difference.
+        result.mutable_exception_values().push_back(value);
+        residual = 0;
       }
+      residuals[i] = residual;
+    }
+  } else {
+    for (int32_t i = 0; i < num_elements; ++i) {
+      residuals[i] = static_cast<UnsignedT>(source[i]) - unsigned_frame;
     }
   }
 
@@ -173,7 +131,18 @@ template <typename T>
 Result<int64_t> PforCompression<T>::DecodeVector(std::span<const uint8_t> data,
                                                  int32_t num_elements, T* values) {
   ARROW_ASSIGN_OR_RAISE(auto info, PforVectorInfo<T>::Load(data));
+  const int64_t info_bytes = info.stored_bytes();
+  if (info_bytes > static_cast<int64_t>(data.size())) {
+    return Status::Invalid("PFOR vector needs ", info_bytes,
+                           " bytes of metadata but only ", data.size(), " remain");
+  }
   const uint8_t* read_ptr = data.data() + PforVectorInfo<T>::kStoredSize;
+
+  T start_value = 0;
+  if (info.is_delta()) {
+    start_value = bit_util::FromLittleEndian(util::SafeLoadAs<T>(read_ptr));
+    read_ptr += sizeof(T);
+  }
 
   // Check the header's counts against `values` and `data` before using them.
   if (info.num_exceptions() > num_elements) {
@@ -185,18 +154,28 @@ Result<int64_t> PforCompression<T>::DecodeVector(std::span<const uint8_t> data,
   const int64_t exception_bytes =
       info.num_exceptions() *
       (static_cast<int64_t>(sizeof(PforConstants::PositionType)) + sizeof(T));
-  if (PforVectorInfo<T>::kStoredSize + packed_bytes + exception_bytes >
-      static_cast<int64_t>(data.size())) {
-    return Status::Invalid(
-        "PFOR vector needs ",
-        PforVectorInfo<T>::kStoredSize + packed_bytes + exception_bytes,
-        " bytes but only ", data.size(), " remain");
+  if (info_bytes + packed_bytes + exception_bytes > static_cast<int64_t>(data.size())) {
+    return Status::Invalid("PFOR vector needs ",
+                           info_bytes + packed_bytes + exception_bytes,
+                           " bytes but only ", data.size(), " remain");
   }
 
   // Width 0 without exceptions.
   if (info.bit_width() == 0 && info.num_exceptions() == 0) {
-    std::fill(values, values + num_elements, info.frame_of_reference());
-    return PforVectorInfo<T>::kStoredSize;
+    if (info.is_delta()) {
+      // Every difference, slot 0's included, is the frame, so value i is
+      // start + (i + 1) * frame. The encoder writes such a vector only with frame
+      // 0, but any frame must decode this way.
+      const auto step = static_cast<UnsignedT>(info.frame_of_reference());
+      auto acc = static_cast<UnsignedT>(start_value);
+      for (int32_t i = 0; i < num_elements; ++i) {
+        acc += step;
+        std::memcpy(&values[i], &acc, sizeof(T));
+      }
+    } else {
+      std::fill(values, values + num_elements, info.frame_of_reference());
+    }
+    return info_bytes;
   }
 
   if (info.bit_width() > 0) {
@@ -204,10 +183,9 @@ Result<int64_t> PforCompression<T>::DecodeVector(std::span<const uint8_t> data,
 
     // The SIMD unpackers load whole windows, so they get the page bytes after
     // this vector's header as their read bound: `data` runs to the end of the
-    // page.
+    // page. The bound starts at `info_bytes`, after the variable header fields.
     const auto readable_bytes = static_cast<int>(std::min<int64_t>(
-        static_cast<int64_t>(data.size()) - PforVectorInfo<T>::kStoredSize,
-        std::numeric_limits<int>::max()));
+        static_cast<int64_t>(data.size()) - info_bytes, std::numeric_limits<int>::max()));
 
     if (unsigned_for == 0) {
       // Frame 0: unpack into the output, whose bits are the same as UnsignedT's.
@@ -262,13 +240,24 @@ Result<int64_t> PforCompression<T>::DecodeVector(std::span<const uint8_t> data,
     }
   }
 
+  // A delta vector is summed after the patch, since its exceptions are
+  // differences. The sum wraps in the unsigned type, as the encoder's
+  // differences did.
+  if (info.is_delta()) {
+    auto acc = static_cast<UnsignedT>(start_value);
+    for (int32_t i = 0; i < num_elements; ++i) {
+      acc += static_cast<UnsignedT>(values[i]);
+      std::memcpy(&values[i], &acc, sizeof(T));
+    }
+  }
+
   return static_cast<int64_t>(read_ptr - data.data());
 }
 
 template <typename T>
 int64_t PforCompression<T>::SerializedVectorSize(const PforEncodedVector<T>& vec,
                                                  int32_t num_elements) {
-  int64_t size = PforVectorInfo<T>::kStoredSize;
+  int64_t size = vec.info().stored_bytes();
   if (vec.info().bit_width() > 0) {
     size += bit_util::BytesForBits(static_cast<int64_t>(num_elements) *
                                    vec.info().bit_width());
@@ -314,6 +303,11 @@ Result<int64_t> PforCompression<T>::SerializeVector(const PforEncodedVector<T>& 
 
   vec.info().Store(std::span<uint8_t>(write_ptr, PforVectorInfo<T>::kStoredSize));
   write_ptr += PforVectorInfo<T>::kStoredSize;
+
+  if (vec.info().is_delta()) {
+    util::SafeStore(write_ptr, bit_util::ToLittleEndian(vec.start_value()));
+    write_ptr += sizeof(T);
+  }
 
   if (vec.info().bit_width() > 0) {
     std::memcpy(write_ptr, vec.packed_values().data(), vec.packed_values().size());
