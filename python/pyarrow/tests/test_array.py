@@ -3927,6 +3927,15 @@ def test_binary_array_strided():
 
 
 @pytest.mark.numpy
+def test_fixed_width_bytes_to_string_strips_padding():
+    # GH-36308
+    nparray = np.array([b"a", b"", b"abc"])
+    arrow_array = pa.array(nparray, type=pa.string())
+    arrow_array.validate(full=True)
+    assert arrow_array.to_pylist() == ["a", "", "abc"]
+
+
+@pytest.mark.numpy
 def test_array_invalid_mask_raises():
     # ARROW-10742
     cases = [
