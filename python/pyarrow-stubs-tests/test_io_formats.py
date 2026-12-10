@@ -20,6 +20,7 @@ from collections.abc import Hashable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
 import pyarrow as pa
 import pyarrow.csv as csv
 import pyarrow.feather as feather
@@ -201,8 +202,14 @@ def test_csv_and_json() -> None:
         csv.ConvertOptions(True)  # type: ignore[call-arg]  # ty: ignore[too-many-positional-arguments]  # noqa: E501
         _: Hashable = read_opts  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
 
-    jtable = pa_json.read_json(pa.BufferReader(b'{"a": 1}\n{"a": 2}\n'))
+    jtable = pa_json.read_json(pa.py_buffer(b'{"a": 1}\n{"a": 2}\n'))
     check(assert_type(jtable, pa.Table), pa.Table)
+
+    json_parse_opts = pa_json.ParseOptions()
+    check(assert_type(json_parse_opts.explicit_schema, pa.Schema | None), type(None))
+
+    if TYPE_CHECKING:
+        pa_json.ParseOptions(unexpected_field_behavior="foo")  # type: ignore[arg-type]
 
 
 def test_feather() -> None:
@@ -217,6 +224,24 @@ def test_feather() -> None:
 
     if TYPE_CHECKING:
         feather.read_table(sink.getvalue(), columns=["a", 0])  # type: ignore[arg-type]
+
+
+def test_orc() -> None:
+    pytest.importorskip("pyarrow._orc")
+    from pyarrow._orc import ORCReader, ORCWriter
+
+    table = pa.table({"a": [1, 2]})
+    sink = io.BytesIO()
+    writer = ORCWriter()
+    writer.open(sink)
+    writer.write(table)
+    writer.close()
+
+    reader = ORCReader()
+    reader.open(pa.py_buffer(sink.getvalue()))
+    # Unknown writers are reported by their numeric ID
+    check(assert_type(reader.writer(), str | int), str)
+    check(assert_type(reader.serialized_file_tail(), bytes), bytes)
 
 
 def test_invalid_usage() -> None:

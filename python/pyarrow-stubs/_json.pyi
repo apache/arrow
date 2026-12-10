@@ -15,13 +15,11 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from typing import IO, Any, Literal
+from typing import ClassVar, Literal
 
-from _typeshed import StrPath
-
+from pyarrow._stubs_typing import Source
 from pyarrow.lib import (
     MemoryPool,
-    NativeFile,
     RecordBatchReader,
     Schema,
     Table,
@@ -36,9 +34,10 @@ class ReadOptions(_Weakrefable):
         self, use_threads: bool | None = None, block_size: int | None = None
     ) -> None: ...
     def equals(self, other: ReadOptions) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
 
 class ParseOptions(_Weakrefable):
-    explicit_schema: Schema
+    explicit_schema: Schema | None
     newlines_in_values: bool
     unexpected_field_behavior: Literal["ignore", "error", "infer"]
 
@@ -46,20 +45,21 @@ class ParseOptions(_Weakrefable):
         self,
         explicit_schema: Schema | None = None,
         newlines_in_values: bool | None = None,
-        unexpected_field_behavior: Literal["ignore", "error", "infer"] = "infer",
+        unexpected_field_behavior: Literal["ignore", "error", "infer"] | None = None,
     ) -> None: ...
     def equals(self, other: ParseOptions) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
 
 class JSONStreamingReader(RecordBatchReader): ...
 
 def read_json(
-    input_file: StrPath | NativeFile | IO[Any],
+    input_file: Source,
     read_options: ReadOptions | None = None,
     parse_options: ParseOptions | None = None,
     memory_pool: MemoryPool | None = None,
 ) -> Table: ...
 def open_json(
-    input_file: StrPath | NativeFile | IO[Any],
+    input_file: Source,
     read_options: ReadOptions | None = None,
     parse_options: ParseOptions | None = None,
     memory_pool: MemoryPool | None = None,

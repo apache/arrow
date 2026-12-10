@@ -15,19 +15,21 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import Sequence
-from typing import IO, Any, Literal, Self
-
-from _typeshed import StrPath
+from collections.abc import Iterable, Iterator, Sequence
+from typing import Any, Literal, Self, TypeAlias
 
 from pyarrow import _orc
+from pyarrow._stubs_typing import Sink, Source
 from pyarrow.lib import KeyValueMetadata, NativeFile, RecordBatch, Schema, Table
+
+# TODO(GH-49196): import _SupportedFileSystem from pyarrow.fs when merged
+_SupportedFileSystem: TypeAlias = Any
 
 class ORCFile:
     reader: _orc.ORCReader
-    def __init__(self, source: StrPath | NativeFile | IO[Any]) -> None: ...
+    def __init__(self, source: Source | NativeFile) -> None: ...
     @property
-    def metadata(self) -> KeyValueMetadata: ...
+    def metadata(self) -> KeyValueMetadata | None: ...
     @property
     def schema(self) -> Schema: ...
     @property
@@ -45,7 +47,7 @@ class ORCFile:
     @property
     def compression_size(self) -> int: ...
     @property
-    def writer(self) -> str: ...
+    def writer(self) -> str | int: ...
     @property
     def writer_version(self) -> str: ...
     @property
@@ -63,9 +65,15 @@ class ORCFile:
     @property
     def file_length(self) -> int: ...
     def read_stripe(
-        self, n: int, columns: Sequence[str | int] | None = None
+        self, n: int, columns: Iterable[str] | Iterable[int] | None = None
     ) -> RecordBatch: ...
-    def read(self, columns: Sequence[str | int] | None = None) -> Table: ...
+    def iter_batches(
+        self,
+        batch_size: int = 65536,
+        stripes: Iterable[int] | None = None,
+        columns: Iterable[str] | Iterable[int] | None = None,
+    ) -> Iterator[RecordBatch]: ...
+    def read(self, columns: Iterable[str] | Iterable[int] | None = None) -> Table: ...
 
 class ORCWriter:
     writer: _orc.ORCWriter
@@ -73,9 +81,9 @@ class ORCWriter:
 
     def __init__(
         self,
-        where: StrPath | NativeFile | IO[Any],
+        where: Sink,
         *,
-        file_version: str = "0.12",
+        file_version: Literal["0.11", "0.12"] = "0.12",
         batch_size: int = 1024,
         stripe_size: int = ...,
         compression: str = "uncompressed",
@@ -84,7 +92,7 @@ class ORCWriter:
         row_index_stride: int = 10000,
         padding_tolerance: float = 0.0,
         dictionary_key_size_threshold: float = 0.0,
-        bloom_filter_columns: Sequence[int] | None = None,
+        bloom_filter_columns: Iterable[int] | None = None,
         bloom_filter_fpp: float = 0.05,
     ) -> None: ...
     def __enter__(self) -> Self: ...
@@ -93,15 +101,15 @@ class ORCWriter:
     def close(self) -> None: ...
 
 def read_table(
-    source: StrPath | NativeFile | IO[Any],
-    columns: Sequence[str | int] | None = None,
-    filesystem: Any = None,
+    source: Source | NativeFile,
+    columns: Sequence[str] | Sequence[int] | None = None,
+    filesystem: _SupportedFileSystem | str | None = None,
 ) -> Table: ...
 def write_table(
     table: Table,
-    where: StrPath | NativeFile | IO[Any],
+    where: Sink,
     *,
-    file_version: str = "0.12",
+    file_version: Literal["0.11", "0.12"] = "0.12",
     batch_size: int = 1024,
     stripe_size: int = ...,
     compression: str = "uncompressed",
@@ -110,6 +118,6 @@ def write_table(
     row_index_stride: int = 10000,
     padding_tolerance: float = 0.0,
     dictionary_key_size_threshold: float = 0.0,
-    bloom_filter_columns: Sequence[int] | None = None,
+    bloom_filter_columns: Iterable[int] | None = None,
     bloom_filter_fpp: float = 0.05,
 ) -> None: ...

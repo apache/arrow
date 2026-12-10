@@ -16,9 +16,9 @@
 # under the License.
 
 import datetime as dt
-from io import IOBase
 from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
+from io import IOBase
 from typing import Any, Literal, Protocol, TypeAlias
 
 import numpy as np
