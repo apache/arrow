@@ -155,7 +155,7 @@ platform and architecture:
 ### Why Linux ARM64 builds from source
 
 We only publish prebuilt Linux binaries for x86_64 architecture. The binary
-selection logic in `r/tools/nixlibs.R` (line 263) explicitly checks for this:
+selection logic in `r/tools/get-libarrow.R` (line 263) explicitly checks for this:
 
 ```r
 if (identical(os, "darwin") || (identical(os, "linux") && identical(arch, "x86_64"))) {
@@ -169,7 +169,7 @@ defaults to OFF in that script, Linux ARM64 users don't get GCS support.
 To provide full feature parity for Linux ARM64, we would need to:
 
 1. Add an ARM64 Linux build job to `dev/tasks/r/github.packages.yml`
-2. Update `select_binary()` in `nixlibs.R` to recognize `linux-aarch64`
+2. Update `select_binary()` in `get-libarrow.R` to recognize `linux-aarch64`
 3. Add the artifact pattern to `dev/tasks/tasks.yml`
 4. Update the nightly upload workflow
 

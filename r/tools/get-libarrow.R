@@ -896,7 +896,7 @@ turn_off_unvendored_features <- function(env_var_list, available) {
 
 get_component_names <- function() {
   if (!isTRUE(Sys.which("bash") != "")) {
-    stop("nixlibs.R requires bash to be installed and available in your PATH")
+    stop("get-libarrow.R requires bash to be installed and available in your PATH")
   }
   deps_bash <- "tools/download_dependencies_R.sh"
   csv_tempfile <- tempfile(fileext = ".csv")
@@ -1210,7 +1210,7 @@ cmake_find_package <- function(pkg, version = NULL, env_var_list) {
 args <- commandArgs(TRUE)
 VERSION <- args[1]
 
-# TESTING is set in test-nixlibs.R; it won't be set when called from configure
+# TESTING is set in test-get-libarrow.R; it won't be set when called from configure
 test_mode <- exists("TESTING")
 
 # Prevent error with binary selection during testing.
