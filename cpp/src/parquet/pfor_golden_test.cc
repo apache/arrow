@@ -108,15 +108,19 @@ void CheckDecodes(const std::string& column, const std::string& family) {
 struct Family {
   const char* name;
   bool delta_enabled;
+  bool force_delta;
 };
 
 constexpr Family kFamilies[] = {
-    {"raw", false},
+    {"raw", false, false},
+    {"auto", true, false},
+    {"seq", true, true},
 };
 
 ::arrow::util::pfor::PforEncodeOptions OptionsFor(const Family& family) {
   ::arrow::util::pfor::PforEncodeOptions options;
   options.delta_enabled = family.delta_enabled;
+  options.force_delta = family.force_delta;
   return options;
 }
 
