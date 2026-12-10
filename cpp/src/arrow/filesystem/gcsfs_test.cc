@@ -1494,6 +1494,34 @@ TEST_F(GcsIntegrationTest, OpenInputFileSeekToEnd) {
   ASSERT_RAISES(Invalid, file->Seek(0));
 }
 
+TEST_F(GcsIntegrationTest, OpenInputFileReadAtBounds) {
+  ASSERT_OK_AND_ASSIGN(auto fs, GcsFileSystem::Make(TestGcsOptions()));
+
+  const auto path =
+      internal::ConcatAbstractPath(PreexistingBucketName(), "read-at-bounds.txt");
+  CreateFile(fs.get(), path, "abc");
+
+  ASSERT_OK_AND_ASSIGN(auto file, fs->OpenInputFile(path));
+  std::array<char, 4> raw_buf{};
+  ASSERT_OK_AND_EQ(0, file->ReadAt(3, raw_buf.size(), raw_buf.data()));
+  ASSERT_OK_AND_EQ(0, file->ReadAt(1, 0, raw_buf.data()));
+  ASSERT_OK_AND_EQ(1, file->ReadAt(2, raw_buf.size(), raw_buf.data()));
+  ASSERT_EQ('c', raw_buf[0]);
+
+  ASSERT_OK_AND_ASSIGN(auto buffer, file->ReadAt(3, 1));
+  AssertBufferEqual(*buffer, "");
+  ASSERT_OK_AND_ASSIGN(buffer, file->ReadAt(1, 0));
+  AssertBufferEqual(*buffer, "");
+  ASSERT_OK_AND_ASSIGN(buffer, file->ReadAt(2, 4));
+  AssertBufferEqual(*buffer, "c");
+
+  ASSERT_RAISES(Invalid, file->ReadAt(-1, 1));
+  ASSERT_RAISES(Invalid, file->ReadAt(0, -1));
+  ASSERT_RAISES(IOError, file->ReadAt(4, 1));
+  ASSERT_RAISES(IOError, file->ReadAt(4, 0, raw_buf.data()));
+  ASSERT_OK_AND_EQ(0, file->Tell());
+}
+
 TEST_F(GcsIntegrationTest, OpenInputFileEmpty) {
   ASSERT_OK_AND_ASSIGN(auto fs, GcsFileSystem::Make(TestGcsOptions()));
 
@@ -1509,6 +1537,9 @@ TEST_F(GcsIntegrationTest, OpenInputFileEmpty) {
   std::array<char, 4> raw_buf{};
   ASSERT_OK_AND_EQ(0, file->Read(raw_buf.size(), raw_buf.data()));
   ASSERT_OK_AND_ASSIGN(auto buffer, file->Read(raw_buf.size()));
+  AssertBufferEqual(*buffer, "");
+  ASSERT_OK_AND_EQ(0, file->ReadAt(0, raw_buf.size(), raw_buf.data()));
+  ASSERT_OK_AND_ASSIGN(buffer, file->ReadAt(0, raw_buf.size()));
   AssertBufferEqual(*buffer, "");
 
   ASSERT_OK(file->Seek(0));

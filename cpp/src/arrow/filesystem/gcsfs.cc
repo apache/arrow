@@ -312,6 +312,9 @@ class GcsRandomAccessFile : public arrow::io::RandomAccessFile {
   Result<int64_t> GetSize() override { return file_size(); }
   Result<int64_t> ReadAt(int64_t position, int64_t nbytes, void* out) override {
     if (closed()) return Status::Invalid("Cannot read from closed file");
+    ARROW_ASSIGN_OR_RAISE(nbytes,
+                          io::internal::ValidateReadRange(position, nbytes, file_size()));
+    if (nbytes == 0) return 0;
     std::shared_ptr<io::InputStream> stream;
     ARROW_ASSIGN_OR_RAISE(stream, factory_(gcs::Generation(metadata_.generation()),
                                            gcs::ReadRange(position, position + nbytes),
@@ -320,6 +323,12 @@ class GcsRandomAccessFile : public arrow::io::RandomAccessFile {
   }
   Result<std::shared_ptr<Buffer>> ReadAt(int64_t position, int64_t nbytes) override {
     if (closed()) return Status::Invalid("Cannot read from closed file");
+    ARROW_ASSIGN_OR_RAISE(nbytes,
+                          io::internal::ValidateReadRange(position, nbytes, file_size()));
+    if (nbytes == 0) {
+      ARROW_ASSIGN_OR_RAISE(auto buffer, arrow::AllocateResizableBuffer(0));
+      return std::shared_ptr<Buffer>(std::move(buffer));
+    }
     std::shared_ptr<io::InputStream> stream;
     ARROW_ASSIGN_OR_RAISE(stream, factory_(gcs::Generation(metadata_.generation()),
                                            gcs::ReadRange(position, position + nbytes),
