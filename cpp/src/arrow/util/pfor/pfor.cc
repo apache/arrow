@@ -80,7 +80,9 @@ PforEncodedVector<T> PforCompression<T>::EncodeVector(const T* values,
                                             plan.num_exceptions, plan.delta);
   result.set_start_value(plan.start_value);
 
-  // Subtract the frame and collect the exceptions.
+  // Subtract the frame and collect the exceptions. The subtraction wraps, so a
+  // value below a frame above the minimum fails the same mask test as one above
+  // the window.
   auto* residuals = reinterpret_cast<UnsignedT*>(scratch);
   const auto unsigned_frame = static_cast<UnsignedT>(plan.frame_of_reference);
   const uint8_t bit_width = plan.bit_width;

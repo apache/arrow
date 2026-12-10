@@ -106,6 +106,29 @@ BitWidthResult BestWidthFromHistogram(const std::array<int32_t, 65>& histogram,
   return {best_bit_width, best_num_exceptions};
 }
 
+constexpr int32_t kFrameSearchBits = 8;
+constexpr int32_t kFrameSearchBuckets = 1 << kFrameSearchBits;
+
+/// \brief BuildResidualHistogram's histogram, and in the same pass the residuals
+/// counted in buckets of `1 << shift` values.
+template <typename T>
+void BuildFrameSearchHistograms(const T* values, int32_t num_elements, T frame,
+                                int32_t shift, std::array<int32_t, 65>* width_hist,
+                                std::array<int32_t, kFrameSearchBuckets + 1>* buckets) {
+  using UnsignedT = typename PforTypeTraits<T>::UnsignedType;
+  const auto unsigned_frame = static_cast<UnsignedT>(frame);
+
+  std::array<std::array<int32_t, 65>, 4> h{};
+  for (int32_t i = 0; i < num_elements; ++i) {
+    const UnsignedT residual = static_cast<UnsignedT>(values[i]) - unsigned_frame;
+    ++h[i & 3][PforTypeTraits<T>::BitsRequired(residual)];
+    ++(*buckets)[static_cast<size_t>(residual >> shift)];
+  }
+  for (int b = 0; b <= 64; ++b) {
+    (*width_hist)[b] = h[0][b] + h[1][b] + h[2][b] + h[3][b];
+  }
+}
+
 template <typename T>
 struct MinMax {
   T min = 0;
@@ -120,11 +143,18 @@ struct FrameChoice {
   int64_t cost_bits = std::numeric_limits<int64_t>::max();
 };
 
-/// \brief Take the minimum as the frame of reference, with the width that suits it.
+/// \brief Choose a frame of reference and a bit width together.
+///
+/// The frame may sit above the minimum, so that values below it are patched like
+/// values above the window. The search buckets the range and slides a window of
+/// each width over the bucket counts; only whole buckets count as covered, so its
+/// exception counts are upper bounds. The minimum is costed exactly, and the
+/// result never costs more than it.
 template <typename T>
 FrameChoice<T> ChooseFrameAndWidth(const T* values, int32_t num_elements,
                                    MinMax<T> bounds) {
   using UnsignedT = typename PforTypeTraits<T>::UnsignedType;
+  constexpr uint8_t max_bits = PforTypeTraits<T>::kMaxBitWidth;
 
   const T min_val = bounds.min;
   const T max_val = bounds.max;
@@ -137,8 +167,13 @@ FrameChoice<T> ChooseFrameAndWidth(const T* values, int32_t num_elements,
     return constant_choice;
   }
 
+  const auto range_bits = PforTypeTraits<T>::BitsRequired(range);
+  const int32_t shift = range_bits > kFrameSearchBits ? range_bits - kFrameSearchBits : 0;
+
   std::array<int32_t, 65> histogram{};
-  BuildResidualHistogram<T>(values, num_elements, min_val, &histogram);
+  std::array<int32_t, kFrameSearchBuckets + 1> counts{};
+  BuildFrameSearchHistograms<T>(values, num_elements, min_val, shift, &histogram,
+                                &counts);
 
   FrameChoice<T> best;
   best.frame_of_reference = min_val;
@@ -147,6 +182,74 @@ FrameChoice<T> ChooseFrameAndWidth(const T* values, int32_t num_elements,
   best.bit_width = r.bit_width;
   best.num_exceptions = r.num_exceptions;
   best.cost_bits = cost_bits;
+
+  const int32_t num_buckets = static_cast<int32_t>(range >> shift) + 1;
+  std::array<int32_t, kFrameSearchBuckets + 2> prefix{};
+  for (int32_t b = 0; b < num_buckets; ++b) prefix[b + 1] = prefix[b] + counts[b];
+
+  // For each width from the bucket size to the full range, slide a window of
+  // 2^w values over the buckets and keep the start with the lowest cost below
+  // the minimum's. The exact pass below sets the width.
+  int32_t best_start = -1;
+  int32_t best_end = 0;
+  int64_t scan_cost = best.cost_bits;
+  for (int32_t w = shift; w <= max_bits; ++w) {
+    const int64_t whole_buckets = static_cast<int64_t>(1) << (w - shift);
+    const int32_t k =
+        static_cast<int32_t>(whole_buckets < num_buckets ? whole_buckets : num_buckets);
+    for (int32_t s = 0; s < num_buckets; ++s) {
+      const int32_t end = s + k < num_buckets ? s + k : num_buckets;
+      const int64_t exceptions = num_elements - (prefix[end] - prefix[s]);
+      if (exceptions > PforConstants::kMaxVectorSize) continue;
+      const int64_t cost =
+          static_cast<int64_t>(num_elements) * w + exceptions * ExceptionBits<T>();
+      if (cost < scan_cost) {
+        scan_cost = cost;
+        best_start = s;
+        best_end = end;
+      }
+    }
+    if (k >= num_buckets) break;  // one window already spans the data
+  }
+
+  if (best_start < 0) return best;
+
+  // Lower the frame to the smallest value in the window, so that a cluster just
+  // above a bucket boundary does not pay for the gap. This pass runs only when
+  // a window was cheaper than the minimum.
+  const auto window_lo = static_cast<UnsignedT>(best_start) << shift;
+  // A window reaching the last bucket has no upper edge, which could lie past
+  // the type's range.
+  const bool bounded_above = best_end < num_buckets;
+  const UnsignedT window_hi =
+      bounded_above ? (static_cast<UnsignedT>(best_end) << shift) : UnsignedT{0};
+
+  const auto unsigned_min = static_cast<UnsignedT>(min_val);
+  UnsignedT frame_residual = 0;
+  bool covers_anything = false;
+  for (int32_t i = 0; i < num_elements; ++i) {
+    const UnsignedT residual = static_cast<UnsignedT>(values[i]) - unsigned_min;
+    if (residual < window_lo || (bounded_above && residual >= window_hi)) continue;
+    if (!covers_anything || residual < frame_residual) {
+      frame_residual = residual;
+      covers_anything = true;
+    }
+  }
+  if (!covers_anything) return best;
+
+  const auto scan_frame = static_cast<T>(unsigned_min + frame_residual);
+  if (scan_frame == min_val) return best;
+
+  // Cost the frame exactly, which also finds widths narrower than a bucket.
+  BuildResidualHistogram<T>(values, num_elements, scan_frame, &histogram);
+  int64_t exact_cost = 0;
+  r = BestWidthFromHistogram<T>(histogram, num_elements, &exact_cost);
+  if (exact_cost < best.cost_bits) {
+    best.frame_of_reference = scan_frame;
+    best.bit_width = r.bit_width;
+    best.num_exceptions = r.num_exceptions;
+    best.cost_bits = exact_cost;
+  }
   return best;
 }
 

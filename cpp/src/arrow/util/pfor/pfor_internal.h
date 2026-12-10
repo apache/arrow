@@ -174,8 +174,8 @@ class ARROW_EXPORT PforCompression {
 
   /// \brief Encode a single vector of integers
   ///
-  /// The cost model decides per vector whether to difference the values first;
-  /// see ChooseVectorPlan.
+  /// The cost model decides per vector whether to difference the values first
+  /// and where to put the frame of reference; see ChooseVectorPlan.
   ///
   /// \param[in] values input integer values
   /// \param[in] num_elements number of elements (up to vector_size)
