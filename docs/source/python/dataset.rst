@@ -108,8 +108,8 @@ needed, it only crawls the directory to find all the files:
 Note that the schema is inferred from a single file only, it is not unified
 across all files. A column that holds only nulls in that file becomes
 null-typed for the whole dataset, and reading the other files can then fail
-with an ``ArrowTypeError`` if the column has values there. Passing an
-explicit ``schema`` avoids this:
+with an ``ArrowNotImplementedError`` if the column has values there.
+Passing an explicit ``schema`` avoids this:
 
 .. code-block:: python
 
@@ -117,14 +117,14 @@ explicit ``schema`` avoids this:
     ...                base / "null.parquet")
     >>> pq.write_table(pa.table({"a": ["x", "y"]}),
     ...                base / "str.parquet")
-    >>> dataset = ds.dataset([base / "null.parquet", base / "str.parquet"],
-    ...                      format="parquet")
-    >>> dataset.schema
+    >>> inferred = ds.dataset([base / "null.parquet", base / "str.parquet"],
+    ...                       format="parquet")
+    >>> inferred.schema
     a: null
-    >>> dataset = ds.dataset([base / "null.parquet", base / "str.parquet"],
-    ...                      format="parquet",
-    ...                      schema=pa.schema([("a", pa.string())]))
-    >>> dataset.schema
+    >>> explicit = ds.dataset([base / "null.parquet", base / "str.parquet"],
+    ...                       format="parquet",
+    ...                       schema=pa.schema([("a", pa.string())]))
+    >>> explicit.schema
     a: string
 
 Using the :meth:`Dataset.to_table` method we can read the dataset (or a portion

@@ -621,7 +621,8 @@ RecordBatch or Table, iterable of RecordBatch, RecordBatchReader, or URI
         not be inferred from the source. Otherwise the schema is inferred
         from a single fragment only: a column that is all null in that
         fragment becomes null-typed for the whole dataset, and scanning
-        files where the column has values can fail with an ArrowTypeError.
+        files where the column has values can fail with an
+        ArrowNotImplementedError.
         Pass ``schema`` explicitly to avoid this.
     format : FileFormat or str
         Currently "parquet", "ipc"/"arrow"/"feather", "csv", "json", and "orc" are
