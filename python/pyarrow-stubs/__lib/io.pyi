@@ -18,14 +18,13 @@
 import builtins
 from collections.abc import Callable, Iterable
 from io import IOBase
-from typing import Any, Literal, Self, SupportsIndex, TypeAlias, overload
+from typing import Any, ClassVar, Literal, Self, SupportsIndex, TypeAlias, overload
 
 from _typeshed import StrPath, SupportsRead
 from pyarrow._stubs_typing import Compression, SupportsPyBuffer, SupportsReadWrite
 from pyarrow.lib import (
     Device,
     DeviceAllocationType,
-    KeyValueMetadata,
     MemoryManager,
     MemoryPool,
     _Weakrefable,
@@ -52,7 +51,7 @@ class NativeFile(_Weakrefable):
     def closed(self) -> bool: ...
     def close(self) -> None: ...
     def size(self) -> int: ...
-    def metadata(self) -> KeyValueMetadata: ...
+    def metadata(self) -> dict[str, bytes]: ...
     def tell(self) -> int: ...
     def seek(self, position: int, whence: int = 0) -> int: ...
     def flush(self) -> None: ...
@@ -101,8 +100,8 @@ def create_memory_map(path: str, size: int) -> MemoryMappedFile: ...
 class OSFile(NativeFile):
     def __init__(
         self,
-        path: str,
-        mode: Literal["r", "rb", "w", "wb", "a", "ab"],
+        path: str | bytes | int,
+        mode: Literal["r", "rb", "w", "wb", "a", "ab"] = "r",
         memory_pool: MemoryPool | None = None,
     ) -> None: ...
 
@@ -116,6 +115,7 @@ class FixedSizeBufferWriter(NativeFile):
 # Arrow buffers
 
 class Buffer(_Weakrefable):
+    __hash__: ClassVar[None]  # type: ignore[assignment]
     def __len__(self) -> int: ...
     @property
     def size(self) -> int: ...
@@ -218,6 +218,7 @@ def as_buffer(o: Buffer | SupportsPyBuffer) -> Buffer: ...
 # ---------------------------------------------------------------------
 
 class CacheOptions(_Weakrefable):
+    __hash__: ClassVar[None]  # type: ignore[assignment]
     hole_size_limit: int
     range_size_limit: int
     lazy: bool
@@ -257,7 +258,7 @@ class Codec(_Weakrefable):
     @property
     def name(self) -> Compression: ...
     @property
-    def compression_level(self) -> int: ...
+    def compression_level(self) -> int | None: ...
     @overload
     def compress(
         self,
@@ -350,13 +351,15 @@ def decompress(
     memory_pool: MemoryPool | None = None,
 ) -> Buffer | bytes: ...
 def input_stream(
-    source: StrPath | Buffer | IOBase,
-    compression: Literal["detect", "bz2", "brotli", "gzip", "lz4", "zstd"] = "detect",
+    source: StrPath | Buffer | memoryview | IOBase,
+    compression: Literal["detect", "bz2", "brotli", "gzip", "lz4", "zstd"]
+    | None = "detect",
     buffer_size: int | None = None,
-) -> BufferReader: ...
+) -> NativeFile: ...
 def output_stream(
-    source: StrPath | Buffer | IOBase,
-    compression: Literal["detect", "bz2", "brotli", "gzip", "lz4", "zstd"] = "detect",
+    source: StrPath | Buffer | memoryview | IOBase,
+    compression: Literal["detect", "bz2", "brotli", "gzip", "lz4", "zstd"]
+    | None = "detect",
     buffer_size: int | None = None,
 ) -> NativeFile: ...
 

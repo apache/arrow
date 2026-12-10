@@ -1014,9 +1014,11 @@ cdef class RecordBatchReader(_Weakrefable):
         data : Arrow-compatible stream object
             Any object that implements the Arrow PyCapsule Protocol for
             streams.
-        schema : Schema, default None
+        schema : Schema or Arrow-compatible schema object, default None
             The schema to which the stream should be casted, if supported
-            by the stream object.
+            by the stream object. Any object that implements the Arrow
+            PyCapsule Protocol for schemas (i.e. has an ``__arrow_c_schema__``
+            method) is accepted.
 
         Returns
         -------

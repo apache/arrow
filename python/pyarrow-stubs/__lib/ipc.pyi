@@ -24,8 +24,9 @@ import pandas as pd
 from pyarrow._stubs_typing import (
     IpcSource,
     Sink,
-    SupportsPyBuffer,
+    SupportsArrowSchema,
     SupportsArrowStream,
+    SupportsPyBuffer,
 )
 from pyarrow.lib import (
     Buffer,
@@ -130,9 +131,7 @@ class Message(_Weakrefable):
 
 class MessageReader(_Weakrefable):
     @staticmethod
-    def open_stream(
-        source: bytes | NativeFile | IOBase | SupportsPyBuffer,
-    ) -> MessageReader: ...
+    def open_stream(source: IpcSource) -> MessageReader: ...
     def __iter__(self) -> Self: ...
     def read_next_message(self) -> Message: ...
 
@@ -196,7 +195,7 @@ class RecordBatchReader(_ReadPandasMixin, _Weakrefable):
     def _import_from_c_capsule(stream: CapsuleType) -> RecordBatchReader: ...
     @staticmethod
     def from_stream(
-        data: SupportsArrowStream, schema: Schema | None = None
+        data: SupportsArrowStream, schema: Schema | SupportsArrowSchema | None = None
     ) -> RecordBatchReader: ...
     @staticmethod
     def from_batches(

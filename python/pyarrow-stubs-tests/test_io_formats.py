@@ -56,6 +56,7 @@ def test_io_buffers_and_streams() -> None:
 
     reader = pa.BufferReader(out)
     check(assert_type(reader.read(), bytes), bytes)
+    check(assert_type(reader.metadata(), dict[str, bytes]), dict)
 
     cache_options = pa.CacheOptions(lazy=None, prefetch_limit=None)
     check(assert_type(cache_options, pa.CacheOptions), pa.CacheOptions)
@@ -68,6 +69,8 @@ def test_io_buffers_and_streams() -> None:
     )
 
     check(assert_type(pa.Codec.supports_compression_level("gzip"), bool), bool)
+    # None for codecs without levels, such as snappy
+    check(assert_type(pa.Codec("gzip").compression_level, int | None), int)
 
     compressed_buf = pa.compress(b"hello world", codec="gzip")
     check(assert_type(compressed_buf, pa.Buffer), pa.Buffer)
@@ -77,6 +80,9 @@ def test_io_buffers_and_streams() -> None:
         compressed_bytes, decompressed_size=11, codec="gzip", asbytes=True
     )
     check(assert_type(decompressed, bytes), bytes)
+
+    stream = pa.input_stream(memoryview(b"abc"), compression=None)
+    check(assert_type(stream, pa.NativeFile), pa.NativeFile)
 
 
 def test_buffer_protocol_inputs() -> None:
@@ -126,6 +132,17 @@ def test_download_upload() -> None:
     assert_type(sink.upload(_BytesStream(b"abc")), None)
 
 
+def test_os_file(tmp_path: Path) -> None:
+    path = tmp_path / "data.bin"
+    path.write_bytes(b"abc")
+    # Files are opened for reading by default
+    with pa.OSFile(str(path)) as f:
+        check(assert_type(f.read(), bytes), bytes)
+    # Paths can also be given as bytes
+    with pa.OSFile(str(path).encode()) as f:
+        check(assert_type(f.read(), bytes), bytes)
+
+
 def test_ipc() -> None:
     batch = pa.record_batch([pa.array([1, 2])], names=["a"])
     sink = pa.BufferOutputStream()
@@ -171,6 +188,22 @@ def test_ipc_paths(tmp_path: Path) -> None:
           ipc.RecordBatchFileReader)
     check(assert_type(ipc.RecordBatchFileReader(path), ipc.RecordBatchFileReader),
           ipc.RecordBatchFileReader)
+
+    stream_path = tmp_path / "data.arrows"
+    with ipc.new_stream(stream_path, batch.schema) as writer:
+        writer.write_batch(batch)
+    check(assert_type(ipc.MessageReader.open_stream(stream_path), ipc.MessageReader),
+          ipc.MessageReader)
+
+
+def test_deserialize_pandas() -> None:
+    pytest.importorskip("pandas")
+    import pandas as pd
+
+    buf = ipc.serialize_pandas(pd.DataFrame({"a": [1, 2]}))
+    # Any buffer-protocol object, such as bytes
+    df = ipc.deserialize_pandas(buf.to_pybytes())
+    check(assert_type(df, pd.DataFrame), pd.DataFrame)
 
 
 def test_csv_and_json() -> None:
@@ -242,6 +275,8 @@ def test_orc() -> None:
 
 def test_invalid_usage() -> None:
     if TYPE_CHECKING:
+        # Buffer defines __eq__ without __hash__
+        _: Hashable = pa.py_buffer(b"abc")  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
         # str doesn't support the buffer protocol
         pa.BufferOutputStream().write("text")  # type: ignore[arg-type]
         pa.BufferReader(b"abc").readinto("text")  # type: ignore[arg-type]

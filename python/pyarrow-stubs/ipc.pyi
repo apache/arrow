@@ -16,7 +16,7 @@
 # under the License.
 
 import pandas as pd
-from pyarrow._stubs_typing import IpcSource, Sink
+from pyarrow._stubs_typing import IpcSource, Sink, SupportsPyBuffer
 from pyarrow.lib import (
     Buffer,
     KeyValueMetadata,
@@ -114,4 +114,6 @@ def open_file(
 def serialize_pandas(
     df: pd.DataFrame, *, nthreads: int | None = None, preserve_index: bool | None = None
 ) -> Buffer: ...
-def deserialize_pandas(buf: Buffer, *, use_threads: bool = True) -> pd.DataFrame: ...
+def deserialize_pandas(
+    buf: Buffer | bytes | SupportsPyBuffer, *, use_threads: bool = True
+) -> pd.DataFrame: ...
