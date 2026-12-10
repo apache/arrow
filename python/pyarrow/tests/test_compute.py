@@ -1266,6 +1266,19 @@ def test_extract_regex_span():
     assert struct.tolist() == expected
 
 
+def test_if_else_dictionary_non_boolean_condition():
+    # GH-55960: a non-boolean condition with dictionary values crashed
+    values = pa.array(["a", "b"]).dictionary_encode()
+    message = "Function 'if_else' has no kernel matching input types"
+    with pytest.raises(pa.ArrowNotImplementedError, match=message):
+        pc.if_else(pa.array([1, 0]), values, values)
+
+    # A boolean condition still selects from the dictionary values
+    result = pc.if_else(pa.array([True, False]), values,
+                        pa.array(["c", "d"]).dictionary_encode())
+    assert result.to_pylist() == ["a", "d"]
+
+
 def test_replace_with_mask_null_type():
     # GH-47447: replace_with_mask crashed for null type arrays
     input = pa.array([None], pa.null())
