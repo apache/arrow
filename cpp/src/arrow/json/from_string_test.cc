@@ -1553,9 +1553,28 @@ TEST(TestREEArrayFromJSONString, Basics) {
   ASSERT_EQ(ree_array->type()->id(), Type::RUN_END_ENCODED);
   ASSERT_EQ(ree_array->length(), 8);
 
-  // Verify the encoding
   const auto& ree_data = checked_cast<const RunEndEncodedArray&>(*ree_array);
-  ASSERT_EQ(ree_data.values()->length(), 5);  // 5 distinct runs
+  ASSERT_OK_AND_ASSIGN(auto run_ends, ArrayFromJSONString(int32(), "[1, 3, 4, 7, 8]"));
+  ASSERT_OK_AND_ASSIGN(auto values, ArrayFromJSONString(int8(), "[1, 2, 3, null, 4]"));
+  ASSERT_OK(run_ends->ValidateFull());
+  ASSERT_OK(values->ValidateFull());
+  AssertArraysEqual(*run_ends, *ree_data.run_ends());
+  AssertArraysEqual(*values, *ree_data.values());
+}
+
+TEST(TestREEArrayFromJSONString, PreservesFloatBits) {
+  ASSERT_OK_AND_ASSIGN(auto array,
+                       ArrayFromJSONString(run_end_encoded(int32(), float64()),
+                                           "[-0.0, 0.0, 0.0, -0.0]"));
+  ASSERT_OK(array->ValidateFull());
+  const auto& ree = checked_cast<const RunEndEncodedArray&>(*array);
+  ASSERT_OK_AND_ASSIGN(auto run_ends, ArrayFromJSONString(int32(), "[1, 3, 4]"));
+  ASSERT_OK(run_ends->ValidateFull());
+  AssertArraysEqual(*run_ends, *ree.run_ends());
+  const auto& values = checked_cast<const DoubleArray&>(*ree.values());
+  ASSERT_TRUE(std::signbit(values.Value(0)));
+  ASSERT_FALSE(std::signbit(values.Value(1)));
+  ASSERT_TRUE(std::signbit(values.Value(2)));
 }
 
 TEST(TestREEArrayFromJSONString, DifferentRunEndTypes) {

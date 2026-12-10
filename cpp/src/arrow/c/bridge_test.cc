@@ -1105,9 +1105,12 @@ TEST_F(TestArrayExport, Union) {
 }
 
 TEST_F(TestArrayExport, RunEndEncoded) {
-  auto factory = []() {
-    return ArrayFromJSON(run_end_encoded(int32(), int8()),
-                         "[1, 2, 2, 3, null, null, null, 4]");
+  auto factory = []() -> Result<std::shared_ptr<Array>> {
+    ARROW_ASSIGN_OR_RAISE(
+        auto array, json::ArrayFromJSONString(run_end_encoded(int32(), int8()),
+                                              "[1, 2, 2, 3, null, null, null, 4]"));
+    RETURN_NOT_OK(array->ValidateFull());
+    return array;
   };
   TestNested(factory);
 }
@@ -1117,7 +1120,10 @@ TEST_F(TestArrayExport, RunEndEncodedSliced) {
     ARROW_ASSIGN_OR_RAISE(auto ree_array,
                           json::ArrayFromJSONString(run_end_encoded(int32(), int8()),
                                                     "[1, 2, 2, 3, null, null, null, 4]"));
-    return ree_array->Slice(1, 5);
+    RETURN_NOT_OK(ree_array->ValidateFull());
+    auto sliced = ree_array->Slice(1, 5);
+    RETURN_NOT_OK(sliced->ValidateFull());
+    return sliced;
   };
   TestNested(factory);
 }
@@ -1451,6 +1457,7 @@ class TestDeviceArrayExport : public ::testing::Test {
       const char* json) {
     return [=]() -> Result<std::shared_ptr<Array>> {
       ARROW_ASSIGN_OR_RAISE(auto result, json::ArrayFromJSONString(type, json));
+      RETURN_NOT_OK(result->ValidateFull());
       return ToDevice(mm, *result->data());
     };
   }
@@ -3241,6 +3248,7 @@ TEST_F(TestArrayImport, RunEndEncodedWithOffset) {
   ASSERT_OK_AND_ASSIGN(
       auto expected,
       json::ArrayFromJSONString(ree_type, "[-2.0, -2.0, -2.0, -2.0, 3.0, 3.0, 3.0]"));
+  ASSERT_OK(expected->ValidateFull());
   CheckImport(expected);
 
   // Offset in parent
@@ -3249,6 +3257,7 @@ TEST_F(TestArrayImport, RunEndEncodedWithOffset) {
   FillRunEndEncoded(5, 2);
   ASSERT_OK_AND_ASSIGN(
       expected, json::ArrayFromJSONString(ree_type, "[-2.0, -2.0, 3.0, 3.0, 3.0]"));
+  ASSERT_OK(expected->ValidateFull());
   CheckImport(expected);
 
   // Length in parent that cuts last run
@@ -3257,6 +3266,7 @@ TEST_F(TestArrayImport, RunEndEncodedWithOffset) {
   FillRunEndEncoded(4, 2);
   ASSERT_OK_AND_ASSIGN(expected,
                        json::ArrayFromJSONString(ree_type, "[-2.0, -2.0, 3.0, 3.0]"));
+  ASSERT_OK(expected->ValidateFull());
   CheckImport(expected);
 
   // Offset in both children and parent
@@ -3265,6 +3275,7 @@ TEST_F(TestArrayImport, RunEndEncodedWithOffset) {
   FillRunEndEncoded(4, 2);
   ASSERT_OK_AND_ASSIGN(expected,
                        json::ArrayFromJSONString(ree_type, "[-2.0, -2.0, 3.0, 3.0]"));
+  ASSERT_OK(expected->ValidateFull());
   CheckImport(expected);
 }
 
@@ -4156,7 +4167,10 @@ TEST_F(TestArrayRoundtrip, RunEndEncoded) {
       ARROW_ASSIGN_OR_RAISE(
           auto ree_array, json::ArrayFromJSONString(run_end_encoded(int32(), int8()),
                                                     "[1, 2, 2, 3, null, null, null, 4]"));
-      return ree_array->Slice(1, 5);
+      RETURN_NOT_OK(ree_array->ValidateFull());
+    auto sliced = ree_array->Slice(1, 5);
+    RETURN_NOT_OK(sliced->ValidateFull());
+    return sliced;
     };
     TestWithArrayFactory(factory);
   }
