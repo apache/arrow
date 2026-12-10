@@ -707,9 +707,7 @@ TEST_F(ScalarTemporalTest, TestIsLeapYear) {
                    is_leap_year_pago_pago);
 }
 
-// GH-55743: year_month_day used to reserve a single element per child builder
-// and then append without bounds checks, overflowing for inputs longer than
-// the builders' minimum capacity (32 elements).
+// GH-55743
 TEST_F(ScalarTemporalTest, YearMonthDayLongInput) {
   const int32_t length = 100;
   std::vector<int32_t> days(length);
