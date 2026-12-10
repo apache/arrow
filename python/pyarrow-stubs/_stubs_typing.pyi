@@ -19,7 +19,7 @@ import datetime as dt
 from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
 from io import IOBase
-from typing import Any, Literal, Protocol, TypeAlias
+from typing import IO, Any, Literal, Protocol, TypeAlias
 
 import numpy as np
 from _typeshed import StrPath, SupportsRead, SupportsWrite
@@ -148,11 +148,13 @@ class SupportsPyBuffer(Protocol):
 class SupportsReadWrite(SupportsRead[bytes], SupportsWrite[bytes], Protocol): ...
 
 # Sources and sinks of the IPC readers and writers
-IpcSource: TypeAlias = StrPath | bytes | NativeFile | IOBase | SupportsPyBuffer
-Sink: TypeAlias = StrPath | NativeFile | IOBase
+IpcSource: TypeAlias = (
+    StrPath | bytes | NativeFile | IOBase | IO[bytes] | SupportsPyBuffer
+)
+Sink: TypeAlias = StrPath | NativeFile | IOBase | IO[bytes]
 
 # Sources of the csv, json and feather readers
-Source: TypeAlias = StrPath | IOBase | Buffer
+Source: TypeAlias = StrPath | IOBase | IO[bytes] | Buffer
 
 class SupportsArrowStream(Protocol):
     def __arrow_c_stream__(self, requested_schema: Any = None, /) -> Any: ...

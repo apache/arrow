@@ -18,7 +18,7 @@
 import io
 from collections.abc import Hashable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, BinaryIO
 
 import pytest
 import pyarrow as pa
@@ -130,6 +130,14 @@ def test_download_upload() -> None:
     assert_type(pa.BufferReader(b"abc").download(stream), None)
     sink = pa.BufferOutputStream()
     assert_type(sink.upload(_BytesStream(b"abc")), None)
+
+
+def test_binary_io() -> None:
+    # typing.BinaryIO is not a subclass of io.IOBase
+    stream: BinaryIO = io.BytesIO(b"abc")
+    check(assert_type(pa.input_stream(stream), pa.NativeFile), pa.NativeFile)
+    csv_stream: BinaryIO = io.BytesIO(b"a,b\n1,2\n")
+    check(assert_type(csv.read_csv(csv_stream), pa.Table), pa.Table)
 
 
 def test_os_file(tmp_path: Path) -> None:

@@ -18,7 +18,7 @@
 import builtins
 from collections.abc import Callable, Iterable
 from io import IOBase
-from typing import Any, ClassVar, Literal, Self, SupportsIndex, TypeAlias, overload
+from typing import IO, Any, ClassVar, Literal, Self, SupportsIndex, TypeAlias, overload
 
 from _typeshed import StrPath, SupportsRead
 from pyarrow._stubs_typing import Compression, SupportsPyBuffer, SupportsReadWrite
@@ -83,7 +83,7 @@ class NativeFile(_Weakrefable):
 
 class PythonFile(NativeFile):
     def __init__(
-        self, handle: IOBase, mode: Literal["r", "w"] | None = None
+        self, handle: IOBase | IO[bytes], mode: Literal["r", "w"] | None = None
     ) -> None: ...
     def truncate(self, pos: int | None = None) -> None: ...
 
@@ -174,14 +174,14 @@ class BufferReader(NativeFile):
 class CompressedInputStream(NativeFile):
     def __init__(
         self,
-        stream: StrPath | NativeFile | IOBase,
+        stream: StrPath | NativeFile | IOBase | IO[bytes],
         compression: Literal["bz2", "brotli", "gzip", "lz4", "zstd"],
     ) -> None: ...
 
 class CompressedOutputStream(NativeFile):
     def __init__(
         self,
-        stream: StrPath | NativeFile | IOBase,
+        stream: StrPath | NativeFile | IOBase | IO[bytes],
         compression: Literal["bz2", "brotli", "gzip", "lz4", "zstd"],
     ) -> None: ...
 
@@ -351,13 +351,13 @@ def decompress(
     memory_pool: MemoryPool | None = None,
 ) -> Buffer | bytes: ...
 def input_stream(
-    source: StrPath | Buffer | memoryview | IOBase,
+    source: StrPath | Buffer | memoryview | IOBase | IO[bytes],
     compression: Literal["detect", "bz2", "brotli", "gzip", "lz4", "zstd"]
     | None = "detect",
     buffer_size: int | None = None,
 ) -> NativeFile: ...
 def output_stream(
-    source: StrPath | Buffer | memoryview | IOBase,
+    source: StrPath | Buffer | memoryview | IOBase | IO[bytes],
     compression: Literal["detect", "bz2", "brotli", "gzip", "lz4", "zstd"]
     | None = "detect",
     buffer_size: int | None = None,
