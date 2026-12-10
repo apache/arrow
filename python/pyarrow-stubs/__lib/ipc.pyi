@@ -18,12 +18,12 @@
 import enum
 from collections.abc import Iterable, Iterator, Mapping
 from io import IOBase
-from typing import Any, Literal, NamedTuple, Self
+from typing import Any, NamedTuple, Self
 
 import pandas as pd
 from pyarrow._stubs_typing import (
-    IpcSink,
     IpcSource,
+    Sink,
     SupportsPyBuffer,
     SupportsArrowStream,
 )
@@ -102,7 +102,7 @@ class IpcWriteOptions(_Weakrefable):
         metadata_version: MetadataVersion = ...,
         allow_64bit: bool = False,
         use_legacy_format: bool = False,
-        compression: Codec | Literal["lz4", "zstd"] | None = None,
+        compression: Codec | str | None = None,
         use_threads: bool = True,
         emit_dictionary_deltas: bool = False,
         unify_dictionaries: bool = False,
@@ -162,7 +162,7 @@ class _RecordBatchStreamWriter(_CRecordBatchWriter):
     def _metadata_version(self) -> MetadataVersion: ...
     def _open(
         self,
-        sink: IpcSink,
+        sink: Sink,
         schema: Schema,
         options: IpcWriteOptions = ...,
     ) -> None: ...
@@ -216,7 +216,7 @@ class _RecordBatchStreamReader(RecordBatchReader):
 class _RecordBatchFileWriter(_RecordBatchStreamWriter):
     def _open(
         self,
-        sink: IpcSink,
+        sink: Sink,
         schema: Schema,
         options: IpcWriteOptions = ...,
         metadata: Mapping[str | bytes, str | bytes] | KeyValueMetadata | None = None,

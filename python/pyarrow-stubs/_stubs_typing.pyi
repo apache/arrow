@@ -148,7 +148,7 @@ class SupportsReadWrite(SupportsRead[bytes], SupportsWrite[bytes], Protocol): ..
 
 # Sources and sinks of the IPC readers and writers
 IpcSource: TypeAlias = StrPath | bytes | NativeFile | IOBase | SupportsPyBuffer
-IpcSink: TypeAlias = StrPath | NativeFile | IOBase
+Sink: TypeAlias = StrPath | NativeFile | IOBase
 
 class SupportsArrowStream(Protocol):
     def __arrow_c_stream__(self, requested_schema: Any = None, /) -> Any: ...

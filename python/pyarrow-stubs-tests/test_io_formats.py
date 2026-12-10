@@ -16,6 +16,7 @@
 # under the License.
 
 import io
+from collections.abc import Hashable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -135,6 +136,8 @@ def test_ipc() -> None:
     check(assert_type(opts.metadata_version, ipc.MetadataVersion),
           ipc.MetadataVersion)
     check(assert_type(opts.compression, str | None), str)
+    # Codec names are case-insensitive
+    opts.compression = "LZ4"
     with ipc.new_stream(sink, batch.schema, options=opts) as writer:
         writer.write_batch(batch)
     buf = sink.getvalue()
@@ -178,12 +181,25 @@ def test_csv_and_json() -> None:
     parse_opts = csv.ParseOptions(delimiter=",")
     convert_opts = csv.ConvertOptions(check_utf8=True)
     table = csv.read_csv(
-        pa.BufferReader(b"a,b\n1,2\n"),
+        pa.py_buffer(b"a,b\n1,2\n"),
         read_options=read_opts,
         parse_options=parse_opts,
         convert_options=convert_opts,
     )
     check(assert_type(table, pa.Table), pa.Table)
+
+    # Setters accept any iterable, getters return lists and dicts
+    convert_opts.include_columns = (name for name in ["a", "b"])
+    convert_opts.column_types = pa.schema([("a", pa.int64())])
+    convert_opts.timestamp_parsers = [csv.ISO8601, "%Y-%m-%d"]
+    check(assert_type(convert_opts.include_columns, list[str]), list)
+    check(assert_type(convert_opts.column_types, dict[str, pa.DataType]), dict)
+
+    if TYPE_CHECKING:
+        read_opts.column_names = [1, 2]  # type: ignore[list-item]  # ty: ignore[invalid-assignment]  # noqa: E501
+        # Options are keyword-only
+        csv.ConvertOptions(True)  # type: ignore[call-arg]  # ty: ignore[too-many-positional-arguments]  # noqa: E501
+        _: Hashable = read_opts  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
 
     jtable = pa_json.read_json(pa.BufferReader(b'{"a": 1}\n{"a": 2}\n'))
     check(assert_type(jtable, pa.Table), pa.Table)

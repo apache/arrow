@@ -16,7 +16,7 @@
 # under the License.
 
 import pandas as pd
-from pyarrow._stubs_typing import IpcSink, IpcSource
+from pyarrow._stubs_typing import IpcSource, Sink
 from pyarrow.lib import (
     Buffer,
     KeyValueMetadata,
@@ -59,7 +59,7 @@ class RecordBatchStreamReader(_RecordBatchStreamReader):
 class RecordBatchStreamWriter(_RecordBatchStreamWriter):
     def __init__(
         self,
-        sink: IpcSink,
+        sink: Sink,
         schema: Schema,
         *,
         options: IpcWriteOptions | None = None,
@@ -78,7 +78,7 @@ class RecordBatchFileReader(_RecordBatchFileReader):
 class RecordBatchFileWriter(_RecordBatchFileWriter):
     def __init__(
         self,
-        sink: IpcSink,
+        sink: Sink,
         schema: Schema,
         *,
         options: IpcWriteOptions | None = None,
@@ -86,7 +86,7 @@ class RecordBatchFileWriter(_RecordBatchFileWriter):
     ) -> None: ...
 
 def new_stream(
-    sink: IpcSink,
+    sink: Sink,
     schema: Schema,
     *,
     options: IpcWriteOptions | None = None,
@@ -98,7 +98,7 @@ def open_stream(
     memory_pool: MemoryPool | None = None,
 ) -> RecordBatchStreamReader: ...
 def new_file(
-    sink: IpcSink,
+    sink: Sink,
     schema: Schema,
     *,
     options: IpcWriteOptions | None = None,
