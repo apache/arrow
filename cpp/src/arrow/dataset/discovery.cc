@@ -22,7 +22,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <typeinfo>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -286,8 +285,7 @@ Result<std::shared_ptr<Dataset>> FileSystemDatasetFactory::Finish(FinishOptions 
   }
 
   std::vector<std::shared_ptr<FileFragment>> fragments;
-  const auto* partitioner = partitioning.get();
-  const bool reuse_parent = typeid(*partitioner) == typeid(HivePartitioning);
+  const bool reuse_parent = partitioning->CanReusePartitionExpressionForSiblings();
   std::optional<std::string_view> previous_parent;
   compute::Expression partition;
   for (const auto& info : files_) {
@@ -297,9 +295,10 @@ Result<std::shared_ptr<Dataset>> FileSystemDatasetFactory::Finish(FinishOptions 
             .value_or(info.path());
     bool needs_parse = true;
     if (reuse_parent) {
-      // The built-in Hive partitioner ignores the filename.
       auto separator = path.rfind(fs::internal::kSep);
-      auto parent = path.substr(0, separator == std::string_view::npos ? 0 : separator);
+      // Include the separator to distinguish "/file" from a bare filename.
+      auto parent =
+          path.substr(0, separator == std::string_view::npos ? 0 : separator + 1);
       needs_parse = previous_parent != parent;
       previous_parent = parent;
     }

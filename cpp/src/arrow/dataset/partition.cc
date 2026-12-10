@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <memory>
 #include <string_view>
+#include <typeinfo>
 #include <utility>
 #include <vector>
 
@@ -453,6 +454,11 @@ bool DirectoryPartitioning::Equals(const Partitioning& other) const {
   return type_name() == other.type_name() && KeyValuePartitioning::Equals(other);
 }
 
+bool DirectoryPartitioning::CanReusePartitionExpressionForSiblings() const {
+  // A subclass can override Parse or ParseKeys to use the filename.
+  return typeid(*this) == typeid(DirectoryPartitioning);
+}
+
 FilenamePartitioning::FilenamePartitioning(std::shared_ptr<Schema> schema,
                                            ArrayVector dictionaries,
                                            KeyValuePartitioningOptions options)
@@ -844,6 +850,10 @@ bool HivePartitioning::Equals(const Partitioning& other) const {
   return null_fallback() == hive_part.null_fallback() &&
          options().null_fallback == hive_part.options().null_fallback &&
          KeyValuePartitioning::Equals(other);
+}
+
+bool HivePartitioning::CanReusePartitionExpressionForSiblings() const {
+  return typeid(*this) == typeid(HivePartitioning);
 }
 
 class HivePartitioningFactory : public KeyValuePartitioningFactory {
