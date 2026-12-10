@@ -552,14 +552,23 @@ class TypedComparatorImpl
                                   const uint8_t* valid_bits,
                                   int64_t valid_bits_offset) const override {
     DCHECK_GT(length, 0);
+    return GetMinMaxSpacedImpl(length, valid_bits, valid_bits_offset,
+                               [values](int64_t i) { return SafeLoad(values + i); });
+  }
 
+  std::pair<T, T> GetMinMax(const ::arrow::Array& values) const override;
+
+ private:
+  template <typename ValueAt>
+  std::pair<T, T> GetMinMaxSpacedImpl(int64_t length, const uint8_t* valid_bits,
+                                      int64_t valid_bits_offset, ValueAt value_at) const {
     T min = Helper::DefaultMin();
     T max = Helper::DefaultMax();
 
     ::arrow::internal::VisitSetBitRunsVoid(
         valid_bits, valid_bits_offset, length, [&](int64_t position, int64_t length) {
           for (int64_t i = 0; i < length; i++) {
-            const auto val = SafeLoad(values + i + position);
+            const T val = value_at(position + i);
             min = Helper::Min(type_length_, min,
                               Helper::Coalesce(val, Helper::DefaultMin()));
             max = Helper::Max(type_length_, max,
@@ -570,11 +579,6 @@ class TypedComparatorImpl
     return {min, max};
   }
 
-  std::pair<T, T> GetMinMax(const ::arrow::Array& values) const override {
-    ParquetException::NYI(values.type()->ToString());
-  }
-
- private:
   int type_length_;
 };
 
@@ -601,9 +605,7 @@ TypedComparatorImpl</*is_signed=*/false, Int32Type>::GetMinMax(const int32_t* va
 }
 
 template <bool is_signed>
-std::pair<ByteArray, ByteArray> GetMinMaxBinaryHelper(
-    const TypedComparatorImpl<is_signed, ByteArrayType>& comparator,
-    const ::arrow::Array& values) {
+std::pair<ByteArray, ByteArray> GetMinMaxBinaryHelper(const ::arrow::Array& values) {
   using Helper = CompareHelper<ByteArrayType, is_signed>;
 
   ByteArray min = Helper::DefaultMin();
@@ -632,16 +634,26 @@ std::pair<ByteArray, ByteArray> GetMinMaxBinaryHelper(
   return {min, max};
 }
 
-template <>
-std::pair<ByteArray, ByteArray> TypedComparatorImpl<true, ByteArrayType>::GetMinMax(
-    const ::arrow::Array& values) const {
-  return GetMinMaxBinaryHelper<true>(*this, values);
-}
-
-template <>
-std::pair<ByteArray, ByteArray> TypedComparatorImpl<false, ByteArrayType>::GetMinMax(
-    const ::arrow::Array& values) const {
-  return GetMinMaxBinaryHelper<false>(*this, values);
+template <bool is_signed, typename DType>
+auto TypedComparatorImpl<is_signed, DType>::GetMinMax(const ::arrow::Array& values) const
+    -> std::pair<T, T> {
+  if constexpr (std::is_same_v<T, FLBA>) {
+    if (values.type_id() != ::arrow::Type::FIXED_SIZE_BINARY) {
+      throw ParquetException("Expected a fixed-size binary array, got ",
+                             values.type()->ToString());
+    }
+    const auto& array = checked_cast<const ::arrow::FixedSizeBinaryArray&>(values);
+    if (array.byte_width() != type_length_) {
+      throw ParquetException("Unexpected fixed-size binary width: ", array.byte_width(),
+                             ", expected ", type_length_);
+    }
+    return GetMinMaxSpacedImpl(array.length(), array.null_bitmap_data(), array.offset(),
+                               [&array](int64_t i) { return FLBA{array.GetValue(i)}; });
+  } else if constexpr (std::is_same_v<T, ByteArray>) {
+    return GetMinMaxBinaryHelper<is_signed>(values);
+  } else {
+    ParquetException::NYI(values.type()->ToString());
+  }
 }
 
 LogicalType::Type::type LogicalTypeId(const ColumnDescriptor* descr) {

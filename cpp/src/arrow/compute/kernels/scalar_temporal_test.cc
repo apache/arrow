@@ -2475,6 +2475,13 @@ TEST_F(ScalarTemporalTest, TestCeilTemporal) {
   CheckScalarUnary(op, unit, times, unit, ceil_15_months, &round_to_15_months);
   CheckScalarUnary(op, unit, times, unit, ceil_15_quarters, &round_to_15_quarters);
   CheckScalarUnary(op, unit, times, unit, ceil_15_years, &round_to_15_years);
+
+  for (const int multiple : {0, -1}) {
+    RoundTemporalOptions invalid_options(multiple, CalendarUnit::SECOND);
+    EXPECT_RAISES_WITH_MESSAGE_THAT(
+        Invalid, ::testing::HasSubstr("Rounding multiple must be positive"),
+        CallFunction(op, {ArrayFromJSON(unit, times)}, &invalid_options));
+  }
 }
 
 TEST_F(ScalarTemporalTestStrictCeil, TestCeilTemporalStrictCeil) {
@@ -3052,6 +3059,13 @@ TEST_F(ScalarTemporalTest, TestFloorTemporal) {
   CheckScalarUnary(op, unit, times, unit, floor_15_months, &round_to_15_months);
   CheckScalarUnary(op, unit, times, unit, floor_15_quarters, &round_to_15_quarters);
   CheckScalarUnary(op, unit, times, unit, floor_15_years, &round_to_15_years);
+
+  for (const int multiple : {0, -1}) {
+    RoundTemporalOptions invalid_options(multiple, CalendarUnit::SECOND);
+    EXPECT_RAISES_WITH_MESSAGE_THAT(
+        Invalid, ::testing::HasSubstr("Rounding multiple must be positive"),
+        CallFunction(op, {ArrayFromJSON(unit, times)}, &invalid_options));
+  }
 }
 
 TEST_F(ScalarTemporalTestMultipleSinceGreaterUnit, FloorUTC) {
@@ -3444,6 +3458,13 @@ TEST_F(ScalarTemporalTest, TestRoundTemporal) {
   CheckScalarUnary(op, unit, times, unit, round_15_months, &round_to_15_months);
   CheckScalarUnary(op, unit, times, unit, round_15_quarters, &round_to_15_quarters);
   CheckScalarUnary(op, unit, times, unit, round_15_years, &round_to_15_years);
+
+  for (const int multiple : {0, -1}) {
+    RoundTemporalOptions invalid_options(multiple, CalendarUnit::SECOND);
+    EXPECT_RAISES_WITH_MESSAGE_THAT(
+        Invalid, ::testing::HasSubstr("Rounding multiple must be positive"),
+        CallFunction(op, {ArrayFromJSON(unit, times)}, &invalid_options));
+  }
 }
 
 TEST_F(ScalarTemporalTest, TestCeilFloorRoundTemporalBrussels) {
