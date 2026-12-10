@@ -433,7 +433,10 @@ Encodings
 * \(4) Only supported for INT32 and INT64 values. PFOR is a proposed encoding,
   so other readers may not support it. It is never selected automatically: a
   column uses PFOR only where ``encoding()`` names it and dictionary encoding
-  is off for that column.
+  is off for that column. The writer may store the differences between
+  neighboring values of a vector instead of the values when that is smaller;
+  :func:`WriterProperties::Builder::pfor_options` configures the delta mode
+  (:enum:`PforDeltaMode`). This reader decodes both forms.
 
 Types
 -----
