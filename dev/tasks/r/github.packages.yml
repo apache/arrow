@@ -183,7 +183,7 @@ jobs:
           # On windows-11-arm setup-r installs the aarch64 Rtools45.
           - { rtools: 40, arch: x86_64, r: "4.1", script: r_windows_build_rtools40.sh, runs_on: windows-latest }
           - { rtools: 45, arch: x86_64, r: "4.6", script: r_windows_build.sh, runs_on: windows-latest }
-          - { rtools: 45, arch: aarch64, r: "4.6", script: r_windows_build.sh, runs_on: windows-11-arm }
+          - { rtools: 45, arch: arm64, r: "4.6", script: r_windows_build.sh, runs_on: windows-11-arm }
     env:
       PKG_ID: r-libarrow-windows-{{ '${{ matrix.config.arch }}' }}-rtools{{ '${{ matrix.config.rtools }}' }}
       PKG_FILE: r-libarrow-windows-{{ '${{ matrix.config.arch }}' }}-rtools{{ '${{ matrix.config.rtools }}' }}-{{ '${{ needs.source.outputs.pkg_version }}' }}.zip
@@ -204,7 +204,7 @@ jobs:
         env:
           ARROW_HOME: "arrow"
           MINGW_ARCH: "ucrt64"
-          RTOOLS_ARCH: {{ '${{ matrix.config.arch }}' }}
+          LIBARROW_ARCH: {{ '${{ matrix.config.arch }}' }}
         {{ macros.github_set_sccache_envvars()|indent(8) }}
         run: arrow/ci/scripts/{{ '${{ matrix.config.script }}' }}
       - name: Create Checksum
@@ -234,9 +234,7 @@ jobs:
           - { runs_on: macos-26, name: "macOS arm64" }
         r_version: [oldrel, release]
         include:
-          # These rows test libarrow binaries the rows above don't use: Rtools40
-          # (which R < 4.4 downloads) and aarch64. Their R packages are not
-          # uploaded.
+          # Tests the Rtools40 libarrow binary for R < 4.4; R package not uploaded.
           - { platform: { runs_on: 'windows-latest', name: "Windows"}, r_version: "4.3" }
           - { platform: { runs_on: 'windows-11-arm', name: "Windows aarch64"}, r_version: "release" }
     steps:
@@ -319,7 +317,7 @@ jobs:
           cat(cmd, file = Sys.getenv("GITHUB_OUTPUT"), append = TRUE)
 
       - name: Upload binary artifact
-        if: matrix.r_version != '4.3' && matrix.platform.name != 'Windows aarch64'
+        if: matrix.r_version != '4.3'
         uses: actions/upload-artifact@v4
         with:
           name: r-pkg{{ '${{ steps.build.outputs.path }}' }}

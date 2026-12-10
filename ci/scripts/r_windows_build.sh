@@ -32,14 +32,17 @@ ARROW_HOME="$(cd "${ARROW_HOME}" && pwd)"
 export ARROW_HOME
 
 : "${RTOOLS_VERSION:=45}"
-# x86_64 or aarch64
-: "${RTOOLS_ARCH:=x86_64}"
-case "${RTOOLS_ARCH}" in
+# x86_64 or arm64, as in the libarrow binary's name
+: "${LIBARROW_ARCH:=x86_64}"
+case "${LIBARROW_ARCH}" in
   x86_64)
+    RTOOLS_ARCH="x86_64"
     : "${RTOOLS_HOME:=/c/rtools${RTOOLS_VERSION}}"
     LIB_SUBDIR="x64-ucrt"
     ;;
-  aarch64)
+  arm64)
+    # Rtools calls this architecture aarch64
+    RTOOLS_ARCH="aarch64"
     : "${RTOOLS_HOME:=/c/rtools${RTOOLS_VERSION}-aarch64}"
     LIB_SUBDIR="aarch64-ucrt"
     # The aarch64 toolchain is LLVM. Without this CMake tries gcc first and
@@ -48,7 +51,7 @@ case "${RTOOLS_ARCH}" in
     export CXX="${CXX:-clang++}"
     ;;
   *)
-    echo "Unknown RTOOLS_ARCH: ${RTOOLS_ARCH}" >&2
+    echo "Unknown LIBARROW_ARCH: ${LIBARROW_ARCH}" >&2
     exit 1
     ;;
 esac
@@ -145,7 +148,7 @@ popd
 ccache --show-stats || echo "ccache not found"
 
 VERSION="$(grep Version "${ARROW_HOME}/r/DESCRIPTION" | cut -d " " -f 2)"
-DST_DIR="r-libarrow-windows-${RTOOLS_ARCH}-rtools${RTOOLS_VERSION}-${VERSION}"
+DST_DIR="r-libarrow-windows-${LIBARROW_ARCH}-rtools${RTOOLS_VERSION}-${VERSION}"
 
 # Make the zip layout r/configure.win expects: include/ and lib/x64-ucrt/
 # (lib/aarch64-ucrt/ for aarch64)

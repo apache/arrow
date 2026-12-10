@@ -506,6 +506,6 @@ test_that("identify_binary() picks the Windows binary by R version and architect
   )
   expect_identical(
     identify_binary(r_version = "4.6.0", arch = "aarch64"),
-    "windows-aarch64-rtools45"
+    "windows-arm64-rtools45"
   )
 })

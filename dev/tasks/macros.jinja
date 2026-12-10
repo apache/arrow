@@ -229,7 +229,7 @@ env:
     shell: bash
     run: mkdir repo
   {% if get_win %}
-    {% for binary in ["x86_64-rtools40", "x86_64-rtools45", "aarch64-rtools45"] %}
+    {% for binary in ["x86_64-rtools40", "x86_64-rtools45", "arm64-rtools45"] %}
   - name: Get windows {{ binary }} binary
     uses: actions/download-artifact@v4
     with:
