@@ -1047,7 +1047,7 @@ Status GetConverter(const std::shared_ptr<DataType>& type,
 
 Result<std::shared_ptr<Array>> ArrayFromJSONString(const std::shared_ptr<DataType>& type,
                                                    std::string_view json_string) {
-  // Parse REE types by decoding values then encoding
+  // Parse logical values and encode them as runs.
   if (type->id() == Type::RUN_END_ENCODED) {
     const auto& ree_type = checked_cast<const RunEndEncodedType&>(*type);
     ARROW_ASSIGN_OR_RAISE(auto values_array,
