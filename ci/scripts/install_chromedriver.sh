@@ -36,6 +36,8 @@ if [ "$chrome_version" != "latest" ] && [ "${CHROME_VERSION_FULL%%.*}" != "$chro
   exit 1
 fi
 
+# TO-DO-fix: Chromedriver has to match only Chrome's MAJOR.MINOR.BUILD
+
 CHROME_DOWNLOAD_URL="https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/google-chrome-stable_${CHROME_DEB_VERSION}_amd64.deb"
 CHROMEDRIVER_DOWNLOAD_URL="https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION_FULL}/linux64/chromedriver-linux64.zip"
 wget --no-verbose -O /tmp/google-chrome.deb "${CHROME_DOWNLOAD_URL}"
