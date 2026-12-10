@@ -256,6 +256,23 @@ TEST(BlockParserWithSchema, NullableStructWithRequiredChildren) {
   AssertUnconvertedArraysEqual(*expected, *column->Slice(2));
 }
 
+TEST(BlockParserWithSchema, NullableStructWithRequiredChildrenInList) {
+  auto options = ParseOptions::Defaults();
+  options.explicit_schema =
+      schema({field("l", list(struct_({field("a", int64(), false)})))});
+  std::shared_ptr<Array> parsed;
+  ASSERT_OK(ParseFromString(options, R"({"l": [null, {"a": 1}]})", &parsed));
+  ASSERT_OK(parsed->ValidateFull());
+
+  auto column = checked_cast<const StructArray&>(*parsed).field(0);
+  auto items = checked_cast<const ListArray&>(*column).values();
+  ASSERT_EQ(items->length(), 2);
+  EXPECT_TRUE(items->IsNull(0));
+  EXPECT_FALSE(items->IsNull(1));
+  auto expected = ArrayFromJSON(struct_({field("a", utf8(), false)}), R"([{"a": "1"}])");
+  AssertUnconvertedArraysEqual(*expected, *items->Slice(1));
+}
+
 TEST(BlockParserWithSchema, RequiredChildrenOfValidStruct) {
   auto options = ParseOptions::Defaults();
   options.explicit_schema =
