@@ -2018,6 +2018,12 @@ TEST(Expression, SimplifyWithValidityGuarantee) {
       .WithGuarantee(is_valid(field_ref("i32")))
       .Expect(literal(false));
 
+  // GH-34162: NaN is valid but is_null(nan_is_null=true) evaluates to true for it,
+  // so the guarantee does not determine the result
+  Simplify{is_null(field_ref("f64"), /*nan_is_null=*/true)}
+      .WithGuarantee(is_valid(field_ref("f64")))
+      .Expect(is_null(field_ref("f64"), /*nan_is_null=*/true));
+
   Simplify{true_unless_null(field_ref("i32"))}
       .WithGuarantee(is_valid(field_ref("i32")))
       .Expect(literal(true));
