@@ -21,7 +21,9 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <string_view>
+#include <tuple>
 
 #include "arrow/array/data.h"
 #include "arrow/type_traits.h"
@@ -485,6 +487,8 @@ ARROW_EXPORT Result<std::shared_ptr<ArrayData>> PreallocateREEArray(
     int64_t logical_length, int64_t physical_length, MemoryPool* pool,
     int64_t data_buffer_size);
 
+/// \pre run_ends_data has a valid run-end type and at least one slot.
+/// \pre run_end is positive and fits the run-end type.
 ARROW_EXPORT void WriteSingleRunEnd(ArrayData* run_ends_data, int64_t run_end);
 
 ARROW_EXPORT Result<std::shared_ptr<ArrayData>> MakeNullREEArray(
