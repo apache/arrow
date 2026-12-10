@@ -30,6 +30,7 @@ except ImportError:
     np = None
 
 import pyarrow as pa
+from pyarrow.tests import util
 import pyarrow.tests.strategies as past
 from pyarrow.feather import (read_feather, write_feather, read_table,
                              FeatherDataset)
@@ -145,13 +146,14 @@ def _assert_error_on_write(df, exc, path=None, version=2):
     pytest.raises(exc, f)
 
 
-@pytest.mark.numpy
 def test_dataset(version):
     num_values = (100, 100)
     num_files = 5
     paths = [random_path() for i in range(num_files)]
     data = {
-        "col_" + str(i): np.random.randn(num_values[0])
+        f"col_{i}": util.random_array(
+            pa.float64(), num_values[0], seed=i, min=-10.0, max=10.0
+        )
         for i in range(num_values[1])
     }
     table = pa.table(data)
@@ -556,15 +558,12 @@ def test_read_columns(version):
                             columns=['boo', 'woo'])
 
 
-@pytest.mark.numpy
 def test_overwritten_file(version):
     path = random_path()
     TEST_FILES.append(path)
 
     num_values = 100
-    np.random.seed(0)
-
-    values = np.random.randint(0, 10, size=num_values)
+    values = util.random_array(pa.int64(), num_values, min=0, max=9)
 
     table = pa.table({'ints': values})
     write_feather(table, path)
