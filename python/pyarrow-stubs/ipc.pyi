@@ -16,7 +16,12 @@
 # under the License.
 
 import pandas as pd
-from pyarrow._stubs_typing import IpcSource, Sink, SupportsPyBuffer
+from pyarrow._stubs_typing import (
+    IpcSource,
+    KeyValueMetadataInput,
+    Sink,
+    SupportsPyBuffer,
+)
 from pyarrow.lib import (
     Buffer,
     KeyValueMetadata,
@@ -82,7 +87,7 @@ class RecordBatchFileWriter(_RecordBatchFileWriter):
         schema: Schema,
         *,
         options: IpcWriteOptions | None = None,
-        metadata: KeyValueMetadata | dict[bytes, bytes] | None = None,
+        metadata: KeyValueMetadataInput | KeyValueMetadata | None = None,
     ) -> None: ...
 
 def new_stream(
@@ -102,7 +107,7 @@ def new_file(
     schema: Schema,
     *,
     options: IpcWriteOptions | None = None,
-    metadata: KeyValueMetadata | dict[bytes, bytes] | None = None,
+    metadata: KeyValueMetadataInput | KeyValueMetadata | None = None,
 ) -> RecordBatchFileWriter: ...
 def open_file(
     source: IpcSource,

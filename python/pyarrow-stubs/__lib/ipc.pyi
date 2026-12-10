@@ -16,13 +16,14 @@
 # under the License.
 
 import enum
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator
 from io import IOBase
 from typing import IO, Any, NamedTuple, Self
 
 import pandas as pd
 from pyarrow._stubs_typing import (
     IpcSource,
+    KeyValueMetadataInput,
     Sink,
     SupportsArrowSchema,
     SupportsArrowStream,
@@ -145,7 +146,7 @@ class _CRecordBatchWriter(_Weakrefable):
     def write_batch(
         self,
         batch: RecordBatch,
-        custom_metadata: Mapping[bytes, bytes] | KeyValueMetadata | None = None,
+        custom_metadata: KeyValueMetadataInput | KeyValueMetadata | None = None,
     ) -> None: ...
     def write_table(self, table: Table, max_chunksize: int | None = None) -> None: ...
     def close(self) -> None: ...
@@ -218,7 +219,7 @@ class _RecordBatchFileWriter(_RecordBatchStreamWriter):
         sink: Sink,
         schema: Schema,
         options: IpcWriteOptions = ...,
-        metadata: Mapping[str | bytes, str | bytes] | KeyValueMetadata | None = None,
+        metadata: KeyValueMetadataInput | KeyValueMetadata | None = None,
     ) -> None: ...
 
 class RecordBatchWithMetadata(NamedTuple):
