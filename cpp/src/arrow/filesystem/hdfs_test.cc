@@ -28,6 +28,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include "arrow/buffer.h"
 #include "arrow/filesystem/test_util.h"
@@ -209,6 +210,8 @@ class TestHadoopFileSystem : public ::testing::Test, public HadoopFileSystemTest
 TEST_F(TestHadoopFileSystem, GetFileInfoPropagatesPathErrors) {
   SKIP_IF_NO_DRIVER();
 
+  static int path_error, list_error;
+  path_error = EACCES;
   internal::LibHdfsShim* shim;
   ASSERT_OK(internal::ConnectLibHdfs(&shim));
   auto restore = [path_info = shim->hdfsGetPathInfo,
@@ -218,11 +221,11 @@ TEST_F(TestHadoopFileSystem, GetFileInfoPropagatesPathErrors) {
   };
   std::unique_ptr<internal::LibHdfsShim, decltype(restore)> guard(shim, restore);
   shim->hdfsGetPathInfo = [](hdfsFS, const char*) -> hdfsFileInfo* {
-    errno = EACCES;
+    errno = path_error;
     return nullptr;
   };
   shim->hdfsListDirectory = [](hdfsFS, const char*, int*) -> hdfsFileInfo* {
-    errno = EIO;
+    errno = list_error;
     return nullptr;
   };
 
@@ -230,10 +233,24 @@ TEST_F(TestHadoopFileSystem, GetFileInfoPropagatesPathErrors) {
   auto multiple = fs_->GetFileInfo(std::vector<std::string>{"/injected-error"});
   FileSelector selector;
   selector.allow_not_found = true;
-  auto selected = fs_->GetFileInfo(selector);
-  for (const auto& status : {single.status(), multiple.status(), selected.status()}) {
+  for (const auto& status : {single.status(), multiple.status()}) {
     EXPECT_TRUE(status.IsIOError()) << status;
     EXPECT_EQ(ErrnoFromStatus(status), EACCES);
+  }
+  path_error = list_error = ENOTDIR;
+  ASSERT_OK_AND_ASSIGN(auto info, fs_->GetFileInfo("/injected-error"));
+  EXPECT_EQ(info.type(), FileType::NotFound);
+  ASSERT_OK_AND_ASSIGN(auto missing, fs_->GetFileInfo(selector));
+  EXPECT_TRUE(missing.empty());
+  for (const auto& errors : {std::pair{EACCES, ENOENT}, std::pair{EACCES, ENOTDIR},
+                             std::pair{EIO, ENOENT}, std::pair{ENOTDIR, EACCES}}) {
+    list_error = errors.first;
+    path_error = errors.second;
+    SCOPED_TRACE(::testing::PrintToString(errors));
+    auto selected = fs_->GetFileInfo(selector);
+    EXPECT_TRUE(selected.status().IsIOError()) << selected.status();
+    EXPECT_EQ(ErrnoFromStatus(selected.status()),
+              list_error == ENOTDIR ? path_error : list_error);
   }
 }
 
