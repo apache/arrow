@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 from numpy.typing import DTypeLike
 from pyarrow._stubs_typing import (
+    ArrayOrChunkedArray,
     BinaryType,
     BinaryViewType,
     BoolType,
@@ -53,7 +54,6 @@ from pyarrow._stubs_typing import (
     UInt64Type,
 )
 from pyarrow.lib import (
-    Array,
     Buffer,
     ChunkedArray,
     ExtensionArray,
@@ -244,7 +244,7 @@ class BaseExtensionType(DataType):
     @property
     def storage_type(self) -> DataType: ...
     def wrap_array(
-        self, storage: Array | ChunkedArray
+        self, storage: ArrayOrChunkedArray
     ) -> ExtensionArray | ChunkedArray: ...
 
 class ExtensionType(BaseExtensionType):

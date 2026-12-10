@@ -402,8 +402,7 @@ class Table(_Tabular[ChunkedArray]):
     @staticmethod
     def from_arrays(
         arrays: Sequence[
-            Array
-            | ChunkedArray
+            ArrayOrChunkedArray
             | Iterable[Any]
             | SupportsArrowArray
             | SupportsArrowDeviceArray

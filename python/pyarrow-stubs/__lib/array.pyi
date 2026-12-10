@@ -34,6 +34,7 @@ from numpy.typing import NDArray
 
 from pyarrow._compute import CastOptions
 from pyarrow._stubs_typing import (
+    ArrayOrChunkedArray,
     Indices,
     MapsAsPydicts,
     Mask,
@@ -333,7 +334,7 @@ class Array(_PandasConvertible[pd.Series]):
     @overload
     def __add__(self, other: Array | Scalar | float, /) -> Array: ...
     @overload
-    def __add__(self, other: Any, /) -> Array | ChunkedArray: ...
+    def __add__(self, other: Any, /) -> ArrayOrChunkedArray: ...
     __sub__ = __add__
     __mul__ = __add__
     __truediv__ = __add__
@@ -347,7 +348,7 @@ class Array(_PandasConvertible[pd.Series]):
     @overload
     def __pow__(self, other: Array | Scalar | float, mod: None = None, /) -> Array: ...
     @overload
-    def __pow__(self, other: Any, mod: None = None, /) -> Array | ChunkedArray: ...
+    def __pow__(self, other: Any, mod: None = None, /) -> ArrayOrChunkedArray: ...
 
 class NullArray(Array): ...
 
