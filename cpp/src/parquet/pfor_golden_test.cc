@@ -103,18 +103,35 @@ void CheckDecodes(const std::string& column, const std::string& family) {
   ASSERT_EQ(decoded, values);
 }
 
+// One way the encoder can be configured, and the page family it writes.
+struct Family {
+  const char* name;
+  bool delta_enabled;
+};
+
+constexpr Family kFamilies[] = {
+    {"plain", false},
+};
+
+::arrow::util::pfor::PforEncodeOptions OptionsFor(const Family& family) {
+  ::arrow::util::pfor::PforEncodeOptions options;
+  options.delta_enabled = family.delta_enabled;
+  return options;
+}
+
 // Encode the values the way the page was written and compare the bytes.
 template <typename DType>
-void CheckEncodes(const std::string& column, const std::string& family) {
+void CheckEncodes(const std::string& column, const Family& family) {
   using T = typename DType::c_type;
-  SCOPED_TRACE(column + "." + family);
+  SCOPED_TRACE(column + "." + family.name);
   const std::vector<T> values = ReadValues<DType>(column);
   const std::vector<uint8_t> page =
-      ReadFile(Prefix<DType>(column) + "." + family + ".page");
+      ReadFile(Prefix<DType>(column) + "." + family.name + ".page");
   const auto n = static_cast<int32_t>(values.size());
   ASSERT_OK_AND_ASSIGN(int64_t size, PforWrapper<T>::GetMaxCompressedSize(n));
   std::vector<uint8_t> encoded(static_cast<size_t>(size));
-  ASSERT_OK(PforWrapper<T>::Encode(values.data(), n, encoded.data(), &size));
+  ASSERT_OK(PforWrapper<T>::Encode(values.data(), n, encoded.data(), &size,
+                                   OptionsFor(family)));
   encoded.resize(static_cast<size_t>(size));
   ASSERT_EQ(encoded, page);
 }
@@ -138,8 +155,10 @@ TYPED_TEST_SUITE(TestPforGoldenPages, PforGoldenTypes);
 
 TYPED_TEST(TestPforGoldenPages, GoldenPagesRoundTripByteForByte) {
   for (const char* column : kColumns) {
-    CheckDecodes<TypeParam>(column, "plain");
-    CheckEncodes<TypeParam>(column, "plain");
+    for (const Family& family : kFamilies) {
+      CheckDecodes<TypeParam>(column, family.name);
+      CheckEncodes<TypeParam>(column, family);
+    }
   }
 }
 

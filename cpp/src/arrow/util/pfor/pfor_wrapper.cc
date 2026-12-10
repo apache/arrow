@@ -143,7 +143,8 @@ Result<typename PforWrapper<T>::PforHeader> PforWrapper<T>::LoadHeader(
 
 template <typename T>
 Status PforWrapper<T>::Encode(const T* values, int32_t num_values, int32_t vector_size,
-                              uint8_t* comp, int64_t* comp_size) {
+                              uint8_t* comp, int64_t* comp_size,
+                              const PforEncodeOptions& options) {
   if (num_values < 0) {
     return Status::Invalid("PFOR num_values must be non-negative: ", num_values);
   }
@@ -211,7 +212,7 @@ Status PforWrapper<T>::Encode(const T* values, int32_t num_values, int32_t vecto
     int32_t elements_in_vector = std::min(vector_size, num_values - start_idx);
 
     auto encoded =
-        PforCompression<T>::EncodeVector(values + start_idx, elements_in_vector);
+        PforCompression<T>::EncodeVector(values + start_idx, elements_in_vector, options);
 
     ARROW_ASSIGN_OR_RAISE(
         const int64_t bytes_written,
@@ -227,8 +228,8 @@ Status PforWrapper<T>::Encode(const T* values, int32_t num_values, int32_t vecto
 
 template <typename T>
 Status PforWrapper<T>::Encode(const T* values, int32_t num_values, uint8_t* comp,
-                              int64_t* comp_size) {
-  return Encode(values, num_values, kVectorSize, comp, comp_size);
+                              int64_t* comp_size, const PforEncodeOptions& options) {
+  return Encode(values, num_values, kVectorSize, comp, comp_size, options);
 }
 
 // ----------------------------------------------------------------------
@@ -356,14 +357,17 @@ Result<int64_t> PforWrapper<T>::GetMaxCompressedSize(int32_t num_values,
 
   const int64_t num_vectors = bit_util::CeilDiv(num_values, vector_size);
 
-  // A vector never serializes to more than its values occupy unpacked.
-  // FindOptimalBitWidth minimises `num_elements * bit_width + num_exceptions *
-  // (16 + 8 * sizeof(T))` bits, and the full-width candidate scores
+  // A vector never serializes to more than its values occupy unpacked. The cost
+  // model minimizes `num_elements * bit_width + num_exceptions * (16 +
+  // 8 * sizeof(T))` bits, and the full-width candidate scores
   // `num_elements * 8 * sizeof(T)` bits with no exceptions at all, so whatever
   // width it does pick costs no more than that. Bit packing rounds the packed
-  // section up to a whole byte, hence the trailing byte.
-  const int64_t max_vector_size =
-      PforVectorInfo<T>::kStoredSize + vector_size * static_cast<int64_t>(sizeof(T)) + 1;
+  // section up to a whole byte, hence the trailing byte. The delta mode adds
+  // one full-width start value, and the model only chooses it when doing so
+  // still comes out cheaper, but the bound has to hold for either outcome.
+  const int64_t max_vector_size = PforVectorInfo<T>::kStoredSize +
+                                  static_cast<int64_t>(sizeof(T)) +
+                                  vector_size * static_cast<int64_t>(sizeof(T)) + 1;
 
   return PforConstants::kHeaderSize + num_vectors * (kOffsetSize + max_vector_size);
 }

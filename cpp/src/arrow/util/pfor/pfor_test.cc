@@ -18,7 +18,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <numeric>
 #include <random>
@@ -29,6 +31,7 @@
 #include "arrow/testing/gtest_util.h"
 #include "arrow/util/logging.h"
 #include "arrow/util/pfor/pfor_internal.h"
+#include "arrow/util/pfor/pfor_plan_internal.h"
 #include "arrow/util/pfor/pfor_wrapper_internal.h"
 
 namespace arrow::util::pfor {
@@ -140,6 +143,16 @@ std::vector<uint8_t> EncodePage(const std::vector<T>& values) {
   return compressed;
 }
 
+/// The stored size of the vector a plan describes: the fixed vector header, the
+/// planned sections other than the packed values, and the packed values rounded
+/// up to a whole byte.
+template <typename T>
+int64_t PlannedVectorBytes(const PforVectorPlan<T>& plan, int32_t num_elements) {
+  const int64_t packed_bits = static_cast<int64_t>(num_elements) * plan.bit_width;
+  return PforVectorInfo<T>::kStoredSize + (plan.cost_bits - packed_bits) / 8 +
+         (packed_bits + 7) / 8;
+}
+
 }  // namespace
 
 // ----------------------------------------------------------------------
@@ -222,15 +235,6 @@ TYPED_TEST(PforTest, VectorInfoRejectsNumExceptionsAboveMaxVectorSize) {
   ASSERT_RAISES(Invalid, PforVectorInfo<T>::Load(buf));
 }
 
-TYPED_TEST(PforTest, VectorInfoRejectsTheReservedBitOfTheBitWidth) {
-  using T = TypeParam;
-  // A valid width with bit 7 set, which marks a difference vector in the delta
-  // mode and must not be read as a plain one.
-  std::vector<uint8_t> buf(PforVectorInfo<T>::kStoredSize, 0);
-  buf[TestFixture::kBitWidthOffset] = 0x80 | 3;
-  ASSERT_RAISES(Invalid, PforVectorInfo<T>::Load(buf));
-}
-
 TYPED_TEST(PforTest, VectorInfoRejectsAWidthAboveTheType) {
   using T = TypeParam;
   std::vector<uint8_t> buf(PforVectorInfo<T>::kStoredSize, 0);
@@ -247,23 +251,29 @@ TYPED_TEST(PforTest, VectorInfoRejectsUndersizedBuffer) {
 // ----------------------------------------------------------------------
 // Cost Model Tests
 
+// The cost model's choice of width for `residuals`, taken from a frame of zero.
+template <typename T>
+BitWidthResult BestWidthForResiduals(const std::vector<T>& residuals) {
+  const auto n = static_cast<int32_t>(residuals.size());
+  std::array<int32_t, 65> histogram{};
+  BuildResidualHistogram<T>(residuals.data(), n, T{0}, &histogram);
+  int64_t cost_bits = 0;
+  return BestWidthFromHistogram<T>(histogram, n, &cost_bits);
+}
+
 TYPED_TEST(PforTest, CostModelPacksIdenticalResidualsAtWidthZero) {
   using T = TypeParam;
-  using UnsignedT = typename PforTypeTraits<T>::UnsignedType;
-  // All deltas are 0 => bit_width should be 0, no exceptions
-  std::vector<UnsignedT> deltas(100, 0);
-  auto result = PforCompression<T>::FindOptimalBitWidth(deltas.data(), 100);
+  std::vector<T> residuals(100, 0);
+  auto result = BestWidthForResiduals<T>(residuals);
   EXPECT_EQ(result.bit_width, 0);
   EXPECT_EQ(result.num_exceptions, 0);
 }
 
 TYPED_TEST(PforTest, CostModelPatchesASingleOutlier) {
   using T = TypeParam;
-  using UnsignedT = typename PforTypeTraits<T>::UnsignedType;
-  // 99 values fit in 3 bits, 1 outlier needs 16 bits
-  std::vector<UnsignedT> deltas(100, 5);  // all fit in 3 bits
-  deltas[50] = 50000;                     // outlier: 16 bits
-  auto result = PforCompression<T>::FindOptimalBitWidth(deltas.data(), 100);
+  std::vector<T> residuals(100, 5);
+  residuals[50] = 50000;
+  auto result = BestWidthForResiduals<T>(residuals);
   // An exception costs a 16-bit position plus a full-width value, so at
   // bit_width=3 the vector costs 100*3 + 1*(16 + 8*sizeof(T)) bits, against
   // 100*16 at bit_width=16. Patching the one outlier wins for both widths of T.
@@ -273,21 +283,18 @@ TYPED_TEST(PforTest, CostModelPatchesASingleOutlier) {
 
 TYPED_TEST(PforTest, CostModelTakesNoExceptionsInANarrowRange) {
   using T = TypeParam;
-  using UnsignedT = typename PforTypeTraits<T>::UnsignedType;
-  // All values fit in 8 bits
-  std::vector<UnsignedT> deltas(100);
-  for (int32_t i = 0; i < 100; ++i) deltas[i] = i * 2;
-  auto result = PforCompression<T>::FindOptimalBitWidth(deltas.data(), 100);
+  std::vector<T> residuals(100);
+  for (int32_t i = 0; i < 100; ++i) residuals[i] = i * 2;
+  auto result = BestWidthForResiduals<T>(residuals);
   EXPECT_EQ(result.num_exceptions, 0);
   EXPECT_LE(result.bit_width, 8);
 }
 
-// The cost the width search minimises, packed bits plus exception bits, plus the
-// fixed vector header is the stored size of the vector. The packed bits round up
-// to a whole byte when stored.
+// The plan's cost prices every section of the stored vector except the fixed
+// vector header and the page's offset entry, which every plan pays equally. The
+// packed bits round up to a whole byte when stored.
 TYPED_TEST(PforTest, PlannedSizeMatchesEncodedSize) {
   using T = TypeParam;
-  using U = typename PforTypeTraits<T>::UnsignedType;
   constexpr int32_t kN = static_cast<int32_t>(PforConstants::kPforVectorSize);
   std::vector<std::vector<T>> inputs;
   inputs.emplace_back(kN, static_cast<T>(42));
@@ -305,34 +312,75 @@ TYPED_TEST(PforTest, PlannedSizeMatchesEncodedSize) {
     SCOPED_TRACE("input " + std::to_string(i));
     const std::vector<T>& values = inputs[i];
     const auto n = static_cast<int32_t>(values.size());
-    const auto frame = static_cast<U>(*std::min_element(values.begin(), values.end()));
-    std::vector<U> residuals(n);
-    for (int32_t j = 0; j < n; ++j) residuals[j] = static_cast<U>(values[j]) - frame;
-    const BitWidthResult plan =
-        PforCompression<T>::FindOptimalBitWidth(residuals.data(), n);
-    const int64_t packed_bits = static_cast<int64_t>(n) * plan.bit_width;
-    ASSERT_EQ((plan.cost_bits - packed_bits) % 8, 0);
-    const int64_t planned = PforVectorInfo<T>::kStoredSize +
-                            (plan.cost_bits - packed_bits) / 8 + (packed_bits + 7) / 8;
+    std::vector<T> scratch(n);
+    const PforVectorPlan<T> plan =
+        ChooseVectorPlan<T>(values.data(), n, scratch.data(), /*delta_enabled=*/true);
+    ASSERT_EQ((plan.cost_bits - static_cast<int64_t>(n) * plan.bit_width) % 8, 0);
 
     const auto encoded = PforCompression<T>::EncodeVector(values.data(), n);
+    EXPECT_EQ(encoded.info().is_delta(), plan.delta);
     EXPECT_EQ(encoded.info().bit_width(), plan.bit_width);
-    EXPECT_EQ(planned, PforCompression<T>::SerializedVectorSize(encoded, n));
+    EXPECT_EQ(PlannedVectorBytes(plan, n),
+              PforCompression<T>::SerializedVectorSize(encoded, n));
   }
 }
 
 // ----------------------------------------------------------------------
 // Vector Encode/Decode Round-Trip Tests
 
-TYPED_TEST(PforTest, SequenceTakesItsMinimumAsTheFrame) {
+// An ascending run takes the delta mode: the packed stream holds the
+// differences, all of them 1, and the first value travels separately.
+TYPED_TEST(PforTest, AscendingRunTakesTheDeltaMode) {
   using T = TypeParam;
   std::vector<T> values(64);
   std::iota(values.begin(), values.end(), 100);
 
   PforEncodedVector<T> encoded;
   this->RoundTripVector(values, &encoded);
-  EXPECT_EQ(encoded.info().frame_of_reference(), 100);
+  EXPECT_TRUE(encoded.info().is_delta());
+  EXPECT_EQ(encoded.start_value(), 100);
+}
+
+// Values in a narrow range with unpredictable differences are cheaper to pack
+// as they are, with the minimum as the frame and nothing patched.
+TYPED_TEST(PforTest, VectorOfUnorderedValuesIsNotDelta) {
+  using T = TypeParam;
+  std::vector<T> values = this->RandomValues(64, 100, 163, 11);
+
+  PforEncodedVector<T> encoded;
+  this->RoundTripVector(values, &encoded);
+  EXPECT_FALSE(encoded.info().is_delta());
+  EXPECT_EQ(encoded.info().frame_of_reference(),
+            *std::min_element(values.begin(), values.end()));
   EXPECT_EQ(encoded.info().num_exceptions(), 0);
+}
+
+// One value repeated, then a jump to another: the plain plan packs at width 0
+// and patches every value after the jump, while the differences are all 0 but
+// one and the delta plan patches only the jump.
+TYPED_TEST(PforTest, WidthZeroVectorWithExceptionsTakesTheDeltaMode) {
+  using T = TypeParam;
+  constexpr int32_t kN = static_cast<int32_t>(PforConstants::kPforVectorSize);
+  std::vector<T> values(kN, 0);
+  std::fill(values.begin() + 1000, values.end(), static_cast<T>(1'000'000'000));
+  std::vector<T> scratch(kN);
+
+  const PforVectorPlan<T> plain =
+      ChooseVectorPlan<T>(values.data(), kN, scratch.data(), /*delta_enabled=*/false);
+  EXPECT_FALSE(plain.delta);
+  EXPECT_EQ(plain.bit_width, 0);
+  EXPECT_EQ(plain.num_exceptions, 24);
+
+  const PforVectorPlan<T> plan =
+      ChooseVectorPlan<T>(values.data(), kN, scratch.data(), /*delta_enabled=*/true);
+  EXPECT_TRUE(plan.delta);
+  EXPECT_EQ(plan.bit_width, 0);
+  EXPECT_EQ(plan.num_exceptions, 1);
+  EXPECT_LT(plan.cost_bits, plain.cost_bits);
+
+  PforEncodedVector<T> encoded;
+  this->RoundTripVector(values, &encoded);
+  EXPECT_TRUE(encoded.info().is_delta());
 }
 
 TYPED_TEST(PforTest, OutlierBecomesAnException) {
@@ -720,6 +768,55 @@ TYPED_TEST(PforTest, CorruptExceptionDataTruncated) {
 }
 
 // ----------------------------------------------------------------------
+// A page whose vector is sized exactly leaves no slack, so setting the delta
+// flag on a vector that was written without one makes the decoder ask for
+// sizeof(T) more bytes than the page holds. That has to be an error rather than
+// a read past the end.
+TYPED_TEST(PforTest, CorruptDeltaFlagSetOnANonDeltaVector) {
+  using T = TypeParam;
+  const std::vector<T> values = ClusterWithOutlier<T>();
+  auto compressed = EncodePage(values);
+
+  const int64_t width_byte =
+      TestFixture::kFirstVectorOffset + TestFixture::kBitWidthOffset;
+  ASSERT_EQ(compressed[width_byte] & PforVectorInfo<T>::kDeltaFlag, 0);
+  compressed[width_byte] |= PforVectorInfo<T>::kDeltaFlag;
+
+  std::vector<T> decoded(values.size());
+  ASSERT_RAISES(Invalid, PforWrapper<T>::Decode(
+                             compressed.data(), static_cast<int64_t>(compressed.size()),
+                             static_cast<int32_t>(values.size()), decoded.data()));
+}
+
+// A delta vector's start value sits between the info block and the packed
+// payload, so a page that ends inside it has enough bytes for the info block
+// and not enough for the vector. The check that catches this is the only one
+// that reads is_delta(), so it needs its own case: the width and exception
+// fields are already valid here.
+TYPED_TEST(PforTest, CorruptDeltaVectorTruncatedInsideTheStartValue) {
+  using T = TypeParam;
+  std::vector<T> values(64);
+  std::iota(values.begin(), values.end(), static_cast<T>(1'000'000));
+  auto compressed = EncodePage(values);
+
+  const int64_t width_byte =
+      TestFixture::kFirstVectorOffset + TestFixture::kBitWidthOffset;
+  ASSERT_NE(compressed[width_byte] & PforVectorInfo<T>::kDeltaFlag, 0);
+
+  // One byte short of the start value, so PforVectorInfo::Load succeeds and the
+  // vector as a whole does not fit.
+  const int64_t truncated =
+      TestFixture::kFirstVectorOffset + PforVectorInfo<T>::kStoredSize + sizeof(T) - 1;
+  ASSERT_LT(truncated, static_cast<int64_t>(compressed.size()));
+
+  std::vector<T> decoded(values.size());
+  const Status status = PforWrapper<T>::Decode(
+      compressed.data(), truncated, static_cast<int32_t>(values.size()), decoded.data());
+  ASSERT_RAISES(Invalid, status);
+  EXPECT_NE(status.message().find("metadata"), std::string::npos) << status.message();
+}
+
+// ----------------------------------------------------------------------
 // Output sizing
 
 TYPED_TEST(PforTest, MaxCompressedSizeRejectsInvalidArguments) {
@@ -790,18 +887,21 @@ TYPED_TEST(PforTest, SerializeVectorRejectsInfoInconsistentWithSections) {
 
   {
     // A bit width that does not account for the packed bytes present.
+    const auto& info = encoded.info();
     auto corrupted = encoded;
-    corrupted.mutable_info() =
-        PforVectorInfo<T>(encoded.info().frame_of_reference(),
-                          static_cast<uint8_t>(encoded.info().bit_width() + 1),
-                          encoded.info().num_exceptions());
+    corrupted.mutable_info() = PforVectorInfo<T>(
+        info.frame_of_reference(), static_cast<uint8_t>(info.bit_width() + 1),
+        info.num_exceptions(), info.is_delta());
     ASSERT_RAISES(Invalid, PforCompression<T>::SerializeVector(corrupted, 64, buffer));
   }
   {
-    // An exception count with no exception sections behind it.
+    // An exception count one above the vector's own, with nothing behind it.
+    const auto& info = encoded.info();
     auto corrupted = encoded;
-    corrupted.mutable_info() = PforVectorInfo<T>(encoded.info().frame_of_reference(),
-                                                 encoded.info().bit_width(), 1);
+    corrupted.mutable_info() = PforVectorInfo<T>(
+        info.frame_of_reference(), info.bit_width(),
+        static_cast<PforConstants::ExceptionCountType>(info.num_exceptions() + 1),
+        info.is_delta());
     ASSERT_RAISES(Invalid, PforCompression<T>::SerializeVector(corrupted, 64, buffer));
   }
 }
@@ -838,6 +938,250 @@ TYPED_TEST(PforTest, MaxCompressedSizeBoundHoldsForAdversarialInputs) {
     SCOPED_TRACE("input " + std::to_string(i));
     this->RoundTripPage(inputs[i]);
   }
+}
+
+// ----------------------------------------------------------------------
+// Delta Mode Tests
+
+// A cumulative sum whose differences are exactly w bits wide, for every w from
+// 0 to the width of T, round-trips in whichever mode the encoder chooses.
+TYPED_TEST(PforTest, DeltaRoundTripsAtEveryBitWidth) {
+  using T = TypeParam;
+  using UnsignedT = typename PforTypeTraits<T>::UnsignedType;
+  constexpr int32_t kNumValues = 1024;
+
+  for (uint8_t width = 0; width <= PforTypeTraits<T>::kMaxBitWidth; ++width) {
+    SCOPED_TRACE("delta width " + std::to_string(width));
+    // Differences that need exactly `width` bits, and whose top bit is set so
+    // the width cannot be mistaken for a narrower one.
+    const UnsignedT step =
+        width == 0 ? UnsignedT{0} : static_cast<UnsignedT>(UnsignedT{1} << (width - 1));
+
+    std::vector<T> values(kNumValues);
+    auto acc = static_cast<UnsignedT>(0);
+    for (int32_t i = 0; i < kNumValues; ++i) {
+      std::memcpy(&values[i], &acc, sizeof(T));
+      acc += step;
+    }
+    this->RoundTripVector(values);
+  }
+}
+
+// The negative control for the sweep above. If the encoder stopped choosing the
+// delta mode, for example after a change to the cost model or to the sampled
+// delta estimate, every round-trip test would still pass while testing nothing,
+// so assert here that the path is reached at all, and that it is not reached
+// for data it would only make bigger.
+TYPED_TEST(PforTest, DeltaIsChosenForRunsAndDeclinedForNoise) {
+  using T = TypeParam;
+  constexpr int32_t kNumValues = 1024;
+
+  std::vector<T> ascending(kNumValues);
+  std::iota(ascending.begin(), ascending.end(), static_cast<T>(1'000'000));
+  PforEncodedVector<T> encoded;
+  this->RoundTripVector(ascending, &encoded);
+  EXPECT_TRUE(encoded.info().is_delta());
+
+  // Independent draws from a narrow band: the values fit in 10 bits, while
+  // their differences take 11 and swing both ways.
+  const std::vector<T> noise = this->RandomValues(kNumValues, 0, 1000, 42);
+  this->RoundTripVector(noise, &encoded);
+  EXPECT_FALSE(encoded.info().is_delta());
+}
+
+// A delta vector carries its own first value, so it decodes without the vector
+// before it. Decoding vector 1 of a page
+// straight out of the middle is what a reader doing block-level random access
+// would do, and it has to produce that vector's values and no others.
+TYPED_TEST(PforTest, DeltaVectorDecodesWithoutThePrecedingVector) {
+  using T = TypeParam;
+  constexpr int32_t kVectorSize = static_cast<int32_t>(PforConstants::kPforVectorSize);
+  constexpr int32_t kNumValues = 3 * kVectorSize;
+
+  std::vector<T> values(kNumValues);
+  std::iota(values.begin(), values.end(), static_cast<T>(500));
+  const std::vector<uint8_t> page = EncodePage(values);
+
+  // The offset array follows the header, one entry per vector, each counted
+  // from the start of the array itself.
+  const uint8_t* offsets = page.data() + PforConstants::kHeaderSize;
+  const auto second = util::SafeLoadAs<PforConstants::OffsetType>(
+      offsets + sizeof(PforConstants::OffsetType));
+  const uint8_t* vector = offsets + second;
+
+  std::vector<T> decoded(kVectorSize);
+  ASSERT_OK(PforCompression<T>::DecodeVector(
+      std::span<const uint8_t>(vector, page.data() + page.size() - vector), kVectorSize,
+      decoded.data()));
+  EXPECT_EQ(
+      std::vector<T>(values.begin() + kVectorSize, values.begin() + 2 * kVectorSize),
+      decoded);
+}
+
+// An exception in a delta vector is itself a difference, so the decoder has to
+// patch before it sums. Summing first would carry the placeholder zero into
+// every value after the patch, which round-trips as a plausible-looking
+// sequence rather than an obvious corruption.
+TYPED_TEST(PforTest, DeltaExceptionsArePatchedBeforeTheSum) {
+  using T = TypeParam;
+  constexpr int32_t kNumValues = 1024;
+
+  // A steady climb with occasional jumps far larger than the packed width can
+  // hold, so the jumps become exceptions and everything after one depends on
+  // the patch having landed.
+  std::vector<T> values(kNumValues);
+  T level = 1000;
+  for (int32_t i = 0; i < kNumValues; ++i) {
+    values[i] = level;
+    level = static_cast<T>(level + ((i % 137 == 100) ? 1'000'000 : 3));
+  }
+
+  PforEncodedVector<T> encoded;
+  this->RoundTripVector(values, &encoded);
+  EXPECT_TRUE(encoded.info().is_delta());
+  EXPECT_GE(encoded.info().num_exceptions(), 1);
+}
+
+// A width-0 delta vector with no exceptions takes a fast path, which has to give
+// the general decode's answer: every slot, slot 0 included, is a difference
+// equal to the frame, so value i is start + (i + 1) * frame. The encoder never
+// writes a nonzero frame here, so the vector is built by hand.
+TYPED_TEST(PforTest, DeltaWidthZeroWithANonzeroFrameMatchesTheGeneralDecode) {
+  using T = TypeParam;
+  constexpr int32_t kNumValues = 64;
+  constexpr T kStart = 100;
+  constexpr T kFrame = 7;
+  PforEncodedVector<T> encoded;
+  encoded.mutable_info() = PforVectorInfo<T>(kFrame, /*bit_width=*/0,
+                                             /*num_exceptions=*/0, /*is_delta=*/true);
+  encoded.set_start_value(kStart);
+  std::vector<uint8_t> buffer(
+      PforCompression<T>::SerializedVectorSize(encoded, kNumValues));
+  ASSERT_OK(PforCompression<T>::SerializeVector(encoded, kNumValues, buffer));
+  std::vector<T> decoded(kNumValues);
+  ASSERT_OK(PforCompression<T>::DecodeVector(buffer, kNumValues, decoded.data()));
+  for (int32_t i = 0; i < kNumValues; ++i) {
+    ASSERT_EQ(decoded[i], static_cast<T>(kStart + (i + 1) * kFrame)) << "value " << i;
+  }
+}
+
+// The delta flag shares its byte with the bit width, and the width goes up to
+// 64, which needs all seven of the bits left over. A vector whose differences
+// span the type is the case that would catch the two fields overlapping.
+TYPED_TEST(PforTest, DeltaAtFullWidthRoundTrips) {
+  using T = TypeParam;
+  constexpr int32_t kNumValues = 1024;
+  std::mt19937_64 rng(3);
+
+  // Values whose differences are full-width, built by accumulating full-width
+  // steps, so the sequence wraps the type as it goes.
+  std::vector<T> values(kNumValues);
+  auto acc = static_cast<typename PforTypeTraits<T>::UnsignedType>(0);
+  for (int32_t i = 0; i < kNumValues; ++i) {
+    std::memcpy(&values[i], &acc, sizeof(T));
+    acc += static_cast<typename PforTypeTraits<T>::UnsignedType>(rng());
+  }
+  this->RoundTripVector(values);
+}
+
+// The same overlap, tested at the metadata directly rather than through data
+// that happens to produce it, at every width the type allows.
+TYPED_TEST(PforTest, VectorInfoKeepsTheDeltaFlagOutOfTheWidth) {
+  using T = TypeParam;
+  std::vector<uint8_t> buffer(PforVectorInfo<T>::kStoredSize);
+
+  for (uint8_t width = 0; width <= PforTypeTraits<T>::kMaxBitWidth; ++width) {
+    for (bool is_delta : {false, true}) {
+      SCOPED_TRACE("width " + std::to_string(width) + " delta " +
+                   std::to_string(is_delta));
+      const PforVectorInfo<T> info(static_cast<T>(-7), width, 123, is_delta);
+      info.Store(buffer);
+      ASSERT_OK_AND_ASSIGN(const auto loaded, PforVectorInfo<T>::Load(buffer));
+      EXPECT_EQ(loaded.bit_width(), width);
+      EXPECT_EQ(loaded.is_delta(), is_delta);
+      EXPECT_EQ(loaded.frame_of_reference(), static_cast<T>(-7));
+      EXPECT_EQ(loaded.num_exceptions(), 123);
+      EXPECT_EQ(loaded.stored_bytes(),
+                PforVectorInfo<T>::kStoredSize +
+                    (is_delta ? static_cast<int64_t>(sizeof(T)) : 0));
+    }
+  }
+}
+
+// Differencing is done in the unsigned domain because signed overflow is
+// undefined, and a column spanning the type's range will overflow. The bits
+// have to round-trip anyway.
+TYPED_TEST(PforTest, DeltaRoundTripsAcrossTheTypeExtremes) {
+  using T = TypeParam;
+  const T lo = std::numeric_limits<T>::min();
+  const T hi = std::numeric_limits<T>::max();
+
+  std::vector<std::vector<T>> inputs = {
+      {lo, hi, lo, hi, lo, hi, lo, hi},
+      {lo, static_cast<T>(lo + 1), static_cast<T>(lo + 2), hi, static_cast<T>(hi - 1)},
+      {hi, static_cast<T>(hi - 1), static_cast<T>(hi - 2), lo, static_cast<T>(lo + 1)},
+  };
+  // A ramp from the bottom of the type that runs off the top of it.
+  inputs.emplace_back(1024);
+  auto acc = static_cast<typename PforTypeTraits<T>::UnsignedType>(lo);
+  for (auto& v : inputs.back()) {
+    std::memcpy(&v, &acc, sizeof(T));
+    acc += static_cast<typename PforTypeTraits<T>::UnsignedType>(hi / 100);
+  }
+
+  for (size_t i = 0; i < inputs.size(); ++i) {
+    SCOPED_TRACE("input " + std::to_string(i));
+    this->RoundTripVector(inputs[i]);
+  }
+}
+
+// Small vectors are where the start value is expensive: the format allows eight
+// values to a vector, and eight bytes across eight of them is a byte each. The
+// cost model has to account for it rather than differencing whenever the
+// differences happen to be narrower, so the page is never larger than the same
+// page written with the delta mode off.
+TYPED_TEST(PforTest, StartValueIsPaidForAtEveryVectorSize) {
+  using T = TypeParam;
+  for (int32_t log_size = PforConstants::kMinLogVectorSize;
+       log_size <= PforConstants::kMaxLogVectorSize; ++log_size) {
+    const int32_t vector_size = 1 << log_size;
+    SCOPED_TRACE("vector size " + std::to_string(vector_size));
+
+    std::vector<T> values(static_cast<size_t>(vector_size) * 3);
+    std::iota(values.begin(), values.end(), static_cast<T>(77));
+
+    const auto num_values = static_cast<int32_t>(values.size());
+    ASSERT_OK_AND_ASSIGN(const int64_t max_size,
+                         PforWrapper<T>::GetMaxCompressedSize(num_values, vector_size));
+    std::vector<uint8_t> compressed(max_size);
+    int64_t comp_size = max_size;
+    ASSERT_OK(PforWrapper<T>::Encode(values.data(), num_values, vector_size,
+                                     compressed.data(), &comp_size));
+    ASSERT_LE(comp_size, max_size);
+
+    std::vector<T> decoded(values.size());
+    ASSERT_OK(
+        PforWrapper<T>::Decode(compressed.data(), comp_size, num_values, decoded.data()));
+    EXPECT_EQ(values, decoded);
+
+    int64_t plain_size = max_size;
+    ASSERT_OK(PforWrapper<T>::Encode(values.data(), num_values, vector_size,
+                                     compressed.data(), &plain_size,
+                                     PforEncodeOptions{.delta_enabled = false}));
+    EXPECT_LE(comp_size, plain_size);
+  }
+}
+
+// A one-element vector has no difference to take, and a two-element one has
+// exactly one. Both are inside the range the format allows for a trailing
+// partial vector.
+TYPED_TEST(PforTest, DeltaHandlesVectorsTooShortToDifference) {
+  using T = TypeParam;
+  this->RoundTripVector(std::vector<T>{42});
+  this->RoundTripVector(std::vector<T>{42, 43});
+  this->RoundTripVector(std::vector<T>{std::numeric_limits<T>::max()});
+  this->RoundTripVector(
+      std::vector<T>{std::numeric_limits<T>::max(), std::numeric_limits<T>::min()});
 }
 
 }  // namespace arrow::util::pfor
