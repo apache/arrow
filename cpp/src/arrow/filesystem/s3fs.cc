@@ -52,6 +52,7 @@
 #include <aws/core/client/RetryStrategy.h>
 #include <aws/core/http/HttpResponse.h>
 #include <aws/core/utils/Outcome.h>
+#include <aws/core/utils/StringUtils.h>
 #include <aws/core/utils/logging/ConsoleLogSystem.h>
 #include <aws/core/utils/stream/PreallocatedStreamBuf.h>
 #include <aws/core/utils/xml/XmlSerializer.h>
@@ -148,6 +149,8 @@ using internal::ToURLEncodedAwsString;
 static constexpr const char kSep = '/';
 static constexpr const char kAwsEndpointUrlEnvVar[] = "AWS_ENDPOINT_URL";
 static constexpr const char kAwsEndpointUrlS3EnvVar[] = "AWS_ENDPOINT_URL_S3";
+static constexpr const char kAwsIgnoreConfiguredEndpointUrlsEnvVar[] =
+    "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS";
 static constexpr const char kAwsDirectoryContentType[] = "application/x-directory";
 
 using namespace std::string_literals;  // NOLINT(build/namespaces)
@@ -231,6 +234,12 @@ std::shared_ptr<S3RetryStrategy> S3RetryStrategy::GetAwsStandardRetryStrategy(
 
 S3Options::S3Options() {
   DCHECK(IsS3Initialized()) << "Must initialize S3 before using S3Options";
+
+  // Like the AWS SDK, skip the endpoint variables when this flag is true
+  auto ignore_env = arrow::internal::GetEnvVar(kAwsIgnoreConfiguredEndpointUrlsEnvVar);
+  if (ignore_env.ok() && Aws::Utils::StringUtils::ConvertToBool(ignore_env->c_str())) {
+    return;
+  }
 
   // Prefer AWS service-specific endpoint url
   auto s3_endpoint_env = arrow::internal::GetEnvVar(kAwsEndpointUrlS3EnvVar);

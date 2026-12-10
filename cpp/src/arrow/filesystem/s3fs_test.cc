@@ -398,6 +398,16 @@ TEST_F(S3OptionsTest, EndpointFromEnvVar) {
     // The service-specific variable takes precedence
     EnvVarGuard s3_endpoint_guard("AWS_ENDPOINT_URL_S3", "http://127.0.0.1:9001");
     ASSERT_EQ(S3Options::Defaults().endpoint_override, "http://127.0.0.1:9001");
+
+    // Both variables are skipped when AWS_IGNORE_CONFIGURED_ENDPOINT_URLS is true
+    {
+      EnvVarGuard ignore_guard("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "true");
+      ASSERT_EQ(S3Options::Defaults().endpoint_override, "");
+    }
+    {
+      EnvVarGuard ignore_guard("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "false");
+      ASSERT_EQ(S3Options::Defaults().endpoint_override, "http://127.0.0.1:9001");
+    }
   }
   ASSERT_EQ(S3Options::Defaults().endpoint_override, "");
 }

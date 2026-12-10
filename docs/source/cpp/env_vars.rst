@@ -196,6 +196,11 @@ that changing their value later will have an effect.
    This takes precedence over :envvar:`AWS_ENDPOINT_URL` if both variables
    are set.
 
+.. envvar:: AWS_IGNORE_CONFIGURED_ENDPOINT_URLS
+
+   If set to ``true`` (case-insensitive) or ``1``, :envvar:`AWS_ENDPOINT_URL`
+   and :envvar:`AWS_ENDPOINT_URL_S3` are ignored, matching the AWS SDK.
+
 .. envvar:: GANDIVA_CACHE_SIZE
 
    The number of entries to keep in the Gandiva JIT compilation cache.

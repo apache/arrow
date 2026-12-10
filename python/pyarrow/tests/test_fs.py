@@ -1267,6 +1267,22 @@ def test_s3fs_endpoint_from_env(s3_server, monkeypatch):
 
 
 @pytest.mark.s3
+def test_s3fs_endpoint_env_ignored(monkeypatch):
+    from pyarrow.fs import S3FileSystem
+
+    monkeypatch.delenv('AWS_ENDPOINT_URL', raising=False)
+    monkeypatch.delenv('AWS_ENDPOINT_URL_S3', raising=False)
+    expected = S3FileSystem(anonymous=True)
+
+    monkeypatch.setenv('AWS_ENDPOINT_URL', 'http://localhost:1')
+    monkeypatch.setenv('AWS_ENDPOINT_URL_S3', 'http://localhost:2')
+    assert S3FileSystem(anonymous=True) != expected
+
+    monkeypatch.setenv('AWS_IGNORE_CONFIGURED_ENDPOINT_URLS', 'true')
+    assert S3FileSystem(anonymous=True) == expected
+
+
+@pytest.mark.s3
 def test_s3_options(pickle_with_and_without_subtree_filesystem):
     pickle_module = pickle_with_and_without_subtree_filesystem
     from pyarrow.fs import (AwsDefaultS3RetryStrategy,
