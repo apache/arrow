@@ -22,8 +22,8 @@
 #include <memory>
 #include <utility>
 
-#include "arrow/builder.h"
 #include "arrow/buffer.h"
+#include "arrow/builder.h"
 #include "arrow/memory_pool.h"
 #include "arrow/util/bit_util.h"
 #include "arrow/util/logging_internal.h"
