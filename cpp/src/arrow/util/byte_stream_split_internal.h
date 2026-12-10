@@ -476,10 +476,32 @@ void ByteStreamSplitDecodeScalar(const uint8_t* data, int width, int64_t num_val
   DoMergeStreams(src_streams.data(), kNumStreams, num_values, out);
 }
 
+inline constexpr int kByteStreamSplitMaxShortRunLength = 8;
+
+template <int kRunLength = 1>
+inline void ByteStreamSplitMergeDirect(const uint8_t* data, int width, int64_t num_values,
+                                       int64_t stride, uint8_t* out) {
+  // Instantiate one fixed-trip-count loop for each short length, then a dynamic fallback.
+  if constexpr (kRunLength <= kByteStreamSplitMaxShortRunLength) {
+    if (num_values != kRunLength) {
+      return ByteStreamSplitMergeDirect<kRunLength + 1>(data, width, num_values, stride,
+                                                        out);
+    }
+  }
+
+  for (int stream = 0; stream < width; ++stream) {
+    const uint8_t* src_stream = &data[stream * stride];
+    for (int64_t i = 0; i < num_values; ++i) {
+      out[stream + i * width] = src_stream[i];
+    }
+  }
+}
+
 inline void ByteStreamSplitDecodeScalarDynamic(const uint8_t* data, int width,
                                                int64_t num_values, int64_t stride,
                                                uint8_t* out) {
-  if (ARROW_PREDICT_TRUE(width < kByteStreamSplitMaxTemporaryAlloc / 8)) {
+  if (num_values > kByteStreamSplitMaxShortRunLength &&
+      ARROW_PREDICT_TRUE(width < kByteStreamSplitMaxTemporaryAlloc / 8)) {
     ::arrow::internal::SmallVector<const uint8_t*, 32> src_streams;
     src_streams.resize(width);
     for (int stream = 0; stream < width; ++stream) {
@@ -487,13 +509,8 @@ inline void ByteStreamSplitDecodeScalarDynamic(const uint8_t* data, int width,
     }
     DoMergeStreams(src_streams.data(), width, num_values, out);
   } else {
-    // Slow path to avoid an oversized `src_streams` container above.
-    for (int stream = 0; stream < width; ++stream) {
-      const uint8_t* src_stream = &data[stream * stride];
-      for (int64_t i = 0; i < num_values; ++i) {
-        out[stream + i * width] = src_stream[i];
-      }
-    }
+    // Avoid a pointer table for short runs or very wide values.
+    ByteStreamSplitMergeDirect(data, width, num_values, stride, out);
   }
 }
 
@@ -552,6 +569,9 @@ inline void ByteStreamSplitDecode(const uint8_t* data, int width, int64_t num_va
     case 8:
       return ByteStreamSplitDecodeSimdDispatch<8>(data, width, num_values, stride, out);
     case 16:
+      if (num_values <= kByteStreamSplitMaxShortRunLength) {
+        return ByteStreamSplitMergeDirect(data, 16, num_values, stride, out);
+      }
       return ByteStreamSplitDecodeScalar<16>(data, width, num_values, stride, out);
   }
   return ByteStreamSplitDecodeScalarDynamic(data, width, num_values, stride, out);
