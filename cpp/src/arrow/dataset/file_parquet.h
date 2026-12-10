@@ -323,6 +323,12 @@ struct ParquetFactoryOptions {
   /// construction of a ParquetDatasetFactory will raise an error if ColumnChunk
   /// data is not resident in a single file.
   bool validate_column_chunk_paths = false;
+
+  /// Ensure that ColumnChunk paths don't point to arbitrary filesystem locations.
+  ///
+  /// Warning: this option should only be disabled if the data comes from a
+  /// trusted source.
+  bool restrict_column_chunk_paths = true;
 };
 
 /// \brief Create FileSystemDataset from custom `_metadata` cache file.

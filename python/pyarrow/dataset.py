@@ -511,7 +511,8 @@ def _union_dataset(children, schema=None, **kwargs):
 
 
 def parquet_dataset(metadata_path, schema=None, filesystem=None, format=None,
-                    partitioning=None, partition_base_dir=None):
+                    partitioning=None, partition_base_dir=None,
+                    *, restrict_column_chunk_paths=True):
     """
     Create a FileSystemDataset from a `_metadata` file created via
     `pyarrow.parquet.write_metadata`.
@@ -544,6 +545,11 @@ def parquet_dataset(metadata_path, schema=None, filesystem=None, format=None,
         partition_base_dir prefix will be skipped for partitioning discovery.
         The ignored files will still be part of the Dataset, but will not
         have partition information.
+    restrict_column_chunk_paths : bool, default True
+        Ensure that ColumnChunk paths don't point to arbitrary filesystem
+        locations.
+        Warning: this option should only be disabled if the data comes from a
+        trusted source.
 
     Returns
     -------
@@ -565,7 +571,8 @@ def parquet_dataset(metadata_path, schema=None, filesystem=None, format=None,
     metadata_path = filesystem.normalize_path(_stringify_path(metadata_path))
     options = ParquetFactoryOptions(
         partition_base_dir=partition_base_dir,
-        partitioning=_ensure_partitioning(partitioning)
+        partitioning=_ensure_partitioning(partitioning),
+        restrict_column_chunk_paths=restrict_column_chunk_paths,
     )
 
     factory = ParquetDatasetFactory(

@@ -3953,6 +3953,82 @@ def test_parquet_dataset_factory_invalid(tempdir):
         dataset.to_table()
 
 
+def _create_custom_metadata_file(parquet_path, metadata_path, custom_file_path):
+    # create _metadata file from existing parquet file, with custom file path
+    schema = pq.ParquetFile(parquet_path).schema.to_arrow_schema()
+    metadata = pq.ParquetFile(parquet_path).metadata
+    metadata.set_file_path(custom_file_path)
+    pq.write_metadata(
+        schema, metadata_path, metadata_collector=[metadata]
+    )
+
+
+def _create_parquet_dataset_with_custom_path(parquet_path, metadata_path,
+                                             custom_file_path):
+    table = pa.table([pa.array(range(20))], names=["f1"])
+    pq.write_table(table, parquet_path)
+    _create_custom_metadata_file(
+        parquet_path,
+        metadata_path,
+        custom_file_path=custom_file_path)
+    return table
+
+
+@pytest.mark.parquet
+@pytest.mark.pandas
+def test_parquet_dataset_factory_unsafe_file_path(tempdir):
+    parquet_path = tempdir / 'file.parquet'
+    metadata_path = tempdir / 'subdir' / '_metadata'
+    metadata_path.parent.mkdir()
+
+    expected = _create_parquet_dataset_with_custom_path(
+        parquet_path, metadata_path,
+        custom_file_path='../file.parquet')
+
+    # The file path recorded in the _metadata file attempts to escape the dataset
+    # base directory, which is forbidden by default.
+    with pytest.raises(ValueError, match="Unsafe ColumnChunk path"):
+        ds.parquet_dataset(metadata_path)
+
+    # Can disable restriction, which will access the file.
+    dataset = ds.parquet_dataset(metadata_path, restrict_column_chunk_paths=False)
+    assert dataset.to_table() == expected
+
+
+@pytest.mark.parquet
+@pytest.mark.pandas
+def test_parquet_dataset_factory_subdir(tempdir):
+    parquet_path = tempdir / 'subdir' / 'file.parquet'
+    metadata_path = tempdir / '_metadata'
+    parquet_path.parent.mkdir()
+
+    expected = _create_parquet_dataset_with_custom_path(
+        parquet_path, metadata_path,
+        custom_file_path='subdir/file.parquet')
+
+    # It's a subdirectory access without a '..' component, which is allowed
+    # even with `restrict_column_chunk_paths` enabled (the default).
+    dataset = ds.parquet_dataset(metadata_path)
+    assert dataset.to_table() == expected
+
+
+@pytest.mark.parquet
+@pytest.mark.pandas
+def test_parquet_dataset_factory_absolute_file_path(tempdir):
+    parquet_path = tempdir / 'file.parquet'
+    metadata_path = tempdir / '_metadata'
+
+    _create_parquet_dataset_with_custom_path(
+        parquet_path, metadata_path,
+        custom_file_path=str(parquet_path.absolute()))
+
+    dataset = ds.parquet_dataset(metadata_path)
+    # The absolute file path recorded in the _metadata file is appended to the
+    # dataset directory and will therefore fail loading.
+    with pytest.raises(FileNotFoundError):
+        dataset.to_table()
+
+
 def _create_metadata_file(root_path):
     # create _metadata file from existing parquet dataset
     parquet_paths = list(sorted(root_path.rglob("*.parquet")))
