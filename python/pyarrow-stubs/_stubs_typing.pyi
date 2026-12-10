@@ -108,6 +108,8 @@ _AggregationPrefixed: TypeAlias = Literal[
 ]
 AggregationName: TypeAlias = _Aggregation | _AggregationPrefixed | str
 
+ArrayOrChunkedArray: TypeAlias = Array | ChunkedArray
+
 NonChunkedMask: TypeAlias = Sequence[bool | None] | NDArray[np.bool_] | Array
 Mask: TypeAlias = NonChunkedMask | ChunkedArray
 NonChunkedIndices: TypeAlias = Sequence[int | None] | NDArray[np.integer[Any]] | Array
@@ -127,8 +129,6 @@ MetadataMapping: TypeAlias = (
     | Mapping[bytes, str | bytes]
     | Mapping[str | bytes, str | bytes]
 )
-
-ArrayOrChunkedArray: TypeAlias = Array | ChunkedArray
 
 class SupportsArrowStream(Protocol):
     def __arrow_c_stream__(self, requested_schema: Any = None, /) -> Any: ...
