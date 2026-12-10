@@ -576,8 +576,16 @@ class TestArrowBuilderDecoding : public ::testing::Test {
       for (auto np : null_probabilities_) {
         InitTestCase(dense_type, np, /*create_dict=*/true);
         auto builder = CreateDictBuilder();
-        auto actual_num_values = decoder_->DecodeArrow(num_values_, null_count_,
-                                                       valid_bits_, 0, builder.get());
+        // Cross an index refill within a call and resume at a non-byte-aligned offset.
+        constexpr int kBatchSize = 4097;
+        int actual_num_values = 0;
+        for (int offset = 0; offset < num_values_; offset += kBatchSize) {
+          const int length = std::min(kBatchSize, num_values_ - offset);
+          const auto slice = binary_dense_->Slice(offset, length);
+          actual_num_values +=
+              decoder_->DecodeArrow(length, static_cast<int>(slice->null_count()),
+                                    valid_bits_, offset, builder.get());
+        }
         CheckDict(actual_num_values, *builder);
       }
     }

@@ -81,6 +81,10 @@ def test_scalar_operators() -> None:
     check(assert_type(s ^ 3, pa.Scalar), pa.Int64Scalar)
     check(assert_type(s << 1, pa.Scalar), pa.Int64Scalar)
     check(assert_type(s >> 1, pa.Scalar), pa.Int64Scalar)
+    # Other Python values are converted to scalars too
+    check(assert_type(s + Decimal("1.5"), pa.Scalar), pa.Decimal128Scalar)
+    date = pa.scalar(dt.date(2020, 1, 1))
+    check(assert_type(date + dt.timedelta(days=1), pa.Scalar), pa.TimestampScalar)
 
     if TYPE_CHECKING:
         # Scalars don't implement the reflected operators
@@ -153,15 +157,11 @@ def test_temporal_scalars() -> None:
     check(assert_type(interval.as_py(), pa.MonthDayNano | None),
           pa.MonthDayNano)
 
-    # TODO(GH-29828 follow-up): use pa.scalar(pa.Month([4])) and
-    # pa.scalar(pa.DayTime([1, 0])) once Python to Arrow conversion is done
-    month = cast(pa.MonthIntervalScalar,
-                 pa.array([4], pa.int32()).view(pa.month_interval())[0])
+    month = cast(pa.MonthIntervalScalar, pa.scalar(pa.Month([4])))
     check(assert_type(month.value, pa.Month | None), pa.Month)
     check(assert_type(month.as_py(), pa.Month | None), pa.Month)
 
-    day_time = cast(pa.DayTimeIntervalScalar,
-                    pa.array([1], pa.int64()).view(pa.day_time_interval())[0])
+    day_time = cast(pa.DayTimeIntervalScalar, pa.scalar(pa.DayTime([1, 0])))
     check(assert_type(day_time.value, pa.DayTime | None), pa.DayTime)
     check(assert_type(day_time.as_py(), pa.DayTime | None), pa.DayTime)
 

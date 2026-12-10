@@ -938,6 +938,10 @@ cdef class MonthIntervalScalar(Scalar):
             deref(scalar)))
         return PyObject_to_object(val)
 
+    def __reduce__(self):
+        value = tuple(self.as_py()) if self.is_valid else None
+        return scalar, (value, self.type)
+
 
 cdef class DayTimeIntervalScalar(Scalar):
     """
@@ -973,6 +977,10 @@ cdef class DayTimeIntervalScalar(Scalar):
             deref(scalar)))
         return PyObject_to_object(val)
 
+    def __reduce__(self):
+        value = tuple(self.as_py()) if self.is_valid else None
+        return scalar, (value, self.type)
+
 
 cdef class MonthDayNanoIntervalScalar(Scalar):
     """
@@ -1003,6 +1011,10 @@ cdef class MonthDayNanoIntervalScalar(Scalar):
         val = GetResultValue(MonthDayNanoIntervalScalarToPyObject(
             deref(scalar)))
         return PyObject_to_object(val)
+
+    def __reduce__(self):
+        value = tuple(self.as_py()) if self.is_valid else None
+        return scalar, (value, self.type)
 
 
 cdef class BinaryScalar(Scalar):

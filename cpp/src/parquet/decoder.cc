@@ -43,6 +43,7 @@
 #include "arrow/util/bit_stream_utils_internal.h"
 #include "arrow/util/bit_util.h"
 #include "arrow/util/bitmap_ops.h"
+#include "arrow/util/bitmap_visit.h"
 #include "arrow/util/byte_stream_split_internal.h"
 #include "arrow/util/checked_cast.h"
 #include "arrow/util/int_util_overflow.h"
@@ -222,8 +223,6 @@ struct ArrowBinaryHelper<FLBAType, ::arrow::FixedSizeBinaryType> {
     return Status::OK();
   }
 
-  void UnsafeAppendNull() { acc_->UnsafeAppendNull(); }
-
   Status AppendNulls(int64_t length) { return acc_->AppendNulls(length); }
 
  private:
@@ -269,6 +268,22 @@ auto DispatchArrowBinaryHelper(typename EncodingTraits<DType>::Accumulator* acc,
     RETURN_NOT_OK(helper.Prepare(length, estimated_data_length));
     return func(&helper, std::forward<Args>(args)...);
   }
+}
+
+// The caller must reserve space for all `length` slots before appending the run.
+template <typename Builder>
+ARROW_FORCE_INLINE Status UnsafeAppendNullRun(Builder& builder, int64_t length) {
+  if (length == 1) {
+    // Avoid a bulk bitmap write for a single null.
+    if constexpr (std::is_same_v<Builder, ::arrow::BinaryDictionary32Builder>) {
+      // Append the null to the dictionary's index builder.
+      return builder.AppendNull();
+    } else {
+      builder.UnsafeAppendNull();
+      return Status::OK();
+    }
+  }
+  return builder.AppendNulls(length);
 }
 
 void CheckPageLargeEnough(int64_t remaining_bytes, int32_t value_width,
@@ -416,7 +431,7 @@ int PlainDecoder<DType>::DecodeArrow(
                            reinterpret_cast<const value_type*>(data), run_length));
                        data += run_length * sizeof(value_type);
                      } else {
-                       RETURN_NOT_OK(builder->AppendNulls(run_length));
+                       RETURN_NOT_OK(UnsafeAppendNullRun(*builder, run_length));
                      }
                      return Status::OK();
                    }));
@@ -844,7 +859,7 @@ class PlainByteArrayDecoder : public PlainDecoder<ByteArrayType> {
             values_decoded += static_cast<int>(run_length);
             return Status::OK();
           } else {
-            return builder->AppendNulls(run_length);
+            return UnsafeAppendNullRun(*builder, run_length);
           }
         }));
 
@@ -954,6 +969,10 @@ class DictDecoderImpl : public TypedDecoderImpl<Type>, public DictDecoder<Type> 
   int DecodeIndicesSpaced(int num_values, int null_count, const uint8_t* valid_bits,
                           int64_t valid_bits_offset,
                           ::arrow::ArrayBuilder* builder) override {
+    if (null_count == num_values) {
+      PARQUET_THROW_NOT_OK(builder->AppendNulls(num_values));
+      return 0;
+    }
     if (num_values > 0) {
       // TODO(wesm): Refactor to batch reads for improved memory use. It is not
       // trivial because the null_count is relative to the entire bitmap
@@ -968,16 +987,19 @@ class DictDecoderImpl : public TypedDecoderImpl<Type>, public DictDecoder<Type> 
       ParquetException::EofException();
     }
 
-    // XXX(wesm): Cannot append "valid bits" directly to the builder
-    std::vector<uint8_t> valid_bytes(num_values, 0);
-    size_t i = 0;
-    VisitNullBitmapInline(
-        valid_bits, valid_bits_offset, num_values, null_count,
-        [&]() { valid_bytes[i++] = 1; }, [&]() { ++i; });
-
     auto binary_builder = checked_cast<::arrow::BinaryDictionary32Builder*>(builder);
-    PARQUET_THROW_NOT_OK(
-        binary_builder->AppendIndices(indices_buffer, num_values, valid_bytes.data()));
+    if (null_count == 0) {
+      PARQUET_THROW_NOT_OK(binary_builder->AppendIndices(indices_buffer, num_values));
+    } else {
+      // AppendIndices takes a byte validity mask, not a bitmap.
+      std::vector<uint8_t> valid_bytes(num_values);
+      auto* out = valid_bytes.data();
+      auto unpack_bit = [&](bool valid) { *out++ = static_cast<uint8_t>(valid); };
+      ::arrow::internal::VisitBitsUnrolled(valid_bits, valid_bits_offset, num_values,
+                                           unpack_bit);
+      PARQUET_THROW_NOT_OK(
+          binary_builder->AppendIndices(indices_buffer, num_values, valid_bytes.data()));
+    }
     this->num_values_ -= num_values - null_count;
     return num_values - null_count;
   }
@@ -1194,7 +1216,7 @@ inline int DictDecoderImpl<FLBAType>::DecodeArrow(
                        }
                        return Status::OK();
                      } else {
-                       return builder->AppendNulls(run_length);
+                       return UnsafeAppendNullRun(*builder, run_length);
                      }
                    }));
 
@@ -1257,7 +1279,7 @@ int DictDecoderImpl<Type>::DecodeArrow(
                        }
                        return Status::OK();
                      } else {
-                       return builder->AppendNulls(run_length);
+                       return UnsafeAppendNullRun(*builder, run_length);
                      }
                    }));
 
@@ -1290,10 +1312,13 @@ class DictByteArrayDecoderImpl : public DictDecoderImpl<ByteArrayType> {
     int result = 0;
     if (null_count == 0) {
       PARQUET_THROW_NOT_OK(DecodeArrowNonNull(num_values, builder, &result));
-    } else {
-      PARQUET_THROW_NOT_OK(DecodeArrow(num_values, null_count, valid_bits,
-                                       valid_bits_offset, builder, &result));
+      return result;
     }
+    PARQUET_THROW_NOT_OK(builder->Reserve(num_values));
+    PARQUET_THROW_NOT_OK(DecodeArrowRuns(
+        num_values, null_count, valid_bits, valid_bits_offset, &result,
+        [&](const ByteArray& value) { return builder->Append(value.ptr, value.len); },
+        [&](int64_t length) { return UnsafeAppendNullRun(*builder, length); }));
     return result;
   }
 
@@ -1301,139 +1326,81 @@ class DictByteArrayDecoderImpl : public DictDecoderImpl<ByteArrayType> {
                   int64_t valid_bits_offset,
                   typename EncodingTraits<ByteArrayType>::Accumulator* out) override {
     int result = 0;
-    PARQUET_THROW_NOT_OK(DecodeArrowDense(num_values, null_count, valid_bits,
-                                          valid_bits_offset, out, &result));
+    PARQUET_THROW_NOT_OK(DispatchArrowBinaryHelper<ByteArrayType>(
+        out, num_values,
+        // The encoded index stream length cannot predict the decoded payload size.
+        /*estimated_data_length=*/std::nullopt, [&](auto* helper) {
+          return DecodeArrowRuns(
+              num_values, null_count, valid_bits, valid_bits_offset, &result,
+              [&](const ByteArray& value) {
+                return helper->AppendValue(value.ptr, static_cast<int32_t>(value.len));
+              },
+              [&](int64_t length) { return UnsafeAppendNullRun(*helper, length); });
+        }));
     return result;
   }
 
  private:
-  Status DecodeArrowDense(int num_values, int null_count, const uint8_t* valid_bits,
-                          int64_t valid_bits_offset,
-                          typename EncodingTraits<ByteArrayType>::Accumulator* out,
-                          int* out_num_values) {
+  template <typename AppendValue, typename AppendNulls>
+  Status DecodeArrowRuns(int num_values, int null_count, const uint8_t* valid_bits,
+                         int64_t valid_bits_offset, int* out_num_values,
+                         AppendValue&& append_value, AppendNulls&& append_nulls) {
     constexpr int32_t kBufferSize = 1024;
     int32_t indices[kBufferSize];
-
-    auto visit_binary_helper = [&](auto* helper) {
-      const auto* dict_values = dictionary_->data_as<ByteArray>();
-      const int values_to_decode = num_values - null_count;
-      int values_decoded = 0;
-      int num_indices = 0;
-      auto refill_indices = [&]() {
-        const int batch_size =
-            std::min<int>(kBufferSize, values_to_decode - values_decoded);
-        num_indices = idx_decoder_.GetBatch(indices, batch_size);
-        if (ARROW_PREDICT_FALSE(num_indices < 1)) {
-          return Status::Invalid("Invalid number of indices: ", num_indices);
-        }
-        return Status::OK();
-      };
-      auto append_indices = [&](const int32_t* batch, int length) {
-        for (int i = 0; i < length; ++i) {
-          const auto index = batch[i];
-          RETURN_NOT_OK(IndexInBounds(index));
-          const auto& val = dict_values[index];
-          RETURN_NOT_OK(helper->AppendValue(val.ptr, static_cast<int32_t>(val.len)));
-        }
-        values_decoded += length;
-        return Status::OK();
-      };
-
-      if (null_count == 0) {
-        while (values_decoded < num_values) {
-          RETURN_NOT_OK(refill_indices());
-          RETURN_NOT_OK(append_indices(indices, num_indices));
-        }
-        *out_num_values = values_decoded;
-        return Status::OK();
+    const auto* dict_values = dictionary_->data_as<ByteArray>();
+    const int values_to_decode = num_values - null_count;
+    int values_decoded = 0;
+    int num_indices = 0;
+    auto refill_indices = [&]() {
+      const int batch_size =
+          std::min<int>(kBufferSize, values_to_decode - values_decoded);
+      num_indices = idx_decoder_.GetBatch(indices, batch_size);
+      if (ARROW_PREDICT_FALSE(num_indices < 1)) {
+        return Status::Invalid("Invalid number of indices: ", num_indices);
       }
-
-      int pos_indices = 0;
-      auto visit_bit_run = [&](int64_t position, int64_t length, bool valid) {
-        if (valid) {
-          while (length > 0) {
-            if (num_indices == pos_indices) {
-              RETURN_NOT_OK(refill_indices());
-              pos_indices = 0;
-            }
-            const int batch_size =
-                std::min(num_indices - pos_indices, static_cast<int>(length));
-            RETURN_NOT_OK(append_indices(indices + pos_indices, batch_size));
-            pos_indices += batch_size;
-            length -= batch_size;
-          }
-        } else {
-          for (int64_t i = 0; i < length; ++i) {
-            helper->UnsafeAppendNull();
-          }
-        }
-        return Status::OK();
-      };
-
-      RETURN_NOT_OK(
-          VisitBitRuns(valid_bits, valid_bits_offset, num_values, visit_bit_run));
-      *out_num_values = values_decoded;
       return Status::OK();
     };
-    // The `len_` in the ByteArrayDictDecoder is the total length of the
-    // RLE/Bit-pack encoded data size, so, we cannot use `len_` to reserve
-    // space for binary data.
-    return DispatchArrowBinaryHelper<ByteArrayType>(
-        out, num_values, /*estimated_data_length=*/{}, visit_binary_helper);
-  }
+    auto append_indices = [&](const int32_t* batch, int length) {
+      for (int i = 0; i < length; ++i) {
+        const auto index = batch[i];
+        RETURN_NOT_OK(IndexInBounds(index));
+        const auto& val = dict_values[index];
+        RETURN_NOT_OK(append_value(val));
+      }
+      values_decoded += length;
+      return Status::OK();
+    };
 
-  template <typename BuilderType>
-  Status DecodeArrow(int num_values, int null_count, const uint8_t* valid_bits,
-                     int64_t valid_bits_offset, BuilderType* builder,
-                     int* out_num_values) {
-    constexpr int32_t kBufferSize = 1024;
-    int32_t indices[kBufferSize];
+    if (null_count == 0) {
+      while (values_decoded < num_values) {
+        RETURN_NOT_OK(refill_indices());
+        RETURN_NOT_OK(append_indices(indices, num_indices));
+      }
+      *out_num_values = values_decoded;
+      return Status::OK();
+    }
 
-    RETURN_NOT_OK(builder->Reserve(num_values));
-    ::arrow::internal::BitmapReader bit_reader(valid_bits, valid_bits_offset, num_values);
-
-    const auto* dict_values = dictionary_->data_as<ByteArray>();
-
-    int values_decoded = 0;
-    int num_appended = 0;
-    while (num_appended < num_values) {
-      bool is_valid = bit_reader.IsSet();
-      bit_reader.Next();
-
-      if (is_valid) {
-        int32_t batch_size =
-            std::min<int32_t>(kBufferSize, num_values - num_appended - null_count);
-        int num_indices = idx_decoder_.GetBatch(indices, batch_size);
-
-        int i = 0;
-        while (true) {
-          // Consume all indices
-          if (is_valid) {
-            auto idx = indices[i];
-            RETURN_NOT_OK(IndexInBounds(idx));
-            const auto& val = dict_values[idx];
-            RETURN_NOT_OK(builder->Append(val.ptr, val.len));
-            ++i;
-            ++values_decoded;
-          } else {
-            RETURN_NOT_OK(builder->AppendNull());
-            --null_count;
+    int pos_indices = 0;
+    auto visit_bit_run = [&](int64_t position, int64_t length, bool valid) {
+      if (valid) {
+        while (length > 0) {
+          if (num_indices == pos_indices) {
+            RETURN_NOT_OK(refill_indices());
+            pos_indices = 0;
           }
-          ++num_appended;
-          if (i == num_indices) {
-            // Do not advance the bit_reader if we have fulfilled the decode
-            // request
-            break;
-          }
-          is_valid = bit_reader.IsSet();
-          bit_reader.Next();
+          const int batch_size =
+              std::min(num_indices - pos_indices, static_cast<int>(length));
+          RETURN_NOT_OK(append_indices(indices + pos_indices, batch_size));
+          pos_indices += batch_size;
+          length -= batch_size;
         }
       } else {
-        RETURN_NOT_OK(builder->AppendNull());
-        --null_count;
-        ++num_appended;
+        return append_nulls(length);
       }
-    }
+      return Status::OK();
+    };
+
+    RETURN_NOT_OK(VisitBitRuns(valid_bits, valid_bits_offset, num_values, visit_bit_run));
     *out_num_values = values_decoded;
     return Status::OK();
   }
