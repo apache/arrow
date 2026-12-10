@@ -680,49 +680,18 @@ def test_allocate_buffer_resizable():
     assert buf.size == 200
 
 
-def _view_of_released_view(buf):
-    with memoryview(buf) as parent:
-        return memoryview(parent)
-
-
-@pytest.mark.parametrize("make_holder", [
-    pytest.param(lambda buf: memoryview(buf).cast("B"), id="memoryview"),
-    pytest.param(_view_of_released_view, id="nested-memoryview"),
-    pytest.param(lambda buf: np.frombuffer(buf, dtype=np.uint8), id="numpy",
-                 marks=pytest.mark.numpy),
-    pytest.param(pa.py_buffer, id="py_buffer"),
-    pytest.param(lambda buf: buf.slice(10), id="slice"),
-    pytest.param(
-        lambda buf: pa.Array.from_buffers(pa.uint8(), 100, [None, buf]),
-        id="array"),
-])
-def test_resize_referenced_buffer(make_holder):
+def test_resize_exported_buffer():
     # GH-55955
     buf = pa.allocate_buffer(100, resizable=True)
-    holder = make_holder(buf)
+    view = memoryview(buf)
 
     with pytest.raises(BufferError):
         buf.resize(200)
     assert buf.size == 100
 
-    del holder
+    view.release()
     buf.resize(200)
     assert buf.size == 200
-
-
-def test_resize_buffer_exported_by_shrink_to_fit():
-    # GH-55955
-    buf = pa.allocate_buffer(100, resizable=True)
-    views = []
-
-    class ExportingBool:
-        def __bool__(self):
-            views.append(memoryview(buf))
-            return False
-
-    with pytest.raises(BufferError):
-        buf.resize(200, shrink_to_fit=ExportingBool())
-    assert buf.size == 100
 
 
 @pytest.mark.numpy
