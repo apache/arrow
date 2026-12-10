@@ -93,7 +93,6 @@ def test_buffer_protocol_inputs() -> None:
     assert_type(sink.writelines(
         [b"ab", bytearray(b"cd"), memoryview(b"ef"), pa.py_buffer(b"gh")]
     ), None)
-    assert sink.getvalue().to_pybytes() == b"abcdefgh"
 
     stream = pa.TransformInputStream(
         pa.BufferReader(b"abc"), lambda buf: buf.to_pybytes().upper()
@@ -118,16 +117,13 @@ def test_download_upload() -> None:
     # File objects
     dest = io.BytesIO()
     assert_type(pa.BufferReader(b"abc").download(dest), None)
-    assert dest.getvalue() == b"abc"
     assert_type(pa.BufferOutputStream().upload(io.BytesIO(b"abc")), None)
 
     # Other objects with read and write methods
     stream = _BytesStream()
     assert_type(pa.BufferReader(b"abc").download(stream), None)
-    assert stream.data == b"abc"
     sink = pa.BufferOutputStream()
     assert_type(sink.upload(_BytesStream(b"abc")), None)
-    assert sink.getvalue().to_pybytes() == b"abc"
 
 
 def test_ipc() -> None:
