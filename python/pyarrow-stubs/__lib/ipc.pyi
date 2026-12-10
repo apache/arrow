@@ -25,13 +25,13 @@ from pyarrow._stubs_typing import (
     IpcSource,
     KeyValueMetadataInput,
     Sink,
+    Source,
     SupportsArrowSchema,
     SupportsArrowStream,
     SupportsPyBuffer,
 )
 from pyarrow.lib import (
     Buffer,
-    BufferReader,
     Codec,
     DictionaryMemo,
     KeyValueMetadata,
@@ -254,15 +254,18 @@ class _RecordBatchFileReader(_ReadPandasMixin, _Weakrefable):
 def get_tensor_size(tensor: Tensor) -> int: ...
 def get_record_batch_size(batch: RecordBatch) -> int: ...
 def write_tensor(tensor: Tensor, dest: NativeFile) -> int: ...
-def read_tensor(source: NativeFile) -> Tensor: ...
+def read_tensor(
+    source: NativeFile | IOBase | IO[bytes] | SupportsPyBuffer,
+) -> Tensor: ...
 def read_message(
     source: NativeFile | IOBase | IO[bytes] | SupportsPyBuffer,
 ) -> Message: ...
 def read_schema(
-    obj: Buffer | Message | BufferReader, dictionary_memo: DictionaryMemo | None = None
+    obj: Message | Source | NativeFile,
+    dictionary_memo: DictionaryMemo | None = None,
 ) -> Schema: ...
 def read_record_batch(
-    obj: Message | SupportsPyBuffer,
+    obj: Message | NativeFile | IOBase | IO[bytes] | SupportsPyBuffer,
     schema: Schema,
     dictionary_memo: DictionaryMemo | None = None,
 ) -> RecordBatch: ...

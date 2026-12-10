@@ -203,6 +203,9 @@ def test_ipc_paths(tmp_path: Path) -> None:
     check(assert_type(ipc.MessageReader.open_stream(stream_path), ipc.MessageReader),
           ipc.MessageReader)
 
+    # read_schema accepts file paths
+    check(assert_type(ipc.read_schema(stream_path), pa.Schema), pa.Schema)
+
 
 def test_deserialize_pandas() -> None:
     pytest.importorskip("pandas")
