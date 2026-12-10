@@ -197,8 +197,6 @@ class std::numeric_limits<arrow::util::Float16> {
   static constexpr bool has_infinity = true;
   static constexpr bool has_quiet_NaN = true;
   static constexpr bool has_signaling_NaN = true;
-  static constexpr std::float_denorm_style has_denorm = std::denorm_present;
-  static constexpr bool has_denorm_loss = false;
   static constexpr bool is_iec559 = true;
   static constexpr bool is_bounded = true;
   static constexpr bool is_modulo = false;
@@ -211,7 +209,7 @@ class std::numeric_limits<arrow::util::Float16> {
   // Number of decimal digits to fully represent the type: ceil(11 * log10(2) + 1)
   static constexpr int max_digits10 = 5;
 
-  // Exponent range: bias = 15, min subnormal exponent = -14, min normal = -13
+  // Minimum normal exponent is -14; min_exponent is one greater.
   static constexpr int min_exponent = -13;
   static constexpr int min_exponent10 = -4;
   // Max exponent before infinity: field value 30 -> 30 - 15 + 1 = 16
