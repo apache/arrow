@@ -18,6 +18,9 @@
 #include "arrow/flight/sql/odbc/odbc_impl/accessors/string_array_accessor.h"
 
 #include <boost/locale.hpp>
+#if defined(__APPLE__)
+#  include <CoreFoundation/CoreFoundation.h>
+#endif
 #include "arrow/array.h"
 #include "arrow/flight/sql/odbc/odbc_impl/encoding.h"
 
@@ -31,16 +34,40 @@ std::string Utf8ToCLocale(const char* utf8_str, int len) {
   std::locale loc = g(boost::locale::util::get_system_locale());
   return boost::locale::conv::from_utf<char>(utf8_str, utf8_str + len, loc);
 }
+#elif defined(__APPLE__)
+std::string Utf8ToCLocale(const char* utf8_str, size_t len) {
+  CFStringRef str = CFStringCreateWithBytes(
+      kCFAllocatorDefault, reinterpret_cast<const UInt8*>(utf8_str),
+      static_cast<CFIndex>(len), kCFStringEncodingUTF8, false);
+  if (str == nullptr) {
+    // Not valid UTF-8, return the bytes untouched
+    return std::string(utf8_str, len);
+  }
+
+  const CFStringEncoding encoding = CFStringGetSystemEncoding();
+  const CFRange range = CFRangeMake(0, CFStringGetLength(str));
+  CFIndex converted_length = 0;
+  CFStringGetBytes(str, range, encoding, '?', false, nullptr, 0, &converted_length);
+
+  std::string result(static_cast<size_t>(converted_length), '\0');
+  CFStringGetBytes(str, range, encoding, '?', false,
+                   reinterpret_cast<UInt8*>(result.data()), converted_length, nullptr);
+  CFRelease(str);
+  return result;
+}
 #endif
 
 template <typename CHAR_TYPE>
 inline RowStatus MoveSingleCellToCharBuffer(
     std::vector<uint8_t>& buffer, int64_t& last_retrieved_arrow_row,
-#if defined _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     std::string& clocale_str,
 #endif
-    ColumnBinding* binding, StringArray* array, int64_t arrow_row, int64_t i,
-    int64_t& value_offset, bool update_value_offset, Diagnostics& diagnostics) {
+    // GH-56065 enable metadata_settings on macOS only for `UseMacOSEncoding`.
+    // Currently metadata_settings is ignored on Windows and Linux
+    [[maybe_unused]] const MetadataSettings& metadata_settings, ColumnBinding* binding,
+    StringArray* array, int64_t arrow_row, int64_t i, int64_t& value_offset,
+    bool update_value_offset, Diagnostics& diagnostics) {
   RowStatus result = RowStatus_SUCCESS;
 
   // Arrow strings come as UTF-8
@@ -57,21 +84,27 @@ inline RowStatus MoveSingleCellToCharBuffer(
     value = buffer.data();
     size_in_bytes = buffer.size();
   } else {
-#if defined _WIN32
-    // Convert to C locale string
-    if (last_retrieved_arrow_row != arrow_row) {
-      clocale_str = Utf8ToCLocale(raw_value, raw_value_length);
-      last_retrieved_arrow_row = arrow_row;
+#if defined(_WIN32) || defined(__APPLE__)
+    bool convert_to_clocale = true;
+#  if defined(__APPLE__)
+    convert_to_clocale = metadata_settings.use_macos_encoding;
+#  endif // defined(__APPLE__)
+    if (convert_to_clocale) {
+      // Convert to C locale string
+      if (last_retrieved_arrow_row != arrow_row) {
+        clocale_str = Utf8ToCLocale(raw_value, raw_value_length);
+        last_retrieved_arrow_row = arrow_row;
+      }
+      value = clocale_str.data();
+      size_in_bytes = clocale_str.size();
+    } else {
+      value = raw_value;
+      size_in_bytes = raw_value_length;
     }
-    const char* clocale_data = clocale_str.data();
-    size_t clocale_length = clocale_str.size();
-
-    value = clocale_data;
-    size_in_bytes = clocale_length;
 #else
     value = raw_value;
     size_in_bytes = raw_value_length;
-#endif
+#endif // defined(_WIN32) || defined(__APPLE__)
   }
 
   size_t remaining_length = static_cast<size_t>(size_in_bytes - value_offset);
@@ -124,10 +157,11 @@ RowStatus StringArrayFlightSqlAccessor<TARGET_TYPE, CHAR_TYPE>::MoveSingleCellIm
     ColumnBinding* binding, int64_t arrow_row, int64_t i, int64_t& value_offset,
     bool update_value_offset, Diagnostics& diagnostics) {
   return MoveSingleCellToCharBuffer<CHAR_TYPE>(buffer_, last_arrow_row_,
-#if defined _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
                                                clocale_str_,
 #endif
-                                               binding, this->GetArray(), arrow_row, i,
+                                               this->metadata_settings(), binding,
+                                               this->GetArray(), arrow_row, i,
                                                value_offset, update_value_offset,
                                                diagnostics);
 }

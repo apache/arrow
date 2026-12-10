@@ -175,6 +175,7 @@ struct MetadataSettings {
   std::optional<int32_t> string_column_length;
   size_t chunk_buffer_capacity;
   bool use_wide_char;
+  bool use_macos_encoding = false;
 };
 
 }  // namespace arrow::flight::sql::odbc
