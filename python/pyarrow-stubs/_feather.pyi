@@ -15,18 +15,17 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import Sequence
-from typing import IO, Any, Literal, Self
+from collections.abc import Iterable
+from typing import Literal
 
-from _typeshed import StrPath
-
-from pyarrow.lib import Buffer, NativeFile, Table, _Weakrefable
+from pyarrow._stubs_typing import Sink, Source
+from pyarrow.lib import NativeFile, Table, _Weakrefable
 
 class FeatherError(Exception): ...
 
 def write_feather(
     table: Table,
-    dest: StrPath | IO[Any] | NativeFile,
+    dest: Sink,
     compression: str | None = None,
     compression_level: int | None = None,
     chunksize: int | None = None,
@@ -34,14 +33,14 @@ def write_feather(
 ) -> None: ...
 
 class FeatherReader(_Weakrefable):
-    def __new__(
-        cls,
-        source: StrPath | IO[Any] | NativeFile | Buffer,
+    def __init__(
+        self,
+        source: Source | NativeFile,
         use_memory_map: bool = True,
         use_threads: bool = True,
-    ) -> Self: ...
+    ) -> None: ...
     @property
     def version(self) -> str: ...
     def read(self) -> Table: ...
-    def read_indices(self, indices: Sequence[int]) -> Table: ...
-    def read_names(self, names: Sequence[str]) -> Table: ...
+    def read_indices(self, indices: Iterable[int]) -> Table: ...
+    def read_names(self, names: Iterable[str]) -> Table: ...

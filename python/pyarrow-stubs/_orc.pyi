@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from typing import IO, Any, Literal, Self
+from typing import IO, Any, Literal
 
 from pyarrow.lib import (
     Buffer,
@@ -29,7 +29,7 @@ from pyarrow.lib import (
 )
 
 class ORCReader(_Weakrefable):
-    def __new__(cls, memory_pool: MemoryPool | None = None) -> Self: ...
+    def __init__(self, memory_pool: MemoryPool | None = None) -> None: ...
     def open(
         self, source: str | NativeFile | Buffer, use_memory_map: bool = True
     ) -> None: ...

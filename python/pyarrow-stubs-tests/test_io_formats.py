@@ -211,6 +211,12 @@ def test_feather() -> None:
     feather.write_feather(table, sink)
     read_back = feather.read_table(pa.BufferReader(sink.getvalue()))
     check(assert_type(read_back, pa.Table), pa.Table)
+    # Columns are selected by names or by indices
+    by_index = feather.read_table(pa.BufferReader(sink.getvalue()), columns=[0])
+    check(assert_type(by_index, pa.Table), pa.Table)
+
+    if TYPE_CHECKING:
+        feather.read_table(sink.getvalue(), columns=["a", 0])  # type: ignore[arg-type]
 
 
 def test_invalid_usage() -> None:

@@ -15,11 +15,11 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import Iterable
-from typing import IO, Any, Literal
+from collections.abc import Sequence
+from typing import Any, Literal
 
 import pandas as pd
-from _typeshed import StrPath
+from pyarrow._stubs_typing import Sink, Source
 from pyarrow.lib import ChunkedArray, NativeFile, Table
 
 from pyarrow._feather import FeatherError as FeatherError
@@ -32,30 +32,30 @@ class FeatherDataset:
         self, path_or_paths: str | list[str], validate_schema: bool = True
     ) -> None: ...
     def read_table(self, columns: list[str] | None = None) -> Table: ...
-    def validate_schemas(self, piece: Any, table: Table) -> None: ...
+    def validate_schemas(self, piece: str, table: Table) -> None: ...
     def read_pandas(
         self, columns: list[str] | None = None, use_threads: bool = True
     ) -> pd.DataFrame: ...
 
-def check_chunked_overflow(name: str, col: Any) -> None: ...
+def check_chunked_overflow(name: str, col: ChunkedArray) -> None: ...
 def write_feather(
-    df: pd.DataFrame | Table | ChunkedArray,
-    dest: StrPath | IO[Any] | NativeFile,
+    df: pd.DataFrame | Table,
+    dest: Sink,
     compression: Literal["zstd", "lz4", "uncompressed", "snappy"] | None = None,
     compression_level: int | None = None,
     chunksize: int | None = None,
     version: Literal[1, 2] = 2,
 ) -> None: ...
 def read_feather(
-    source: StrPath | IO[Any] | NativeFile,
-    columns: list[str] | None = None,
+    source: Source | NativeFile,
+    columns: Sequence[str] | Sequence[int] | None = None,
     use_threads: bool = True,
     memory_map: bool = False,
     **kwargs: Any,
 ) -> pd.DataFrame: ...
 def read_table(
-    source: StrPath | IO[Any] | NativeFile,
-    columns: Iterable[str | int] | None = None,
+    source: Source | NativeFile,
+    columns: Sequence[str] | Sequence[int] | None = None,
     memory_map: bool = False,
     use_threads: bool = True,
 ) -> Table: ...

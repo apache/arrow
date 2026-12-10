@@ -16,14 +16,10 @@
 # under the License.
 
 from collections.abc import Callable, Iterable, Mapping
-from io import IOBase
 from typing import ClassVar, Literal, NamedTuple
 
-from _typeshed import StrPath
-
-from pyarrow._stubs_typing import Sink
+from pyarrow._stubs_typing import Sink, Source
 from pyarrow.lib import (
-    Buffer,
     DataType,
     MemoryPool,
     RecordBatch,
@@ -195,14 +191,14 @@ class CSVStreamingReader(RecordBatchReader): ...
 ISO8601: _ISO8601
 
 def open_csv(
-    input_file: StrPath | IOBase | Buffer,
+    input_file: Source,
     read_options: ReadOptions | None = None,
     parse_options: ParseOptions | None = None,
     convert_options: ConvertOptions | None = None,
     memory_pool: MemoryPool | None = None,
 ) -> CSVStreamingReader: ...
 def read_csv(
-    input_file: StrPath | IOBase | Buffer,
+    input_file: Source,
     read_options: ReadOptions | None = None,
     parse_options: ParseOptions | None = None,
     convert_options: ConvertOptions | None = None,

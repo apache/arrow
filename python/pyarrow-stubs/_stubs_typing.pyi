@@ -26,6 +26,7 @@ from _typeshed import StrPath, SupportsRead, SupportsWrite
 from numpy.typing import NDArray
 from pyarrow.lib import (
     Array,
+    Buffer,
     ChunkedArray,
     DataType,
     Int16Scalar,
@@ -149,6 +150,9 @@ class SupportsReadWrite(SupportsRead[bytes], SupportsWrite[bytes], Protocol): ..
 # Sources and sinks of the IPC readers and writers
 IpcSource: TypeAlias = StrPath | bytes | NativeFile | IOBase | SupportsPyBuffer
 Sink: TypeAlias = StrPath | NativeFile | IOBase
+
+# Sources of the csv, json and feather readers
+Source: TypeAlias = StrPath | IOBase | Buffer
 
 class SupportsArrowStream(Protocol):
     def __arrow_c_stream__(self, requested_schema: Any = None, /) -> Any: ...
