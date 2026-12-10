@@ -324,7 +324,7 @@ def serialize_expressions(exprs, names, Schema schema not None, *,
 
     Returns
     -------
-    Buffer
+    memoryview
         An ExtendedExpression message containing the serialized expressions
     """
     cdef:

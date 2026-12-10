@@ -15,15 +15,15 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Type stubs for PyArrow.
-
-This is a placeholder stub file.
-Complete type annotations will be added in subsequent PRs.
-"""
-
-from typing import Any
-
-# TODO(GH-48970): remove __getattr__ before release as this
-# will annotate non-existing attributes as Any.
-# https://github.com/apache/arrow/issues/48970
-def __getattr__(name: str) -> Any: ...
+from pyarrow._acero import (
+    Declaration as Declaration,
+    ExecNodeOptions as ExecNodeOptions,
+    TableSourceNodeOptions as TableSourceNodeOptions,
+    RecordBatchReaderSourceNodeOptions as RecordBatchReaderSourceNodeOptions,
+    FilterNodeOptions as FilterNodeOptions,
+    ProjectNodeOptions as ProjectNodeOptions,
+    AggregateNodeOptions as AggregateNodeOptions,
+    OrderByNodeOptions as OrderByNodeOptions,
+    HashJoinNodeOptions as HashJoinNodeOptions,
+    AsofJoinNodeOptions as AsofJoinNodeOptions,
+)

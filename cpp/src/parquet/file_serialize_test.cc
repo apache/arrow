@@ -148,8 +148,15 @@ class TestSerialize : public PrimitiveTypedTest<TestType> {
       const int64_t total_compressed_size = rg_metadata->total_compressed_size();
       if (expected_codec_type == Compression::UNCOMPRESSED) {
         ASSERT_EQ(total_byte_size, total_compressed_size);
-      } else {
+      } else if (writer_properties->data_page_version() == ParquetDataPageVersion::V1) {
         ASSERT_NE(total_byte_size, total_compressed_size);
+      } else {
+        // Under Parquet V2 data pages, small or incompressible data pages remain
+        // uncompressed due to selective compression. Unconditionally compressed
+        // dictionary pages can compress to smaller, larger (due to codec overhead),
+        // or identical size.
+        ASSERT_GT(total_byte_size, 0);
+        ASSERT_GT(total_compressed_size, 0);
       }
 
       int64_t total_column_byte_size = 0;
@@ -387,14 +394,10 @@ TEST(TestBufferedRowGroupWriter, DisabledDictionary) {
   ASSERT_FALSE(rg_reader->metadata()->ColumnChunk(0)->has_dictionary_page());
 }
 
-TEST(TestBufferedRowGroupWriter, MultiPageDisabledDictionary) {
+static void CheckMultiPageRoundTrip(
+    const std::shared_ptr<WriterProperties>& writer_props) {
   constexpr int kValueCount = 10000;
-  constexpr int kPageSize = 16384;
   auto sink = CreateOutputStream();
-  auto writer_props = parquet::WriterProperties::Builder()
-                          .disable_dictionary()
-                          ->data_pagesize(kPageSize)
-                          ->build();
   schema::NodeVector fields;
   fields.push_back(
       PrimitiveNode::Make("col", parquet::Repetition::REQUIRED, parquet::Type::INT32));
@@ -438,6 +441,21 @@ TEST(TestBufferedRowGroupWriter, MultiPageDisabledDictionary) {
     ASSERT_EQ(kValueCount, total_values_read);
     ASSERT_EQ(values_in, values_out);
   }
+}
+
+TEST(TestBufferedRowGroupWriter, MultiPage) {
+  WriterProperties::Builder builder;
+  builder.disable_dictionary()->data_pagesize(16384);
+  ASSERT_NO_FATAL_FAILURE(CheckMultiPageRoundTrip(builder.build()));
+#ifdef ARROW_WITH_ZSTD
+  // Eight equal-sized pages start alternately at 1 and 51 in the input sequence.
+  builder.data_page_version(ParquetDataPageVersion::V2)
+      ->compression(Compression::ZSTD)
+      ->max_rows_per_page(1250);
+  ASSERT_NO_FATAL_FAILURE(CheckMultiPageRoundTrip(builder.build()));
+  builder.enable_dictionary();
+  ASSERT_NO_FATAL_FAILURE(CheckMultiPageRoundTrip(builder.build()));
+#endif
 }
 
 TEST(ParquetRoundtrip, AllNulls) {

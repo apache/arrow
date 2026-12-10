@@ -419,7 +419,13 @@ class TypedBufferBuilder<bool> {
 
   /// \brief Append bits from a packed bitmap
   void UnsafeAppend(const uint8_t* bitmap, int64_t offset, int64_t num_elements) {
-    if (num_elements == 0) return;
+    if (num_elements < 8) {
+      // For less than a byte, copy and count the bits in one pass.
+      for (int64_t i = 0; i < num_elements; ++i) {
+        UnsafeAppend(bit_util::GetBit(bitmap, offset + i));
+      }
+      return;
+    }
     internal::CopyBitmap(bitmap, offset, num_elements, mutable_data(), bit_length_);
     false_count_ += num_elements - internal::CountSetBits(bitmap, offset, num_elements);
     bit_length_ += num_elements;
