@@ -110,7 +110,7 @@ struct Family {
 };
 
 constexpr Family kFamilies[] = {
-    {"plain", false},
+    {"raw", false},
 };
 
 ::arrow::util::pfor::PforEncodeOptions OptionsFor(const Family& family) {
@@ -162,11 +162,11 @@ TYPED_TEST(TestPforGoldenPages, GoldenPagesRoundTripByteForByte) {
   }
 }
 
-// A writer that searches for the frame of reference writes the same layout
-// with a different frame, so its pages read the same way.
-TYPED_TEST(TestPforGoldenPages, SearchedFramePagesDecode) {
+// Pages written with the minimum as the frame of reference, and without the
+// delta mode, read the same way.
+TYPED_TEST(TestPforGoldenPages, MinimumFramePagesDecode) {
   for (const char* column : kColumns) {
-    CheckDecodes<TypeParam>(column, "raw");
+    CheckDecodes<TypeParam>(column, "plain");
   }
 }
 
