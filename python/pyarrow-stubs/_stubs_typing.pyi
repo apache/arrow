@@ -122,17 +122,6 @@ Mask: TypeAlias = NonChunkedMask | ChunkedArray
 NonChunkedIndices: TypeAlias = Sequence[int | None] | NDArray[np.integer[Any]] | Array
 Indices: TypeAlias = NonChunkedIndices | ChunkedArray
 
-MetadataMapping: TypeAlias = (
-    Mapping[bytes, bytes]
-    | Mapping[str, str]
-    | Mapping[bytes, str]
-    | Mapping[str, bytes]
-    | Mapping[str | bytes, str | bytes]
-)
-KeyValueMetadataInput: TypeAlias = (
-    MetadataMapping | Iterable[tuple[str | bytes, str | bytes]]
-)
-
 # Python literals that compute functions and the scalar operators convert to
 # scalars. float covers int
 NumericLiteral: TypeAlias = float | Decimal | np.number[Any]
