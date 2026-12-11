@@ -49,6 +49,7 @@ jobs:
     name: AMD64 Ubuntu 22.04 MATLAB
     runs-on: ubuntu-22.04
     if: ${{ !contains(github.event.pull_request.title, 'WIP') }}
+    timeout-minutes: 60
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -97,6 +98,7 @@ jobs:
     name: ${{ matrix.architecture }} macOS ${{ matrix.macos-version }} MATLAB
     runs-on: macos-${{ matrix.macos-version }}
     if: ${{ !contains(github.event.pull_request.title, 'WIP') }}
+    timeout-minutes: 60
     strategy:
       matrix:
         include:
@@ -152,6 +154,7 @@ jobs:
     name: AMD64 Windows 2022 MATLAB
     runs-on: windows-2022
     if: ${{ !contains(github.event.pull_request.title, 'WIP') }}
+    timeout-minutes: 60
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
