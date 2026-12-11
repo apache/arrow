@@ -47,6 +47,11 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     check(assert_type(dset.to_table(), pa.Table), pa.Table)
 
 
-def test_invalid_usage() -> None:
+def test_partitioning_flavor() -> None:
+    partitioning = ds.partitioning(pa.schema([("year", pa.int16())]), flavor="filename")
+    check(
+        assert_type(partitioning, ds.Partitioning | ds.PartitioningFactory),
+        ds.FilenamePartitioning,
+    )
     if TYPE_CHECKING:
         ds.partitioning(flavor="invalid")  # type: ignore[arg-type]
