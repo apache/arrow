@@ -25,7 +25,7 @@ from _typeshed import StrPath
 # Placeholder (Any) until io.pyi is annotated; mypy rejects it as a type
 # when imported through pyarrow.lib.
 from pyarrow.__lib.io import NativeFile
-from pyarrow._stubs_typing import KeyValueMetadataInput
+from pyarrow._stubs_typing import KeyValueMetadataInput, MetadataMapping
 from pyarrow.lib import KeyValueMetadata, _Weakrefable
 
 class FileType(enum.IntEnum):
@@ -62,11 +62,17 @@ class FileInfo(_Weakrefable):
     def mtime_ns(self) -> int | None: ...
 
 class FileSelector(_Weakrefable):
-    base_dir: str
+    @property
+    def base_dir(self) -> str: ...
+    @base_dir.setter
+    def base_dir(self, base_dir: str | bytes) -> None: ...
     allow_not_found: bool
     recursive: bool
     def __init__(
-        self, base_dir: str, allow_not_found: bool = False, recursive: bool = False
+        self,
+        base_dir: str | bytes,
+        allow_not_found: bool = False,
+        recursive: bool = False,
     ) -> None: ...
 
 class FileSystem(_Weakrefable):
@@ -162,11 +168,11 @@ class FileSystemHandler(ABC):
     def open_input_file(self, path: str) -> NativeFile: ...
     @abstractmethod
     def open_output_stream(
-        self, path: str, metadata: KeyValueMetadata | None
+        self, path: str, metadata: MetadataMapping | KeyValueMetadata | None
     ) -> NativeFile: ...
     @abstractmethod
     def open_append_stream(
-        self, path: str, metadata: KeyValueMetadata | None
+        self, path: str, metadata: MetadataMapping | KeyValueMetadata | None
     ) -> NativeFile: ...
     @abstractmethod
     def normalize_path(self, path: str) -> str: ...

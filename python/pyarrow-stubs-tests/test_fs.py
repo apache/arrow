@@ -15,12 +15,12 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import Hashable
+from collections.abc import Hashable, Mapping
 import datetime as dt
 import io
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeAlias
 
 import pytest
 
@@ -28,6 +28,13 @@ import pyarrow as pa
 import pyarrow.fs as fs
 
 from _check import assert_type, check
+
+_Metadata: TypeAlias = (
+    Mapping[str, str | bytes]
+    | Mapping[bytes, str | bytes]
+    | Mapping[str | bytes, str | bytes]
+    | pa.KeyValueMetadata
+)
 
 
 class _MinimalHandler(fs.FileSystemHandler):
@@ -75,12 +82,12 @@ class _MinimalHandler(fs.FileSystemHandler):
         return self._inner.open_input_file(path)
 
     def open_output_stream(
-        self, path: str, metadata: pa.KeyValueMetadata | None
+        self, path: str, metadata: _Metadata | None
     ) -> pa.NativeFile:
         return self._inner.open_output_stream(path, metadata=metadata)
 
     def open_append_stream(
-        self, path: str, metadata: pa.KeyValueMetadata | None
+        self, path: str, metadata: _Metadata | None
     ) -> pa.NativeFile:
         return self._inner.open_append_stream(path, metadata=metadata)
 
@@ -131,6 +138,11 @@ def test_local_filesystem(tmp_path: Path) -> None:
     check(assert_type(fs.FileStats("a/b.txt"), fs.FileInfo), fs.FileInfo)
 
     selector = fs.FileSelector(str(tmp_path), recursive=True)
+    check(assert_type(selector.base_dir, str), str)
+    selector.base_dir = str(tmp_path).encode()
+    check(assert_type(selector.base_dir, str), str)
+    bytes_selector = fs.FileSelector(str(tmp_path).encode(), recursive=True)
+    check(assert_type(bytes_selector.base_dir, str), str)
     infos_sel = local.get_file_info(selector)
     check(assert_type(infos_sel, list[fs.FileInfo]), list)
     infos_list = local.get_file_info([file_path])

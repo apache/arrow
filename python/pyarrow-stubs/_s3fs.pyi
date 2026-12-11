@@ -16,18 +16,11 @@
 # under the License.
 
 import enum
-from typing import Any, Literal, NotRequired, TypedDict
+from typing import Any, Literal
 
 from pyarrow._fs import FileSystem
 from pyarrow._stubs_typing import KeyValueMetadataInput
 from pyarrow.lib import KeyValueMetadata
-
-class _ProxyOptions(TypedDict):
-    scheme: Literal["http", "https"]
-    host: str
-    port: int
-    username: NotRequired[str | None]
-    password: NotRequired[str | None]
 
 class S3LogLevel(enum.IntEnum):
     Off = 0
@@ -72,7 +65,7 @@ class S3FileSystem(FileSystem):
         session_name: str | None = None,
         external_id: str | None = None,
         load_frequency: int = 900,
-        proxy_options: _ProxyOptions | dict[str, Any] | str | None = None,
+        proxy_options: dict[str, Any] | str | None = None,
         allow_delayed_open: bool = False,
         allow_bucket_creation: bool = False,
         allow_bucket_deletion: bool = False,
