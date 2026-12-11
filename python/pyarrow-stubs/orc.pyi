@@ -16,14 +16,12 @@
 # under the License.
 
 from collections.abc import Iterable, Iterator, Sequence
-from typing import Any, Literal, Self, TypeAlias
+from typing import Any, Literal, Self
 
 from pyarrow import _orc
 from pyarrow._stubs_typing import Sink, Source
+from pyarrow.fs import _SupportedFileSystem
 from pyarrow.lib import KeyValueMetadata, NativeFile, RecordBatch, Schema, Table
-
-# TODO(GH-49196): import _SupportedFileSystem from pyarrow.fs when merged
-_SupportedFileSystem: TypeAlias = Any
 
 class ORCFile:
     reader: _orc.ORCReader
