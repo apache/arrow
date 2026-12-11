@@ -1,0 +1,82 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+
+import pyarrow as pa
+import pyarrow.dataset as ds
+import pyarrow.parquet as pq
+
+from _check import assert_type, check
+
+
+def test_parquet_and_dataset(tmp_path: Path) -> None:
+    pytest.importorskip("pyarrow._parquet")
+    pytest.importorskip("pyarrow._dataset")
+    table = pa.table({"a": [1, 2, 3], "b": ["x", "y", "z"]})
+    path = tmp_path / "data.parquet"
+    with pq.ParquetWriter(path, table.schema, use_dictionary=["b"]) as writer:
+        check(assert_type(writer.schema, pa.Schema), pa.Schema)
+        check(assert_type(writer.file_handle, pa.NativeFile | None), pa.NativeFile)
+        check(assert_type(writer.flavor, str | None), type(None))
+        writer.write_table(table)
+
+    read_back = pq.read_table(path)
+    check(assert_type(read_back, pa.Table), pa.Table)
+
+    pf = pq.ParquetFile(path)
+    check(assert_type(pf.metadata, pq.FileMetaData), pq.FileMetaData)
+    check(assert_type(pf.num_row_groups, int), int)
+    check(assert_type(pf.read(), pa.Table), pa.Table)
+
+    dset = ds.dataset(path, format="parquet")
+    check(assert_type(dset.schema, pa.Schema), pa.Schema)
+    check(assert_type(dset.to_table(), pa.Table), pa.Table)
+
+    ipc_fragment = ds.IpcFileFormat().make_fragment(pa.py_buffer(b""))
+    check(assert_type(ipc_fragment, ds.FileFragment), ds.FileFragment)
+
+    with path.open("rb") as source:
+        fragment = ds.ParquetFileFormat().make_fragment(source)
+        subset = fragment.subset(row_group_ids=[0])
+        check(assert_type(subset, ds.ParquetFileFragment), ds.ParquetFileFragment)
+        split = subset.split_by_row_group()[0]
+        check(assert_type(split, ds.ParquetFileFragment), ds.ParquetFileFragment)
+        group = split.row_groups[0]
+        check(assert_type(group, ds.RowGroupInfo), ds.RowGroupInfo)
+        check(assert_type(group.metadata, pq.RowGroupMetaData), pq.RowGroupMetaData)
+
+    written: list[ds.WrittenFile] = []
+    ds.write_dataset(
+        table, tmp_path / "ds", format="parquet", file_visitor=written.append
+    )
+    pq.write_to_dataset(table, tmp_path / "pq", file_visitor=written.append)
+    for written_file in written:
+        check(assert_type(written_file, ds.WrittenFile), ds.WrittenFile)
+
+
+def test_partitioning_flavor() -> None:
+    partitioning = ds.partitioning(pa.schema([("year", pa.int16())]), flavor="filename")
+    check(
+        assert_type(partitioning, ds.Partitioning | ds.PartitioningFactory),
+        ds.FilenamePartitioning,
+    )
+    if TYPE_CHECKING:
+        ds.partitioning(flavor="invalid")  # type: ignore[arg-type]
