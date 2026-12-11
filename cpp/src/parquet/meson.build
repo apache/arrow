@@ -225,6 +225,7 @@ parquet_tests = {
     'arrow-reader-writer-test': {
         'sources': files(
             'arrow/arrow_encoding_test.cc',
+            'arrow/arrow_pfor_test.cc',
             'arrow/arrow_reader_writer_test.cc',
             'arrow/arrow_statistics_test.cc',
             'arrow/variant_test.cc',
