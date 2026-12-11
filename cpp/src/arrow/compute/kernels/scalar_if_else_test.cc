@@ -3865,6 +3865,30 @@ TEST(TestChoose, Null) {
   CheckScalar("choose", {ScalarFromJSON(int64(), "null"), nulls, nulls}, nulls);
 }
 
+TEST(TestChoose, PromoteValueTypes) {
+  auto indices = ArrayFromJSON(int64(), "[0, 1]");
+  auto ints = ArrayFromJSON(int32(), "[1, 2]");
+  auto nulls = ArrayFromJSON(null(), "[null, null]");
+  CheckScalar("choose", {indices, ints, nulls}, ArrayFromJSON(int32(), "[1, null]"));
+  CheckScalar("choose", {indices, nulls, ints}, ArrayFromJSON(int32(), "[null, 2]"));
+
+  CheckScalar(
+      "choose",
+      {ArrayFromJSON(int64(), "[0, 1, 2]"), ArrayFromJSON(null(), "[null, null, null]"),
+       ArrayFromJSON(int32(), "[1, 2, 3]"), ArrayFromJSON(int64(), "[10, 20, 30]")},
+      ArrayFromJSON(int64(), "[null, 2, 30]"));
+
+  auto strings = ArrayFromJSON(utf8(), R"(["a", "b"])");
+  auto large_strings = ArrayFromJSON(large_utf8(), R"(["c", "d"])");
+  CheckScalar("choose", {indices, strings, large_strings},
+              ArrayFromJSON(large_utf8(), R"(["a", "d"])"));
+
+  auto seconds = ArrayFromJSON(timestamp(TimeUnit::SECOND), "[1, 2]");
+  auto millis = ArrayFromJSON(timestamp(TimeUnit::MILLI), "[1, 2]");
+  CheckScalar("choose", {indices, seconds, millis},
+              ArrayFromJSON(timestamp(TimeUnit::MILLI), "[1000, 2]"));
+}
+
 TEST(TestChoose, Boolean) {
   auto type = boolean();
   auto indices1 = ArrayFromJSON(int64(), "[0, 1, 0, 1, null]");
@@ -4014,11 +4038,30 @@ TEST(TestChooseKernel, DispatchBest) {
             Check({int8(), int32(), uint8()}));
 }
 
+TEST(TestChooseKernel, RejectIncompatibleValueTypes) {
+  CheckDispatchFails("choose", {int64(), utf8(), int64(), utf8()});
+
+  CheckDispatchExactFails(
+      "choose", {int64(), timestamp(TimeUnit::SECOND), timestamp(TimeUnit::MILLI)});
+  CheckDispatchExactFails("choose",
+                          {int64(), fixed_size_binary(2), fixed_size_binary(3)});
+  CheckDispatchExact("choose", {int64(), fixed_size_binary(2), fixed_size_binary(2)});
+  CheckDispatchExactFails("choose", {int64(), decimal128(3, 2), decimal128(4, 3)});
+
+  CheckDispatchFails("choose", {int64(), timestamp(TimeUnit::SECOND, "UTC"),
+                                timestamp(TimeUnit::SECOND, "Asia/Tokyo")});
+}
+
 TEST(TestChooseKernel, Errors) {
   ASSERT_RAISES(Invalid, CallFunction("choose", ExecBatch({}, 0)));
   ASSERT_RAISES(Invalid, CallFunction("choose", {ArrayFromJSON(int64(), "[]")}));
   ASSERT_RAISES(Invalid, CallFunction("choose", {ArrayFromJSON(utf8(), "[\"a\"]"),
                                                  ArrayFromJSON(int64(), "[0]")}));
+  ASSERT_RAISES(
+      NotImplemented,
+      CallFunction("choose", {ArrayFromJSON(int64(), "[0, 1]"),
+                              ScalarFromJSON(fixed_size_binary(3), R"("abc")"),
+                              ArrayFromJSON(fixed_size_binary(2), R"(["de", "fg"])")}));
   EXPECT_RAISES_WITH_MESSAGE_THAT(
       IndexError, ::testing::HasSubstr("choose: index 1 out of range"),
       CallFunction("choose",
