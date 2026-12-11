@@ -17,11 +17,11 @@
 
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
-from typing import IO, Any, Literal, Self, TypeAlias
+from typing import IO, Any, Literal, NotRequired, Self, TypeAlias, TypedDict
 
 from pyarrow import _parquet
 from pyarrow._compute import Expression
-from pyarrow._fs import FileSystem, _SupportedFileSystem
+from pyarrow._fs import FileSystem
 from pyarrow._parquet import (
     ColumnChunkMetaData,
     ColumnSchema,
@@ -37,10 +37,12 @@ from pyarrow._parquet import (
 )
 from pyarrow._stubs_typing import FilterTuple, SingleOrList
 from pyarrow.dataset import ParquetFileFragment, Partitioning, PartitioningFactory
+from pyarrow.fs import _SupportedFileSystem
 from pyarrow.lib import (
     Buffer,
     ChunkedArray,
     DataType,
+    MemoryPool,
     NativeFile,
     RecordBatch,
     Schema,
@@ -86,6 +88,17 @@ _Compression: TypeAlias = Literal[
     "gzip", "bz2", "brotli", "lz4", "zstd", "snappy", "none"
 ]
 
+class _BloomFilterColumnOptions(TypedDict, total=False):
+    ndv: int
+    fpp: float
+
+class _ContentDefinedChunkingOptions(TypedDict):
+    min_chunk_size: int
+    max_chunk_size: int
+    norm_level: NotRequired[int]
+
+_BloomFilterOptions: TypeAlias = dict[str, bool | _BloomFilterColumnOptions]
+
 class ParquetFile:
     reader: ParquetReader
     common_metadata: FileMetaData
@@ -101,14 +114,16 @@ class ParquetFile:
         list_type: DataType | None = None,
         memory_map: bool = False,
         buffer_size: int = 0,
-        pre_buffer: bool = False,
+        pre_buffer: bool = True,
         coerce_int96_timestamp_unit: str | None = None,
         decryption_properties: FileDecryptionProperties | None = None,
         thrift_string_size_limit: int | None = None,
         thrift_container_size_limit: int | None = None,
+        schema_depth_limit: int | None = None,
         filesystem: _SupportedFileSystem | None = None,
         page_checksum_verification: bool = False,
         arrow_extensions_enabled: bool = True,
+        memory_pool: MemoryPool | None = None,
     ) -> None: ...
     def __enter__(self) -> Self: ...
     def __exit__(self, *args: object, **kwargs: Any) -> None: ...
@@ -191,6 +206,9 @@ class ParquetWriter:
         store_decimal_as_integer: bool = False,
         write_time_adjusted_to_utc: bool = False,
         max_rows_per_page: int | None = None,
+        bloom_filter_options: _BloomFilterOptions | None = None,
+        use_content_defined_chunking: bool | _ContentDefinedChunkingOptions = False,
+        min_compression_savings: float = 0.01,
         **options: Any,
     ) -> None: ...
     def __enter__(self) -> Self: ...
@@ -236,6 +254,7 @@ class ParquetDataset:
         decryption_properties: FileDecryptionProperties | None = None,
         thrift_string_size_limit: int | None = None,
         thrift_container_size_limit: int | None = None,
+        schema_depth_limit: int | None = None,
         page_checksum_verification: bool = False,
         arrow_extensions_enabled: bool = True,
     ) -> None: ...
@@ -247,6 +266,7 @@ class ParquetDataset:
         columns: list[str] | None = None,
         use_threads: bool = True,
         use_pandas_metadata: bool = False,
+        memory_pool: MemoryPool | None = None,
     ) -> Table: ...
     def read_pandas(self, **kwargs: Any) -> Table: ...
     @property
@@ -287,8 +307,10 @@ def read_table(
     decryption_properties: FileDecryptionProperties | None = None,
     thrift_string_size_limit: int | None = None,
     thrift_container_size_limit: int | None = None,
+    schema_depth_limit: int | None = None,
     page_checksum_verification: bool = False,
     arrow_extensions_enabled: bool = True,
+    memory_pool: MemoryPool | None = None,
 ) -> Table: ...
 def read_pandas(
     source: str | Path | NativeFile | IO[Any] | Buffer,
@@ -324,6 +346,9 @@ def write_table(
     store_decimal_as_integer: bool = False,
     write_time_adjusted_to_utc: bool = False,
     max_rows_per_page: int | None = None,
+    bloom_filter_options: _BloomFilterOptions | None = None,
+    use_content_defined_chunking: bool | _ContentDefinedChunkingOptions = False,
+    min_compression_savings: float = 0.01,
     **kwargs: Any,
 ) -> None: ...
 def write_to_dataset(
@@ -352,10 +377,12 @@ def read_metadata(
     memory_map: bool = False,
     decryption_properties: FileDecryptionProperties | None = None,
     filesystem: _SupportedFileSystem | str | None = None,
+    arrow_extensions_enabled: bool = True,
 ) -> FileMetaData: ...
 def read_schema(
     where: str | Path | IO[Any] | NativeFile,
     memory_map: bool = False,
     decryption_properties: FileDecryptionProperties | None = None,
     filesystem: _SupportedFileSystem | str | None = None,
+    arrow_extensions_enabled: bool = True,
 ) -> Schema: ...

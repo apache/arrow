@@ -22,17 +22,21 @@
 #   python scripts/run_stubtest.py --generate-allowlist
 
 # Stub-only modules. The pyarrow.__lib modules are checked against
-# pyarrow.lib, which has no __all__.
+# pyarrow.lib, which has no __all__. pyarrow.dataset uses a stub-only __all__
+# to mark its re-exports.
 pyarrow\._stubs_typing
 pyarrow\.__lib\.[a-z]+\.__all__
+pyarrow\.dataset\.__all__
 
 # The __init__ of Cython extension types takes (*args, **kwargs) at runtime.
 pyarrow\.__lib\.[a-z]+\.[A-Za-z_]+\.__init__
 pyarrow\._compute\.(Expression|Function|FunctionRegistry|Kernel|UdfContext)\.__init__
 pyarrow\._csv\.(ConvertOptions|CSVStreamingReader|ParseOptions|ReadOptions|WriteOptions)\.__init__
+pyarrow\._dataset(?:_orc|_parquet|_parquet_encryption)?\.[A-Za-z0-9_]+\.__init__
 pyarrow\._feather\.FeatherReader\.__init__
 pyarrow\._fs\.(FileSystem|LocalFileSystem)\.__init__
 pyarrow\._gcsfs\.GcsFileSystem\.__init__
 pyarrow\._json\.JSONStreamingReader\.__init__
 pyarrow\._orc\.ORCReader\.__init__
+pyarrow\._parquet(?:_encryption)?\.[A-Za-z0-9_]+\.__init__
 pyarrow\._s3fs\.S3FileSystem\.__init__

@@ -32,8 +32,9 @@ from ._dataset import (
     PartitioningFactory,
 )
 from ._dataset_parquet_encryption import ParquetDecryptionConfig
-from ._fs import FileSystem, _SupportedFileSystem
+from ._fs import FileSystem
 from ._parquet import FileDecryptionProperties, FileMetaData
+from .fs import _SupportedFileSystem
 from .lib import (
     Buffer,
     BufferReader,
@@ -58,8 +59,9 @@ class ParquetFileFormat(FileFormat):
         coerce_int96_timestamp_unit: str | None = None,
         thrift_string_size_limit: int | None = None,
         thrift_container_size_limit: int | None = None,
+        schema_depth_limit: int | None = None,
         page_checksum_verification: bool = False,
-        arrow_extensions_enabled: bool = True,
+        arrow_extensions_enabled: bool = False,
         binary_type: DataType | None = None,
         list_type: type[ListType | LargeListType] | None = None,
         use_buffered_stream: bool = False,
@@ -164,6 +166,7 @@ class ParquetFragmentScanOptions(FragmentScanOptions):
     cache_options: CacheOptions | None
     thrift_string_size_limit: int | None
     thrift_container_size_limit: int | None
+    schema_depth_limit: int | None
     decryption_config: ParquetDecryptionConfig | None
     decryption_properties: FileDecryptionProperties | None
     parquet_decryption_config: ParquetDecryptionConfig | None
@@ -179,10 +182,11 @@ class ParquetFragmentScanOptions(FragmentScanOptions):
         cache_options: CacheOptions | None = None,
         thrift_string_size_limit: int | None = None,
         thrift_container_size_limit: int | None = None,
+        schema_depth_limit: int | None = None,
         decryption_config: ParquetDecryptionConfig | None = None,
         decryption_properties: FileDecryptionProperties | None = None,
         page_checksum_verification: bool = False,
-        arrow_extensions_enabled: bool = True,
+        arrow_extensions_enabled: bool = False,
     ) -> None: ...
     def equals(self, other: ParquetFragmentScanOptions) -> bool: ...
 
