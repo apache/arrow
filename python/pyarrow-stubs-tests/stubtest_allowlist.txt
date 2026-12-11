@@ -31,5 +31,8 @@ pyarrow\.__lib\.[a-z]+\.[A-Za-z_]+\.__init__
 pyarrow\._compute\.(Expression|Function|FunctionRegistry|Kernel|UdfContext)\.__init__
 pyarrow\._csv\.(ConvertOptions|CSVStreamingReader|ParseOptions|ReadOptions|WriteOptions)\.__init__
 pyarrow\._feather\.FeatherReader\.__init__
+pyarrow\._fs\.(FileSystem|LocalFileSystem)\.__init__
+pyarrow\._gcsfs\.GcsFileSystem\.__init__
 pyarrow\._json\.JSONStreamingReader\.__init__
 pyarrow\._orc\.ORCReader\.__init__
+pyarrow\._s3fs\.S3FileSystem\.__init__

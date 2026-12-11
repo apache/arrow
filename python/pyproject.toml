@@ -164,11 +164,16 @@ include = ["pyarrow-stubs", "pyarrow-stubs-tests"]
 # ty doesn't honor `# type: ignore[<mypy code>]` comments, so disable the
 # rules that those comments suppress for mypy.
 [[tool.ty.overrides]]
-include = ["pyarrow-stubs/__lib/array.pyi", "pyarrow-stubs/__lib/scalar.pyi",
-           "pyarrow-stubs/_compute.pyi"]
+include = [
+    "pyarrow-stubs/__lib/array.pyi",
+    "pyarrow-stubs/__lib/scalar.pyi",
+    "pyarrow-stubs/_compute.pyi",
+    "pyarrow-stubs/_hdfs.pyi",
+]
 [tool.ty.overrides.rules]
 # Some array and scalar classes override methods with a different signature at
 # runtime. Expression.__eq__ and __ne__ return an Expression rather than a bool.
+# HadoopFileSystem.from_uri returns HadoopFileSystem instead of (FileSystem, str).
 incompatible-method-override = "ignore"
 
 [[tool.ty.overrides]]
