@@ -29,3 +29,7 @@ pyarrow\.__lib\.[a-z]+\.__all__
 # The __init__ of Cython extension types takes (*args, **kwargs) at runtime.
 pyarrow\.__lib\.[a-z]+\.[A-Za-z_]+\.__init__
 pyarrow\._compute\.(Expression|Function|FunctionRegistry|Kernel|UdfContext)\.__init__
+pyarrow\._csv\.(ConvertOptions|CSVStreamingReader|ParseOptions|ReadOptions|WriteOptions)\.__init__
+pyarrow\._feather\.FeatherReader\.__init__
+pyarrow\._json\.JSONStreamingReader\.__init__
+pyarrow\._orc\.ORCReader\.__init__

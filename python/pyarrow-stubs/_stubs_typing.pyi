@@ -18,24 +18,31 @@
 import datetime as dt
 from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
-from typing import Any, Literal, Protocol, TypeAlias
+from io import IOBase
+from typing import IO, Any, Literal, Protocol, TypeAlias
 
 import numpy as np
+from _typeshed import StrPath, SupportsRead, SupportsWrite
 from numpy.typing import NDArray
 from pyarrow.lib import (
     Array,
+    Buffer,
     ChunkedArray,
     DataType,
     Int16Scalar,
     Int32Scalar,
     Int64Scalar,
     Int8Scalar,
+    NativeFile,
     UInt16Scalar,
     UInt32Scalar,
     UInt64Scalar,
     UInt8Scalar,
 )
 
+Compression: TypeAlias = Literal[
+    "gzip", "bz2", "brotli", "lz4", "lz4_frame", "lz4_raw", "zstd", "snappy"
+]
 Order: TypeAlias = Literal["ascending", "descending"]
 MapsAsPydicts: TypeAlias = Literal["lossy", "strict"]
 NullEncoding: TypeAlias = Literal["mask", "encode"]
@@ -132,6 +139,22 @@ MetadataMapping: TypeAlias = (
 KeyValueMetadataInput: TypeAlias = (
     MetadataMapping | Iterable[tuple[str | bytes, str | bytes]]
 )
+
+class SupportsPyBuffer(Protocol):
+    def __buffer__(self, flags: int, /) -> memoryview: ...
+
+# Needed for NativeFile.download()
+# Though it only writes to the stream, it checks for a read method
+class SupportsReadWrite(SupportsRead[bytes], SupportsWrite[bytes], Protocol): ...
+
+# Sources and sinks of the IPC readers and writers
+IpcSource: TypeAlias = (
+    StrPath | bytes | NativeFile | IOBase | IO[bytes] | SupportsPyBuffer
+)
+Sink: TypeAlias = StrPath | NativeFile | IOBase | IO[bytes]
+
+# Sources of the csv, json and feather readers
+Source: TypeAlias = StrPath | IOBase | IO[bytes] | Buffer
 
 class SupportsArrowStream(Protocol):
     def __arrow_c_stream__(self, requested_schema: Any = None, /) -> Any: ...
