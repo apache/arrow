@@ -23,6 +23,9 @@
 #include <sqltypes.h>
 #include <sqlucode.h>
 
+#include <string>
+#include <vector>
+
 #include <gtest/gtest.h>
 
 namespace arrow::flight::sql::odbc {
@@ -280,6 +283,55 @@ TYPED_TEST(ConnectionHandleTest, TestSQLDriverConnectDsn) {
   ASSERT_TRUE(UnregisterDsn(wdsn));
 
   // Disconnect from ODBC
+  ASSERT_EQ(SQL_SUCCESS, SQLDisconnect(this->conn))
+      << GetOdbcErrorMessage(SQL_HANDLE_DBC, this->conn);
+}
+
+// StringColumnLength in the connection string should override the length reported for
+// string columns.
+TYPED_TEST(ConnectionHandleTest, TestSQLDriverConnectStringColumnLength) {
+  constexpr SQLULEN kStringColumnLength = 100;
+  std::string connect_str = this->GetConnectionString() +
+                            ";StringColumnLength=" + std::to_string(kStringColumnLength);
+  ASSERT_OK_AND_ASSIGN(std::wstring wconnect_str,
+                       arrow::util::UTF8ToWideString(connect_str));
+  std::vector<SQLWCHAR> connect_str0(wconnect_str.begin(), wconnect_str.end());
+
+  SQLWCHAR out_str[kOdbcBufferSize] = {};
+  SQLSMALLINT out_str_len;
+  ASSERT_EQ(SQL_SUCCESS,
+            SQLDriverConnect(this->conn, NULL, &connect_str0[0],
+                             static_cast<SQLSMALLINT>(connect_str0.size()), out_str,
+                             kOdbcBufferSize, &out_str_len, SQL_DRIVER_NOPROMPT))
+      << GetOdbcErrorMessage(SQL_HANDLE_DBC, this->conn);
+
+  SQLHSTMT statement;
+  ASSERT_EQ(SQL_SUCCESS, SQLAllocHandle(SQL_HANDLE_STMT, this->conn, &statement));
+
+  ASSIGN_SQLWCHAR_ARR_AND_LEN(sql_query,
+                              L"SELECT CAST('abc' AS VARCHAR(50)) AS varchar_str");
+  ASSERT_EQ(SQL_SUCCESS, SQLExecDirect(statement, sql_query, sql_query_len))
+      << GetOdbcErrorMessage(SQL_HANDLE_STMT, statement);
+
+  constexpr SQLUSMALLINT kColumn = 1;
+  SQLWCHAR column_name[kOdbcBufferSize];
+  SQLSMALLINT name_length = 0;
+  SQLSMALLINT data_type = 0;
+  SQLULEN column_size = 0;
+  SQLSMALLINT decimal_digits = 0;
+  SQLSMALLINT nullable = 0;
+  ASSERT_EQ(SQL_SUCCESS,
+            SQLDescribeCol(statement, kColumn, column_name, kOdbcBufferSize, &name_length,
+                           &data_type, &column_size, &decimal_digits, &nullable))
+      << GetOdbcErrorMessage(SQL_HANDLE_STMT, statement);
+  EXPECT_EQ(kStringColumnLength, column_size);
+
+  SQLLEN length = 0;
+  ASSERT_EQ(SQL_SUCCESS,
+            SQLColAttribute(statement, kColumn, SQL_DESC_LENGTH, 0, 0, nullptr, &length));
+  EXPECT_EQ(static_cast<SQLLEN>(kStringColumnLength), length);
+
+  ASSERT_EQ(SQL_SUCCESS, SQLFreeHandle(SQL_HANDLE_STMT, statement));
   ASSERT_EQ(SQL_SUCCESS, SQLDisconnect(this->conn))
       << GetOdbcErrorMessage(SQL_HANDLE_DBC, this->conn);
 }
@@ -603,6 +655,46 @@ TYPED_TEST(ConnectionTest, TestExplicitDescriptorsOutliveStatement) {
   ASSERT_EQ(SQL_SUCCESS, SQLFreeHandle(SQL_HANDLE_STMT, statement));
   EXPECT_EQ(SQL_SUCCESS, SQLFreeHandle(SQL_HANDLE_DESC, apd_descriptor));
   EXPECT_EQ(SQL_SUCCESS, SQLFreeHandle(SQL_HANDLE_DESC, ard_descriptor));
+}
+
+// Regression test to verify that LoadDsn reads written keys
+TEST(DsnConfiguration, LoadDsnReadsWrittenKeys) {
+  using config::Configuration;
+
+  Connection::ConnPropertyMap properties = {
+      {std::string(FlightSqlConnection::DRIVER), "Apache Arrow Flight SQL ODBC Driver"},
+      {std::string(FlightSqlConnection::HOST), "localhost"},
+      {std::string(FlightSqlConnection::PORT), "32010"},
+      {std::string(FlightSqlConnection::TOKEN), "token"},
+      {std::string(FlightSqlConnection::UID), "user"},
+      {std::string(FlightSqlConnection::USER_ID), "ole db user"},
+      {std::string(FlightSqlConnection::PWD), "password"},
+      {std::string(FlightSqlConnection::USE_ENCRYPTION), "false"},
+      {std::string(FlightSqlConnection::TRUSTED_CERTS), "/path/to/cert"},
+      {std::string(FlightSqlConnection::USE_SYSTEM_TRUST_STORE), "false"},
+      {std::string(FlightSqlConnection::DISABLE_CERTIFICATE_VERIFICATION), "true"},
+      {std::string(FlightSqlConnection::STRING_COLUMN_LENGTH), "2048"},
+      {std::string(FlightSqlConnection::USE_WIDE_CHAR), "true"},
+      {std::string(FlightSqlConnection::CHUNK_BUFFER_CAPACITY), "7"},
+  };
+  ASSERT_TRUE(WriteDSN(properties));
+
+  const std::string dsn(kTestDsn);
+  ASSERT_OK_AND_ASSIGN(std::wstring wdsn, arrow::util::UTF8ToWideString(dsn));
+
+  Configuration loaded;
+  loaded.LoadDsn(dsn);
+
+  // Check before unregistering the DSN so a failed assertion does not leak it.
+  EXPECT_EQ(dsn, loaded.Get(FlightSqlConnection::DSN));
+  for (const auto& [key, value] : properties) {
+    if (key == FlightSqlConnection::DRIVER) {
+      continue;
+    }
+    EXPECT_EQ(value, loaded.Get(key)) << key << " was not loaded from the DSN";
+  }
+
+  ASSERT_TRUE(UnregisterDsn(wdsn));
 }
 
 }  // namespace arrow::flight::sql::odbc
