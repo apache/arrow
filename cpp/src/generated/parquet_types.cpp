@@ -475,7 +475,14 @@ int _kEncodingValues[] = {
    * bit-packing; values that cannot be converted losslessly are stored as
    * exceptions. See Encodings.md for the detailed specification.
    */
-  Encoding::ALP
+  Encoding::ALP,
+  /**
+   * Patched Frame of Reference (PFOR) encoding for INT32 and INT64.
+   * Subtracts a frame of reference from each vector of values and bit-packs
+   * the residuals at a chosen width; values that do not fit are stored as
+   * exceptions. See Encodings.md for the detailed specification.
+   */
+  Encoding::PFOR
 };
 const char* _kEncodingNames[] = {
   /**
@@ -545,9 +552,16 @@ const char* _kEncodingNames[] = {
    * bit-packing; values that cannot be converted losslessly are stored as
    * exceptions. See Encodings.md for the detailed specification.
    */
-  "ALP"
+  "ALP",
+  /**
+   * Patched Frame of Reference (PFOR) encoding for INT32 and INT64.
+   * Subtracts a frame of reference from each vector of values and bit-packs
+   * the residuals at a chosen width; values that do not fit are stored as
+   * exceptions. See Encodings.md for the detailed specification.
+   */
+  "PFOR"
 };
-const std::map<int, const char*> _Encoding_VALUES_TO_NAMES(::apache::thrift::TEnumIterator(10, _kEncodingValues, _kEncodingNames), ::apache::thrift::TEnumIterator(-1, nullptr, nullptr));
+const std::map<int, const char*> _Encoding_VALUES_TO_NAMES(::apache::thrift::TEnumIterator(11, _kEncodingValues, _kEncodingNames), ::apache::thrift::TEnumIterator(-1, nullptr, nullptr));
 
 std::ostream& operator<<(std::ostream& out, const Encoding::type& val) {
   std::map<int, const char*>::const_iterator it = _Encoding_VALUES_TO_NAMES.find(val);
