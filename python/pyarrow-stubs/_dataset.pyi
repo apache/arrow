@@ -576,7 +576,7 @@ def _filesystemdataset_write(
     preserve_order: bool,
     file_options: FileWriteOptions,
     max_partitions: int,
-    file_visitor: Callable[[str], None] | None,
+    file_visitor: Callable[[WrittenFile], None] | None,
     existing_data_behavior: Literal["error", "overwrite_or_ignore", "delete_matching"],
     max_open_files: int,
     max_rows_per_file: int,

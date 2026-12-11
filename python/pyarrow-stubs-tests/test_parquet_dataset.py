@@ -46,6 +46,14 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     check(assert_type(dset.schema, pa.Schema), pa.Schema)
     check(assert_type(dset.to_table(), pa.Table), pa.Table)
 
+    written: list[ds.WrittenFile] = []
+    ds.write_dataset(
+        table, tmp_path / "ds", format="parquet", file_visitor=written.append
+    )
+    pq.write_to_dataset(table, tmp_path / "pq", file_visitor=written.append)
+    for written_file in written:
+        check(assert_type(written_file, ds.WrittenFile), ds.WrittenFile)
+
 
 def test_partitioning_flavor() -> None:
     partitioning = ds.partitioning(pa.schema([("year", pa.int16())]), flavor="filename")

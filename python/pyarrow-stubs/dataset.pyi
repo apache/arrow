@@ -191,7 +191,7 @@ def write_dataset(
     max_rows_per_file: int | None = None,
     min_rows_per_group: int | None = None,
     max_rows_per_group: int | None = None,
-    file_visitor: Callable[[str], None] | None = None,
+    file_visitor: Callable[[WrittenFile], None] | None = None,
     existing_data_behavior: Literal[
         "error", "overwrite_or_ignore", "delete_matching"
     ] = "error",
