@@ -1037,6 +1037,28 @@ class DictDecoderImpl : public TypedDecoderImpl<Type>, public DictDecoder<Type> 
   }
 
  protected:
+  [[nodiscard]] bool DecodeFixedLenByteArrays(uint8_t* buffer, int num_values)
+    requires std::same_as<Type, FLBAType>
+  {
+    const auto* dict_values = dictionary_->data_as<FLBA>();
+    const auto width = static_cast<size_t>(this->type_length_);
+    constexpr int kBatchSize = 128;
+    int32_t indices[kBatchSize];
+    for (int offset = 0; offset < num_values;) {
+      const int count = std::min(kBatchSize, num_values - offset);
+      if (ARROW_PREDICT_FALSE(idx_decoder_.GetBatch(indices, count) != count)) {
+        return false;
+      }
+      for (int i = 0; i < count; ++i) {
+        PARQUET_THROW_NOT_OK(IndexInBounds(indices[i]));
+        std::memcpy(buffer, dict_values[indices[i]].ptr, width);
+        buffer += width;
+      }
+      offset += count;
+    }
+    return true;
+  }
+
   Status IndexInBounds(int32_t index) const {
     if (ARROW_PREDICT_TRUE(0 <= index && index < dictionary_length_)) {
       return Status::OK();
@@ -1201,24 +1223,20 @@ inline int DictDecoderImpl<FLBAType>::DecodeArrow(
 
   PARQUET_THROW_NOT_OK(builder->Reserve(num_values));
 
-  const auto* dict_values = dictionary_->data_as<FLBA>();
-  PARQUET_THROW_NOT_OK(
-      VisitBitRuns(valid_bits, valid_bits_offset, num_values,
-                   [&](int64_t position, int64_t run_length, bool is_valid) {
-                     if (is_valid) {
-                       for (int64_t i = 0; i < run_length; ++i) {
-                         int32_t index;
-                         if (ARROW_PREDICT_FALSE(!idx_decoder_.Get(&index))) {
-                           return Status::Invalid("Dict decoding failed");
-                         }
-                         RETURN_NOT_OK(IndexInBounds(index));
-                         builder->UnsafeAppend(dict_values[index].ptr);
-                       }
-                       return Status::OK();
-                     } else {
-                       return UnsafeAppendNullRun(*builder, run_length);
-                     }
-                   }));
+  PARQUET_THROW_NOT_OK(VisitBitRuns(
+      valid_bits, valid_bits_offset, num_values,
+      [&](int64_t position, int64_t run_length, bool is_valid) {
+        if (is_valid) {
+          if (!DecodeFixedLenByteArrays(builder->GetMutableValue(builder->length()),
+                                        static_cast<int>(run_length))) {
+            return Status::Invalid("Dict decoding failed");
+          }
+          builder->UnsafeAdvance(run_length);
+          return Status::OK();
+        } else {
+          return UnsafeAppendNullRun(*builder, run_length);
+        }
+      }));
 
   return num_values - null_count;
 }
@@ -1446,16 +1464,8 @@ class DictFLBADecoder : public DictDecoderImpl<FLBAType>, public FLBADecoder {
   // contiguously into the caller's buffer. Mirrors DecodeArrow without nulls.
   int Decode(uint8_t* buffer, int max_values) override {
     max_values = std::min(max_values, this->num_values_);
-    const auto* dict_values = this->dictionary_->data_as<FLBA>();
-    const int64_t type_length = this->type_length_;
-    for (int i = 0; i < max_values; ++i) {
-      int32_t index;
-      if (ARROW_PREDICT_FALSE(!this->idx_decoder_.Get(&index))) {
-        throw ParquetException("Dict decoding failed");
-      }
-      PARQUET_THROW_NOT_OK(this->IndexInBounds(index));
-      memcpy(buffer + i * type_length, dict_values[index].ptr,
-             static_cast<size_t>(type_length));
+    if (!DecodeFixedLenByteArrays(buffer, max_values)) {
+      throw ParquetException("Dict decoding failed");
     }
     this->num_values_ -= max_values;
     return max_values;
