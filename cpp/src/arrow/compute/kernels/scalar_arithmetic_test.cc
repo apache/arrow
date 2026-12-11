@@ -3356,6 +3356,8 @@ TYPED_TEST(TestBinaryArithmeticFloating, Log) {
   this->AssertBinop(Logb, "[-Inf, -1, 0, Inf]", this->MakeScalar(2.),
                     "[NaN, NaN, -Inf, Inf]");
   this->AssertBinop(Logb, "[-Inf, -1, 0, Inf]", "[2, 10, 0, 0]", "[NaN, NaN, NaN, NaN]");
+  this->AssertBinop(Logb, "[0, -0.0, 0, 0, 0, 0]", "[0.5, 0.25, 1, Inf, NaN, -2]",
+                    "[Inf, Inf, -Inf, NaN, NaN, NaN]");
   this->AssertBinop(Logb, "[-Inf, -1, 0, Inf]", this->MakeScalar(0.),
                     "[NaN, NaN, NaN, NaN]");
   this->AssertBinop(Logb, "[-Inf, -2, -1, Inf]", this->MakeScalar(2.),
