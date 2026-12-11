@@ -30,9 +30,10 @@ from _typeshed import StrPath
 
 from . import _json, _parquet, csv, lib
 from ._acero import ExecNodeOptions
-from ._fs import FileSelector, FileSystem, _SupportedFileSystem
+from ._fs import FileSelector, FileSystem
 from ._stubs_typing import Indices, JoinType, Order
 from .compute import Expression
+from .fs import _SupportedFileSystem
 from .ipc import IpcWriteOptions, RecordBatchReader
 
 class Dataset(lib._Weakrefable):
@@ -139,8 +140,6 @@ class Dataset(lib._Weakrefable):
         right_on: str | list[str] | None = None,
         right_by: str | list[str] | None = None,
     ) -> InMemoryDataset: ...
-    @property
-    def format(self) -> FileFormat: ...
 
 class InMemoryDataset(Dataset):
     def __init__(
@@ -194,6 +193,8 @@ class FileSystemDataset(Dataset):
     def partitioning(self) -> Partitioning | None: ...
     @property
     def files(self) -> list[str]: ...
+    @property
+    def format(self) -> FileFormat: ...
 
 class FileWriteOptions(lib._Weakrefable):
     @property
@@ -390,8 +391,6 @@ class Partitioning(lib._Weakrefable):
     def format(self, expr: Expression) -> tuple[str, str]: ...
     @property
     def schema(self) -> lib.Schema: ...
-    @property
-    def dictionaries(self) -> list[Any]: ...
 
 class PartitioningFactory(lib._Weakrefable):
     @property

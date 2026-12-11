@@ -100,6 +100,7 @@ class CryptoFactory(_Weakrefable):
         filesystem: FileSystem | None = None,
         double_wrapping: bool = True,
         cache_lifetime_seconds: float = 600,
+        read_kms_url: bool = False,
     ) -> None: ...
 
 class KeyMaterial(_Weakrefable):

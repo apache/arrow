@@ -70,7 +70,7 @@ from pyarrow._dataset_parquet_encryption import (
 from pyarrow.compute import Expression, field, scalar
 from pyarrow.lib import Array, RecordBatch, RecordBatchReader, Schema, Table
 
-from ._fs import _SupportedFileSystem
+from .fs import _SupportedFileSystem
 
 _orc_available: bool
 _parquet_available: bool
@@ -126,6 +126,7 @@ __all__ = [
     "field",
     "scalar",
     # Dataset
+    "dataset",
     "partitioning",
     "parquet_dataset",
     "write_dataset",

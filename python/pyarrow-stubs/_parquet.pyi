@@ -16,7 +16,7 @@
 # under the License.
 
 from collections.abc import Iterable, Iterator, Sequence
-from typing import IO, Any, Literal, TypeAlias, TypedDict
+from typing import IO, Any, Literal, NotRequired, TypeAlias, TypedDict
 
 from _typeshed import StrPath
 
@@ -111,6 +111,17 @@ _Compression: TypeAlias = Literal[
     "ZSTD",
     "UNKNOWN",
 ]
+
+class _BloomFilterColumnOptions(TypedDict, total=False):
+    ndv: int
+    fpp: float
+
+class _ContentDefinedChunkingOptions(TypedDict):
+    min_chunk_size: int
+    max_chunk_size: int
+    norm_level: NotRequired[int]
+
+_BloomFilterOptions: TypeAlias = dict[str, bool | _BloomFilterColumnOptions]
 
 class _Statistics(TypedDict):
     has_min_max: bool
@@ -374,11 +385,12 @@ class ParquetReader(_Weakrefable):
         binary_type: DataType | None = None,
         list_type: DataType | None = None,
         buffer_size: int = 0,
-        pre_buffer: bool = False,
+        pre_buffer: bool = True,
         coerce_int96_timestamp_unit: str | None = None,
         decryption_properties: FileDecryptionProperties | None = None,
         thrift_string_size_limit: int | None = None,
         thrift_container_size_limit: int | None = None,
+        schema_depth_limit: int | None = None,
         page_checksum_verification: bool = False,
         arrow_extensions_enabled: bool = False,
     ) -> None: ...
@@ -442,7 +454,7 @@ class ParquetWriter(_Weakrefable):
         writer_engine_version: str | None = None,
         data_page_version: str | None = None,
         use_compliant_nested_type: bool = True,
-        encryption_properties: FileDecryptionProperties | None = None,
+        encryption_properties: FileEncryptionProperties | None = None,
         write_batch_size: int | None = None,
         dictionary_pagesize_limit: int | None = None,
         store_schema: bool = True,
@@ -452,6 +464,9 @@ class ParquetWriter(_Weakrefable):
         store_decimal_as_integer: bool = False,
         write_time_adjusted_to_utc: bool = False,
         max_rows_per_page: int | None = None,
+        use_content_defined_chunking: bool | _ContentDefinedChunkingOptions = False,
+        bloom_filter_options: _BloomFilterOptions | None = None,
+        min_compression_savings: float = 0.01,
     ) -> None: ...
     def close(self) -> None: ...
     def write_table(self, table: Table, row_group_size: int | None = None) -> None: ...
