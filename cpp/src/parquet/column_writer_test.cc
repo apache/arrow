@@ -1449,6 +1449,28 @@ TEST(TestLevels, TestLevelsDecodeMultipleSetData) {
   }
 }
 
+TEST(TestLevels, OneBitDecodeAfterSkipAndCount) {
+  LevelDecoder decoder;
+  // Three ones, eight literal bits (LSB first), then two zeros.
+  const uint8_t runs[] = {6, 1, 3, 0b0101'1010, 4, 0};
+  decoder.SetDataV2(sizeof(runs), /*max_level=*/1, /*num_buffered_values=*/13, runs);
+  std::vector<int16_t> levels(5);
+  ASSERT_EQ(decoder.Decode(5, levels.data()), 5);
+  EXPECT_THAT(levels, ::testing::ElementsAre(1, 1, 1, 0, 1));
+  ASSERT_EQ(decoder.Skip(1), 1);
+  auto counted = decoder.CountUpTo(1, 3);
+  EXPECT_EQ(counted.matching_count, 2);
+  EXPECT_EQ(counted.processed_count, 3);
+  ASSERT_EQ(decoder.Decode(5, levels.data()), 4);
+  EXPECT_THAT(levels, ::testing::ElementsAre(1, 0, 0, 0, 1));
+  EXPECT_EQ(decoder.remaining(), 0);
+
+  decoder.SetData(Encoding::BIT_PACKED, 1, 7, runs + 3, 1);
+  ASSERT_EQ(decoder.Skip(2), 2);
+  ASSERT_EQ(decoder.Decode(5, levels.data()), 5);
+  EXPECT_THAT(levels, ::testing::ElementsAre(0, 1, 1, 0, 1));
+}
+
 TEST(TestLevelEncoder, MinimumBufferSize) {
   // PARQUET-676, PARQUET-698
   const int kNumToEncode = 1024;

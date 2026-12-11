@@ -656,6 +656,18 @@ struct MediumKernel {
                                  kSwizzleIdx * kPlan.unpacked_per_swizzle() +
                                  kShiftIdx * kPlan.unpacked_per_shift());
 
+    // Test bits directly since SSE and AVX2 lack per-lane variable shifts for
+    // 8- and 16-bit integers. AVX2 supports these shifts for 32- and 64-bit integers.
+    if constexpr (kShape.packed_bit_size() == 1 &&
+                  sizeof(uint_type) <= sizeof(uint16_t) &&
+                  (IsSse2<arch_type> || IsAvx2<arch_type>)) {
+      constexpr auto kBitMasks = xsimd::make_batch_constant<uint_type, 1, arch_type>()
+                                 << kRightShifts;
+      const simd_batch values((words & kBitMasks.as_batch()) != 0);
+      values.store_unaligned(out + kOutOffset);
+      return;
+    }
+
     // Intel x86-64 does not have variable right shifts before AVX2.
     // We know the packed value can safely be left shifted up to the largest offset so we
     // can use the fallback on these platforms.
