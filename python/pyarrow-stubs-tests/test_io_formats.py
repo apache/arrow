@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, BinaryIO
 
 import pytest
 import pyarrow as pa
+import pyarrow._feather as _feather
 import pyarrow.csv as csv
 import pyarrow.feather as feather
 import pyarrow.ipc as ipc
@@ -86,6 +87,11 @@ def test_io_buffers_and_streams() -> None:
     # Codec names are case-insensitive
     gzip_stream = pa.input_stream(memoryview(b"abc"), compression="GZIP")
     check(assert_type(gzip_stream, pa.NativeFile), pa.NativeFile)
+    # NativeFile sources are passed through
+    check(assert_type(pa.input_stream(pa.BufferReader(b"abc")), pa.NativeFile),
+          pa.NativeFile)
+    check(assert_type(pa.output_stream(pa.BufferOutputStream()), pa.NativeFile),
+          pa.NativeFile)
 
 
 def test_buffer_protocol_inputs() -> None:
@@ -167,7 +173,9 @@ def test_ipc() -> None:
         writer.write_batch(batch)
     buf = sink.getvalue()
 
-    with ipc.open_stream(buf) as reader:
+    read_opts = ipc.IpcReadOptions(included_fields=[0])
+    check(assert_type(read_opts.included_fields, list[int]), list)
+    with ipc.open_stream(buf, options=read_opts) as reader:
         check(assert_type(reader.schema, pa.Schema), pa.Schema)
         table = reader.read_all()
         check(assert_type(table, pa.Table), pa.Table)
@@ -187,6 +195,7 @@ def test_ipc() -> None:
     if TYPE_CHECKING:
         pa.RecordBatchReader.from_stream([1, 2])  # type: ignore[arg-type]
         ipc.open_stream(1)  # type: ignore[arg-type]
+        read_opts.included_fields = None  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
 
 
 def test_ipc_paths(tmp_path: Path) -> None:
@@ -238,6 +247,11 @@ def test_csv_and_json() -> None:
     convert_opts.timestamp_parsers = [csv.ISO8601, "%Y-%m-%d"]
     check(assert_type(convert_opts.include_columns, list[str]), list)
     check(assert_type(convert_opts.column_types, dict[str, pa.DataType]), dict)
+    # Data types can also be given by name
+    convert_opts.column_types = {"a": "int64"}
+    convert_opts.default_column_type = "string"
+    check(assert_type(convert_opts.default_column_type, pa.DataType | None),
+          pa.DataType)
 
     if TYPE_CHECKING:
         read_opts.column_names = [1, 2]  # type: ignore[list-item]  # ty: ignore[invalid-assignment]  # noqa: E501
@@ -265,8 +279,15 @@ def test_feather() -> None:
     by_index = feather.read_table(pa.BufferReader(sink.getvalue()), columns=[0])
     check(assert_type(by_index, pa.Table), pa.Table)
 
+    reader = _feather.FeatherReader(
+        pa.BufferReader(sink.getvalue()), use_memory_map=False, use_threads=True
+    )
+    check(assert_type(reader.version, int), int)
+
     if TYPE_CHECKING:
         feather.read_table(sink.getvalue(), columns=["a", 0])  # type: ignore[arg-type]
+        feather.write_feather(table, sink, compression="snappy")  # type: ignore[arg-type]  # noqa: E501
+        _feather.FeatherReader(sink.getvalue())  # type: ignore[call-arg]  # ty: ignore[missing-argument]  # noqa: E501
 
 
 def test_orc() -> None:
@@ -285,6 +306,7 @@ def test_orc() -> None:
     # Unknown writers are reported by their numeric ID
     check(assert_type(reader.writer(), str | int), str)
     check(assert_type(reader.serialized_file_tail(), bytes), bytes)
+    check(assert_type(reader.metadata(), pa.KeyValueMetadata), pa.KeyValueMetadata)
 
 
 def test_invalid_usage() -> None:

@@ -75,7 +75,7 @@ class IpcReadOptions(_Weakrefable):
     ensure_native_endian: bool
     use_threads: bool
     ensure_alignment: Alignment
-    included_fields: list[int] | None
+    included_fields: list[int]
 
     def __init__(
         self,

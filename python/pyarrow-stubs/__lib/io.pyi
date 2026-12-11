@@ -351,12 +351,12 @@ def decompress(
     memory_pool: MemoryPool | None = None,
 ) -> Buffer | bytes: ...
 def input_stream(
-    source: StrPath | Buffer | memoryview | IOBase | IO[bytes],
+    source: StrPath | NativeFile | Buffer | memoryview | IOBase | IO[bytes],
     compression: str | None = "detect",
     buffer_size: int | None = None,
 ) -> NativeFile: ...
 def output_stream(
-    source: StrPath | Buffer | memoryview | IOBase | IO[bytes],
+    source: StrPath | NativeFile | Buffer | memoryview | IOBase | IO[bytes],
     compression: str | None = "detect",
     buffer_size: int | None = None,
 ) -> NativeFile: ...

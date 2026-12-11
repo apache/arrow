@@ -95,9 +95,14 @@ class ConvertOptions(_Weakrefable):
     @column_types.setter
     def column_types(
         self,
-        value: Schema | Mapping[str, DataType] | Iterable[tuple[str, DataType]],
+        value: Schema
+        | Mapping[str, DataType | str]
+        | Iterable[tuple[str, DataType | str]],
     ) -> None: ...
-    default_column_type: DataType | None
+    @property
+    def default_column_type(self) -> DataType | None: ...
+    @default_column_type.setter
+    def default_column_type(self, value: DataType | str | None) -> None: ...
     @property
     def null_values(self) -> list[str]: ...
     @null_values.setter
@@ -129,9 +134,12 @@ class ConvertOptions(_Weakrefable):
         *,
         check_utf8: bool | None = None,
         column_types: (
-            Schema | Mapping[str, DataType] | Iterable[tuple[str, DataType]] | None
+            Schema
+            | Mapping[str, DataType | str]
+            | Iterable[tuple[str, DataType | str]]
+            | None
         ) = None,
-        default_column_type: DataType | None = None,
+        default_column_type: DataType | str | None = None,
         null_values: Iterable[str] | None = None,
         true_values: Iterable[str] | None = None,
         false_values: Iterable[str] | None = None,

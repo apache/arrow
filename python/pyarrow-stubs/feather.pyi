@@ -41,7 +41,7 @@ def check_chunked_overflow(name: str, col: ChunkedArray) -> None: ...
 def write_feather(
     df: pd.DataFrame | Table,
     dest: Sink,
-    compression: Literal["zstd", "lz4", "uncompressed", "snappy"] | None = None,
+    compression: Literal["zstd", "lz4", "uncompressed"] | None = None,
     compression_level: int | None = None,
     chunksize: int | None = None,
     version: Literal[1, 2] = 2,
