@@ -69,7 +69,7 @@ class S3FileSystem(FileSystem):
         allow_bucket_creation: bool = False,
         allow_bucket_deletion: bool = False,
         check_directory_existence_before_creation: bool = False,
-        retry_strategy: S3RetryStrategy = ...,
+        retry_strategy: AwsStandardS3RetryStrategy | AwsDefaultS3RetryStrategy = ...,
         force_virtual_addressing: bool = False,
         tls_ca_file_path: str | None = None,
     ) -> None: ...

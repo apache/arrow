@@ -343,6 +343,7 @@ def test_invalid_usage() -> None:
         fs.HadoopFileSystem.from_uri(3)  # type: ignore[arg-type]
 
         # S3FileSystem rejects tuples, non-dict mappings, invalid metadata, schemes
+        # and the base retry strategy
         fs.S3FileSystem(
             proxy_options=("http", "localhost", 9090)  # type: ignore[arg-type]
         )
@@ -355,3 +356,6 @@ def test_invalid_usage() -> None:
             default_metadata=["foo", "bar"]  # type: ignore[list-item]
         )
         fs.S3FileSystem(scheme="ftp")  # type: ignore[arg-type]
+        fs.S3FileSystem(
+            retry_strategy=fs.S3RetryStrategy()  # type: ignore[arg-type]
+        )
