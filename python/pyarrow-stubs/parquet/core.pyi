@@ -176,11 +176,11 @@ class ParquetFile:
     ) -> int: ...
 
 class ParquetWriter:
-    flavor: str
+    flavor: str | None
     schema_changed: bool
-    schema: ParquetSchema
+    schema: Schema
     where: str | Path | IO[Any]
-    file_handler: NativeFile | None
+    file_handle: NativeFile | None
     writer: _parquet.ParquetWriter
     is_open: bool
 
