@@ -123,9 +123,8 @@ warn_unused_ignores = true
 # Modules that will be annotated in later PRs (GH-32609). Treat them as Any
 # rather than type checking their sources.
 [[tool.mypy.overrides]]
-module = ["pyarrow._json", "pyarrow.csv", "pyarrow.interchange.*", "pyarrow.ipc"]
+module = ["pyarrow.interchange.*"]
 follow_imports = "skip"
-ignore_missing_imports = true
 
 # Optional dependencies without type hints.
 [[tool.mypy.overrides]]
@@ -155,10 +154,7 @@ reportMissingModuleSource = false
 # Modules that will be annotated in later PRs (GH-32609), and the optional
 # sparse dependency, which has no type hints. Treat them as Any.
 replace-imports-with-any = [
-    "pyarrow._json",
-    "pyarrow.csv",
     "pyarrow.interchange.**",
-    "pyarrow.ipc",
     "sparse",
 ]
 
