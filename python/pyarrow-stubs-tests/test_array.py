@@ -79,6 +79,11 @@ def test_array() -> None:
 
     chunked = pa.chunked_array([[0, 1, 2]])
     check(assert_type(arr.take(chunked), pa.ChunkedArray), pa.ChunkedArray)
+    check(assert_type(arr.fill_null(chunked), pa.ChunkedArray), pa.ChunkedArray)
+    # Object-typed fill value can be ChunkedArray.
+    unknown = cast(object, 0)
+    check(assert_type(arr.fill_null(unknown), pa.Int64Array | pa.ChunkedArray),
+          pa.Int64Array)
     chunked_mask = pa.chunked_array([[True, False, True]])
     check(assert_type(arr.filter(chunked_mask), pa.ChunkedArray), pa.ChunkedArray)
 

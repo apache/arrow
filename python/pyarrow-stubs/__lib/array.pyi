@@ -42,10 +42,12 @@ from pyarrow._stubs_typing import (
     NullEncoding,
     NullPlacement,
     NullSelectionBehavior,
+    NumericLiteral,
     Order,
     SupportsArrowArray,
     SupportsArrowDeviceArray,
     SupportsPyArrowArray,
+    TemporalLiteral,
 )
 from pyarrow.lib import (
     BaseExtensionType,
@@ -207,7 +209,21 @@ class Array(_PandasConvertible[pd.Series]):
     def is_null(self, *, nan_is_null: bool = False) -> BooleanArray: ...
     def is_nan(self) -> BooleanArray: ...
     def is_valid(self) -> BooleanArray: ...
-    def fill_null(self, fill_value: Any) -> Self: ...
+    @overload
+    def fill_null(self, fill_value: ChunkedArray) -> ChunkedArray: ...
+    @overload
+    def fill_null(
+        self,
+        fill_value: Array
+        | Scalar
+        | str
+        | bytes
+        | NumericLiteral
+        | TemporalLiteral
+        | None,
+    ) -> Self: ...
+    @overload
+    def fill_null(self, fill_value: Any) -> Self | ChunkedArray: ...
     @overload
     def __getitem__(self, key: SupportsIndex) -> Scalar: ...
     @overload
