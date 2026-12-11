@@ -164,10 +164,12 @@ class HadoopFileSystem::Impl {
     HdfsPathInfo path_info;
     auto status = GetPathInfoStatus(path, &path_info);
     info.set_path(path);
-    if (status.IsIOError()) {
+    if (status.IsIOError() &&
+        (ErrnoFromStatus(status) == ENOENT || ErrnoFromStatus(status) == ENOTDIR)) {
       info.set_type(FileType::NotFound);
       return info;
     }
+    RETURN_NOT_OK(status);
 
     PathInfoToFileInfo(path_info, &info);
     return info;
@@ -186,7 +188,8 @@ class HadoopFileSystem::Impl {
     std::vector<HdfsPathInfo> children;
     Status st = ListDirectory(path, &children);
     if (!st.ok()) {
-      if (select.allow_not_found) {
+      if (select.allow_not_found &&
+          (ErrnoFromStatus(st) == ENOENT || ErrnoFromStatus(st) == ENOTDIR)) {
         ARROW_ASSIGN_OR_RAISE(auto info, GetFileInfo(path));
         if (info.type() == FileType::NotFound) {
           return Status::OK();
