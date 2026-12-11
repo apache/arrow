@@ -175,14 +175,14 @@ class CompressedInputStream(NativeFile):
     def __init__(
         self,
         stream: StrPath | NativeFile | IOBase | IO[bytes],
-        compression: Literal["bz2", "brotli", "gzip", "lz4", "zstd"],
+        compression: str,
     ) -> None: ...
 
 class CompressedOutputStream(NativeFile):
     def __init__(
         self,
         stream: StrPath | NativeFile | IOBase | IO[bytes],
-        compression: Literal["bz2", "brotli", "gzip", "lz4", "zstd"],
+        compression: str,
     ) -> None: ...
 
 class BufferedInputStream(NativeFile):
@@ -241,20 +241,20 @@ class CacheOptions(_Weakrefable):
 
 class Codec(_Weakrefable):
     def __init__(
-        self, compression: Compression, compression_level: int | None = None
+        self, compression: str, compression_level: int | None = None
     ) -> None: ...
     @staticmethod
     def detect(path: StrPath) -> Codec: ...
     @staticmethod
-    def is_available(compression: Compression) -> bool: ...
+    def is_available(compression: str) -> bool: ...
     @staticmethod
-    def supports_compression_level(compression: Compression) -> bool: ...
+    def supports_compression_level(compression: str) -> bool: ...
     @staticmethod
-    def default_compression_level(compression: Compression) -> int: ...
+    def default_compression_level(compression: str) -> int: ...
     @staticmethod
-    def minimum_compression_level(compression: Compression) -> int: ...
+    def minimum_compression_level(compression: str) -> int: ...
     @staticmethod
-    def maximum_compression_level(compression: Compression) -> int: ...
+    def maximum_compression_level(compression: str) -> int: ...
     @property
     def name(self) -> Compression: ...
     @property
@@ -308,21 +308,21 @@ class Codec(_Weakrefable):
 @overload
 def compress(
     buf: Buffer | bytes | SupportsPyBuffer,
-    codec: Compression = "lz4",
+    codec: str = "lz4",
     asbytes: Literal[False] = False,
     memory_pool: MemoryPool | None = None,
 ) -> Buffer: ...
 @overload
 def compress(
     buf: Buffer | bytes | SupportsPyBuffer,
-    codec: Compression = "lz4",
+    codec: str = "lz4",
     asbytes: Literal[True] = ...,
     memory_pool: MemoryPool | None = None,
 ) -> bytes: ...
 @overload
 def compress(
     buf: Buffer | bytes | SupportsPyBuffer,
-    codec: Compression = "lz4",
+    codec: str = "lz4",
     asbytes: bool = False,
     memory_pool: MemoryPool | None = None,
 ) -> Buffer | bytes: ...
@@ -330,7 +330,7 @@ def compress(
 def decompress(
     buf: Buffer | bytes | SupportsPyBuffer,
     decompressed_size: int | None = None,
-    codec: Compression = "lz4",
+    codec: str = "lz4",
     asbytes: Literal[False] = False,
     memory_pool: MemoryPool | None = None,
 ) -> Buffer: ...
@@ -338,7 +338,7 @@ def decompress(
 def decompress(
     buf: Buffer | bytes | SupportsPyBuffer,
     decompressed_size: int | None = None,
-    codec: Compression = "lz4",
+    codec: str = "lz4",
     asbytes: Literal[True] = ...,
     memory_pool: MemoryPool | None = None,
 ) -> bytes: ...
@@ -346,20 +346,18 @@ def decompress(
 def decompress(
     buf: Buffer | bytes | SupportsPyBuffer,
     decompressed_size: int | None = None,
-    codec: Compression = "lz4",
+    codec: str = "lz4",
     asbytes: bool = False,
     memory_pool: MemoryPool | None = None,
 ) -> Buffer | bytes: ...
 def input_stream(
     source: StrPath | Buffer | memoryview | IOBase | IO[bytes],
-    compression: Literal["detect", "bz2", "brotli", "gzip", "lz4", "zstd"]
-    | None = "detect",
+    compression: str | None = "detect",
     buffer_size: int | None = None,
 ) -> NativeFile: ...
 def output_stream(
     source: StrPath | Buffer | memoryview | IOBase | IO[bytes],
-    compression: Literal["detect", "bz2", "brotli", "gzip", "lz4", "zstd"]
-    | None = "detect",
+    compression: str | None = "detect",
     buffer_size: int | None = None,
 ) -> NativeFile: ...
 

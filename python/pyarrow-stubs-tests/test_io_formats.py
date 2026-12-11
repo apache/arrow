@@ -83,6 +83,9 @@ def test_io_buffers_and_streams() -> None:
 
     stream = pa.input_stream(memoryview(b"abc"), compression=None)
     check(assert_type(stream, pa.NativeFile), pa.NativeFile)
+    # Codec names are case-insensitive
+    gzip_stream = pa.input_stream(memoryview(b"abc"), compression="GZIP")
+    check(assert_type(gzip_stream, pa.NativeFile), pa.NativeFile)
 
 
 def test_buffer_protocol_inputs() -> None:
@@ -299,4 +302,3 @@ def test_invalid_usage() -> None:
         stream = pa.BufferReader(b"abc")
         pa.TransformInputStream(stream, to_str)  # type: ignore[arg-type]
         pa.allocate_buffer("not an int")  # type: ignore[call-overload]
-        pa.compress(b"abc", codec="invalid")  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
