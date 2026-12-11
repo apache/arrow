@@ -680,6 +680,20 @@ def test_allocate_buffer_resizable():
     assert buf.size == 200
 
 
+def test_resize_exported_buffer():
+    # GH-55955
+    buf = pa.allocate_buffer(100, resizable=True)
+    view = memoryview(buf)
+
+    with pytest.raises(BufferError):
+        buf.resize(200)
+    assert buf.size == 100
+
+    view.release()
+    buf.resize(200)
+    assert buf.size == 200
+
+
 @pytest.mark.numpy
 def test_non_cpu_buffer(pickle_module):
     cuda = pytest.importorskip("pyarrow.cuda", exc_type=ImportError)

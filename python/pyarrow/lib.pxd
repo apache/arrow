@@ -17,6 +17,7 @@
 
 # cython: language_level = 3
 
+cimport cython
 from cpython cimport PyObject
 from cpython.slice cimport PySlice_Check
 
@@ -589,9 +590,13 @@ cdef class Buffer(_Weakrefable):
 
     cdef void init(self, const shared_ptr[CBuffer]& buffer)
     cdef getitem(self, int64_t i)
+    cdef int _fill_buffer(self, Py_buffer* buffer, int flags) except -1
 
 
 cdef class ResizableBuffer(Buffer):
+    cdef:
+        cython.pymutex lock
+        Py_ssize_t exports
 
     cdef void init_rz(self, const shared_ptr[CResizableBuffer]& buffer)
 
