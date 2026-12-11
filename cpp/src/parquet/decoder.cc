@@ -726,7 +726,7 @@ inline int PlainDecoder<FLBAType>::DecodeArrow(
                    [&](int64_t position, int64_t run_length, bool is_valid) {
                      if (is_valid) {
                        for (int64_t i = 0; i < run_length; ++i) {
-                         RETURN_NOT_OK(builder->Append(data_));
+                         RETURN_NOT_OK(builder->Append(data_ + i * byte_width));
                        }
                        data_ += run_length * byte_width;
                      } else {

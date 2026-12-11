@@ -214,7 +214,7 @@ create_package_with_all_dependencies <- function(dest_file = NULL, source_file =
   utils::untar(source_file, exdir = untar_dir)
   tools_dir <- file.path(normalizePath(untar_dir, winslash = "/"), "arrow/tools")
   download_dependencies_sh <- file.path(tools_dir, "download_dependencies_R.sh")
-  # If you change this path, also need to edit nixlibs.R
+  # If you change this path, also need to edit get-libarrow.R
   download_dir <- file.path(tools_dir, "thirdparty_dependencies")
   dir.create(download_dir)
   download_script <- tempfile(fileext = ".R")

@@ -23,8 +23,8 @@ TESTING <- TRUE
 # The functions use `on_macos` from the env they were sourced in, so we need tool
 # explicitly set it in that environment.
 # We capture.output for a cleaner testthat output.
-nixlibs_env <- environment()
-capture.output(source("nixlibs.R", local = nixlibs_env))
+get_libarrow_env <- environment()
+capture.output(source("get-libarrow.R", local = get_libarrow_env))
 
 test_that("identify_binary() based on LIBARROW_BINARY", {
   expect_null(identify_binary("FALSE"))
@@ -72,7 +72,7 @@ test_that("has_binary_sysreqs", {
     "Found libcurl and OpenSSL >= 3.0",
   )
 
-  nixlibs_env$on_macos <- FALSE
+  get_libarrow_env$on_macos <- FALSE
   expect_output(
     expect_false(
       has_binary_sysreqs(compile_test_program(
@@ -84,7 +84,7 @@ test_that("has_binary_sysreqs", {
 })
 
 test_that("select_binary() with test program", {
-  nixlibs_env$on_macos <- FALSE
+  get_libarrow_env$on_macos <- FALSE
   expect_output(
     expect_identical(
       select_binary("linux", "x86_64", "int a;"),
@@ -109,7 +109,7 @@ test_that("select_binary() with test program", {
     ),
     "Found libcurl and OpenSSL >= 3.0"
   )
-  nixlibs_env$on_macos <- TRUE
+  get_libarrow_env$on_macos <- TRUE
   expect_output(
     expect_identical(
       select_binary("darwin", "x86_64", "int a;"),
@@ -153,7 +153,7 @@ test_that("select_binary() with test program", {
 test_that("check_allowlist", {
   # because we read from a file when we can't get the allow list from github,
   # we need to make sure we are in the same directory as we would be when building
-  # (which is one level higher, so we can find `tools/nixlibs.R`)
+  # (which is one level higher, so we can find `tools/get-libarrow.R`)
   # TODO: it's possible that we don't want to run this whole file in that directory
   # like we do currently.
   withr::local_dir("..")
@@ -275,11 +275,11 @@ local_vendored_dependencies <- function(vendored, expected, env = parent.frame()
   list(vendored_dir = vendored_dir, src_dir = src_dir)
 }
 
-# Temporarily replace a variable in nixlibs_env
+# Temporarily replace a variable in get_libarrow_env
 local_binding <- function(name, value, env = parent.frame()) {
-  original <- nixlibs_env[[name]]
-  assign(name, value, envir = nixlibs_env)
-  withr::defer(assign(name, original, envir = nixlibs_env), envir = env)
+  original <- get_libarrow_env[[name]]
+  assign(name, value, envir = get_libarrow_env)
+  withr::defer(assign(name, original, envir = get_libarrow_env), envir = env)
 }
 
 test_that("usable_vendored_dependencies()", {
@@ -357,7 +357,7 @@ test_that("LIBARROW_VENDORED_DEPS sets use_vendored_deps", {
     withr::with_envvar(c(LIBARROW_VENDORED_DEPS = value), {
       env <- new.env()
       env$TESTING <- TRUE
-      capture.output(source("nixlibs.R", local = env))
+      capture.output(source("get-libarrow.R", local = env))
       env$use_vendored_deps
     })
   }
@@ -488,11 +488,24 @@ test_that("turn_off_unvendored_features()", {
   )
 })
 
-test_that("identify_binary() picks the Windows binary by R version", {
+test_that("identify_binary() picks the Windows binary by R version and architecture", {
   local_binding("on_windows", TRUE)
   local_binding("VERSION_22_OR_LATER", TRUE)
 
-  expect_identical(identify_binary(r_version = "4.3.3"), "windows-x86_64-rtools40")
-  expect_identical(identify_binary(r_version = "4.4.0"), "windows-x86_64-rtools45")
-  expect_identical(identify_binary(r_version = "4.6.0"), "windows-x86_64-rtools45")
+  expect_identical(
+    identify_binary(r_version = "4.3.3", arch = "x86_64"),
+    "windows-x86_64-rtools40"
+  )
+  expect_identical(
+    identify_binary(r_version = "4.4.0", arch = "x86_64"),
+    "windows-x86_64-rtools45"
+  )
+  expect_identical(
+    identify_binary(r_version = "4.6.0", arch = "x86_64"),
+    "windows-x86_64-rtools45"
+  )
+  expect_identical(
+    identify_binary(r_version = "4.6.0", arch = "aarch64"),
+    "windows-arm64-rtools45"
+  )
 })
