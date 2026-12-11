@@ -179,7 +179,7 @@ class ParquetWriter:
     flavor: str | None
     schema_changed: bool
     schema: Schema
-    where: str | Path | IO[Any]
+    where: str | Path | IO[Any] | NativeFile
     file_handle: NativeFile | None
     writer: _parquet.ParquetWriter
     is_open: bool
@@ -191,7 +191,7 @@ class ParquetWriter:
         filesystem: _SupportedFileSystem | None = None,
         flavor: str | None = None,
         version: Literal["1.0", "2.4", "2.6"] = ...,
-        use_dictionary: bool = True,
+        use_dictionary: bool | list[str] = True,
         compression: _Compression | dict[str, _Compression] = "snappy",
         write_statistics: bool | list[str] = True,
         use_deprecated_int96_timestamps: bool | None = None,
@@ -327,7 +327,7 @@ def write_table(
     where: str | Path | NativeFile | IO[Any],
     row_group_size: int | None = None,
     version: Literal["1.0", "2.4", "2.6"] = "2.6",
-    use_dictionary: bool = True,
+    use_dictionary: bool | list[str] = True,
     compression: _Compression | dict[str, _Compression] = "snappy",
     write_statistics: bool | list[str] = True,
     use_deprecated_int96_timestamps: bool | None = None,

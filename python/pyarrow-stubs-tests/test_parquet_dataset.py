@@ -32,7 +32,7 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     pytest.importorskip("pyarrow._dataset")
     table = pa.table({"a": [1, 2, 3], "b": ["x", "y", "z"]})
     path = tmp_path / "data.parquet"
-    with pq.ParquetWriter(path, table.schema) as writer:
+    with pq.ParquetWriter(path, table.schema, use_dictionary=["b"]) as writer:
         check(assert_type(writer.schema, pa.Schema), pa.Schema)
         check(assert_type(writer.file_handle, pa.NativeFile | None), pa.NativeFile)
         check(assert_type(writer.flavor, str | None), type(None))
