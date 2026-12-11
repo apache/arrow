@@ -1613,6 +1613,8 @@ services:
     shm_size: *shm-size
     environment:
       <<: [*common, *ccache, *sccache]
+      # multidict >= 7 C extension segfaults on the debug CPython build
+      MULTIDICT_NO_EXTENSIONS: 1
       PYTEST_ARGS:  # inherit
     volumes: *conda-volumes
     command: *python-conda-command
