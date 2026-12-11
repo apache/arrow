@@ -206,6 +206,11 @@ def test_metadata_mappings() -> None:
     check(assert_type(from_dict, pa.Table), pa.Table)
     check(assert_type(from_rows, pa.RecordBatch), pa.RecordBatch)
 
+    mixed_meta: dict[str, str | bytes] = {"text": "v", "binary": b"v"}
+    from_arrays = pa.Table.from_arrays([pa.array([1])], names=["a"],
+                                       metadata=mixed_meta)
+    check(assert_type(from_arrays, pa.Table), pa.Table)
+
     replacement = MappingProxyType({"k": "updated"})
     check(assert_type(table.replace_schema_metadata(replacement), pa.Table), pa.Table)
     check(assert_type(batch.replace_schema_metadata(replacement), pa.RecordBatch),
