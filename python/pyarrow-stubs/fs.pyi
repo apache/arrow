@@ -50,7 +50,6 @@ from pyarrow._s3fs import (
     resolve_s3_region as resolve_s3_region,
 )
 from pyarrow._stubs_typing import MetadataMapping
-from pyarrow.lib import KeyValueMetadata
 
 _SupportedFileSystem: TypeAlias = AbstractFileSystem | FileSystem
 _FileT = TypeVar("_FileT")
@@ -102,8 +101,8 @@ class FSSpecHandler(FileSystemHandler):
     def open_input_stream(self, path: str) -> NativeFile: ...
     def open_input_file(self, path: str) -> NativeFile: ...
     def open_output_stream(
-        self, path: str, metadata: MetadataMapping | KeyValueMetadata | None
+        self, path: str, metadata: MetadataMapping | None
     ) -> NativeFile: ...
     def open_append_stream(
-        self, path: str, metadata: MetadataMapping | KeyValueMetadata | None
+        self, path: str, metadata: MetadataMapping | None
     ) -> NativeFile: ...

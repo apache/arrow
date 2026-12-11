@@ -26,7 +26,7 @@ from _typeshed import StrPath
 # when imported through pyarrow.lib.
 from pyarrow.__lib.io import NativeFile
 from pyarrow._stubs_typing import KeyValueMetadataInput, MetadataMapping
-from pyarrow.lib import KeyValueMetadata, _Weakrefable
+from pyarrow.lib import _Weakrefable
 
 class FileType(enum.IntEnum):
     NotFound = 0
@@ -112,14 +112,14 @@ class FileSystem(_Weakrefable):
         path: str,
         compression: str | None = "detect",
         buffer_size: int | None = None,
-        metadata: KeyValueMetadataInput | KeyValueMetadata | None = None,
+        metadata: KeyValueMetadataInput | None = None,
     ) -> NativeFile: ...
     def open_append_stream(
         self,
         path: str,
         compression: str | None = "detect",
         buffer_size: int | None = None,
-        metadata: KeyValueMetadataInput | KeyValueMetadata | None = None,
+        metadata: KeyValueMetadataInput | None = None,
     ) -> NativeFile: ...
     def normalize_path(self, path: str) -> str: ...
 
@@ -168,11 +168,11 @@ class FileSystemHandler(ABC):
     def open_input_file(self, path: str) -> NativeFile: ...
     @abstractmethod
     def open_output_stream(
-        self, path: str, metadata: MetadataMapping | KeyValueMetadata | None
+        self, path: str, metadata: MetadataMapping | None
     ) -> NativeFile: ...
     @abstractmethod
     def open_append_stream(
-        self, path: str, metadata: MetadataMapping | KeyValueMetadata | None
+        self, path: str, metadata: MetadataMapping | None
     ) -> NativeFile: ...
     @abstractmethod
     def normalize_path(self, path: str) -> str: ...

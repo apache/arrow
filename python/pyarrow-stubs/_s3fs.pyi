@@ -20,7 +20,6 @@ from typing import Any, Literal
 
 from pyarrow._fs import FileSystem
 from pyarrow._stubs_typing import KeyValueMetadataInput
-from pyarrow.lib import KeyValueMetadata
 
 class S3LogLevel(enum.IntEnum):
     Off = 0
@@ -60,7 +59,7 @@ class S3FileSystem(FileSystem):
         scheme: Literal["http", "https"] | None = None,
         endpoint_override: str | None = None,
         background_writes: bool = True,
-        default_metadata: KeyValueMetadataInput | KeyValueMetadata | None = None,
+        default_metadata: KeyValueMetadataInput | None = None,
         role_arn: str | None = None,
         session_name: str | None = None,
         external_id: str | None = None,

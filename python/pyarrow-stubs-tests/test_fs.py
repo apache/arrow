@@ -33,7 +33,6 @@ _Metadata: TypeAlias = (
     Mapping[str, str | bytes]
     | Mapping[bytes, str | bytes]
     | Mapping[str | bytes, str | bytes]
-    | pa.KeyValueMetadata
 )
 
 
@@ -231,8 +230,14 @@ def test_fsspec_handler() -> None:
     check(assert_type(pyfs, fs.PyFileSystem), fs.PyFileSystem)
     check(assert_type(handler.get_type_name(), str), str)
 
-    with handler.open_output_stream("test.bin", metadata={}) as out:
+    handler.create_dir("sub", recursive=True)
+    with handler.open_output_stream("sub/test.bin", metadata={}) as out:
         out.write(b"data")
+    with handler.open_append_stream(
+        "sub/test.bin", metadata=pa.KeyValueMetadata({"k": "v"})
+    ) as app:
+        app.write(b"!")
+    handler.delete_dir_contents("sub")
 
     if TYPE_CHECKING:
         _: Hashable = handler  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501

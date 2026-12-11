@@ -20,7 +20,6 @@ from typing import Literal
 
 from pyarrow._fs import FileSystem
 from pyarrow._stubs_typing import KeyValueMetadataInput
-from pyarrow.lib import KeyValueMetadata
 
 class GcsFileSystem(FileSystem):
     def __init__(
@@ -33,7 +32,7 @@ class GcsFileSystem(FileSystem):
         default_bucket_location: str = "US",
         scheme: Literal["http", "https"] | None = None,
         endpoint_override: str | None = None,
-        default_metadata: KeyValueMetadataInput | KeyValueMetadata | None = None,
+        default_metadata: KeyValueMetadataInput | None = None,
         retry_time_limit: dt.timedelta | None = None,
         project_id: str | None = None,
     ) -> None: ...
