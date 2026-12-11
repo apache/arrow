@@ -292,22 +292,18 @@ def test_feather() -> None:
 
 
 def test_orc() -> None:
-    pytest.importorskip("pyarrow._orc")
-    from pyarrow._orc import ORCReader, ORCWriter
+    pytest.importorskip("pyarrow.orc")
+    from pyarrow import orc
 
     table = pa.table({"a": [1, 2]})
     sink = io.BytesIO()
-    writer = ORCWriter()
-    writer.open(sink)
-    writer.write(table)
-    writer.close()
+    orc.write_table(table, sink)
 
-    reader = ORCReader()
-    reader.open(pa.py_buffer(sink.getvalue()))
+    orc_file = orc.ORCFile(pa.py_buffer(sink.getvalue()))
     # Unknown writers are reported by their numeric ID
-    check(assert_type(reader.writer(), str | int), str)
-    check(assert_type(reader.serialized_file_tail(), bytes), bytes)
-    check(assert_type(reader.metadata(), pa.KeyValueMetadata), pa.KeyValueMetadata)
+    check(assert_type(orc_file.writer, str | int), str)
+    check(assert_type(orc_file.metadata, pa.KeyValueMetadata), pa.KeyValueMetadata)
+    check(assert_type(orc_file.read(), pa.Table), pa.Table)
 
 
 def test_invalid_usage() -> None:
