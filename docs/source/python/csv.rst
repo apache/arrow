@@ -203,22 +203,26 @@ Character encoding
 ------------------
 
 By default, CSV files are expected to be encoded in UTF8.  Non-UTF8 data
-is accepted for ``binary`` columns.  The encoding can be changed using
-the :class:`ReadOptions` class:
+is accepted for ``binary`` columns.  To read a file in a known encoding, set
+:attr:`ReadOptions.encoding`.
+
+Download the `four-row CP932 CSV
+<https://spreadsheettoapp.ai/examples/japanese-order-csv/orders-cp932.csv>`_
+to try this example. The file contains a quoted multiline memo and order IDs
+with leading zeros:
 
 .. code-block:: python
 
-   >>> table = csv.read_csv('tips.csv.gz', read_options=csv.ReadOptions(
-   ...    column_names=["n_legs", "entry"],
-   ...    skip_rows=1
-   ... ))
-   >>> table
-   pyarrow.Table
-   n_legs: int64
-   entry: string
-   ----
-   n_legs: [[1,2,3]]
-   entry: [["a","b","c"]]
+   >>> table = csv.read_csv(
+   ...     "orders-cp932.csv",
+   ...     read_options=csv.ReadOptions(encoding="cp932"),
+   ...     parse_options=csv.ParseOptions(newlines_in_values=True),
+   ...     convert_options=csv.ConvertOptions(column_types={"注文ID": pa.string()}),
+   ... )  # doctest: +SKIP
+   >>> table["注文ID"].to_pylist()  # doctest: +SKIP
+   ['0007', '7', '0102', '0088']
+   >>> table["メモ"][-1].as_py()  # doctest: +SKIP
+   '髙台'
 
 Available read options are:
 
