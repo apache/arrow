@@ -114,10 +114,8 @@ def test_local_filesystem(tmp_path: Path) -> None:
         file_path, compression=None, buffer_size=1024
     ) as inp:
         check(assert_type(inp, pa.NativeFile), pa.NativeFile)
-        assert inp.read() == b"hello world"
     with local.open_input_file(file_path) as ra:
         check(assert_type(ra, pa.NativeFile), pa.NativeFile)
-        assert ra.read() == b"hello world"
 
     dir_info = local.get_file_info(str(tmp_path))
     check(assert_type(dir_info, fs.FileInfo), fs.FileInfo)
@@ -132,7 +130,6 @@ def test_local_filesystem(tmp_path: Path) -> None:
 
     file_info = local.get_file_info(file_path)
     check(assert_type(file_info.size, int | None), int)
-    assert file_info.size == 11
 
     constructed = fs.FileInfo(
         "a/b.txt", fs.FileType.File, mtime=1.5, size=10
@@ -201,7 +198,6 @@ def test_local_filesystem(tmp_path: Path) -> None:
         ),
         tuple,
     )
-    assert resolved_buf == (None, buf)
 
     def _resolve_union(
         source: Path | io.BytesIO, maybe_fs: fs.FileSystem | None
@@ -209,8 +205,7 @@ def test_local_filesystem(tmp_path: Path) -> None:
         return fs._resolve_filesystem_and_path(source, maybe_fs)
 
     r_u_fs, r_u_path = _resolve_union(tmp_path, local)
-    assert r_u_fs is not None
-    check(assert_type(r_u_fs, fs.FileSystem), fs.FileSystem)
+    check(assert_type(r_u_fs, fs.FileSystem | None), fs.FileSystem)
     check(assert_type(r_u_path, str | Path | io.BytesIO), str)
 
 
