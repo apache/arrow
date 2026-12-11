@@ -16,13 +16,14 @@
 # under the License.
 
 """
-Extract docstrings from pyarrow runtime and insert them into stub files.
+Extract docstrings from the pyarrow runtime and insert them into stub files.
 
 Usage:
     python scripts/update_stub_docstrings.py <install_prefix> <source_dir>
 """
 
 import argparse
+import ast
 import importlib
 import inspect
 import os
@@ -30,172 +31,259 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
-from textwrap import indent
 
-import libcst
-from libcst import matchers as m
+SKIP_STUBS = frozenset({"_stubs_typing.pyi"})
 
 
-def _resolve_object(module, path):
-    """Resolve an object by dotted path from a module."""
-    if not path:
-        return module, None, module.__name__
+def _get_docstring(parent, name):
+    """Return (runtime_obj, cleaned_docstring) for `name` on `parent`."""
+    if isinstance(parent, type) and name.startswith("__") and not name.endswith("__"):
+        lookup = f"_{parent.__name__.lstrip('_')}{name}"
+    else:
+        lookup = name
 
-    parts = path.split(".")
-    parent = None
-    obj = module
+    try:
+        obj = inspect.unwrap(inspect.getattr_static(parent, lookup))
+    except Exception:
+        return None, None
 
-    for part in parts:
-        parent = obj
-        try:
-            obj = getattr(obj, part)
-        except AttributeError:
-            try:
-                obj = vars(parent).get(part)
-                if obj is not None:
-                    continue
-            except TypeError:
-                pass
-            return None, None, None
+    doc = getattr(obj, "__doc__", None)
+    if not isinstance(doc, str):
+        return obj, None
 
-    return obj, parent, getattr(obj, "__name__", parts[-1])
+    # Skip boilerplate docstrings inherited from `object` or `type(obj)`.
+    if isinstance(parent, type) and name in object.__dict__:
+        if doc == getattr(object.__dict__[name], "__doc__", None):
+            return obj, None
+    if obj is not type and doc == getattr(type(obj), "__doc__", None):
+        return obj, None
 
-
-def _get_docstring(name, module, indentation):
-    """Extract and format a docstring for insertion into a stub file."""
-    obj, parent, obj_name = _resolve_object(module, name)
-    if obj is None:
-        print(f"{name} not found in {module.__name__}")
-        return None
-
-    docstring = inspect.getdoc(obj)
-    if not docstring:
-        return None
-
-    # Remove signature prefix
-    parent_name = getattr(parent, "__name__", None) if parent else None
-    if docstring.startswith(obj_name) or (
-        parent_name and docstring.startswith(f"{parent_name}.{obj_name}")
+    cleaned = inspect.cleandoc(doc)
+    # Strip Cython's embedded signature header when built without
+    # `embedsignature.format=clinic`.
+    doc_lines = cleaned.splitlines()
+    parent_name = getattr(parent, "__name__", None)
+    prefixes = (f"{name}(",) + ((f"{parent_name}.{name}(",) if parent_name else ())
+    if (
+        doc_lines
+        and doc_lines[0].startswith(prefixes)
+        and (len(doc_lines) == 1 or doc_lines[1] == "")
     ):
-        docstring = "\n".join(docstring.splitlines()[2:])
+        cleaned = "\n".join(doc_lines[2:]).strip()
 
-    # Skip empty docstrings
-    if not docstring.strip():
-        return None
-
-    prefix = "    " * indentation
-    return '"""\n' + indent(docstring + '\n"""', prefix)
+    return obj, (cleaned or None)
 
 
-class DocstringInserter(libcst.CSTTransformer):
-    """CST transformer that inserts docstrings into stub file nodes."""
+def _format_docstring(doc, indent):
+    """Format a cleaned docstring as an indented triple-quoted string literal."""
+    escaped = "".join(
+        c if c in ("\n", "\t") or (c.isprintable() and c != "\\")
+        else c.encode("unicode_escape").decode("ascii")
+        for c in doc
+    )
+    if '"""' not in escaped:
+        quote = '"""'
+    elif "'''" not in escaped:
+        quote = "'''"
+    else:
+        return f"{indent}{doc!r}"
 
-    def __init__(self, module, namespace):
-        self.module = module
-        self.base_namespace = namespace
-        self.stack = []
-        self.indentation = 0
+    if escaped.endswith(quote[0]):
+        escaped = escaped[:-1] + "\\" + escaped[-1]
+    if "\n" not in escaped:
+        return f"{indent}{quote}{escaped}{quote}"
 
-    def _full_name(self):
-        name = ".".join(self.stack)
-        return f"{self.base_namespace}.{name}" if self.base_namespace else name
+    body = "\n".join(
+        f"{indent}{line}" if line else "" for line in escaped.splitlines()
+    )
+    return f"{indent}{quote}\n{body}\n{indent}{quote}"
 
-    def leave_Module(self, original_node, updated_node):
-        new_body = []
-        clone_matcher = m.SimpleStatementLine(
-            body=[m.Assign(value=m.Call(func=m.Name(value="_clone_signature"))),
-                  m.ZeroOrMore()]
-        )
-        for stmt in updated_node.body:
-            new_body.append(stmt)
-            if m.matches(stmt, clone_matcher):
-                name = stmt.body[0].targets[0].target.value
-                if self.base_namespace:
-                    name = f"{self.base_namespace}.{name}"
-                docstring = _get_docstring(name, self.module, 0)
-                if docstring:
-                    new_body.append(libcst.SimpleStatementLine(
-                        body=[libcst.Expr(value=libcst.SimpleString(docstring))]))
-        return updated_node.with_changes(body=new_body)
 
-    def visit_ClassDef(self, node):
-        self.stack.append(node.name.value)
-        self.indentation += 1
+def _indent(line):
+    return line[:len(line) - len(line.lstrip(" \t"))]
 
-    def leave_ClassDef(self, original_node, updated_node):
-        name = self._full_name()
-        docstring = _get_docstring(name, self.module, self.indentation)
 
-        if docstring:
-            ellipsis_class = m.ClassDef(body=m.IndentedBlock(body=[
-                m.SimpleStatementLine(body=[
-                    m.Expr(m.Ellipsis()), m.ZeroOrMore()]), m.ZeroOrMore()]))
-            func_class = m.ClassDef(body=m.IndentedBlock(
-                body=[m.FunctionDef(), m.ZeroOrMore()]))
+def _first_line(stmt):
+    first = stmt.decorator_list[0] if getattr(stmt, "decorator_list", None) else stmt
+    return first.lineno - 1
 
-            if m.matches(updated_node, ellipsis_class):
-                updated_node = updated_node.deep_replace(
-                    updated_node.body.body[0].body[0].value,
-                    libcst.SimpleString(value=docstring))
-            elif m.matches(updated_node, func_class):
-                docstring_stmt = libcst.SimpleStatementLine(
-                    body=[libcst.Expr(value=libcst.SimpleString(value=docstring))])
-                updated_node = updated_node.with_changes(
-                    body=updated_node.body.with_changes(
-                        body=[docstring_stmt] + list(updated_node.body.body)))
 
-        self.stack.pop()
-        self.indentation -= 1
-        return updated_node
+def _is_ellipsis(node):
+    return (
+        isinstance(node, ast.Expr)
+        and isinstance(node.value, ast.Constant)
+        and node.value.value is Ellipsis
+    )
 
-    def visit_FunctionDef(self, node):
-        self.stack.append(node.name.value)
-        self.indentation += 1
 
-    def leave_FunctionDef(self, original_node, updated_node):
-        name = self._full_name()
-        ellipsis_func = m.FunctionDef(
-            body=m.SimpleStatementSuite(body=[m.Expr(m.Ellipsis())]))
+def _is_str_stmt(node):
+    return (
+        isinstance(node, ast.Expr)
+        and isinstance(node.value, ast.Constant)
+        and isinstance(node.value.value, str)
+    )
 
-        if m.matches(original_node, ellipsis_func):
-            docstring = _get_docstring(name, self.module, self.indentation)
-            if docstring:
-                docstring_stmt = libcst.SimpleStatementLine(
-                    body=[libcst.Expr(value=libcst.SimpleString(value=docstring))])
-                updated_node = updated_node.with_changes(
-                    body=libcst.IndentedBlock(body=[docstring_stmt]))
 
-        self.stack.pop()
-        self.indentation -= 1
-        return updated_node
+def _is_clone_signature(stmt):
+    return (
+        isinstance(stmt, ast.Assign)
+        and len(stmt.targets) == 1
+        and isinstance(stmt.targets[0], ast.Name)
+        and isinstance(stmt.value, ast.Call)
+        and isinstance(stmt.value.func, ast.Name)
+        and stmt.value.func.id == "_clone_signature"
+    )
+
+
+def _add_docstrings_to_source(source, runtime_module, *, include_module_doc=True):
+    """Insert runtime docstrings into stub `source` without reformatting it."""
+    tree = ast.parse(source)
+    lines = source.splitlines(keepends=True)
+    edits = []  # (start_line, end_line, replacement_lines)
+    added = 0
+
+    def insert_def_doc(node, doc):
+        nonlocal added
+        body0 = node.body[0]
+        idx = _first_line(body0)
+        raw = lines[idx].encode("utf-8")
+        before = raw[:body0.col_offset].decode("utf-8")
+
+        if before.rstrip().endswith(":"):
+            if len(node.body) != 1 or not _is_ellipsis(body0):
+                return
+            after = raw[body0.end_col_offset:].decode("utf-8")
+            if not after.endswith("\n"):
+                after += "\n"
+            indent = _indent(lines[node.lineno - 1]) + "    "
+            edits.append((idx, idx + 1, [
+                f"{before.rstrip()}{after}",
+                f"{_format_docstring(doc, indent)}\n",
+            ]))
+        else:
+            doc_line = f"{_format_docstring(doc, _indent(lines[idx]))}\n"
+            if len(node.body) == 1 and _is_ellipsis(body0):
+                edits.append((idx, idx + 1, [doc_line]))
+            else:
+                edits.append((idx, idx, [doc_line]))
+        added += 1
+
+    def visit_suite(body, parent):
+        nonlocal added
+        seen_funcs = set()
+        for i, stmt in enumerate(body):
+            next_stmt = body[i + 1] if i + 1 < len(body) else None
+            if isinstance(stmt, ast.ClassDef):
+                obj, doc = _get_docstring(parent, stmt.name)
+                if obj is None:
+                    continue
+                if doc and ast.get_docstring(stmt, clean=False) is None:
+                    insert_def_doc(stmt, doc)
+                visit_suite(stmt.body, obj)
+            elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if stmt.name in seen_funcs:
+                    continue
+                seen_funcs.add(stmt.name)
+                _, doc = _get_docstring(parent, stmt.name)
+                if doc and ast.get_docstring(stmt, clean=False) is None:
+                    insert_def_doc(stmt, doc)
+            elif _is_clone_signature(stmt) and not (
+                next_stmt is not None and _is_str_stmt(next_stmt)
+            ):
+                _, doc = _get_docstring(parent, stmt.targets[0].id)
+                if doc:
+                    end_idx = stmt.end_lineno
+                    if not lines[end_idx - 1].endswith("\n"):
+                        lines[end_idx - 1] += "\n"
+                    indent = _indent(lines[stmt.lineno - 1])
+                    edits.append((end_idx, end_idx, [
+                        f"{_format_docstring(doc, indent)}\n",
+                    ]))
+                    added += 1
+
+    mod_doc = getattr(runtime_module, "__doc__", None) if include_module_doc else None
+    if isinstance(mod_doc, str) and ast.get_docstring(tree, clean=False) is None:
+        cleaned = inspect.cleandoc(mod_doc)
+        if cleaned:
+            idx = _first_line(tree.body[0]) if tree.body else len(lines)
+            edits.append((idx, idx, [f"{_format_docstring(cleaned, '')}\n\n"]))
+            added += 1
+
+    visit_suite(tree.body, runtime_module)
+
+    for start, end, replacement in sorted(
+        edits, key=lambda e: (e[0], e[1]), reverse=True
+    ):
+        lines[start:end] = replacement
+
+    updated = "".join(lines)
+    ast.parse(updated)
+    return updated, added
+
+
+def _module_name_for_stub(stub_file, stubs_dir):
+    parts = list(stub_file.relative_to(stubs_dir).with_suffix("").parts)
+    if parts[0] == "__lib":
+        return "pyarrow.lib"
+    if parts[-1] == "__init__":
+        parts.pop()
+    return ".".join(["pyarrow", *parts])
+
+
+def _is_unbuilt_optional_extension(exc, pyarrow_dir):
+    """Return True if ModuleNotFoundError is for an optional pyarrow._* extension
+    whose compiled binary is not present in `pyarrow_dir`."""
+    missing = exc.name or ""
+    if not missing.startswith("pyarrow._"):
+        return False
+    ext_name = missing.removeprefix("pyarrow.")
+    return not any(
+        p.suffix not in (".py", ".pyi")
+        for p in pyarrow_dir.glob(f"{ext_name}.*")
+    )
 
 
 def add_docstrings_to_stubs(stubs_dir):
-    """Update all stub files in stubs_dir with docstrings from pyarrow runtime."""
+    """Update all stub files in stubs_dir with docstrings from the pyarrow runtime."""
     stubs_dir = Path(stubs_dir)
-    print(f"Updating stub docstrings in: {stubs_dir}")
+    import pyarrow.lib
 
-    pyarrow = importlib.import_module("pyarrow")
+    pyarrow_dir = Path(pyarrow.lib.__file__).resolve().parent
+    print(f"Adding docstrings to the stubs in {stubs_dir} from {pyarrow.lib.__file__}")
 
-    for stub_file in sorted(stubs_dir.rglob('*.pyi')):
-        if stub_file.name == "_stubs_typing.pyi":
+    total = 0
+    lib_docs = 0
+    for stub_file in sorted(stubs_dir.rglob("*.pyi")):
+        if stub_file.name in SKIP_STUBS:
             continue
 
-        module_name = stub_file.stem
-        if stub_file.parent.name == "__lib":
-            namespace = "lib"
-        elif stub_file.parent.name in ("parquet", "interchange"):
-            namespace = (stub_file.parent.name if module_name == "__init__"
-                         else f"{stub_file.parent.name}.{module_name}")
-        elif module_name == "__init__":
-            namespace = ""
-        else:
-            namespace = module_name
+        rel = stub_file.relative_to(stubs_dir)
+        module_name = _module_name_for_stub(stub_file, stubs_dir)
+        try:
+            runtime_module = importlib.import_module(module_name)
+        except ModuleNotFoundError as exc:
+            if _is_unbuilt_optional_extension(exc, pyarrow_dir):
+                print(f"  {rel} -> skipped (optional extension {exc.name} not built)")
+                continue
+            raise
 
-        print(f"  {stub_file.name} -> {namespace or '(root)'}")
-        tree = libcst.parse_module(stub_file.read_text(encoding="utf-8"))
-        modified = tree.visit(DocstringInserter(pyarrow, namespace))
-        stub_file.write_text(modified.code, encoding="utf-8")
+        source = stub_file.read_text(encoding="utf-8")
+        is_split_lib = rel.parts[0] == "__lib"
+        updated, count = _add_docstrings_to_source(
+            source, runtime_module, include_module_doc=not is_split_lib
+        )
+        stub_file.write_text(updated, encoding="utf-8")
+        print(f"  {rel} -> {module_name} ({count})")
+        total += count
+        if module_name == "pyarrow.lib":
+            lib_docs += count
+
+    if lib_docs == 0 or total == 0:
+        raise RuntimeError(
+            f"Docstring injection produced too few docstrings "
+            f"(pyarrow.lib={lib_docs}, total={total})"
+        )
+    return total
 
 
 def _link_or_copy(source, destination):
