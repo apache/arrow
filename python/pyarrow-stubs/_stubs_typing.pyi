@@ -98,7 +98,8 @@ _AggregationPrefixed: TypeAlias = Literal[
 ]
 AggregationName: TypeAlias = _Aggregation | _AggregationPrefixed | str
 
-Mask: TypeAlias = Sequence[bool | None] | NDArray[np.bool_] | Array | ChunkedArray
+NonChunkedMask: TypeAlias = Sequence[bool | None] | NDArray[np.bool_] | Array
+Mask: TypeAlias = NonChunkedMask | ChunkedArray
 NonChunkedIndices: TypeAlias = Sequence[int | None] | NDArray[np.integer[Any]] | Array
 Indices: TypeAlias = NonChunkedIndices | ChunkedArray
 

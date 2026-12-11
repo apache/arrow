@@ -79,6 +79,8 @@ def test_array() -> None:
 
     chunked = pa.chunked_array([[0, 1, 2]])
     check(assert_type(arr.take(chunked), pa.ChunkedArray), pa.ChunkedArray)
+    chunked_mask = pa.chunked_array([[True, False, True]])
+    check(assert_type(arr.filter(chunked_mask), pa.ChunkedArray), pa.ChunkedArray)
 
 
 def test_array_constructors() -> None:
@@ -301,7 +303,7 @@ def test_invalid_usage() -> None:
         # Arrays define __eq__ but not __hash__, hence unhashable at runtime
         _: Hashable = arr  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
         arr.sort(null_placement="first")  # type: ignore[arg-type]
-        arr.filter([True], null_selection_behavior="keep")  # type: ignore[arg-type]
+        arr.filter([True], null_selection_behavior="keep")  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
         arr.dictionary_encode("drop")  # type: ignore[arg-type]
         arr.to_pylist(maps_as_pydicts="loose")  # type: ignore[arg-type]
         # Generators aren't accepted, only Sequences
