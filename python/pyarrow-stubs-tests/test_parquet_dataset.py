@@ -50,6 +50,19 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     check(assert_type(dset.schema, pa.Schema), pa.Schema)
     check(assert_type(dset.to_table(), pa.Table), pa.Table)
 
+    ipc_fragment = ds.IpcFileFormat().make_fragment(pa.py_buffer(b""))
+    check(assert_type(ipc_fragment, ds.FileFragment), ds.FileFragment)
+
+    with path.open("rb") as source:
+        fragment = ds.ParquetFileFormat().make_fragment(source)
+        subset = fragment.subset(row_group_ids=[0])
+        check(assert_type(subset, ds.ParquetFileFragment), ds.ParquetFileFragment)
+        split = subset.split_by_row_group()[0]
+        check(assert_type(split, ds.ParquetFileFragment), ds.ParquetFileFragment)
+        group = split.row_groups[0]
+        check(assert_type(group, ds.RowGroupInfo), ds.RowGroupInfo)
+        check(assert_type(group.metadata, pq.RowGroupMetaData), pq.RowGroupMetaData)
+
     written: list[ds.WrittenFile] = []
     ds.write_dataset(
         table, tmp_path / "ds", format="parquet", file_visitor=written.append
