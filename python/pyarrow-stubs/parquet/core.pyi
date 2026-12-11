@@ -36,7 +36,12 @@ from pyarrow._parquet import (
     Statistics,
 )
 from pyarrow._stubs_typing import FilterTuple, SingleOrList
-from pyarrow.dataset import ParquetFileFragment, Partitioning, PartitioningFactory
+from pyarrow.dataset import (
+    ParquetFileFragment,
+    Partitioning,
+    PartitioningFactory,
+    WrittenFile,
+)
 from pyarrow.fs import _SupportedFileSystem
 from pyarrow.lib import (
     Buffer,
@@ -360,7 +365,7 @@ def write_to_dataset(
     partitioning: Partitioning | list[str] | None = None,
     basename_template: str | None = None,
     use_threads: bool | None = None,
-    file_visitor: Callable[[str], None] | None = None,
+    file_visitor: Callable[[WrittenFile], None] | None = None,
     existing_data_behavior: Literal["overwrite_or_ignore", "error", "delete_matching"]
     | None = None,
     **kwargs: Any,
