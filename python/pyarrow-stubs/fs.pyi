@@ -20,9 +20,6 @@ from typing import ClassVar, TypeAlias, TypeVar, overload
 from _typeshed import StrPath
 from fsspec import AbstractFileSystem
 
-# Placeholder (Any) until io.pyi is annotated; mypy rejects it as a type
-# when imported through pyarrow.lib.
-from pyarrow.__lib.io import NativeFile
 from pyarrow._azurefs import AzureFileSystem as AzureFileSystem
 from pyarrow._fs import (
     FileInfo as FileInfo,
@@ -50,6 +47,7 @@ from pyarrow._s3fs import (
     resolve_s3_region as resolve_s3_region,
 )
 from pyarrow._stubs_typing import MetadataMapping
+from pyarrow.lib import NativeFile
 
 _SupportedFileSystem: TypeAlias = AbstractFileSystem | FileSystem
 _FileT = TypeVar("_FileT")

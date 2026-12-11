@@ -22,11 +22,8 @@ from typing import ClassVar, overload
 
 from _typeshed import StrPath
 
-# Placeholder (Any) until io.pyi is annotated; mypy rejects it as a type
-# when imported through pyarrow.lib.
-from pyarrow.__lib.io import NativeFile
 from pyarrow._stubs_typing import KeyValueMetadataInput, MetadataMapping
-from pyarrow.lib import _Weakrefable
+from pyarrow.lib import NativeFile, _Weakrefable
 
 class FileType(enum.IntEnum):
     NotFound = 0

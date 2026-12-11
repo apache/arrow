@@ -103,16 +103,20 @@ def test_local_filesystem(tmp_path: Path) -> None:
     file_path = str(tmp_path / "data.bin")
     md: dict[str, str] = {"Content-Type": "application/octet-stream"}
     with local.open_output_stream(file_path, metadata=md) as out:
+        check(assert_type(out, pa.NativeFile), pa.NativeFile)
         out.write(b"hello")
     with local.open_append_stream(
         file_path, metadata=pa.KeyValueMetadata({"k": "v"})
     ) as app:
+        check(assert_type(app, pa.NativeFile), pa.NativeFile)
         app.write(b" world")
     with local.open_input_stream(
         file_path, compression=None, buffer_size=1024
     ) as inp:
+        check(assert_type(inp, pa.NativeFile), pa.NativeFile)
         assert inp.read() == b"hello world"
     with local.open_input_file(file_path) as ra:
+        check(assert_type(ra, pa.NativeFile), pa.NativeFile)
         assert ra.read() == b"hello world"
 
     dir_info = local.get_file_info(str(tmp_path))
@@ -232,10 +236,12 @@ def test_fsspec_handler() -> None:
 
     handler.create_dir("sub", recursive=True)
     with handler.open_output_stream("sub/test.bin", metadata={}) as out:
+        check(assert_type(out, pa.NativeFile), pa.NativeFile)
         out.write(b"data")
     with handler.open_append_stream(
         "sub/test.bin", metadata=pa.KeyValueMetadata({"k": "v"})
     ) as app:
+        check(assert_type(app, pa.NativeFile), pa.NativeFile)
         app.write(b"!")
     handler.delete_dir_contents("sub")
 
