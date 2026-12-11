@@ -21,7 +21,7 @@ from typing import Any, ClassVar, Literal, Protocol, TypeAlias, TypedDict
 
 # Placeholder (Any) until ipc.pyi is annotated; mypy rejects it as a type
 # when imported through pyarrow.lib.
-from pyarrow.__lib.ipc import RecordBatchReader
+from pyarrow.lib import RecordBatchReader
 from pyarrow._stubs_typing import (
     ArrayOrChunkedArray,
     NullEncoding,

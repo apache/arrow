@@ -15,4 +15,22 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# Separate subpackage so that e.g. array.pyi doesn't shadow pyarrow.array()
+from typing import Literal
+
+from pyarrow._fs import FileSystem
+
+class AzureFileSystem(FileSystem):
+    def __init__(
+        self,
+        account_name: str,
+        *,
+        account_key: str | None = None,
+        blob_storage_authority: str | None = None,
+        blob_storage_scheme: Literal["http", "https"] | None = None,
+        client_id: str | None = None,
+        client_secret: str | None = None,
+        dfs_storage_authority: str | None = None,
+        dfs_storage_scheme: Literal["http", "https"] | None = None,
+        sas_token: str | None = None,
+        tenant_id: str | None = None,
+    ) -> None: ...

@@ -25,6 +25,7 @@ import pyarrow as pa
 import pyarrow._feather as _feather
 import pyarrow.csv as csv
 import pyarrow.feather as feather
+import pyarrow.fs as fs
 import pyarrow.ipc as ipc
 import pyarrow.json as pa_json
 
@@ -294,7 +295,7 @@ def test_feather() -> None:
         feather.FeatherDataset("data.feather")  # type: ignore[arg-type]
 
 
-def test_orc() -> None:
+def test_orc(tmp_path: Path) -> None:
     pytest.importorskip("pyarrow.orc")
     from pyarrow import orc
 
@@ -307,6 +308,11 @@ def test_orc() -> None:
     check(assert_type(orc_file.writer, str | int), str)
     check(assert_type(orc_file.metadata, pa.KeyValueMetadata), pa.KeyValueMetadata)
     check(assert_type(orc_file.read(), pa.Table), pa.Table)
+
+    path = tmp_path / "data.orc"
+    orc.write_table(table, path)
+    from_fs = orc.read_table(str(path), filesystem=fs.LocalFileSystem())
+    check(assert_type(from_fs, pa.Table), pa.Table)
 
 
 def test_invalid_usage() -> None:
