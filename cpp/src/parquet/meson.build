@@ -193,6 +193,7 @@ parquet_tests = {
             'bloom_filter_reader_writer_test.cc',
             'bloom_filter_test.cc',
             'encoding_test.cc',
+            'pfor_golden_test.cc',
             'geospatial/statistics_test.cc',
             'geospatial/util_internal_test.cc',
             'geospatial/util_json_internal_test.cc',
