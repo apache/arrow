@@ -2327,12 +2327,10 @@ TYPED_TEST(StatementTest, TestSQLCancelOnIdleStatement) {
 // test that cancels it and verifies execution actually stops server-side.
 
 namespace {
-// Regression test for GH-55790: SQLCancel must be safe to call from a thread other
-// than the one fetching rows, and must cause a blocked/in-progress fetch to stop
-// promptly rather than hang until the whole result set has been read. Shared by the
-// mock and remote fixtures below, since a Driver Manager's handling of a late
-// SQLCancel() is identical either way.
-void RunSQLCancelDuringFetchTest(SQLHSTMT stmt) {
+// Regression test for GH-55790: SQLCancel must be safe to call from another thread
+// and must stop an in-progress fetch promptly. The mock and remote fixtures below
+// checks its own captured SQLSTATE.
+void RunSQLCancelDuringFetchTest(SQLHSTMT stmt, std::string* captured_error_state_out) {
   // A plain (non-recursive) CTE cross-joined with itself a few times, to produce
   // a large result set (20^4 = 160000 rows) using only portable SQL.
   ASSIGN_SQLWCHAR_ARR_AND_LEN(
@@ -2348,7 +2346,7 @@ void RunSQLCancelDuringFetchTest(SQLHSTMT stmt) {
   std::atomic<bool> fetch_done{false};
   std::atomic<int> rows_fetched{0};
   std::atomic<SQLRETURN> final_rc{SQL_SUCCESS};
-  std::string captured_error_state;
+  std::string& captured_error_state = *captured_error_state_out;
   // cancel_mutex prevents a late SQLCancel() from overwriting the real fetch error.
   std::mutex cancel_mutex;
   bool stop_cancelling = false;
@@ -2407,35 +2405,37 @@ void RunSQLCancelDuringFetchTest(SQLHSTMT stmt) {
   // read, and the interrupted call must report an error.
   EXPECT_LT(rows_fetched.load(), 160000);
   ASSERT_EQ(SQL_ERROR, final_rc.load());
-  // All platforms can handle a late SQLCancel() differently. The interrupted operation
-  // may report:
-  // - the driver's HY008 error;
-  // - a Driver Manager sequence error; or
-  // - no error at all.
-  // The #ifdef below only selects the Driver Manager's sequence-error SQLSTATE, which
-  // differs on macOS from Windows/Linux.
-  // TODO(GH-55800): once cancelling a query actually stops it on the server, assert
-  // one specific error per platform instead of accepting any of these: HY008 (the
-  // driver's own error), S1010/HY010 (a Driver Manager error, macOS/else), or no
-  // error details at all (empty, or "00000").
-#ifdef __APPLE__
-  EXPECT_THAT(captured_error_state,
-              ::testing::AnyOf(kErrorStateHY008, kErrorStateS1010, kErrorStateEmpty,
-                                kErrorStateNoDiagnostic));
-#else  // Windows & Linux
-  EXPECT_THAT(captured_error_state,
-              ::testing::AnyOf(kErrorStateHY008, kErrorStateHY010, kErrorStateEmpty,
-                                kErrorStateNoDiagnostic));
-#endif
 }
 }  // namespace
 
+// TODO(GH-55800): once cancelling a query actually stops it on the server, assert one
+// specific error for each platform and fixture combination.
 TEST_F(StatementMockTest, TestSQLCancelDuringFetch) {
-  RunSQLCancelDuringFetchTest(this->stmt);
+  std::string captured_error_state;
+  RunSQLCancelDuringFetchTest(this->stmt, &captured_error_state);
+#ifdef _WIN32
+  EXPECT_EQ(kErrorStateEmpty, captured_error_state);
+#elif defined(__APPLE__)
+  EXPECT_THAT(captured_error_state,
+              ::testing::AnyOf(kErrorStateHY008, kErrorStateEmpty));
+#else  // Linux
+  EXPECT_THAT(captured_error_state, ::testing::AnyOf(kErrorStateHY008, kErrorStateHY010,
+                                                      kErrorStateNoDiagnostic));
+#endif
 }
 
 TEST_F(StatementRemoteTest, TestSQLCancelDuringFetch) {
-  RunSQLCancelDuringFetchTest(this->stmt);
+  std::string captured_error_state;
+  RunSQLCancelDuringFetchTest(this->stmt, &captured_error_state);
+#ifdef _WIN32
+  EXPECT_EQ(kErrorStateEmpty, captured_error_state);
+#elif defined(__APPLE__)
+  EXPECT_THAT(captured_error_state,
+              ::testing::AnyOf(kErrorStateHY008, kErrorStateS1010, kErrorStateEmpty));
+#else  // Linux
+  EXPECT_THAT(captured_error_state, ::testing::AnyOf(kErrorStateHY008, kErrorStateHY010,
+                                                      kErrorStateNoDiagnostic));
+#endif
 }
 
 }  // namespace arrow::flight::sql::odbc
