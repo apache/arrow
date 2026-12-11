@@ -90,6 +90,12 @@ class ARROW_DS_EXPORT Partitioning : public util::EqualityComparable<Partitionin
 
   virtual Result<PartitionPathFormat> Format(const compute::Expression& expr) const = 0;
 
+  /// \brief Whether Parse can reuse its result for file paths with the same parent.
+  ///
+  /// Return true only if the parent directory determines the result and parsing
+  /// can be skipped for sibling files. The default is to parse each file.
+  virtual bool CanReusePartitionExpressionForSiblings() const { return false; }
+
   /// \brief A default Partitioning which is a DirectoryPartitioning
   /// with an empty schema.
   static std::shared_ptr<Partitioning> Default();
@@ -253,6 +259,7 @@ class ARROW_DS_EXPORT DirectoryPartitioning : public KeyValuePartitioning {
   std::string type_name() const override { return "directory"; }
 
   bool Equals(const Partitioning& other) const override;
+  bool CanReusePartitionExpressionForSiblings() const override;
 
   /// \brief Create a factory for a directory partitioning.
   ///
@@ -314,6 +321,7 @@ class ARROW_DS_EXPORT HivePartitioning : public KeyValuePartitioning {
                                              const HivePartitioningOptions& options);
 
   bool Equals(const Partitioning& other) const override;
+  bool CanReusePartitionExpressionForSiblings() const override;
 
   /// \brief Create a factory for a hive partitioning.
   static std::shared_ptr<PartitioningFactory> MakeFactory(
