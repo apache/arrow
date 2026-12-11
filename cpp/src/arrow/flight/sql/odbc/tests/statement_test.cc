@@ -2326,10 +2326,13 @@ TYPED_TEST(StatementTest, TestSQLCancelOnIdleStatement) {
 // GH-55800 TODO: Implement mock server that can run an interruptible query, and add a
 // test that cancels it and verifies execution actually stops server-side.
 
+namespace {
 // Regression test for GH-55790: SQLCancel must be safe to call from a thread other
 // than the one fetching rows, and must cause a blocked/in-progress fetch to stop
-// promptly rather than hang until the whole result set has been read.
-TYPED_TEST(StatementTest, TestSQLCancelDuringFetch) {
+// promptly rather than hang until the whole result set has been read. Shared by the
+// mock and remote fixtures below, since a Driver Manager's handling of a late
+// SQLCancel() is identical either way.
+void RunSQLCancelDuringFetchTest(SQLHSTMT stmt) {
   // A plain (non-recursive) CTE cross-joined with itself a few times, to produce
   // a large result set (20^4 = 160000 rows) using only portable SQL.
   ASSIGN_SQLWCHAR_ARR_AND_LEN(
@@ -2338,8 +2341,8 @@ TYPED_TEST(StatementTest, TestSQLCancelDuringFetch) {
       L"(11),(12),(13),(14),(15),(16),(17),(18),(19),(20)) "
       L"SELECT a.x FROM v a CROSS JOIN v b CROSS JOIN v c CROSS JOIN v d;");
 
-  ASSERT_EQ(SQL_SUCCESS, SQLExecDirect(this->stmt, wsql, wsql_len))
-      << GetOdbcErrorMessage(SQL_HANDLE_STMT, this->stmt);
+  ASSERT_EQ(SQL_SUCCESS, SQLExecDirect(stmt, wsql, wsql_len))
+      << GetOdbcErrorMessage(SQL_HANDLE_STMT, stmt);
 
   std::atomic<bool> fetch_started{false};
   std::atomic<bool> fetch_done{false};
@@ -2353,20 +2356,20 @@ TYPED_TEST(StatementTest, TestSQLCancelDuringFetch) {
     fetch_started = true;
     SQLINTEGER val;
     while (true) {
-      SQLRETURN rc = SQLFetch(this->stmt);
+      SQLRETURN rc = SQLFetch(stmt);
       if (rc != SQL_SUCCESS) {
         final_rc = rc;
         std::lock_guard<std::mutex> lock(cancel_mutex);
         stop_cancelling = true;
-        captured_error_state = GetOdbcErrorState(SQL_HANDLE_STMT, this->stmt);
+        captured_error_state = GetOdbcErrorState(SQL_HANDLE_STMT, stmt);
         break;
       }
-      rc = SQLGetData(this->stmt, 1, SQL_C_LONG, &val, 0, nullptr);
+      rc = SQLGetData(stmt, 1, SQL_C_LONG, &val, 0, nullptr);
       if (rc != SQL_SUCCESS) {
         final_rc = rc;
         std::lock_guard<std::mutex> lock(cancel_mutex);
         stop_cancelling = true;
-        captured_error_state = GetOdbcErrorState(SQL_HANDLE_STMT, this->stmt);
+        captured_error_state = GetOdbcErrorState(SQL_HANDLE_STMT, stmt);
         break;
       }
       rows_fetched++;
@@ -2395,7 +2398,7 @@ TYPED_TEST(StatementTest, TestSQLCancelDuringFetch) {
     if (stop_cancelling) {
       break;
     }
-    SQLCancel(this->stmt);
+    SQLCancel(stmt);
   }
 
   fetch_thread.join();
@@ -2411,6 +2414,10 @@ TYPED_TEST(StatementTest, TestSQLCancelDuringFetch) {
   // - no error at all.
   // The #ifdef below only selects the Driver Manager's sequence-error SQLSTATE, which
   // differs on macOS from Windows/Linux.
+  // TODO(GH-55800): once cancelling a query actually stops it on the server, assert
+  // one specific error per platform instead of accepting any of these: HY008 (the
+  // driver's own error), S1010/HY010 (a Driver Manager error, macOS/else), or no
+  // error details at all (empty, or "00000").
 #ifdef __APPLE__
   EXPECT_THAT(captured_error_state,
               ::testing::AnyOf(kErrorStateHY008, kErrorStateS1010, kErrorStateEmpty,
@@ -2420,6 +2427,15 @@ TYPED_TEST(StatementTest, TestSQLCancelDuringFetch) {
               ::testing::AnyOf(kErrorStateHY008, kErrorStateHY010, kErrorStateEmpty,
                                 kErrorStateNoDiagnostic));
 #endif
+}
+}  // namespace
+
+TEST_F(StatementMockTest, TestSQLCancelDuringFetch) {
+  RunSQLCancelDuringFetchTest(this->stmt);
+}
+
+TEST_F(StatementRemoteTest, TestSQLCancelDuringFetch) {
+  RunSQLCancelDuringFetchTest(this->stmt);
 }
 
 }  // namespace arrow::flight::sql::odbc
