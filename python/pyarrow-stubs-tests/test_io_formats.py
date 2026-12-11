@@ -283,6 +283,9 @@ def test_feather() -> None:
         pa.BufferReader(sink.getvalue()), use_memory_map=False, use_threads=True
     )
     check(assert_type(reader.version, int), int)
+    # Paths can be given as a list or a tuple
+    dataset = feather.FeatherDataset(("a.feather", "b.feather"))
+    check(assert_type(dataset.paths, list[str] | tuple[str, ...]), tuple)
 
     if TYPE_CHECKING:
         feather.read_table(sink.getvalue(), columns=["a", 0])  # type: ignore[arg-type]

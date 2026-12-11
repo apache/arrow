@@ -25,11 +25,13 @@ from pyarrow.lib import ChunkedArray, NativeFile, Table
 from pyarrow._feather import FeatherError as FeatherError
 
 class FeatherDataset:
-    paths: list[str]
+    paths: list[str] | tuple[str, ...]
     validate_schema: bool
 
     def __init__(
-        self, path_or_paths: list[str], validate_schema: bool = True
+        self,
+        path_or_paths: list[str] | tuple[str, ...],
+        validate_schema: bool = True,
     ) -> None: ...
     def read_table(
         self, columns: Sequence[str] | Sequence[int] | None = None
