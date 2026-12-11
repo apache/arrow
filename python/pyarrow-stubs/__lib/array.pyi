@@ -32,9 +32,6 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
-# Placeholders (Any) until scalar.pyi is annotated; mypy rejects them as
-# types when imported through pyarrow.lib.
-from pyarrow.__lib.scalar import Int64Scalar, Scalar
 from pyarrow._compute import CastOptions
 from pyarrow._stubs_typing import (
     Indices,
@@ -56,8 +53,10 @@ from pyarrow.lib import (
     Device,
     DeviceAllocationType,
     Field,
+    Int64Scalar,
     MemoryManager,
     MemoryPool,
+    Scalar,
     Tensor,
     _Weakrefable,
 )
@@ -84,9 +83,7 @@ def array(
     memory_pool: MemoryPool | None = None,
 ) -> Array: ...
 @overload
-def asarray(  # type: ignore[overload-overlap]
-    values: ChunkedArray, type: Any | None = None
-) -> ChunkedArray: ...
+def asarray(values: ChunkedArray, type: Any | None = None) -> ChunkedArray: ...
 @overload
 def asarray(
     values: _ArrayConstructorInput,
@@ -305,7 +302,7 @@ class Array(_PandasConvertible[pd.Series]):
     @overload
     def __add__(self, other: ChunkedArray, /) -> ChunkedArray: ...
     @overload
-    def __add__(self, other: Array | float, /) -> Array: ...
+    def __add__(self, other: Array | Scalar | float, /) -> Array: ...
     @overload
     def __add__(self, other: Any, /) -> Array | ChunkedArray: ...
     __sub__ = __add__
@@ -319,7 +316,7 @@ class Array(_PandasConvertible[pd.Series]):
     @overload
     def __pow__(self, other: ChunkedArray, mod: None = None, /) -> ChunkedArray: ...
     @overload
-    def __pow__(self, other: Array | float, mod: None = None, /) -> Array: ...
+    def __pow__(self, other: Array | Scalar | float, mod: None = None, /) -> Array: ...
     @overload
     def __pow__(self, other: Any, mod: None = None, /) -> Array | ChunkedArray: ...
 
@@ -348,6 +345,8 @@ class TimestampArray(NumericArray): ...
 class Time32Array(NumericArray): ...
 class Time64Array(NumericArray): ...
 class DurationArray(NumericArray): ...
+class MonthIntervalArray(Array): ...
+class DayTimeIntervalArray(Array): ...
 class MonthDayNanoIntervalArray(Array): ...
 class HalfFloatArray(FloatingPointArray): ...
 class FloatArray(FloatingPointArray): ...
@@ -652,6 +651,8 @@ __all__ = [
     "Time32Array",
     "Time64Array",
     "DurationArray",
+    "MonthIntervalArray",
+    "DayTimeIntervalArray",
     "MonthDayNanoIntervalArray",
     "HalfFloatArray",
     "FloatArray",

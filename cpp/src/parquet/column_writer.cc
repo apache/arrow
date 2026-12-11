@@ -33,6 +33,7 @@
 #include "arrow/status.h"
 #include "arrow/type.h"
 #include "arrow/type_traits.h"
+#include "arrow/util/bit_run_reader.h"
 #include "arrow/util/bit_stream_utils_internal.h"
 #include "arrow/util/bit_util.h"
 #include "arrow/util/bitmap_ops.h"
@@ -1066,16 +1067,18 @@ void ColumnWriterImpl::BuildDataPageV2(int64_t definition_levels_rle_size,
     page_is_compressed =
         (1.0 - static_cast<double>(compressed) / values->size()) >= minimum;
   }
-  std::shared_ptr<Buffer> compressed_values =
-      (page_is_compressed ? compressor_temp_buffer_ : values);
-
-  // Concatenate uncompressed levels and the possibly compressed values
-  int64_t combined_size =
-      definition_levels_rle_size + repetition_levels_rle_size + compressed_values->size();
-  std::shared_ptr<ResizableBuffer> combined = AllocateBuffer(allocator_, combined_size);
-
-  ConcatenateBuffers(definition_levels_rle_size, repetition_levels_rle_size,
-                     compressed_values, combined->mutable_data());
+  std::shared_ptr<Buffer> page_buffer =
+      page_is_compressed ? compressor_temp_buffer_ : values;
+  // Write the page to OutputStream eagerly if there is no dictionary or
+  // if dictionary encoding has fallen back to PLAIN.
+  const bool buffer_page = has_dictionary_ && !fallback_;
+  const int64_t levels_size = definition_levels_rle_size + repetition_levels_rle_size;
+  if (levels_size > 0 || buffer_page) {
+    auto combined = AllocateBuffer(allocator_, levels_size + page_buffer->size());
+    ConcatenateBuffers(definition_levels_rle_size, repetition_levels_rle_size,
+                       page_buffer, combined->mutable_data());
+    page_buffer = std::move(combined);
+  }
 
   auto [page_stats, page_size_stats] = GetPageStatistics();
   page_stats.ApplyStatSizeLimits(properties_->max_statistics_size(descr_->path()));
@@ -1093,17 +1096,15 @@ void ColumnWriterImpl::BuildDataPageV2(int64_t definition_levels_rle_size,
   // here for safety check.
   DCHECK(!page_stats.has_null_count || page_stats.null_count == null_count);
 
-  // Write the page to OutputStream eagerly if there is no dictionary or
-  // if dictionary encoding has fallen back to PLAIN
-  if (has_dictionary_ && !fallback_) {  // Save pages until end of dictionary encoding
+  if (buffer_page) {
     std::unique_ptr<DataPage> page_ptr = std::make_unique<DataPageV2>(
-        combined, num_values, null_count, num_rows, encoding_, def_levels_byte_length,
+        page_buffer, num_values, null_count, num_rows, encoding_, def_levels_byte_length,
         rep_levels_byte_length, uncompressed_size, page_is_compressed,
         std::move(page_stats), first_row_index, std::move(page_size_stats));
     total_compressed_bytes_ += page_ptr->size() + sizeof(format::PageHeader);
     data_pages_.push_back(std::move(page_ptr));
   } else {
-    DataPageV2 page(combined, num_values, null_count, num_rows, encoding_,
+    DataPageV2 page(page_buffer, num_values, null_count, num_rows, encoding_,
                     def_levels_byte_length, rep_levels_byte_length, uncompressed_size,
                     page_is_compressed, std::move(page_stats), first_row_index,
                     std::move(page_size_stats));
@@ -1548,6 +1549,11 @@ class TypedColumnWriterImpl : public ColumnWriterImpl,
   Status WriteArrowSerialize(const int16_t* def_levels, const int16_t* rep_levels,
                              int64_t num_levels, const ::arrow::Array& array,
                              ArrowWriteContext* ctx, bool maybe_parent_nulls);
+
+  Status WriteArrowBinary(const int16_t* def_levels, const int16_t* rep_levels,
+                          int64_t num_levels, const ::arrow::Array& array,
+                          ArrowWriteContext* ctx)
+    requires(::arrow::internal::IsOneOf<ParquetType, ByteArrayType, FLBAType>::value);
 
   Status WriteArrowZeroCopy(const int16_t* def_levels, const int16_t* rep_levels,
                             int64_t num_levels, const ::arrow::Array& array,
@@ -2105,6 +2111,27 @@ Status TypedColumnWriterImpl<ParquetType>::WriteArrowDictionary(
 // ----------------------------------------------------------------------
 // Direct Arrow write path
 
+namespace {
+
+// Keep one output slot per Arrow value; WriteBatchSpacedInternal uses the same indices.
+template <typename T, typename Convert>
+Status SerializeSpacedValues(const Array& array, T* out, Convert&& convert) {
+  return ::arrow::internal::VisitBitRuns(
+      array.null_count() == 0 ? nullptr : array.null_bitmap_data(), array.offset(),
+      array.length(), [&](int64_t start, int64_t length, bool valid) {
+        if (valid) {
+          for (int64_t i = start; i < start + length; ++i) {
+            out[i] = convert(i);
+          }
+        } else {
+          std::fill_n(out + start, length, T{});
+        }
+        return Status::OK();
+      });
+}
+
+}  // namespace
+
 template <typename ParquetType, typename ArrowType, typename Enable = void>
 struct SerializeFunctor {
   using ArrowCType = typename ArrowType::c_type;
@@ -2218,17 +2245,8 @@ struct SerializeFunctor<
 
   Status Serialize(const typename ::arrow::TypeTraits<ArrowType>::ArrayType& array,
                    ArrowWriteContext* ctx, value_type* out) {
-    if (array.null_count() == 0) {
-      for (int64_t i = 0; i < array.length(); i++) {
-        out[i] = TransferValue(array.Value(i));
-      }
-    } else {
-      for (int64_t i = 0; i < array.length(); i++) {
-        out[i] = array.IsValid(i) ? TransferValue(array.Value(i)) : 0;
-      }
-    }
-
-    return Status::OK();
+    return SerializeSpacedValues(
+        array, out, [&](int64_t i) { return TransferValue(array.Value(i)); });
   }
 
  private:
@@ -2358,29 +2376,36 @@ struct SerializeFunctor<Int64Type, ::arrow::TimestampType> {
     auto target_type = ::arrow::timestamp(target_unit);
     bool truncation_allowed = ctx->properties->truncated_timestamps_allowed();
 
+    const auto* valid_bits = array.null_count() == 0 ? nullptr : array.null_bitmap_data();
+
     auto DivideBy = [&](const int64_t factor) {
-      for (int64_t i = 0; i < array.length(); i++) {
-        if (!truncation_allowed && array.IsValid(i) && (values[i] % factor != 0)) {
-          return Status::Invalid("Casting from ", source_type.ToString(), " to ",
-                                 target_type->ToString(),
-                                 " would lose data: ", values[i]);
-        }
-        out[i] = values[i] / factor;
-      }
-      return Status::OK();
+      return ::arrow::internal::VisitSetBitRuns(
+          valid_bits, array.offset(), array.length(), [&](int64_t start, int64_t length) {
+            for (int64_t i = start; i < start + length; ++i) {
+              if (ARROW_PREDICT_FALSE(!truncation_allowed && values[i] % factor != 0)) {
+                return Status::Invalid("Casting from ", source_type.ToString(), " to ",
+                                       target_type->ToString(),
+                                       " would lose data: ", values[i]);
+              }
+              out[i] = values[i] / factor;
+            }
+            return Status::OK();
+          });
     };
 
     auto MultiplyBy = [&](const int64_t factor) {
-      for (int64_t i = 0; i < array.length(); i++) {
-        if (array.IsValid(i) &&
-            ARROW_PREDICT_FALSE(::arrow::internal::MultiplyWithOverflowGeneric(
-                values[i], factor, &out[i]))) {
-          return Status::Invalid("Integer overflow when casting timestamp value ",
-                                 values[i], " from ", source_type.ToString(), " to ",
-                                 target_type->ToString());
-        }
-      }
-      return Status::OK();
+      return ::arrow::internal::VisitSetBitRuns(
+          valid_bits, array.offset(), array.length(), [&](int64_t start, int64_t length) {
+            for (int64_t i = start; i < start + length; ++i) {
+              if (ARROW_PREDICT_FALSE(::arrow::internal::MultiplyWithOverflowGeneric(
+                      values[i], factor, &out[i]))) {
+                return Status::Invalid("Integer overflow when casting timestamp value ",
+                                       values[i], " from ", source_type.ToString(),
+                                       " to ", target_type->ToString());
+              }
+            }
+            return Status::OK();
+          });
     };
 
     const auto& coercion = kTimestampCoercionFactors[static_cast<int>(source_unit)]
@@ -2517,6 +2542,17 @@ Status TypedColumnWriterImpl<ByteArrayType>::WriteArrowDense(
     ARROW_UNSUPPORTED();
   }
 
+  return WriteArrowBinary(def_levels, rep_levels, num_levels, array, ctx);
+}
+
+template <typename ParquetType>
+Status TypedColumnWriterImpl<ParquetType>::WriteArrowBinary(const int16_t* def_levels,
+                                                            const int16_t* rep_levels,
+                                                            int64_t num_levels,
+                                                            const ::arrow::Array& array,
+                                                            ArrowWriteContext* ctx)
+  requires(::arrow::internal::IsOneOf<ParquetType, ByteArrayType, FLBAType>::value)
+{
   int64_t value_offset = 0;
   auto WriteChunk = [&](int64_t offset, int64_t batch_size, bool check_page) {
     int64_t batch_num_values = 0;
@@ -2565,33 +2601,6 @@ Status TypedColumnWriterImpl<ByteArrayType>::WriteArrowDense(
 }
 
 // ----------------------------------------------------------------------
-// Write Arrow to FIXED_LEN_BYTE_ARRAY
-
-template <typename ParquetType, typename ArrowType>
-struct SerializeFunctor<
-    ParquetType, ArrowType,
-    ::arrow::enable_if_t<::arrow::is_fixed_size_binary_type<ArrowType>::value &&
-                         !::arrow::is_decimal_type<ArrowType>::value>> {
-  Status Serialize(const ::arrow::FixedSizeBinaryArray& array, ArrowWriteContext*,
-                   FLBA* out) {
-    if (array.null_count() == 0) {
-      // no nulls, just dump the data
-      // todo(advancedxy): use a writeBatch to avoid this step
-      for (int64_t i = 0; i < array.length(); i++) {
-        out[i] = FixedLenByteArray(array.GetValue(i));
-      }
-    } else {
-      for (int64_t i = 0; i < array.length(); i++) {
-        if (array.IsValid(i)) {
-          out[i] = FixedLenByteArray(array.GetValue(i));
-        }
-      }
-    }
-    return Status::OK();
-  }
-};
-
-// ----------------------------------------------------------------------
 // Write Arrow to Decimal128
 
 // Requires a custom serializer because decimal in parquet are in big-endian
@@ -2607,18 +2616,9 @@ struct SerializeFunctor<
     AllocateScratch(array, ctx);
     auto offset = Offset(array);
 
-    if (array.null_count() == 0) {
-      for (int64_t i = 0; i < array.length(); i++) {
-        out[i] = FixDecimalEndianness(array.GetValue(i), offset);
-      }
-    } else {
-      for (int64_t i = 0; i < array.length(); i++) {
-        out[i] = array.IsValid(i) ? FixDecimalEndianness(array.GetValue(i), offset)
-                                  : FixedLenByteArray();
-      }
-    }
-
-    return Status::OK();
+    return SerializeSpacedValues(array, out, [&](int64_t i) {
+      return FixDecimalEndianness(array.GetValue(i), offset);
+    });
   }
 
  private:
@@ -2679,16 +2679,8 @@ template <>
 struct SerializeFunctor<::parquet::FLBAType, ::arrow::HalfFloatType> {
   Status Serialize(const ::arrow::HalfFloatArray& array, ArrowWriteContext*, FLBA* out) {
     const uint16_t* values = array.raw_values();
-    if (array.null_count() == 0) {
-      for (int64_t i = 0; i < array.length(); ++i) {
-        out[i] = ToFLBA(&values[i]);
-      }
-    } else {
-      for (int64_t i = 0; i < array.length(); ++i) {
-        out[i] = array.IsValid(i) ? ToFLBA(&values[i]) : FLBA{};
-      }
-    }
-    return Status::OK();
+    return SerializeSpacedValues(array, out,
+                                 [&](int64_t i) { return ToFLBA(&values[i]); });
   }
 
  private:
@@ -2702,12 +2694,19 @@ Status TypedColumnWriterImpl<FLBAType>::WriteArrowDense(
     const int16_t* def_levels, const int16_t* rep_levels, int64_t num_levels,
     const ::arrow::Array& array, ArrowWriteContext* ctx, bool maybe_parent_nulls) {
   switch (array.type()->id()) {
-    WRITE_SERIALIZE_CASE(FIXED_SIZE_BINARY)
     WRITE_SERIALIZE_CASE(DECIMAL32)
     WRITE_SERIALIZE_CASE(DECIMAL64)
     WRITE_SERIALIZE_CASE(DECIMAL128)
     WRITE_SERIALIZE_CASE(DECIMAL256)
     WRITE_SERIALIZE_CASE(HALF_FLOAT)
+    case ::arrow::Type::FIXED_SIZE_BINARY: {
+      if (const auto& binary = checked_cast<const ::arrow::FixedSizeBinaryArray&>(array);
+          binary.byte_width() != descr_->type_length()) {
+        return Status::Invalid("Unexpected fixed-size binary width: ",
+                               binary.byte_width(), ", expected ", descr_->type_length());
+      }
+      return WriteArrowBinary(def_levels, rep_levels, num_levels, array, ctx);
+    }
     default:
       break;
   }

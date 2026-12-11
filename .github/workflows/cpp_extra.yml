@@ -595,6 +595,12 @@ jobs:
 
           # We want to use bundled Boost for static linking.
           brew uninstall boost
+
+          # We want to use bundled simdjson. Homebrew's simdjson is
+          # installed as a dependency of node and its headers in
+          # /usr/local/include are picked up instead of the bundled
+          # ones on Intel macOS, which mixes simdjson versions.
+          brew uninstall --ignore-dependencies simdjson || :
       - name: Setup ccache
         run: |
           ci/scripts/ccache_setup.sh
@@ -709,7 +715,7 @@ jobs:
           # that works on ARM64 and AMD64.
           pkgutil --expand-full "${pkg_path}" expanded
 
-          # The unversioned name libarrow_flight_sql_odbc.dylib is a symlink 
+          # The unversioned name libarrow_flight_sql_odbc.dylib is a symlink
           # to the versioned dylib that the
           # install name (@rpath/libarrow_flight_sql_odbc.<SOVERSION>.dylib)
           # resolves to. Run lipo on the real file so the symlinks stay intact.
@@ -721,7 +727,7 @@ jobs:
             -output "${dylib_path}"
 
           # Verify every dylib (including the symlinks) is universal before re-packaging.
-          # Check one architecture at a time with `lipo -archs`, 
+          # Check one architecture at a time with `lipo -archs`,
           # as macOS 27 support only one architecture search at a time.
           for lib in "${lib_dir}"/libarrow_flight_sql_odbc*.dylib; do
             dylib_archs="$(lipo -archs "${lib}")"

@@ -159,7 +159,15 @@ INSTANTIATE_TEST_SUITE_P(
             /*expected_null_count=*/5,
             /*expected_value_count=*/2,
             /*expected_min=*/"z",
-            /*expected_max=*/"z"}));
+            /*expected_max=*/"z"},
+        StatisticsTestParam{
+            /*table=*/Table::Make(
+                ::arrow::schema({::arrow::field("a", ::arrow::fixed_size_binary(2))}),
+                {ArrayFromJSON(::arrow::fixed_size_binary(2), R"(["bb", null, "aa"])")}),
+            /*expected_null_count=*/1,
+            /*expected_value_count=*/2,
+            /*expected_min=*/"aa",
+            /*expected_max=*/"bb"}));
 
 TEST(StatisticsTest, FixedWidthLeafUnderListStructNullCount) {
   // Null counts for leaves under list<struct<...>> must include null and empty

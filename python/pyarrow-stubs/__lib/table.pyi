@@ -33,20 +33,14 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
-# Placeholders (Any) until ipc.pyi and scalar.pyi are annotated; mypy
-# rejects them as types when imported through pyarrow.lib.
+# Placeholder (Any) until ipc.pyi is annotated; mypy rejects it as a type
+# when imported through pyarrow.lib.
 from pyarrow.__lib.ipc import RecordBatchReader
-from pyarrow.__lib.scalar import Int64Scalar, Scalar
-from pyarrow._compute import (
-    CastOptions,
-    CountOptions,
-    FunctionOptions,
-    ScalarAggregateOptions,
-    TDigestOptions,
-    VarianceOptions,
-)
+from pyarrow._compute import CastOptions, _AggregateOptions
 from pyarrow._stubs_typing import (
+    AggregationName,
     Indices,
+    JoinType,
     MapsAsPydicts,
     Mask,
     NullEncoding,
@@ -65,8 +59,10 @@ from pyarrow.lib import (
     Device,
     DeviceAllocationType,
     Field,
+    Int64Scalar,
     MemoryManager,
     MemoryPool,
+    Scalar,
     Schema,
     StructArray,
     Tensor,
@@ -78,67 +74,6 @@ from pyarrow._compute import Expression
 from pyarrow.interchange.dataframe import _PyArrowDataFrame
 
 _ArrayOrChunkedArray: TypeAlias = Array | ChunkedArray
-
-_Aggregation: TypeAlias = Literal[
-    "all",
-    "any",
-    "approximate_median",
-    "count",
-    "count_all",
-    "count_distinct",
-    "distinct",
-    "first",
-    "first_last",
-    "kurtosis",
-    "last",
-    "list",
-    "max",
-    "mean",
-    "min",
-    "min_max",
-    "one",
-    "pivot_wider",
-    "product",
-    "skew",
-    "stddev",
-    "sum",
-    "tdigest",
-    "variance",
-]
-_AggregationPrefixed: TypeAlias = Literal[
-    "hash_all",
-    "hash_any",
-    "hash_approximate_median",
-    "hash_count",
-    "hash_count_all",
-    "hash_count_distinct",
-    "hash_distinct",
-    "hash_first",
-    "hash_first_last",
-    "hash_kurtosis",
-    "hash_last",
-    "hash_list",
-    "hash_max",
-    "hash_mean",
-    "hash_min",
-    "hash_min_max",
-    "hash_one",
-    "hash_pivot_wider",
-    "hash_product",
-    "hash_skew",
-    "hash_stddev",
-    "hash_sum",
-    "hash_tdigest",
-    "hash_variance",
-]
-_AggregationName: TypeAlias = _Aggregation | _AggregationPrefixed | str
-_AggregateOptions: TypeAlias = (
-    ScalarAggregateOptions
-    | CountOptions
-    | TDigestOptions
-    | VarianceOptions
-    | FunctionOptions
-)
 
 _ChunkedArrayConstructorInput: TypeAlias = (
     Iterable[
@@ -441,17 +376,6 @@ class RecordBatch(_Tabular[Array]):
     def is_cpu(self) -> bool: ...
     def copy_to(self, destination: MemoryManager | Device) -> RecordBatch: ...
 
-_JoinType: TypeAlias = Literal[
-    "left semi",
-    "right semi",
-    "left anti",
-    "right anti",
-    "inner",
-    "left outer",
-    "right outer",
-    "full outer",
-]
-
 class Table(_Tabular[ChunkedArray]):
     def validate(self, *, full: bool = False) -> None: ...
     def slice(self, offset: int = 0, length: int | None = None) -> Table: ...
@@ -557,7 +481,7 @@ class Table(_Tabular[ChunkedArray]):
         right_table: Table,
         keys: str | list[str],
         right_keys: str | list[str] | None = None,
-        join_type: _JoinType = "left outer",
+        join_type: JoinType = "left outer",
         left_suffix: str | None = None,
         right_suffix: str | None = None,
         coalesce_keys: bool = True,
@@ -617,8 +541,8 @@ class TableGroupBy:
     def aggregate(
         self,
         aggregations: Iterable[
-            tuple[_ColumnSelector, _AggregationName]
-            | tuple[_ColumnSelector, _AggregationName, _AggregateOptions | None]
+            tuple[_ColumnSelector, AggregationName]
+            | tuple[_ColumnSelector, AggregationName, _AggregateOptions | None]
         ],
     ) -> Table: ...
 

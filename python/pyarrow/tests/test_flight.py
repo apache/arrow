@@ -1731,7 +1731,12 @@ def test_authenticate_basic_token_with_client_middleware():
         client.close()
 
 
-def test_arbitrary_headers_in_flight_call_options():
+# GH-35288
+@pytest.mark.parametrize("headers", [
+    [('test-header-1', 'value1'), ('test-header-2', 'value2')],
+    [(b'test-header-1', b'value1'), (b'test-header-2', b'value2')],
+])
+def test_arbitrary_headers_in_flight_call_options(headers):
     """Test passing multiple arbitrary headers to the middleware."""
     with ArbitraryHeadersFlightServer(
         auth_handler=no_op_auth_handler,
@@ -1743,11 +1748,7 @@ def test_arbitrary_headers_in_flight_call_options():
         token_pair = client.authenticate_basic_token(b'test', b'password')
         assert token_pair[0] == b'authorization'
         assert token_pair[1] == b'Bearer token1234'
-        options = flight.FlightCallOptions(headers=[
-            token_pair,
-            (b'test-header-1', b'value1'),
-            (b'test-header-2', b'value2')
-        ])
+        options = flight.FlightCallOptions(headers=[token_pair, *headers])
         result = list(client.do_action(flight.Action(
             "test-action", b""), options=options))
         assert result[0].body.to_pybytes() == b'value1'

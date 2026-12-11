@@ -576,8 +576,16 @@ class TestArrowBuilderDecoding : public ::testing::Test {
       for (auto np : null_probabilities_) {
         InitTestCase(dense_type, np, /*create_dict=*/true);
         auto builder = CreateDictBuilder();
-        auto actual_num_values = decoder_->DecodeArrow(num_values_, null_count_,
-                                                       valid_bits_, 0, builder.get());
+        // Cross an index refill within a call and resume at a non-byte-aligned offset.
+        constexpr int kBatchSize = 4097;
+        int actual_num_values = 0;
+        for (int offset = 0; offset < num_values_; offset += kBatchSize) {
+          const int length = std::min(kBatchSize, num_values_ - offset);
+          const auto slice = binary_dense_->Slice(offset, length);
+          actual_num_values +=
+              decoder_->DecodeArrow(length, static_cast<int>(slice->null_count()),
+                                    valid_bits_, offset, builder.get());
+        }
         CheckDict(actual_num_values, *builder);
       }
     }
@@ -700,6 +708,23 @@ TEST(PlainEncodingAdHoc, ArrowBinaryDirectPut) {
   for (auto seed : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}) {
     CheckSeed(seed);
   }
+}
+
+TEST(PlainEncodingAdHoc, DecodeFLBAToDictionary) {
+  auto descr = ExampleDescr<FLBAType>();
+  auto decoder = MakeTypedDecoder<FLBAType>(Encoding::PLAIN, descr.get());
+  auto data = Buffer::FromString("aaaaaaaabbbbbbbbcccccccc");
+  decoder->SetData(4, data->data(), static_cast<int>(data->size()));
+
+  auto type = ::arrow::fixed_size_binary(descr->type_length());
+  auto expected = ::arrow::DictArrayFromJSON(::arrow::dictionary(::arrow::int32(), type),
+                                             "[0, 1, null, 2]",
+                                             R"(["aaaaaaaa", "bbbbbbbb", "cccccccc"])");
+  EncodingTraits<FLBAType>::DictAccumulator builder(type);
+  ASSERT_EQ(3, decoder->DecodeArrow(4, 1, expected->null_bitmap_data(), 0, &builder));
+  ASSERT_OK_AND_ASSIGN(auto actual, builder.Finish());
+  ASSERT_OK(actual->ValidateFull());
+  ASSERT_ARRAYS_EQUAL(*expected, *actual);
 }
 
 // Check that one can put several Arrow arrays into a given encoder
@@ -2478,6 +2503,34 @@ TEST(DeltaLengthByteArrayEncodingAdHoc, ArrowDirectPut) {
     CheckEncode(array, lengths);
     CheckDecode(encoded, array);
   }
+}
+
+TEST(DeltaLengthByteArrayEncodingAdHoc, ZeroLengthNullPtr) {
+  auto descr = ExampleDescr<ByteArrayType>();
+  auto encoder = MakeTypedEncoder<ByteArrayType>(Encoding::DELTA_LENGTH_BYTE_ARRAY,
+                                                 /*use_dictionary=*/false, descr.get());
+
+  std::vector<ByteArray> mixed = {
+      ByteArray(0, nullptr),
+      ByteArray("abc"),
+      ByteArray(0, nullptr),
+  };
+  encoder->Put(mixed.data(), static_cast<int>(mixed.size()));
+  EXPECT_EQ(3, encoder->ReportUnencodedDataBytes());
+  auto buf = encoder->FlushValues();
+  EXPECT_EQ(DeltaEncode({0, 3, 0})->ToString() + "abc", buf->ToString());
+
+  std::vector<ByteArray> all_zero_null(4, ByteArray(0, nullptr));
+  encoder->Put(all_zero_null.data(), static_cast<int>(all_zero_null.size()));
+  EXPECT_EQ(0, encoder->ReportUnencodedDataBytes());
+  auto zero_buf = encoder->FlushValues();
+  EXPECT_EQ(DeltaEncode({0, 0, 0, 0})->ToString(), zero_buf->ToString());
+
+  const uint8_t valid_bits = 0b00001010;  // indices 1 and 3 valid (both 0-len nullptr)
+  encoder->PutSpaced(all_zero_null.data(), 4, &valid_bits, /*valid_bits_offset=*/0);
+  EXPECT_EQ(0, encoder->ReportUnencodedDataBytes());
+  auto spaced_buf = encoder->FlushValues();
+  EXPECT_EQ(DeltaEncode(std::vector<int32_t>{0, 0})->ToString(), spaced_buf->ToString());
 }
 
 // ----------------------------------------------------------------------

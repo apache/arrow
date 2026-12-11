@@ -49,7 +49,7 @@ fi
 
 function configure_binaries() {
   # Try to find/download a C++ Arrow binary,
-  "${R_HOME}/bin${R_ARCH_BIN}/Rscript.exe" "tools/nixlibs.R" $VERSION
+  "${R_HOME}/bin${R_ARCH_BIN}/Rscript.exe" "tools/get-libarrow.R" $VERSION
   # If binary not found, script exits nonzero
   if [ $? -ne 0 ]; then
     _LIBARROW_FOUND="false"
@@ -71,14 +71,14 @@ function configure_binaries() {
   # Set the right flags to point to and enable arrow/parquet
   # The directory is named after the Rtools version that built the libarrow
   # binary, so find what the dir is actually called.
-  RWINLIB_DIR="$(ls windows/ | grep "^r-libarrow-.*-${VERSION}\$" | tail -n 1)"
-  if [ -z "${RWINLIB_DIR}" ]; then
+  LIBARROW_NAME="$(ls windows/ | grep "^r-libarrow-.*-${VERSION}\$" | tail -n 1)"
+  if [ -z "${LIBARROW_NAME}" ]; then
     # It's possible that the version of the libarrow binary is not identical to the
     # R version, e.g. if the R build is a patch release. If there is more than
     # one version present, use the one with the highest version:
-    RWINLIB_DIR="$(ls windows/ | grep ^r-libarrow- | tail -n 1)"
+    LIBARROW_NAME="$(ls windows/ | grep ^r-libarrow- | tail -n 1)"
   fi
-  RWINLIB="../windows/${RWINLIB_DIR}"
+  LIBARROW_DIR="../windows/${LIBARROW_NAME}"
 
   # A libarrow zip built with Rtools42+ contains libcurl.libs. In that zip
   # snappy, utf8proc and re2 are in arrow_bundled_dependencies, and
@@ -87,24 +87,29 @@ function configure_binaries() {
   # (GH-55165).
   UTF8PROC_SNAPPY_LIBS="-lutf8proc -lsnappy"
   RE2_LIBS="-lre2"
-  CURL_LIBS_FILE="${RWINLIB#../}/lib/x64-ucrt/libcurl.libs"
+  # $(R_ARCH) is empty in aarch64 R, so ask R for its architecture.
+  case "$("${R_HOME}/bin${R_ARCH_BIN}/Rscript.exe" -e 'cat(R.version$arch)')" in
+    aarch64) LIBARROW_ARCH_DIR="aarch64-ucrt" ;;
+    *) LIBARROW_ARCH_DIR="x64-ucrt" ;;
+  esac
+  CURL_LIBS_FILE="${LIBARROW_DIR#../}/lib/${LIBARROW_ARCH_DIR}/libcurl.libs"
   if [ -f "${CURL_LIBS_FILE}" ]; then
     UTF8PROC_SNAPPY_LIBS=""
     RE2_LIBS=""
     GCS_LIBS="$(cat "${CURL_LIBS_FILE}") -ldbghelp"
   fi
 
-  PKG_CFLAGS="-I${RWINLIB}/include -DARROW_STATIC -DARROW_COMPUTE_STATIC -DPARQUET_STATIC \
+  PKG_CFLAGS="-I${LIBARROW_DIR}/include -DARROW_STATIC -DARROW_COMPUTE_STATIC -DPARQUET_STATIC \
               -DARROW_DS_STATIC -DARROW_ACERO_STATIC -DARROW_S3_STATIC -DARROW_GCS_STATIC \
               -DARROW_R_WITH_PARQUET -DARROW_R_WITH_COMPUTE -DARROW_R_WITH_ACERO \
               -DARROW_R_WITH_DATASET -DARROW_R_WITH_JSON \
               -DARROW_R_WITH_S3 -DARROW_R_WITH_GCS" # -DARROW_R_WITH_AZURE
-  PKG_LIBS="-L${RWINLIB}/lib"'$(subst gcc,,$(COMPILED_BY))$(R_ARCH) '
-  PKG_LIBS="$PKG_LIBS -L${RWINLIB}/lib"'$(R_ARCH)$(CRT) '
+  PKG_LIBS="-L${LIBARROW_DIR}/lib"'$(subst gcc,,$(COMPILED_BY))$(R_ARCH) '
+  PKG_LIBS="$PKG_LIBS -L${LIBARROW_DIR}/lib/${LIBARROW_ARCH_DIR} "
   PKG_LIBS="$PKG_LIBS -larrow_dataset -larrow_acero -lparquet -larrow_compute -larrow_s3 \
             -larrow_gcs \$(if \$(wildcard \
-              ${RWINLIB}/lib\$(subst gcc,,\$(COMPILED_BY))\$(R_ARCH)/libarrow_gcs_bundled_dependencies.a \
-              ${RWINLIB}/lib\$(R_ARCH)\$(CRT)/libarrow_gcs_bundled_dependencies.a),-larrow_gcs_bundled_dependencies) -larrow \
+              ${LIBARROW_DIR}/lib\$(subst gcc,,\$(COMPILED_BY))\$(R_ARCH)/libarrow_gcs_bundled_dependencies.a \
+              ${LIBARROW_DIR}/lib/${LIBARROW_ARCH_DIR}/libarrow_gcs_bundled_dependencies.a),-larrow_gcs_bundled_dependencies) -larrow \
             -larrow_bundled_dependencies \
             ${UTF8PROC_SNAPPY_LIBS} -lz -lzstd -llz4 -lbz2 -lole32 \
             ${MIMALLOC_LIBS} ${OPENSSL_LIBS} ${RE2_LIBS} ${AWS_LIBS} ${GCS_LIBS}" # ${AZURE_LIBS}
@@ -277,7 +282,6 @@ function cmake_option() {
 
 function configure_dev() {
   echo "*** Using locally built Arrow at $ARROW_HOME"
-  RWINLIB=$(cygpath $ARROW_HOME)
 
   export PKG_CONFIG_PATH=$(cygpath $ARROW_HOME)/lib/pkgconfig:$(cygpath $MSYSTEM_PREFIX)/lib
   PKG_CONFIG_PACKAGES="arrow"

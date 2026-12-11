@@ -34,6 +34,19 @@ from pyarrow.__lib.tensor import *  # noqa: F401,F403
 from pyarrow.__lib.types import *  # noqa: F401,F403
 
 @final
+class Month(tuple[int]):
+    months: int
+
+    def __new__(cls, sequence: tuple[int] | list[int]) -> Self: ...
+
+@final
+class DayTime(tuple[int, int]):
+    days: int
+    milliseconds: int
+
+    def __new__(cls, sequence: tuple[int, int] | list[int]) -> Self: ...
+
+@final
 class MonthDayNano(tuple[int, int, int]):
     months: int
     days: int

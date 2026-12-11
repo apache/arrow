@@ -663,6 +663,19 @@ def test_head(dataset, dataset_reader):
 
 
 @pytest.mark.parquet
+def test_head_negative_num_rows(dataset):
+    with pytest.raises(pa.ArrowInvalid, match="num_rows must be non-negative"):
+        dataset.head(-1)
+
+    with pytest.raises(pa.ArrowInvalid, match="num_rows must be non-negative"):
+        dataset.scanner().head(-1)
+
+    fragment = next(dataset.get_fragments())
+    with pytest.raises(pa.ArrowInvalid, match="num_rows must be non-negative"):
+        fragment.head(-1)
+
+
+@pytest.mark.parquet
 def test_take(dataset, dataset_reader):
     fragment = next(dataset.get_fragments())
     for indices in [[1, 3], pa.array([1, 3])]:
@@ -1083,6 +1096,7 @@ def test_file_format_pickling(pickle_module):
     formats = [
         ds.IpcFileFormat(),
         ds.CsvFileFormat(),
+        ds.CsvFileFormat(pa.csv.ParseOptions(pad_short_rows=True)),
         ds.CsvFileFormat(pa.csv.ParseOptions(delimiter='\t',
                                              ignore_empty_lines=True)),
         ds.CsvFileFormat(read_options=pa.csv.ReadOptions(
@@ -3576,6 +3590,24 @@ def test_csv_format_options_generate_columns(tempdir, dataset_reader):
                                    'f3': pa.array([1])}))
 
 
+def test_csv_format_pad_short_rows(tempdir, dataset_reader):
+    path = str(tempdir / 'short.csv')
+    with open(path, 'w') as sink:
+        sink.write('a,b,c\n1,2,3\n4,5\n6\n')
+
+    # With pad_short_rows=True, short rows are padded with nulls
+    format_padded = ds.CsvFileFormat(
+        parse_options=pa.csv.ParseOptions(pad_short_rows=True)
+    )
+    dataset_padded = ds.dataset(path, format=format_padded)
+    result = dataset_reader.to_table(dataset_padded)
+    assert result.to_pydict() == {
+        'a': [1, 4, 6],
+        'b': [2, 5, None],
+        'c': [3, None, None],
+    }
+
+
 def test_csv_fragment_options(tempdir, dataset_reader):
     path = str(tempdir / 'test.csv')
     with open(path, 'w') as sink:
@@ -5734,6 +5766,62 @@ def test_filtered_dataset(tempdir, pickle_module):
         ds.FilteredDataset(dataset, pc.field("missing") > 1)
     with pytest.raises(TypeError):
         ds.FilteredDataset(dataset, pc.field("value") + 1)
+
+
+@pytest.mark.parametrize("dataset_type", [
+    "filesystem",
+    "union",
+    "union_of_filtered",
+    "filtered",
+])
+def test_dataset_filter_pickling(tempdir, pickle_module, dataset_type):
+    t1 = pa.table({"colA": [1, 2, 6, 8], "col2": ["a", "b", "f", "g"]})
+    t2 = pa.table({"colA": [9, 10], "col2": ["h", "i"]})
+
+    ds.write_dataset(t1, tempdir / "t1", format="ipc")
+    base1 = ds.dataset(tempdir / "t1", format="ipc")
+
+    if dataset_type == "filesystem":
+        dataset = base1
+        expected_cls = ds.FileSystemDataset
+        filter_expr = pc.field("colA") < 3
+        expected = pa.table({"colA": [1, 2], "col2": ["a", "b"]})
+    elif dataset_type == "union":
+        ds.write_dataset(t2, tempdir / "t2", format="ipc")
+        base2 = ds.dataset(tempdir / "t2", format="ipc")
+        dataset = ds.dataset([base1, base2])
+        expected_cls = ds.UnionDataset
+        filter_expr = (pc.field("colA") < 3) | (pc.field("colA") == 9)
+        expected = pa.table({"colA": [1, 2, 9], "col2": ["a", "b", "h"]})
+    elif dataset_type == "union_of_filtered":
+        ds.write_dataset(t2, tempdir / "t2", format="ipc")
+        base2 = ds.dataset(tempdir / "t2", format="ipc")
+        dataset = ds.dataset([
+            base1.filter(pc.field("colA") < 6),
+            base2.filter(pc.field("colA") < 10),
+        ])
+        expected_cls = ds.UnionDataset
+        filter_expr = pc.field("col2") != "a"
+        expected = pa.table({"colA": [2, 9], "col2": ["b", "h"]})
+    elif dataset_type == "filtered":
+        dataset = ds.FilteredDataset(base1, pc.field("colA") > 1)
+        expected_cls = ds.FilteredDataset
+        filter_expr = pc.field("colA") < 8
+        expected = pa.table({"colA": [2, 6], "col2": ["b", "f"]})
+    else:
+        raise NotImplementedError
+
+    assert isinstance(dataset, expected_cls)
+    filtered = dataset.filter(filter_expr)
+    assert filtered.to_table().sort_by("colA") == expected
+
+    restored = pickle_module.loads(pickle_module.dumps(filtered))
+    assert isinstance(restored, expected_cls)
+    assert restored.to_table().sort_by("colA") == expected
+
+    # Check a filter is set, which will cause get_fragments to fail:
+    with pytest.raises(ValueError, match="Retrieving fragments of a filtered"):
+        restored.get_fragments()
 
 
 @pytest.mark.parquet
