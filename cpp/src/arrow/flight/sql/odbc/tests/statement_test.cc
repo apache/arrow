@@ -22,7 +22,10 @@
 #include <sqltypes.h>
 #include <sqlucode.h>
 
+#include <atomic>
+#include <chrono>
 #include <limits>
+#include <thread>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -2274,6 +2277,165 @@ TYPED_TEST(StatementTest, TestSQLCloseCursorWithoutCursor) {
 
   // Verify invalid cursor error state is returned
   VerifyOdbcErrorState(SQL_HANDLE_STMT, this->stmt, kErrorState24000);
+}
+
+TYPED_TEST(StatementTest, TestSQLCancelBeforeQuery) {
+  ASSERT_EQ(SQL_SUCCESS, SQLCancel(this->stmt));
+
+  ASSIGN_SQLWCHAR_ARR_AND_LEN(wsql, L"SELECT 1;");
+  ASSERT_EQ(SQL_SUCCESS, SQLExecDirect(this->stmt, wsql, wsql_len));
+  ASSERT_EQ(SQL_SUCCESS, SQLFetch(this->stmt))
+      << GetOdbcErrorMessage(SQL_HANDLE_STMT, this->stmt);
+
+  SQLINTEGER val;
+  ASSERT_EQ(SQL_SUCCESS, SQLGetData(this->stmt, 1, SQL_C_LONG, &val, 0, nullptr));
+  EXPECT_EQ(1, val);
+}
+
+TYPED_TEST(StatementTest, TestSQLCancelOnIdleStatement) {
+  ASSIGN_SQLWCHAR_ARR_AND_LEN(wsql, L"SELECT 1;");
+
+  ASSERT_EQ(SQL_SUCCESS, SQLExecDirect(this->stmt, wsql, wsql_len));
+
+  ASSERT_EQ(SQL_SUCCESS, SQLCancel(this->stmt));
+
+#ifdef _WIN32
+  // The Windows Driver Manager forwards SQLCancel straight to the driver, and per
+  // ODBC 3.5 it has no effect when no fetch is in progress: the cursor stays open
+  // and fetching proceeds normally.
+  ASSERT_EQ(SQL_SUCCESS, SQLFetch(this->stmt))
+      << GetOdbcErrorMessage(SQL_HANDLE_STMT, this->stmt);
+
+  SQLINTEGER val;
+  ASSERT_EQ(SQL_SUCCESS, SQLGetData(this->stmt, 1, SQL_C_LONG, &val, 0, nullptr));
+  EXPECT_EQ(1, val);
+#else
+  // unixODBC and iODBC instead apply the legacy ODBC 2.x behavior unconditionally:
+  // SQLCancel with no function in progress and an open cursor closes that cursor,
+  // the same as SQLFreeStmt(SQL_CLOSE), before the call ever reaches the driver.
+  // This is a Driver Manager limitation that the driver cannot prevent.
+  ASSERT_EQ(SQL_ERROR, SQLFetch(this->stmt));
+#  ifdef __APPLE__
+  VerifyOdbcErrorState(SQL_HANDLE_STMT, this->stmt, kErrorStateS1010);
+#  else
+  VerifyOdbcErrorState(SQL_HANDLE_STMT, this->stmt, kErrorStateHY010);
+#  endif  // __APPLE__
+#endif    // _WIN32
+}
+
+// GH-55800 TODO: Implement mock server that can run an interruptible query, and add a
+// test that cancels it and verifies execution actually stops server-side.
+
+namespace {
+// Regression test for GH-55790: SQLCancel must be safe to call from another thread
+// and must stop an in-progress fetch promptly. The mock and remote fixtures below
+// checks its own captured SQLSTATE.
+void RunSQLCancelDuringFetchTest(SQLHSTMT stmt, std::string* captured_error_state_out) {
+  // A plain (non-recursive) CTE cross-joined with itself a few times, to produce
+  // a large result set (20^4 = 160000 rows) using only portable SQL.
+  ASSIGN_SQLWCHAR_ARR_AND_LEN(
+      wsql,
+      L"WITH v(x) AS (VALUES (1),(2),(3),(4),(5),(6),(7),(8),(9),(10),"
+      L"(11),(12),(13),(14),(15),(16),(17),(18),(19),(20)) "
+      L"SELECT a.x FROM v a CROSS JOIN v b CROSS JOIN v c CROSS JOIN v d;");
+
+  ASSERT_EQ(SQL_SUCCESS, SQLExecDirect(stmt, wsql, wsql_len))
+      << GetOdbcErrorMessage(SQL_HANDLE_STMT, stmt);
+
+  std::atomic<bool> fetch_started{false};
+  std::atomic<bool> fetch_done{false};
+  std::atomic<int> rows_fetched{0};
+  std::atomic<SQLRETURN> final_rc{SQL_SUCCESS};
+  std::string& captured_error_state = *captured_error_state_out;
+  // cancel_mutex prevents a late SQLCancel() from overwriting the real fetch error.
+  std::mutex cancel_mutex;
+  bool stop_cancelling = false;
+  std::thread fetch_thread([&]() {
+    fetch_started = true;
+    SQLINTEGER val;
+    while (true) {
+      SQLRETURN rc = SQLFetch(stmt);
+      if (rc != SQL_SUCCESS) {
+        final_rc = rc;
+        std::lock_guard<std::mutex> lock(cancel_mutex);
+        stop_cancelling = true;
+        captured_error_state = GetOdbcErrorState(SQL_HANDLE_STMT, stmt);
+        break;
+      }
+      rc = SQLGetData(stmt, 1, SQL_C_LONG, &val, 0, nullptr);
+      if (rc != SQL_SUCCESS) {
+        final_rc = rc;
+        std::lock_guard<std::mutex> lock(cancel_mutex);
+        stop_cancelling = true;
+        captured_error_state = GetOdbcErrorState(SQL_HANDLE_STMT, stmt);
+        break;
+      }
+      rows_fetched++;
+    }
+    fetch_done = true;
+  });
+  // Guarantee fetch_thread is always joined
+  struct JoinOnExit {
+    std::thread& t;
+    ~JoinOnExit() {
+      if (t.joinable()) {
+        t.join();
+      }
+    }
+  } join_fetch_thread_on_exit{fetch_thread};
+
+  while (!fetch_started) {
+    std::this_thread::yield();
+  }
+
+  // The mock server returns rows so quickly that SQLCancel()
+  // may not run before the fetch finishes. Keep calling it until
+  // the fetch stops, with each call protected by cancel_mutex.
+  while (!fetch_done.load()) {
+    std::lock_guard<std::mutex> lock(cancel_mutex);
+    if (stop_cancelling) {
+      break;
+    }
+    SQLCancel(stmt);
+  }
+
+  fetch_thread.join();
+
+  // The cancel should have interrupted the fetch well before all 160000 rows were
+  // read, and the interrupted call must report an error.
+  EXPECT_LT(rows_fetched.load(), 160000);
+  ASSERT_EQ(SQL_ERROR, final_rc.load());
+}
+}  // namespace
+
+// TODO(GH-55800): once cancelling a query actually stops it on the server, assert one
+// specific error for each platform and fixture combination.
+TEST_F(StatementMockTest, TestSQLCancelDuringFetch) {
+  std::string captured_error_state;
+  RunSQLCancelDuringFetchTest(this->stmt, &captured_error_state);
+#ifdef _WIN32
+  EXPECT_EQ(kErrorStateEmpty, captured_error_state);
+#elif defined(__APPLE__)
+  EXPECT_THAT(captured_error_state,
+              ::testing::AnyOf(kErrorStateHY008, kErrorStateEmpty));
+#else  // Linux
+  EXPECT_THAT(captured_error_state, ::testing::AnyOf(kErrorStateHY008, kErrorStateHY010,
+                                                      kErrorStateNoDiagnostic));
+#endif
+}
+
+TEST_F(StatementRemoteTest, TestSQLCancelDuringFetch) {
+  std::string captured_error_state;
+  RunSQLCancelDuringFetchTest(this->stmt, &captured_error_state);
+#ifdef _WIN32
+  EXPECT_EQ(kErrorStateEmpty, captured_error_state);
+#elif defined(__APPLE__)
+  EXPECT_THAT(captured_error_state,
+              ::testing::AnyOf(kErrorStateHY008, kErrorStateS1010, kErrorStateEmpty));
+#else  // Linux
+  EXPECT_THAT(captured_error_state, ::testing::AnyOf(kErrorStateHY008, kErrorStateHY010,
+                                                      kErrorStateNoDiagnostic));
+#endif
 }
 
 }  // namespace arrow::flight::sql::odbc
