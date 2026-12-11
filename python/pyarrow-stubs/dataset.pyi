@@ -139,7 +139,7 @@ _DatasetFormat: TypeAlias = Literal[
 def partitioning(
     schema: Schema | None = None,
     field_names: list[str] | None = None,
-    flavor: Literal["hive"] | None = None,
+    flavor: Literal["hive", "filename"] | None = None,
     dictionaries: dict[str, Array] | Literal["infer"] | None = None,
 ) -> Partitioning | PartitioningFactory: ...
 def parquet_dataset(
