@@ -37,7 +37,7 @@ def _count_docstrings(source):
     return count
 
 
-# TODO(GH-48970): Check stubs ARE present once annotations are complete
+# TODO(GH-32609): Check stubs ARE present once annotations are complete
 def validate_wheel(path):
     p = Path(path)
     wheels = list(p.glob('*.whl'))
