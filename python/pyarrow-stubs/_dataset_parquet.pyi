@@ -26,14 +26,13 @@ from ._dataset import (
     FileFormat,
     FileFragment,
     FileWriteOptions,
-    Fragment,
     FragmentScanOptions,
     Partitioning,
     PartitioningFactory,
 )
 from ._dataset_parquet_encryption import ParquetDecryptionConfig
 from ._fs import FileSystem
-from ._parquet import FileDecryptionProperties, FileMetaData
+from ._parquet import FileDecryptionProperties, FileMetaData, RowGroupMetaData
 from .fs import _SupportedFileSystem
 from .lib import (
     Buffer,
@@ -83,7 +82,7 @@ class ParquetFileFormat(FileFormat):
         row_groups: Iterable[int] | None = None,
         *,
         file_size: int | None = None,
-    ) -> Fragment: ...
+    ) -> ParquetFileFragment: ...
 
 class _NameStats(TypedDict):
     min: Any
@@ -91,10 +90,10 @@ class _NameStats(TypedDict):
 
 class RowGroupInfo:
     id: int
-    metadata: FileMetaData
+    metadata: RowGroupMetaData
     schema: Schema
 
-    def __init__(self, id: int, metadata: FileMetaData, schema: Schema) -> None: ...
+    def __init__(self, id: int, metadata: RowGroupMetaData, schema: Schema) -> None: ...
     @property
     def num_rows(self) -> int: ...
     @property
@@ -110,20 +109,20 @@ class ParquetFileFragment(FileFragment):
     def filesystem(self) -> FileSystem: ...
     def open(self) -> NativeFile: ...
     @property
-    def row_groups(self) -> list[int]: ...
+    def row_groups(self) -> list[RowGroupInfo]: ...
     @property
     def metadata(self) -> FileMetaData: ...
     @property
     def num_row_groups(self) -> int: ...
     def split_by_row_group(
         self, filter: Expression | None = None, schema: Schema | None = None
-    ) -> list[Fragment]: ...
+    ) -> list[ParquetFileFragment]: ...
     def subset(
         self,
         filter: Expression | None = None,
         schema: Schema | None = None,
         row_group_ids: list[int] | None = None,
-    ) -> ParquetFileFormat: ...
+    ) -> ParquetFileFragment: ...
 
 class ParquetReadOptions(_Weakrefable):
     def __init__(
