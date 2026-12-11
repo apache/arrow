@@ -44,10 +44,10 @@ RUN python -m pip install --no-cache-dir selenium==${selenium_version} && \
     python -m pip install --no-cache-dir --upgrade "pyodide-build>=${pyodide_build_version}"
 
 # install pyodide dist directory to /pyodide
+# and the matching cross-build environment
 RUN pyodide_dist_url="https://github.com/pyodide/pyodide/releases/download/${pyodide_version}/pyodide-${pyodide_version}.tar.bz2" && \
-    wget -q "${pyodide_dist_url}" -O- | tar -xj -C /
-
-RUN pyodide xbuildenv install "${pyodide_version}"
+    wget -q "${pyodide_dist_url}" -O- | tar -xj -C / && \
+    pyodide xbuildenv install "${pyodide_version}"
 
 # install node 24 (needed for async call support and JSPI)
 # and pthread-stubs for build, and unzip needed for chrome build to work
