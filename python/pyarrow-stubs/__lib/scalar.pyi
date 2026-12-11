@@ -18,12 +18,17 @@
 import datetime as dt
 from collections.abc import Iterator, Mapping, Sequence
 from decimal import Decimal
-from typing import Any, SupportsIndex, TypeAlias, overload
+from typing import Any, SupportsIndex, overload
 from uuid import UUID
 
 from numpy.typing import NDArray
 from pyarrow._compute import CastOptions
-from pyarrow._stubs_typing import MapsAsPydicts, NumericLiteral, TemporalLiteral
+from pyarrow._stubs_typing import (
+    IntegerScalar,
+    MapsAsPydicts,
+    NumericLiteral,
+    TemporalLiteral,
+)
 from pyarrow.lib import (
     Array,
     BaseExtensionType,
@@ -133,17 +138,6 @@ class UInt64Scalar(Scalar):
 class Int64Scalar(Scalar):
     def as_py(self, *, maps_as_pydicts: MapsAsPydicts | None = None) -> int | None: ...
     def __index__(self) -> int: ...
-
-_IntegerScalar: TypeAlias = (
-    UInt8Scalar
-    | Int8Scalar
-    | UInt16Scalar
-    | Int16Scalar
-    | UInt32Scalar
-    | Int32Scalar
-    | UInt64Scalar
-    | Int64Scalar
-)
 
 class HalfFloatScalar(Scalar):
     def as_py(
@@ -325,7 +319,7 @@ class MapScalar(ListScalar):
 
 class DictionaryScalar(Scalar):
     @property
-    def index(self) -> _IntegerScalar: ...
+    def index(self) -> IntegerScalar: ...
     @property
     def value(self) -> Scalar: ...
     @property

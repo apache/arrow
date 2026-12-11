@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 from numpy.typing import DTypeLike
 from pyarrow._stubs_typing import (
+    ArrayOrChunkedArray,
     BinaryType,
     BinaryViewType,
     BoolType,
@@ -37,9 +38,9 @@ from pyarrow._stubs_typing import (
     Int32Type,
     Int64Type,
     IntegerType,
+    KeyValueMetadataInput,
     LargeBinaryType,
     LargeStringType,
-    MetadataMapping,
     MonthDayNanoIntervalType,
     MonthIntervalType,
     NullType,
@@ -53,7 +54,6 @@ from pyarrow._stubs_typing import (
     UInt64Type,
 )
 from pyarrow.lib import (
-    Array,
     Buffer,
     ChunkedArray,
     ExtensionArray,
@@ -244,7 +244,7 @@ class BaseExtensionType(DataType):
     @property
     def storage_type(self) -> DataType: ...
     def wrap_array(
-        self, storage: Array | ChunkedArray
+        self, storage: ArrayOrChunkedArray
     ) -> ExtensionArray | ChunkedArray: ...
 
 class ExtensionType(BaseExtensionType):
@@ -283,9 +283,7 @@ def register_extension_type(ext_type: BaseExtensionType) -> None: ...
 def unregister_extension_type(type_name: str) -> None: ...
 
 _FieldName: TypeAlias = str | bytes
-_StrOrBytes: TypeAlias = str | bytes
-_MetadataIterable: TypeAlias = Iterable[tuple[_StrOrBytes, _StrOrBytes]]
-_KeyValueMetadataInput: TypeAlias = MetadataMapping | _MetadataIterable
+_KeyValueMetadataInput: TypeAlias = KeyValueMetadataInput
 _DataTypeAlias: TypeAlias = Literal[
     "null",
     "bool",

@@ -23,6 +23,7 @@ from typing import Any, ClassVar, Literal, Protocol, TypeAlias, TypedDict
 # when imported through pyarrow.lib.
 from pyarrow.__lib.ipc import RecordBatchReader
 from pyarrow._stubs_typing import (
+    ArrayOrChunkedArray,
     NullEncoding,
     NullPlacement,
     NullSelectionBehavior,
@@ -32,7 +33,6 @@ from pyarrow._stubs_typing import (
 from pyarrow.lib import (
     Array,
     Buffer,
-    ChunkedArray,
     DataType,
     KeyValueMetadata,
     MemoryPool,
@@ -322,7 +322,7 @@ class ModeOptions(FunctionOptions):
 
 class SetLookupOptions(FunctionOptions):
     def __init__(
-        self, value_set: Array | ChunkedArray, *, skip_nulls: bool = False
+        self, value_set: ArrayOrChunkedArray, *, skip_nulls: bool = False
     ) -> None: ...
 
 class StrptimeOptions(FunctionOptions):

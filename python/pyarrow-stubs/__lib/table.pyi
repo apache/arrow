@@ -39,6 +39,8 @@ from pyarrow.__lib.ipc import RecordBatchReader
 from pyarrow._compute import CastOptions, _AggregateOptions
 from pyarrow._stubs_typing import (
     AggregationName,
+    ArrayConstructorInput,
+    ArrayOrChunkedArray,
     Indices,
     JoinType,
     MapsAsPydicts,
@@ -52,7 +54,6 @@ from pyarrow._stubs_typing import (
     SupportsArrowArray,
     SupportsArrowDeviceArray,
     SupportsArrowStream,
-    SupportsPyArrowArray,
 )
 from pyarrow.lib import (
     Array,
@@ -75,19 +76,8 @@ from typing_extensions import CapsuleType
 from pyarrow._compute import Expression
 from pyarrow.interchange.dataframe import _PyArrowDataFrame
 
-_ArrayOrChunkedArray: TypeAlias = Array | ChunkedArray
-
 _ChunkedArrayConstructorInput: TypeAlias = (
-    Iterable[
-        Array
-        | Iterable[Any]
-        | SupportsArrowArray
-        | SupportsArrowDeviceArray
-        | SupportsPyArrowArray
-    ]
-    | Array
-    | SupportsArrowArray
-    | SupportsArrowStream
+    Iterable[ArrayConstructorInput] | Array | SupportsArrowArray | SupportsArrowStream
 )
 
 _UnarySelector: TypeAlias = str
@@ -221,7 +211,7 @@ class _Tabular(_PandasConvertible[pd.DataFrame], Generic[_ColumnT]):
         cls,
         mapping: Mapping[
             Any,
-            _ArrayOrChunkedArray
+            ArrayOrChunkedArray
             | Iterable[Any]
             | SupportsArrowArray
             | SupportsArrowDeviceArray,
@@ -271,10 +261,10 @@ class _Tabular(_PandasConvertible[pd.DataFrame], Generic[_ColumnT]):
         self,
         i: int,
         field_: str | Field,
-        column: _ArrayOrChunkedArray | list[list[Any]],
+        column: ArrayOrChunkedArray | list[list[Any]],
     ) -> Self: ...
     def append_column(
-        self, field_: str | Field, column: _ArrayOrChunkedArray | list[list[Any]]
+        self, field_: str | Field, column: ArrayOrChunkedArray | list[list[Any]]
     ) -> Self: ...
 
 class RecordBatch(_Tabular[Array]):
@@ -294,14 +284,14 @@ class RecordBatch(_Tabular[Array]):
     def get_total_buffer_size(self) -> int: ...
     def __sizeof__(self) -> int: ...
     def add_column(
-        self, i: int, field_: str | Field, column: _ArrayOrChunkedArray | list[Any]
+        self, i: int, field_: str | Field, column: ArrayOrChunkedArray | list[Any]
     ) -> RecordBatch: ...
     def append_column(
-        self, field_: str | Field, column: _ArrayOrChunkedArray | list[Any]
+        self, field_: str | Field, column: ArrayOrChunkedArray | list[Any]
     ) -> RecordBatch: ...
     def remove_column(self, i: int) -> RecordBatch: ...
     def set_column(
-        self, i: int, field_: str | Field, column: _ArrayOrChunkedArray | list[Any]
+        self, i: int, field_: str | Field, column: ArrayOrChunkedArray | list[Any]
     ) -> RecordBatch: ...
     def rename_columns(self, names: list[str] | dict[str, str]) -> RecordBatch: ...
     def serialize(self, memory_pool: MemoryPool | None = None) -> Buffer: ...
@@ -402,15 +392,7 @@ class Table(_Tabular[ChunkedArray]):
     # When no schema, arrays should also support indexing
     @staticmethod
     def from_arrays(
-        arrays: Sequence[
-            Array
-            | ChunkedArray
-            | Iterable[Any]
-            | SupportsArrowArray
-            | SupportsArrowDeviceArray
-            | SupportsPyArrowArray
-        ]
-        | NDArray[Any],
+        arrays: Sequence[ArrayConstructorInput | ChunkedArray] | NDArray[Any],
         names: Sequence[str] | None = None,
         schema: Schema | None = None,
         metadata: MetadataMapping | None = None,
