@@ -78,7 +78,8 @@ jobs:
   check-enabled:
     # Check whether the CI builds in this workflow need to be run
     needs: check-labels
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
     outputs:
       is_enabled: ${{ steps.set_enabled.outputs.is_enabled }}
     steps:
