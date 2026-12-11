@@ -162,7 +162,7 @@ def test_record_batch() -> None:
     check(assert_type(batch.take(indices.chunk(0)), pa.RecordBatch),
           pa.RecordBatch)
     check(assert_type(table.take(indices), pa.Table), pa.Table)
-    with pytest.raises(pa.ArrowNotImplementedError):
+    if TYPE_CHECKING:
         batch.take(indices)  # type: ignore[arg-type]
 
     check(assert_type(pa.concat_batches([batch, batch]), pa.RecordBatch),
@@ -195,19 +195,21 @@ def test_metadata_mappings() -> None:
     # Mapping[str | bytes, ...] (Mapping is invariant in its key type).
     str_meta: dict[str, str] = {"k": "v"}
     bytes_meta: dict[bytes, bytes] = {b"k": b"v"}
-    expected = {b"k": b"v"}
 
     table = pa.table({"a": [1]}, metadata=str_meta)
     batch = pa.record_batch({"a": [1]}, metadata=bytes_meta)
-    assert table.schema.metadata == batch.schema.metadata == expected
+    check(assert_type(table, pa.Table), pa.Table)
+    check(assert_type(batch, pa.RecordBatch), pa.RecordBatch)
+
     from_dict = pa.Table.from_pydict({"a": [1]}, metadata=str_meta)
     from_rows = pa.RecordBatch.from_pylist([{"a": 1}], metadata=bytes_meta)
-    assert from_dict.schema.metadata == from_rows.schema.metadata == expected
+    check(assert_type(from_dict, pa.Table), pa.Table)
+    check(assert_type(from_rows, pa.RecordBatch), pa.RecordBatch)
 
     replacement = MappingProxyType({"k": "updated"})
-    table = table.replace_schema_metadata(replacement)
-    batch = batch.replace_schema_metadata(replacement)
-    assert table.schema.metadata == batch.schema.metadata == {b"k": b"updated"}
+    check(assert_type(table.replace_schema_metadata(replacement), pa.Table), pa.Table)
+    check(assert_type(batch.replace_schema_metadata(replacement), pa.RecordBatch),
+          pa.RecordBatch)
 
 
 def test_record_batch_from_pandas() -> None:

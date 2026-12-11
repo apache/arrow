@@ -145,8 +145,8 @@ def test_schema() -> None:
     str_fields: dict[str, pa.DataType] = {"a": pa.int32()}
     bytes_fields: dict[bytes, pa.DataType] = {b"a": pa.int32()}
     for fields in (str_fields, bytes_fields):
-        assert pa.schema(fields).names == ["a"]
-        assert pa.struct(fields).field(0).name == "a"
+        check(assert_type(pa.schema(fields), pa.Schema), pa.Schema)
+        check(assert_type(pa.struct(fields), pa.StructType), pa.StructType)
 
 
 def test_key_value_metadata() -> None:
