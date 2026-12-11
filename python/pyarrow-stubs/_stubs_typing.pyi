@@ -16,7 +16,7 @@
 # under the License.
 
 import datetime as dt
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import Any, Literal, Protocol, TypeAlias
 
@@ -98,16 +98,24 @@ _AggregationPrefixed: TypeAlias = Literal[
 ]
 AggregationName: TypeAlias = _Aggregation | _AggregationPrefixed | str
 
-Mask: TypeAlias = Sequence[bool | None] | NDArray[np.bool_] | Array | ChunkedArray
-Indices: TypeAlias = (
-    Sequence[int | None] | NDArray[np.integer[Any]] | Array | ChunkedArray
-)
+NonChunkedMask: TypeAlias = Sequence[bool | None] | NDArray[np.bool_] | Array
+Mask: TypeAlias = NonChunkedMask | ChunkedArray
+NonChunkedIndices: TypeAlias = Sequence[int | None] | NDArray[np.integer[Any]] | Array
+Indices: TypeAlias = NonChunkedIndices | ChunkedArray
 
 # Python literals that compute functions and the scalar operators convert to
 # scalars. float covers int
 NumericLiteral: TypeAlias = float | Decimal | np.number[Any]
 TemporalLiteral: TypeAlias = (
     dt.date | dt.time | dt.timedelta | np.datetime64 | np.timedelta64
+)
+
+# Key-value metadata. Mapping is invariant in its key type, so mappings with
+# only str or only bytes keys are listed next to the mixed one.
+MetadataMapping: TypeAlias = (
+    Mapping[str, str | bytes]
+    | Mapping[bytes, str | bytes]
+    | Mapping[str | bytes, str | bytes]
 )
 
 class SupportsArrowStream(Protocol):
