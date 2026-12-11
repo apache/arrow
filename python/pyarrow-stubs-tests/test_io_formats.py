@@ -288,6 +288,7 @@ def test_feather() -> None:
         feather.read_table(sink.getvalue(), columns=["a", 0])  # type: ignore[arg-type]
         feather.write_feather(table, sink, compression="snappy")  # type: ignore[arg-type]  # noqa: E501
         _feather.FeatherReader(sink.getvalue())  # type: ignore[call-arg]  # ty: ignore[missing-argument]  # noqa: E501
+        feather.FeatherDataset("data.feather")  # type: ignore[arg-type]
 
 
 def test_orc() -> None:

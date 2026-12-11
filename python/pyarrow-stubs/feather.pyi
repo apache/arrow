@@ -25,16 +25,20 @@ from pyarrow.lib import ChunkedArray, NativeFile, Table
 from pyarrow._feather import FeatherError as FeatherError
 
 class FeatherDataset:
-    path_or_paths: str | list[str]
+    paths: list[str]
     validate_schema: bool
 
     def __init__(
-        self, path_or_paths: str | list[str], validate_schema: bool = True
+        self, path_or_paths: list[str], validate_schema: bool = True
     ) -> None: ...
-    def read_table(self, columns: list[str] | None = None) -> Table: ...
+    def read_table(
+        self, columns: Sequence[str] | Sequence[int] | None = None
+    ) -> Table: ...
     def validate_schemas(self, piece: str, table: Table) -> None: ...
     def read_pandas(
-        self, columns: list[str] | None = None, use_threads: bool = True
+        self,
+        columns: Sequence[str] | Sequence[int] | None = None,
+        use_threads: bool = True,
     ) -> pd.DataFrame: ...
 
 def check_chunked_overflow(name: str, col: ChunkedArray) -> None: ...
