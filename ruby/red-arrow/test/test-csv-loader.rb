@@ -215,6 +215,23 @@ c
       assert_equal([2], table["b"].to_a)
     end
 
+    test(":delimiter_string") do
+      data = "a||b\n1||2\n"
+      expected = [{"a" => 1, "b" => 2}]
+      [
+        [data, {delimiter: "||", col_sep: ","}],
+        [data, {delimiter_string: "||"}],
+        [data, {delimiter_string: "||", delimiter: ";", col_sep: ","}],
+        [data, {col_sep: ",", delimiter: ";", delimiter_string: "||"}],
+        ["a,b\n1,2\n", {delimiter_string: nil, col_sep: "|"}],
+        ["a,b\n1,2\n", {delimiter_string: "", col_sep: "|"}],
+      ].each do |input, options|
+        assert_equal(expected, load_csv(input, **options).each_record.map(&:to_h))
+        fallback = load_csv(input, **options, converters: [:integer])
+        assert_equal(expected, fallback.each_record.map(&:to_h))
+      end
+    end
+
     test(":column_types") do
       assert_equal(Arrow::Table.new(:count => Arrow::UInt16Array.new([1, 2, 4])),
                    load_csv(<<-CSV, column_types: {count: :uint16}))
