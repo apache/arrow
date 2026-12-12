@@ -687,27 +687,58 @@ TEST_F(TestParquetFileFormat, MissingColumnStatistics) {
   }
 }
 
+TEST_F(TestParquetFileFormat, CombinedStatisticsRespectColumnsAndTypes) {
+  auto physical = schema({field("x", int32()), field("y", int32()), field("z", int32())});
+  auto narrowed = schema({field("x", int16()), field("y", int32()), field("z", int32())});
+  auto table =
+      TableFromJSON(physical, {"[[1, 1, 1], [1, 2, 2]]", "[[20, 1, 1], [20, 2, 2]]"});
+  ASSERT_OK(table->ValidateFull());
+  TableBatchReader reader(*table);
+  auto source = GetFileSource(&reader);
+  ASSERT_OK_AND_ASSIGN(auto fragment, format_->MakeFragment(*source));
+  auto options = std::make_shared<ScanOptions>();
+  auto filter =
+      and_(less(field_ref("x"), literal(10)), less(field_ref("y"), literal(10)));
+  ASSERT_OK_AND_ASSIGN(auto bound, filter.Bind(*physical));
+  ASSERT_OK_AND_ASSIGN(auto cast_bound, filter.Bind(*narrowed));
+  for (int reuse = 0; reuse < 2; ++reuse) {
+    options->dataset_schema = physical;
+    ASSERT_FINISHES_OK_AND_EQ(std::make_optional<int64_t>(2),
+                              fragment->CountRows(bound, options));
+    options->dataset_schema = narrowed;
+    ASSERT_FINISHES_OK_AND_EQ(std::optional<int64_t>{},
+                              fragment->CountRows(cast_bound, options));
+  }
+  options->dataset_schema = physical;
+  auto other = and_(less(field_ref("y"), literal(10)), less(field_ref("z"), literal(10)));
+  ASSERT_OK_AND_ASSIGN(auto other_bound, other.Bind(*physical));
+  ASSERT_FINISHES_OK_AND_EQ(std::make_optional<int64_t>(4),
+                            fragment->CountRows(other_bound, options));
+}
+
 TEST_F(TestParquetFileFormat, ClearCachedMetadataClearsStatistics) {
   auto mock_fs = std::make_shared<fs::internal::MockFileSystem>(fs::kNoTime);
-  auto physical_schema = schema({field("x", int32())});
+  auto physical_schema = schema({field("x", int32()), field("y", int32())});
   auto write_file = [&](const char* rows) -> Status {
     auto batch = RecordBatchFromJSON(physical_schema, rows);
+    RETURN_NOT_OK(batch->ValidateFull());
     ARROW_ASSIGN_OR_RAISE(auto reader, RecordBatchReader::Make({batch}, physical_schema));
     ARROW_ASSIGN_OR_RAISE(auto buffer, ParquetFormatHelper::Write(reader.get()));
     ARROW_ASSIGN_OR_RAISE(auto output, mock_fs->OpenOutputStream("/cached.parquet"));
     RETURN_NOT_OK(output->Write(buffer));
     return output->Close();
   };
-  ASSERT_OK(write_file("[[1], [2]]"));
+  ASSERT_OK(write_file("[[1, 1], [2, 2]]"));
   ASSERT_OK_AND_ASSIGN(auto fragment,
                        format_->MakeFragment(FileSource("/cached.parquet", mock_fs)));
-  ASSERT_OK_AND_ASSIGN(auto predicate,
-                       greater(field_ref("x"), literal(8)).Bind(*physical_schema));
+  auto filter =
+      and_(greater(field_ref("x"), literal(8)), greater(field_ref("y"), literal(8)));
+  ASSERT_OK_AND_ASSIGN(auto predicate, filter.Bind(*physical_schema));
   auto options = std::make_shared<ScanOptions>();
   ASSERT_FINISHES_OK_AND_EQ(std::make_optional<int64_t>(0),
                             fragment->CountRows(predicate, options));
   ASSERT_OK(fragment->ClearCachedMetadata());
-  ASSERT_OK(write_file("[[10], [20]]"));
+  ASSERT_OK(write_file("[[10, 10], [20, 20]]"));
   ASSERT_FINISHES_OK_AND_EQ(std::make_optional<int64_t>(2),
                             fragment->CountRows(predicate, options));
   ASSERT_OK_AND_ASSIGN(auto fresh,
