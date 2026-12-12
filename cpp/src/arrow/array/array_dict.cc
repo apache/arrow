@@ -21,6 +21,7 @@
 #include <climits>
 #include <cstdint>
 #include <limits>
+#include <numeric>
 #include <utility>
 #include <vector>
 
@@ -376,6 +377,15 @@ std::shared_ptr<DataType> SelectIndexType(int64_t dict_length) {
   }
 }
 
+Status CheckIndexTypeFits(int64_t value, const DataType& index_type) {
+  if (!internal::IntegersCanFit(Int64Scalar(value), index_type).ok()) {
+    return Status::Invalid(
+        "These dictionaries cannot be combined.  The unified dictionary requires a "
+        "larger index type.");
+  }
+  return Status::OK();
+}
+
 template <typename T>
 class DictionaryUnifierImpl : public DictionaryUnifier {
  public:
@@ -430,12 +440,7 @@ class DictionaryUnifierImpl : public DictionaryUnifier {
 
   Status GetResultWithIndexType(const std::shared_ptr<DataType>& index_type,
                                 std::shared_ptr<Array>* out_dict) override {
-    Int64Scalar dict_length(memo_table_.size());
-    if (!internal::IntegersCanFit(dict_length, *index_type).ok()) {
-      return Status::Invalid(
-          "These dictionaries cannot be combined.  The unified dictionary requires a "
-          "larger index type.");
-    }
+    RETURN_NOT_OK(CheckIndexTypeFits(memo_table_.size(), *index_type));
 
     // Build unified dictionary array
     ARROW_ASSIGN_OR_RAISE(
@@ -472,10 +477,8 @@ class ConcatDictionaryUnifier : public DictionaryUnifier {
           auto result,
           AllocateBuffer(dict_length * static_cast<int64_t>(sizeof(int32_t)), pool_));
       auto result_raw = result->mutable_data_as<int32_t>();
-      const int32_t offset = static_cast<int32_t>(total_length_);
-      for (int64_t i = 0; i < dict_length; ++i) {
-        result_raw[i] = offset + static_cast<int32_t>(i);
-      }
+      std::iota(result_raw, result_raw + dict_length,
+                static_cast<int32_t>(total_length_));
       *out = std::move(result);
     }
     if (dict_length > 0) {
@@ -496,12 +499,8 @@ class ConcatDictionaryUnifier : public DictionaryUnifier {
 
   Status GetResultWithIndexType(const std::shared_ptr<DataType>& index_type,
                                 std::shared_ptr<Array>* out_dict) override {
-    Int64Scalar max_index(total_length_ > 0 ? total_length_ - 1 : 0);
-    if (!internal::IntegersCanFit(max_index, *index_type).ok()) {
-      return Status::Invalid(
-          "These dictionaries cannot be combined.  The unified dictionary requires a "
-          "larger index type.");
-    }
+    RETURN_NOT_OK(
+        CheckIndexTypeFits(total_length_ > 0 ? total_length_ - 1 : 0, *index_type));
     return BuildUnifiedDictionary(out_dict);
   }
 
@@ -584,15 +583,22 @@ struct RecursiveUnifier {
       DCHECK_NE(dict0_data, nullptr);
       bool dictionaries_same = true;
       bool same_pointers = true;
-      std::shared_ptr<Array> dict0 = MakeArray(dict0_data);
+      std::shared_ptr<Array> dict0;
+      const ArrayData* last_equal = dict0_data.get();
       for (size_t j = 1; j < chunks->size(); ++j) {
         const auto& dict_data = (*chunks)[j]->dictionary;
         DCHECK_NE(dict_data, nullptr);
         if (dict_data != dict0_data) {
           same_pointers = false;
-          if (!MakeArray(dict_data)->Equals(dict0)) {
-            dictionaries_same = false;
-            break;
+          if (dict_data.get() != last_equal) {
+            if (!dict0) {
+              dict0 = MakeArray(dict0_data);
+            }
+            if (!MakeArray(dict_data)->Equals(dict0)) {
+              dictionaries_same = false;
+              break;
+            }
+            last_equal = dict_data.get();
           }
         }
       }
