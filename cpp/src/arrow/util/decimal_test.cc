@@ -490,6 +490,11 @@ TEST(Decimal128Test, RescaleScaleParsedFromStringOutOfRange) {
   ASSERT_EQ(precision, 1);
   ASSERT_EQ(scale, 100);
   ASSERT_RAISES(Invalid, value.Rescale(scale, 0));
+
+  // Zero parses the same way and rescales losslessly whatever the scale.
+  ASSERT_OK(Decimal128::FromString("0E-100", &value, &precision, &scale));
+  ASSERT_EQ(scale, 100);
+  ASSERT_OK_AND_EQ(Decimal128(0), value.Rescale(scale, 0));
 }
 
 TEST(Decimal256Test, FromStringLimits) {
@@ -1615,11 +1620,14 @@ TYPED_TEST(TestBasicDecimalFunctionality, Rescale) {
   }
 
   // A scale change larger than kMaxScale has no entry in the scale-multiplier table,
-  // so it must report data loss in both the multiply and divide directions. A delta
-  // of exactly kMaxScale is the largest valid multiplier and is exercised by the
-  // loops above.
+  // so a nonzero value must report data loss in both the multiply and divide
+  // directions. A delta of exactly kMaxScale is the largest valid multiplier and is
+  // exercised by the loops above.
   ASSERT_RAISES(Invalid, TypeParam(1).Rescale(0, TypeParam::kMaxScale + 1));
   ASSERT_RAISES(Invalid, TypeParam(1).Rescale(TypeParam::kMaxScale + 1, 0));
+  // Zero holds no significant digits, so any scale change is lossless.
+  ASSERT_OK_AND_EQ(TypeParam(0), TypeParam(0).Rescale(0, TypeParam::kMaxScale + 1));
+  ASSERT_OK_AND_EQ(TypeParam(0), TypeParam(0).Rescale(TypeParam::kMaxScale + 1, 0));
 }
 
 TYPED_TEST(TestBasicDecimalFunctionality, Mod) {
