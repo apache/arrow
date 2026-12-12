@@ -1430,7 +1430,13 @@ Result<Expression> SimplifyIsValidGuarantee(Expression expr,
 
         if (call->function_name == "true_unless_null") return literal(true);
 
-        if (call->function_name == "is_null") return literal(false);
+        if (call->function_name == "is_null") {
+          // The target is valid, but a valid floating-point value can still be NaN,
+          // which is_null(nan_is_null=true) treats as null; the guarantee does not
+          // determine the result in that case.
+          const auto options = checked_pointer_cast<NullOptions>(call->options);
+          if (options == nullptr || !options->nan_is_null) return literal(false);
+        }
 
         return expr;
       });
