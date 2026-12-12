@@ -546,8 +546,10 @@ cdef class ChunkedArray(_PandasConvertible):
         ----------
         target_type : DataType, None
             Type to cast array to.
-        safe : boolean, default True
+        safe : bool, default None
             Whether to check for conversion errors such as overflow.
+            If None, a safe cast is used. Cannot be combined with
+            ``options``.
         options : CastOptions, default None
             Additional checks pass by CastOptions
 
@@ -3277,8 +3279,9 @@ cdef class RecordBatch(_Tabular):
         ----------
         target_schema : Schema
             Schema to cast to, the names and order of fields must match.
-        safe : bool, default True
-            Check for overflows or other unsafe conversions.
+        safe : bool, default None
+            Check for overflows or other unsafe conversions. If None, a safe
+            cast is used. Cannot be combined with ``options``.
         options : CastOptions, default None
             Additional checks pass by CastOptions
 
@@ -4627,8 +4630,9 @@ cdef class Table(_Tabular):
         ----------
         target_schema : Schema
             Schema to cast to, the names and order of fields must match.
-        safe : bool, default True
-            Check for overflows or other unsafe conversions.
+        safe : bool, default None
+            Check for overflows or other unsafe conversions. If None, a safe
+            cast is used. Cannot be combined with ``options``.
         options : CastOptions, default None
             Additional checks pass by CastOptions
 
