@@ -2299,7 +2299,7 @@ class DeltaByteArrayDecoderImpl : public TypedDecoderImpl<DType> {
     prefix_len_offset_ += max_values;
     this->num_values_ -= max_values;
     num_valid_values_ -= max_values;
-    last_value_ = std::string{prefix};
+    last_value_.assign(prefix);
 
     return max_values;
   }
@@ -2322,6 +2322,19 @@ class DeltaByteArrayDecoderImpl : public TypedDecoderImpl<DType> {
     if (ARROW_PREDICT_FALSE(values_to_decode > num_valid_values_)) {
       throw ParquetException("Expected to decode ", values_to_decode,
                              " values, but decoded ", num_valid_values_, " values.");
+    }
+
+    if constexpr (std::is_same_v<DType, FLBAType>) {
+      if (null_count == 0 && num_values > 0) {
+        if (ARROW_PREDICT_FALSE(out->byte_width() != this->type_length_)) {
+          return Status::Invalid("Byte width mismatch: builder was ", out->byte_width(),
+                                 " but decoder was ", this->type_length_);
+        }
+        RETURN_NOT_OK(out->Reserve(num_values));
+        *out_num_values = DecodeDense(out->GetMutableValue(out->length()), num_values);
+        out->UnsafeAdvance(*out_num_values);
+        return Status::OK();
+      }
     }
 
     std::string scratch;
