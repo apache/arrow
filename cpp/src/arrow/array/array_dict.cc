@@ -195,7 +195,7 @@ Result<std::shared_ptr<ArrayData>> TransposeDictIndices(
 
   // Shift null buffer if the original offset is non-zero
   std::shared_ptr<Buffer> null_bitmap;
-  if (data->null_count != 0) {
+  if (data->buffers[0] && data->null_count != 0) {
     if (data->offset != 0) {
       ARROW_ASSIGN_OR_RAISE(null_bitmap, CopyBitmap(pool, data->buffers[0]->data(),
                                                     data->offset, data->length));
@@ -451,10 +451,8 @@ class DictionaryUnifierImpl : public DictionaryUnifier {
   MemoTableType memo_table_;
 };
 
-// DictionaryUnifier for nested and other non-memoizable value types.
-// Dictionary values do not need to be unique, so dictionaries can be
-// concatenated in order and indices offset by cumulative dictionary length
-// without requiring hashing or equality deduplication.
+// Unifier for non-memoizable types: dictionaries are concatenated in order
+// and indices shifted by cumulative length without deduplication.
 class ConcatDictionaryUnifier : public DictionaryUnifier {
  public:
   ConcatDictionaryUnifier(MemoryPool* pool, std::shared_ptr<DataType> value_type)
