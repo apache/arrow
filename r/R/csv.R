@@ -522,7 +522,7 @@ csv_read_options <- function(
 #'
 #' `CsvParseOptions$create()` takes the following arguments:
 #'
-#' - `delimiter` Field delimiting character (default `","`)
+#' - `delimiter` Non-empty field delimiter string (default `","`)
 #' - `quoting` Logical: are strings quoted? (default `TRUE`)
 #' - `quote_char` Quoting character, if `quoting` is `TRUE` (default `'"'`)
 #' - `double_quote` Logical: are quotes inside values double-quoted? (default `TRUE`)
@@ -712,7 +712,7 @@ readr_to_csv_read_options <- function(skip = 0, col_names = TRUE) {
 
 #' CSV Parsing Options
 #'
-#' @param delimiter Field delimiting character
+#' @param delimiter A single non-missing, non-empty string used as the field delimiter.
 #' @param quoting Logical: are strings quoted?
 #' @param quote_char Quoting character, if `quoting` is `TRUE`
 #' @param double_quote Logical: are quotes inside values double-quoted?
@@ -739,6 +739,10 @@ csv_parse_options <- function(
   newlines_in_values = FALSE,
   ignore_empty_lines = TRUE
 ) {
+  assert_that(is.character(delimiter), length(delimiter) == 1L,
+              !is.na(delimiter), nzchar(delimiter))
+  delimiter <- enc2utf8(delimiter)
+
   csv___ParseOptions__initialize(
     list(
       delimiter = delimiter,

@@ -892,6 +892,8 @@ garrow_feather_file_reader_read_names(GArrowFeatherFileReader *reader,
   }
 }
 
+static constexpr char kDefaultCSVDelimiter[] = ",";
+
 struct GArrowCSVReadOptionsPrivate
 {
   arrow::csv::ReadOptions read_options;
@@ -904,7 +906,7 @@ enum {
   PROP_USE_THREADS = 1,
   PROP_BLOCK_SIZE,
   PROP_N_SKIP_ROWS,
-  PROP_DELIMITER,
+  PROP_DELIMITER_STRING,
   PROP_IS_QUOTED,
   PROP_QUOTE_CHARACTER,
   PROP_IS_DOUBLE_QUOTED,
@@ -967,9 +969,13 @@ garrow_csv_read_options_set_property(GObject *object,
   case PROP_GENERATE_COLUMN_NAMES:
     priv->read_options.autogenerate_column_names = g_value_get_boolean(value);
     break;
-  case PROP_DELIMITER:
-    priv->parse_options.delimiter = g_value_get_schar(value);
-    break;
+  case PROP_DELIMITER_STRING:
+    {
+      const auto delimiter = g_value_get_string(value);
+      priv->parse_options.delimiter_string =
+        delimiter && *delimiter ? delimiter : kDefaultCSVDelimiter;
+      break;
+    }
   case PROP_IS_QUOTED:
     priv->parse_options.quoting = g_value_get_boolean(value);
     break;
@@ -1024,8 +1030,8 @@ garrow_csv_read_options_get_property(GObject *object,
   case PROP_GENERATE_COLUMN_NAMES:
     g_value_set_boolean(value, priv->read_options.autogenerate_column_names);
     break;
-  case PROP_DELIMITER:
-    g_value_set_schar(value, priv->parse_options.delimiter);
+  case PROP_DELIMITER_STRING:
+    g_value_set_string(value, priv->parse_options.delimiter_string.c_str());
     break;
   case PROP_IS_QUOTED:
     g_value_set_boolean(value, priv->parse_options.quoting);
@@ -1161,20 +1167,19 @@ garrow_csv_read_options_class_init(GArrowCSVReadOptionsClass *klass)
   auto parse_options = arrow::csv::ParseOptions::Defaults();
 
   /**
-   * GArrowCSVReadOptions:delimiter:
+   * GArrowCSVReadOptions:delimiter-string:
    *
-   * Field delimiter character.
+   * Field delimiter string. Set to %NULL or an empty string to reset it to ",".
    *
-   * Since: 0.12.0
+   * Since: 27.0.0
    */
-  spec = g_param_spec_char("delimiter",
-                           "Delimiter",
-                           "Field delimiter character",
-                           0,
-                           G_MAXINT8,
-                           parse_options.delimiter,
-                           static_cast<GParamFlags>(G_PARAM_READWRITE));
-  g_object_class_install_property(gobject_class, PROP_DELIMITER, spec);
+  spec =
+    g_param_spec_string("delimiter-string",
+                        "Delimiter string",
+                        "Field delimiter string",
+                        kDefaultCSVDelimiter,
+                        static_cast<GParamFlags>(G_PARAM_READWRITE | G_PARAM_CONSTRUCT));
+  g_object_class_install_property(gobject_class, PROP_DELIMITER_STRING, spec);
 
   /**
    * GArrowCSVReadOptions:is-quoted:
@@ -1878,6 +1883,7 @@ garrow_csv_reader_new(GArrowInputStream *input,
   } else {
     read_options = arrow::csv::ReadOptions::Defaults();
     parse_options = arrow::csv::ParseOptions::Defaults();
+    parse_options.delimiter_string = kDefaultCSVDelimiter;
     convert_options = arrow::csv::ConvertOptions::Defaults();
   }
 

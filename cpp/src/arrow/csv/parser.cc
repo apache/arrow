@@ -257,6 +257,7 @@ class BlockParserImpl {
                   int64_t first_row, int32_t max_num_rows)
       : pool_(pool),
         options_(std::move(options)),
+        delimiter_first_byte_(internal::GetDelimiter(options_).front()),
         first_row_(first_row),
         max_num_rows_(max_num_rows),
         batch_(num_cols) {}
@@ -343,7 +344,7 @@ class BlockParserImpl {
         }
         return match;
       } else {
-        if (*data == options_.delimiter) {
+        if (*data == delimiter_first_byte_) {
           ++data;
           return DelimiterMatch::kMatch;
         }
@@ -784,6 +785,7 @@ class BlockParserImpl {
  protected:
   MemoryPool* pool_;
   const ParseOptions options_;
+  const char delimiter_first_byte_;
   const int64_t first_row_;
   // The maximum number of rows to parse from a block
   int32_t max_num_rows_;
@@ -803,9 +805,6 @@ BlockParser::BlockParser(ParseOptions options, int32_t num_cols, int64_t first_r
 
 BlockParser::BlockParser(MemoryPool* pool, ParseOptions options, int32_t num_cols,
                          int64_t first_row, int32_t max_num_rows) {
-  if (options.delimiter_string.size() == 1) {
-    options.delimiter = options.delimiter_string.front();
-  }
   impl_ = std::make_unique<BlockParserImpl>(pool, std::move(options), num_cols, first_row,
                                             max_num_rows);
 }

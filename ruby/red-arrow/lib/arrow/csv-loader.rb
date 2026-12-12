@@ -117,7 +117,7 @@ module Arrow
         when :encoding
           # process encoding on opening input
         when :col_sep
-          options.delimiter = value
+          options.delimiter_string = value
         else
           setter = "#{key}="
           if options.respond_to?(setter)

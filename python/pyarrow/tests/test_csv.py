@@ -230,7 +230,7 @@ def test_parse_options(pickle_module):
     cls = ParseOptions
     skip_handler = InvalidRowHandler('skip')
 
-    check_options_class(cls, delimiter=[',', 'x'],
+    check_options_class(cls, delimiter=[',', '☃', '\0'],
                         escape_char=[False, 'y'],
                         quote_char=['"', 'z', False],
                         double_quote=[True, False],
@@ -240,7 +240,7 @@ def test_parse_options(pickle_module):
                         pad_short_rows=[False, True])
 
     check_options_class_pickling(cls, pickler=pickle_module,
-                                 delimiter='x',
+                                 delimiter='||',
                                  escape_char='y',
                                  quote_char=False,
                                  double_quote=False,
@@ -253,8 +253,13 @@ def test_parse_options(pickle_module):
     opts = cls()
     opts.delimiter = "\t"
     opts.validate()
+    with pytest.raises(ValueError, match="Delimiter must be non-empty"):
+        opts.delimiter = ""
+    for delimiter in (None, b"|", bytearray(b"|")):
+        with pytest.raises(TypeError):
+            opts.delimiter = delimiter
 
-    match = "ParseOptions: delimiter cannot be \\\\r or \\\\n"
+    match = "ParseOptions: delimiter cannot contain \\\\r or \\\\n"
     with pytest.raises(pa.ArrowInvalid, match=match):
         opts = cls()
         opts.delimiter = "\n"
@@ -1529,12 +1534,11 @@ class BaseCSVTableRead(BaseTestCSV):
             'a;b': ['de'],
             'c': ['fg;eh'],
         }
-        opts = ParseOptions(delimiter=';')
-        table = self.read_bytes(rows, parse_options=opts)
-        assert table.to_pydict() == {
-            'a': ['de,fg'],
-            'b,c': ['eh'],
-        }
+        for delimiter in (';', '||'):
+            opts = ParseOptions(delimiter=delimiter)
+            data = rows.replace(b';', delimiter.encode())
+            table = self.read_bytes(data, parse_options=opts)
+            assert table.to_pydict() == {'a': ['de,fg'], 'b,c': ['eh']}
 
     def test_small_random_csv(self):
         csv, expected = make_random_csv(num_cols=2, num_rows=10)
@@ -1788,13 +1792,14 @@ class BaseStreamingCSVRead(BaseTestCSV):
                           [{'a;b': ['de'],
                             'c': ['fg;eh']}])
 
-        opts = ParseOptions(delimiter=';')
-        reader = self.open_bytes(rows, parse_options=opts)
         expected_schema = pa.schema([('a', pa.string()),
                                      ('b,c', pa.string())])
-        self.check_reader(reader, expected_schema,
-                          [{'a': ['de,fg'],
-                            'b,c': ['eh']}])
+        for delimiter in (';', '|\0|'):
+            opts = ParseOptions(delimiter=delimiter)
+            data = rows.replace(b';', delimiter.encode())
+            reader = self.open_bytes(data, parse_options=opts)
+            self.check_reader(reader, expected_schema,
+                              [{'a': ['de,fg'], 'b,c': ['eh']}])
 
     def test_no_ending_newline(self):
         # No \n after last line

@@ -44,38 +44,56 @@
 #include "arrow/util/thread_pool.h"
 
 namespace arrow {
+
+using internal::checked_cast;
+using internal::GetCpuThreadPool;
+using internal::ThreadPool;
+
 namespace csv {
 
+ARROW_SUPPRESS_DEPRECATION_WARNING
+TEST(ParseOptions, EffectiveDelimiter) {
+  ParseOptions options;
+  EXPECT_EQ(internal::GetDelimiter(options), ",");
+  options.delimiter = '|';
+  EXPECT_EQ(internal::GetDelimiter(options), "|");
+  options.delimiter_string = "::";
+  EXPECT_EQ(internal::GetDelimiter(options), "::");
+  auto copy = options;
+  options.delimiter_string.clear();
+  EXPECT_EQ(internal::GetDelimiter(options), "|");
+  EXPECT_EQ(internal::GetDelimiter(copy), "::");
+  copy.delimiter_string = ";";
+  EXPECT_EQ(internal::GetDelimiter(copy), ";");
+}
+
 TEST(ParseOptions, DelimiterLineEndings) {
+  constexpr char kError[] = "Invalid: ParseOptions: delimiter cannot contain \\r or \\n";
   for (char c : {'\r', '\n'}) {
     auto options = ParseOptions::Defaults();
     options.delimiter = c;
-    ASSERT_RAISES_WITH_MESSAGE(Invalid,
-                               "Invalid: ParseOptions: delimiter cannot be \\r or \\n",
-                               options.Validate());
+    ASSERT_RAISES_WITH_MESSAGE(Invalid, kError, options.Validate());
 
     options.delimiter = ',';
     const std::string newline(1, c);
     for (const auto& delimiter : {newline + "||", "|" + newline + "|", "||" + newline}) {
       options.delimiter_string = delimiter;
-      ASSERT_RAISES_WITH_MESSAGE(
-          Invalid, "Invalid: ParseOptions: delimiter_string cannot contain \\r or \\n",
-          options.Validate());
+      ASSERT_RAISES_WITH_MESSAGE(Invalid, kError, options.Validate());
     }
   }
 }
 
 TEST(ParseOptions, DelimiterEscaping) {
+  constexpr char kError[] =
+      "Invalid: ParseOptions: delimiter cannot contain the escape character when "
+      "escaping is enabled";
   for (char escape_char : {'\\', '!'}) {
     auto options = ParseOptions::Defaults();
     options.escape_char = escape_char;
     options.delimiter = escape_char;
     ASSERT_OK(options.Validate());
     options.escaping = true;
-    ASSERT_RAISES_WITH_MESSAGE(Invalid,
-                               "Invalid: ParseOptions: delimiter cannot be the escape "
-                               "character when escaping is enabled",
-                               options.Validate());
+    ASSERT_RAISES_WITH_MESSAGE(Invalid, kError, options.Validate());
 
     options.delimiter = ',';
     const std::string escape(1, escape_char);
@@ -83,10 +101,7 @@ TEST(ParseOptions, DelimiterEscaping) {
          {escape, escape + "||", "|" + escape + "|", "||" + escape}) {
       options.delimiter_string = delimiter;
       options.escaping = true;
-      ASSERT_RAISES_WITH_MESSAGE(Invalid,
-                                 "Invalid: ParseOptions: delimiter_string cannot contain "
-                                 "the escape character when escaping is enabled",
-                                 options.Validate());
+      ASSERT_RAISES_WITH_MESSAGE(Invalid, kError, options.Validate());
       options.escaping = false;
       ASSERT_OK(options.Validate());
     }
@@ -129,6 +144,8 @@ TEST(ParseOptions, DelimiterStringOverridesDelimiter) {
     ASSERT_OK(options.Validate());
   }
 }
+
+ARROW_UNSUPPRESS_DEPRECATION_WARNING
 
 // Allows the streaming reader to be used in tests that expect a table reader
 class StreamingReaderAsTableReader : public TableReader {
@@ -216,7 +233,7 @@ void TestStraddling(TableReaderFactory reader_factory) {
   // This could deadlock in the TableReader destructor if it is not able to recover
   // gracefully after an error (GH-48741). Alternatively, the destructor could
   // deadlock at process shutdown when the thread pool is reaped.
-  internal::GetCpuThreadPool()->WaitForIdle();
+  GetCpuThreadPool()->WaitForIdle();
 }
 
 void StressTableReader(TableReaderFactory reader_factory) {
@@ -276,7 +293,7 @@ void StressInvalidTableReader(TableReaderFactory reader_factory) {
   }
 }
 
-void TestNestedParallelism(std::shared_ptr<internal::ThreadPool> thread_pool,
+void TestNestedParallelism(std::shared_ptr<ThreadPool> thread_pool,
                            TableReaderFactory reader_factory) {
   const int NROWS = 1000;
   ASSERT_OK_AND_ASSIGN(auto table_buffer, MakeSampleCsvBuffer(NROWS));
@@ -345,7 +362,7 @@ TEST(SerialReaderTests, Straddling) { TestStraddling(MakeSerialFactory()); }
 TEST(SerialReaderTests, Stress) { StressTableReader(MakeSerialFactory()); }
 TEST(SerialReaderTests, StressInvalid) { StressInvalidTableReader(MakeSerialFactory()); }
 TEST(SerialReaderTests, NestedParallelism) {
-  ASSERT_OK_AND_ASSIGN(auto thread_pool, internal::ThreadPool::Make(1));
+  ASSERT_OK_AND_ASSIGN(auto thread_pool, ThreadPool::Make(1));
   TestNestedParallelism(thread_pool, MakeSerialFactory());
 }
 TEST(SerialReaderTests, InvalidRowsSkipped) {
@@ -353,9 +370,9 @@ TEST(SerialReaderTests, InvalidRowsSkipped) {
 }
 
 Result<TableReaderFactory> MakeAsyncFactory(
-    std::shared_ptr<internal::ThreadPool> thread_pool = nullptr) {
+    std::shared_ptr<ThreadPool> thread_pool = nullptr) {
   if (!thread_pool) {
-    ARROW_ASSIGN_OR_RAISE(thread_pool, internal::ThreadPool::Make(1));
+    ARROW_ASSIGN_OR_RAISE(thread_pool, ThreadPool::Make(1));
   }
   return [thread_pool](
              std::shared_ptr<io::InputStream> input_stream, ParseOptions parse_options,
@@ -391,7 +408,7 @@ TEST(AsyncReaderTests, StressInvalid) {
   StressInvalidTableReader(table_factory);
 }
 TEST(AsyncReaderTests, NestedParallelism) {
-  ASSERT_OK_AND_ASSIGN(auto thread_pool, internal::ThreadPool::Make(1));
+  ASSERT_OK_AND_ASSIGN(auto thread_pool, ThreadPool::Make(1));
   ASSERT_OK_AND_ASSIGN(auto table_factory, MakeAsyncFactory(thread_pool));
   TestNestedParallelism(thread_pool, table_factory);
 }
@@ -437,21 +454,21 @@ TEST(StreamingReaderTests, StressInvalid) {
   StressInvalidTableReader(MakeStreamingFactory());
 }
 TEST(StreamingReaderTests, NestedParallelism) {
-  ASSERT_OK_AND_ASSIGN(auto thread_pool, internal::ThreadPool::Make(1));
+  ASSERT_OK_AND_ASSIGN(auto thread_pool, ThreadPool::Make(1));
   TestNestedParallelism(thread_pool, MakeStreamingFactory());
 }
 TEST(StreamingReaderTests, InvalidRowsSkipped) {
   TestInvalidRowsSkipped(MakeStreamingFactory(/*use_threads=*/false), /*async=*/false);
 }
 TEST(StreamingReaderTests, InvalidRowsSkippedAsync) {
-  if (internal::GetCpuThreadPool()->GetCapacity() < 2) {
+  if (GetCpuThreadPool()->GetCapacity() < 2) {
     GTEST_SKIP() << "Test requires at least 2 threads";
   }
   TestInvalidRowsSkipped(MakeStreamingFactory(), /*async=*/true);
 }
 
 TEST(StreamingReaderTests, BytesRead) {
-  ASSERT_OK_AND_ASSIGN(auto thread_pool, internal::ThreadPool::Make(1));
+  ASSERT_OK_AND_ASSIGN(auto thread_pool, ThreadPool::Make(1));
   auto table_buffer =
       std::make_shared<Buffer>("a,b,c\n123,456,789\n101,112,131\n415,161,718\n");
 
@@ -531,7 +548,7 @@ TEST(StreamingReaderTests, BytesRead) {
 }
 
 TEST(StreamingReaderTests, SkipMultipleEmptyBlocksAtStart) {
-  ASSERT_OK_AND_ASSIGN(auto thread_pool, internal::ThreadPool::Make(1));
+  ASSERT_OK_AND_ASSIGN(auto thread_pool, ThreadPool::Make(1));
   auto table_buffer = std::make_shared<Buffer>(
       "aaa,bbb,ccc\n123,456,789\n101,112,131\n415,161,718\n192,021,222\n324,252,627\n"
       "282,930,313\n233,343,536\n");
@@ -573,26 +590,26 @@ TEST(CountRowsAsync, Basics) {
     auto read_options = ReadOptions::Defaults();
     auto parse_options = ParseOptions::Defaults();
     ASSERT_FINISHES_OK_AND_EQ(
-        NROWS, CountRowsAsync(io::default_io_context(), reader,
-                              internal::GetCpuThreadPool(), read_options, parse_options));
+        NROWS, CountRowsAsync(io::default_io_context(), reader, GetCpuThreadPool(),
+                              read_options, parse_options));
   }
   {
     auto reader = std::make_shared<io::BufferReader>(table_buffer);
     auto read_options = ReadOptions::Defaults();
     read_options.skip_rows = 20;
     auto parse_options = ParseOptions::Defaults();
-    ASSERT_FINISHES_OK_AND_EQ(NROWS - 20, CountRowsAsync(io::default_io_context(), reader,
-                                                         internal::GetCpuThreadPool(),
-                                                         read_options, parse_options));
+    ASSERT_FINISHES_OK_AND_EQ(
+        NROWS - 20, CountRowsAsync(io::default_io_context(), reader, GetCpuThreadPool(),
+                                   read_options, parse_options));
   }
   {
     auto reader = std::make_shared<io::BufferReader>(table_buffer);
     auto read_options = ReadOptions::Defaults();
     read_options.autogenerate_column_names = true;
     auto parse_options = ParseOptions::Defaults();
-    ASSERT_FINISHES_OK_AND_EQ(NROWS + 1, CountRowsAsync(io::default_io_context(), reader,
-                                                        internal::GetCpuThreadPool(),
-                                                        read_options, parse_options));
+    ASSERT_FINISHES_OK_AND_EQ(
+        NROWS + 1, CountRowsAsync(io::default_io_context(), reader, GetCpuThreadPool(),
+                                  read_options, parse_options));
   }
   {
     auto reader = std::make_shared<io::BufferReader>(table_buffer);
@@ -600,8 +617,8 @@ TEST(CountRowsAsync, Basics) {
     read_options.block_size = 1024;
     auto parse_options = ParseOptions::Defaults();
     ASSERT_FINISHES_OK_AND_EQ(
-        NROWS, CountRowsAsync(io::default_io_context(), reader,
-                              internal::GetCpuThreadPool(), read_options, parse_options));
+        NROWS, CountRowsAsync(io::default_io_context(), reader, GetCpuThreadPool(),
+                              read_options, parse_options));
   }
 }
 
@@ -613,8 +630,8 @@ TEST(CountRowsAsync, Errors) {
   auto read_options = ReadOptions::Defaults();
   auto parse_options = ParseOptions::Defaults();
   ASSERT_FINISHES_AND_RAISES(
-      Invalid, CountRowsAsync(io::default_io_context(), reader,
-                              internal::GetCpuThreadPool(), read_options, parse_options));
+      Invalid, CountRowsAsync(io::default_io_context(), reader, GetCpuThreadPool(),
+                              read_options, parse_options));
 }
 
 TEST(ReaderTests, DefaultColumnTypePartialDefault) {
@@ -683,7 +700,7 @@ TEST(ReaderTests, DefaultColumnTypeAllStringsNoHeader) {
   auto read_options = ReadOptions::Defaults();
   read_options.autogenerate_column_names = true;  // treat first row as data
   auto parse_options = ParseOptions::Defaults();
-  parse_options.delimiter = '|';
+  parse_options.delimiter_string = "|";
   auto convert_options = ConvertOptions::Defaults();
   convert_options.default_column_type = utf8();
 
@@ -786,7 +803,7 @@ TEST(ReaderTests, ShortRowsTypedConverters) {
   ASSERT_OK_AND_ASSIGN(auto table, reader->Read());
   ASSERT_TRUE(table->column(0)->chunk(0)->Equals(*ArrayFromJSON(int64(), "[1, 2]")));
   const auto& dict_array =
-      internal::checked_cast<const DictionaryArray&>(*table->column(1)->chunk(0));
+      checked_cast<const DictionaryArray&>(*table->column(1)->chunk(0));
   ASSERT_TRUE(dict_array.indices()->Equals(*ArrayFromJSON(int32(), "[0, null]")));
   ASSERT_TRUE(dict_array.dictionary()->Equals(*ArrayFromJSON(utf8(), "[\"10\"]")));
 }

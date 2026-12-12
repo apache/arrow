@@ -41,11 +41,13 @@
 #include "arrow/util/value_parsing.h"  // IWYU pragma: keep
 
 namespace arrow {
-namespace csv {
 
 using internal::checked_cast;
+using internal::ParseTimestampISO8601;
 using internal::Trie;
 using internal::TrieBuilder;
+
+namespace csv {
 
 namespace {
 
@@ -277,7 +279,7 @@ struct DecimalValueDecoder : public ValueDecoder {
   explicit DecimalValueDecoder(const std::shared_ptr<DataType>& type,
                                const ConvertOptions& options, const TrieCache* trie_cache)
       : ValueDecoder(type, options, trie_cache),
-        decimal_type_(internal::checked_cast<const DecimalType&>(*type_)),
+        decimal_type_(checked_cast<const DecimalType&>(*type_)),
         type_precision_(decimal_type_.precision()),
         type_scale_(decimal_type_.scale()) {}
 
@@ -372,9 +374,9 @@ struct InlineISO8601ValueDecoder : public ValueDecoder {
 
   Status Decode(const uint8_t* data, uint32_t size, bool quoted, value_type* out) {
     bool zone_offset_present = false;
-    if (ARROW_PREDICT_FALSE(
-            !internal::ParseTimestampISO8601(reinterpret_cast<const char*>(data), size,
-                                             unit_, out, &zone_offset_present))) {
+    if (ARROW_PREDICT_FALSE(!ParseTimestampISO8601(reinterpret_cast<const char*>(data),
+                                                   size, unit_, out,
+                                                   &zone_offset_present))) {
       return GenericConversionError(type_, data, size);
     }
     if (zone_offset_present != expect_timezone_) {
