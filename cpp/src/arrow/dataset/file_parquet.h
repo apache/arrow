@@ -228,6 +228,11 @@ class ARROW_DS_EXPORT ParquetFileFragment : public FileFragment {
   // The FileMetaData that owns the SchemaDescriptor pointed by SchemaManifest.
   std::shared_ptr<parquet::FileMetaData> original_metadata_;
 
+  struct {
+    std::vector<int> columns;
+    std::vector<compute::Expression> guarantees;
+  } combined_statistics_;
+
   friend class ParquetFileFormat;
   friend class ParquetDatasetFactory;
 };

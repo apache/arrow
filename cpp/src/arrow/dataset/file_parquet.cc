@@ -848,6 +848,7 @@ Status ParquetFileFragment::ClearCachedMetadata() {
   manifest_.reset();
   original_metadata_.reset();
   statistics_expressions_.clear();
+  combined_statistics_ = {};
   physical_schema_.reset();
   return Status::OK();
 }
@@ -888,14 +889,6 @@ Result<std::shared_ptr<Fragment>> ParquetFileFragment::Subset(
 
   RETURN_NOT_OK(new_fragment->SetMetadata(metadata_, manifest_));
   return new_fragment;
-}
-
-inline void FoldingAnd(compute::Expression* l, compute::Expression r) {
-  if (*l == compute::literal(true)) {
-    *l = std::move(r);
-  } else {
-    *l = and_(std::move(*l), std::move(r));
-  }
 }
 
 namespace {
@@ -994,9 +987,11 @@ Result<std::vector<compute::Expression>> ParquetFileFragment::TestRowGroups(
 
   std::vector<const compute::Expression::Parameter*> parameters;
   CollectFieldParameters(predicate, &parameters);
+  static const auto kTrue = compute::literal(true);
   std::unordered_set<int> seen_columns;
-  std::vector<std::pair<const std::vector<compute::Expression>*, compute::Expression>>
-      applicable_statistics;
+  std::vector<int> columns;
+  columns.reserve(parameters.size());
+  std::vector<compute::Expression> null_tests;
   for (const auto* parameter : parameters) {
     const auto& ref = parameter->ref;
     ARROW_ASSIGN_OR_RAISE(auto match, ref.FindOneOrNone(*physical_schema_));
@@ -1013,13 +1008,13 @@ Result<std::vector<compute::Expression>> ParquetFileFragment::TestRowGroups(
     // Statistics are bound to the physical Arrow schema, before any dataset cast.
     ARROW_ASSIGN_OR_RAISE(auto physical_field, match.Get(*physical_schema_));
     if (!schema_field->is_leaf()) continue;
-    auto null_test = compute::literal(true);
+    compute::Expression null_test;
     if (!CanUseStatistics(*physical_field->type(), *parameter->type)) {
       ARROW_ASSIGN_OR_RAISE(null_test,
                             is_null(compute::field_ref(ref)).Bind(*physical_schema_));
     }
     const int column_index = schema_field->column_index;
-    if (!seen_columns.insert(column_index).second) continue;
+    if (parameters.size() > 1 && !seen_columns.insert(column_index).second) continue;
 
     if (statistics_expressions_.empty()) {
       statistics_expressions_.resize(manifest_->descr->num_columns());
@@ -1034,37 +1029,61 @@ Result<std::vector<compute::Expression>> ParquetFileFragment::TestRowGroups(
         if (minmax) {
           ARROW_ASSIGN_OR_RAISE(auto bound, minmax->Bind(*physical_schema_));
           if (statistics.empty()) {
-            statistics.resize(row_groups_->size(), compute::literal(true));
+            statistics.resize(row_groups_->size(), kTrue);
           }
           statistics[i] = std::move(bound);
         }
       }
       column_statistics = std::move(statistics);
     }
-    if (!column_statistics->empty()) {
-      applicable_statistics.emplace_back(&*column_statistics, std::move(null_test));
+    if (column_statistics->empty()) continue;
+    if (null_test.is_valid()) {
+      if (null_tests.empty()) null_tests.resize(parameters.size());
+      null_tests[columns.size()] = std::move(null_test);
     }
+    columns.push_back(column_index);
   }
 
   std::vector<compute::Expression> row_groups(row_groups_->size());
+  const bool cacheable = null_tests.empty() && columns.size() > 1;
+  const std::vector<compute::Expression>* guarantees = nullptr;
+  if (null_tests.empty() && columns.size() == 1) {
+    guarantees = &*statistics_expressions_[columns.front()];
+  } else if (cacheable && columns == combined_statistics_.columns) {
+    guarantees = &combined_statistics_.guarantees;
+  }
+  if (guarantees) {
+    for (size_t i = 0; i < row_groups.size(); ++i) {
+      ARROW_ASSIGN_OR_RAISE(row_groups[i],
+                            SimplifyWithGuarantee(predicate, (*guarantees)[i]));
+    }
+    return row_groups;
+  }
+
+  std::vector<compute::Expression> combined;
+  if (cacheable) combined.reserve(row_groups.size());
   for (size_t i = 0; i < row_groups_->size(); ++i) {
-    auto guarantee = compute::literal(true);
-    for (const auto& [column, null_test] : applicable_statistics) {
-      auto statistics = (*column)[i];
-      if (null_test != compute::literal(true)) {
+    auto guarantee = kTrue;
+    for (size_t position = 0; position < columns.size(); ++position) {
+      const auto& column = *statistics_expressions_[columns[position]];
+      auto statistics = column[i];
+      if (!null_tests.empty() && null_tests[position].is_valid()) {
+        const auto& null_test = null_tests[position];
         ARROW_ASSIGN_OR_RAISE(auto nullness,
                               SimplifyWithGuarantee(null_test, statistics));
         if (!nullness.literal()) continue;
         statistics = nullness.IsSatisfiable() ? null_test
                                               : is_valid(null_test.call()->arguments[0]);
       }
-      if (statistics != compute::literal(true)) {
-        FoldingAnd(&guarantee, statistics);
-      }
+      if (statistics == kTrue) continue;
+      guarantee = guarantee == kTrue ? std::move(statistics)
+                                     : and_(std::move(guarantee), std::move(statistics));
     }
-    ARROW_ASSIGN_OR_RAISE(auto row_group_predicate,
-                          SimplifyWithGuarantee(predicate, guarantee));
-    row_groups[i] = std::move(row_group_predicate);
+    ARROW_ASSIGN_OR_RAISE(row_groups[i], SimplifyWithGuarantee(predicate, guarantee));
+    if (cacheable) combined.push_back(std::move(guarantee));
+  }
+  if (cacheable) {
+    combined_statistics_ = {std::move(columns), std::move(combined)};
   }
   return row_groups;
 }
@@ -1074,12 +1093,13 @@ Result<std::optional<int64_t>> ParquetFileFragment::TryCountRows(
   DCHECK_NE(metadata_, nullptr);
   if (ExpressionHasFieldRefs(predicate)) {
     ARROW_ASSIGN_OR_RAISE(auto expressions, TestRowGroups(std::move(predicate)));
+    static const auto kTrue = compute::literal(true);
     int64_t rows = 0;
     for (size_t i = 0; i < row_groups_->size(); i++) {
       // If the row group is entirely excluded, exclude it from the row count
       if (!expressions[i].IsSatisfiable()) continue;
       // Unless the row group is entirely included, bail out of fast path
-      if (expressions[i] != compute::literal(true)) return std::nullopt;
+      if (expressions[i] != kTrue) return std::nullopt;
       BEGIN_PARQUET_CATCH_EXCEPTIONS
       rows += metadata()->RowGroup((*row_groups_)[i])->num_rows();
       END_PARQUET_CATCH_EXCEPTIONS
