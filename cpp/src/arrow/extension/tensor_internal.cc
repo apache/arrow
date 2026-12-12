@@ -84,12 +84,10 @@ Result<std::vector<int64_t>> ComputeStrides(const std::shared_ptr<DataType>& val
   int64_t remaining = 0;
   if (!shape.empty() && shape[0] > 0) {
     remaining = byte_width;
-    for (auto i : perm) {
-      if (i > 0) {
-        if (MultiplyWithOverflow(remaining, shape[i], &remaining)) {
-          return Status::Invalid(
-              "Strides computed from shape would not fit in 64-bit integer");
-        }
+    for (size_t i = 1; i < ndim; ++i) {
+      if (MultiplyWithOverflow(remaining, shape[i], &remaining)) {
+        return Status::Invalid(
+            "Strides computed from shape would not fit in 64-bit integer");
       }
     }
   }
@@ -101,11 +99,9 @@ Result<std::vector<int64_t>> ComputeStrides(const std::shared_ptr<DataType>& val
   }
 
   strides.push_back(remaining);
-  for (auto i : perm) {
-    if (i > 0) {
-      remaining /= shape[i];
-      strides.push_back(remaining);
-    }
+  for (size_t i = 1; i < ndim; ++i) {
+    remaining /= shape[i];
+    strides.push_back(remaining);
   }
   Permute(perm, &strides);
 
