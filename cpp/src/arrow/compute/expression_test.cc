@@ -1751,6 +1751,35 @@ struct Simplify {
   Expectable WithGuarantee(Expression guarantee) { return {expr, guarantee}; }
 };
 
+TEST(Expression, FloatingPointZeroGuarantees) {
+  auto x = field_ref("f32");
+  auto reciprocal = call("divide", {literal(1.0F), x});
+  auto nonzero_values = ArrayFromJSON(float32(), "[1, 2]");
+  ASSERT_OK(nonzero_values->ValidateFull());
+  auto in_nonzero = call("is_in", {x}, SetLookupOptions{nonzero_values});
+
+  for (float zero : {-0.0F, 0.0F}) {
+    auto guarantee = equal(x, literal(zero));
+    Simplify{greater(reciprocal, literal(0.0F))}
+        .WithGuarantee(guarantee)
+        .ExpectUnchanged();
+    Simplify{equal(cast(x, utf8()), literal("0"))}
+        .WithGuarantee(guarantee)
+        .ExpectUnchanged();
+    Simplify{equal(x, literal(0.0F))}.WithGuarantee(guarantee).Expect(true);
+    Simplify{not_equal(x, literal(0.0F))}.WithGuarantee(guarantee).Expect(false);
+    Simplify{greater(x, literal(0.0F))}.WithGuarantee(guarantee).Expect(false);
+    Simplify{is_null(x)}.WithGuarantee(guarantee).Expect(false);
+    Simplify{in_nonzero}.WithGuarantee(guarantee).Expect(false);
+
+    ASSERT_OK_AND_ASSIGN(auto known, ExtractKnownFieldValues(guarantee));
+    EXPECT_THAT(
+        known.map,
+        UnorderedElementsAreArray(
+            std::unordered_map<FieldRef, Datum, FieldRef::Hash>{{"f32", Datum(zero)}}));
+  }
+}
+
 TEST(Expression, SingleComparisonGuarantees) {
   auto i32 = field_ref("i32");
 
