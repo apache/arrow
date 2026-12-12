@@ -739,8 +739,7 @@ csv_parse_options <- function(
   newlines_in_values = FALSE,
   ignore_empty_lines = TRUE
 ) {
-  assert_that(is.character(delimiter), length(delimiter) == 1L,
-              !is.na(delimiter), nzchar(delimiter))
+  assert_that(is.character(delimiter), length(delimiter) == 1L, !is.na(delimiter), nzchar(delimiter))
   delimiter <- enc2utf8(delimiter)
 
   csv___ParseOptions__initialize(
