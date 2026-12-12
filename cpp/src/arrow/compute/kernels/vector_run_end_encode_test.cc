@@ -413,6 +413,12 @@ INSTANTIATE_TEST_SUITE_P(EncodeArrayTests, TestRunEndEncodeDecode,
                                             ::testing::Values(int16(), int32(),
                                                               int64())));
 
+TEST(TestRunEndEncodeUnsupported, BinaryView) {
+  auto input = ArrayFromJSON(utf8_view(), R"(["a", "a"])");
+  ASSERT_OK(input->ValidateFull());
+  ASSERT_RAISES(NotImplemented, RunEndEncode(input));
+}
+
 void AssertNestedRunEndEncodeDecode(const std::shared_ptr<Array>& input,
                                     const std::string& expected_run_ends_json,
                                     const std::shared_ptr<Array>& expected_values) {

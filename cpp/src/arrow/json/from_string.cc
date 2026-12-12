@@ -47,6 +47,7 @@
 #include "arrow/util/decimal.h"
 #include "arrow/util/float16.h"
 #include "arrow/util/logging_internal.h"
+#include "arrow/util/ree_util_internal.h"
 #include "arrow/util/simdjson_internal.h"
 #include "arrow/util/unreachable.h"
 #include "arrow/util/value_parsing.h"
@@ -1046,6 +1047,18 @@ Status GetConverter(const std::shared_ptr<DataType>& type,
 
 Result<std::shared_ptr<Array>> ArrayFromJSONString(const std::shared_ptr<DataType>& type,
                                                    std::string_view json_string) {
+  // Parse logical values and encode them as runs.
+  if (type->id() == Type::RUN_END_ENCODED) {
+    const auto& ree_type = checked_cast<const RunEndEncodedType&>(*type);
+    ARROW_ASSIGN_OR_RAISE(auto values_array,
+                          ArrayFromJSONString(ree_type.value_type(), json_string));
+    ARROW_ASSIGN_OR_RAISE(
+        auto ree_data,
+        ree_util::RunEndEncodeArray(values_array->data(), ree_type.run_end_type(),
+                                    default_memory_pool()));
+    return MakeArray(ree_data);
+  }
+
   std::shared_ptr<JSONConverter> converter;
   RETURN_NOT_OK(GetConverter(type, &converter));
 
