@@ -137,11 +137,13 @@ int64_t AppendFixedWidthArray(const ::arrow::Array& array, const uint8_t* values
     PARQUET_THROW_NOT_OK(sink.Append(values, num_valid * byte_width));
   } else {
     PARQUET_THROW_NOT_OK(sink.Reserve(num_valid * byte_width));
-    VisitSetBitRunsVoid(array.null_bitmap_data(), array.offset(), array.length(),
-                        [&](int64_t start, int64_t length) {
-                          sink.UnsafeAppend(values + start * byte_width,
-                                            length * byte_width);
-                        });
+    // Only batches containing both nulls and values reach this loop. With the sink
+    // already reserved, inline the scan for batches split into many small appends.
+    VisitSetBitRunsVoid</*kInlineNextRun=*/true>(
+        array.null_bitmap_data(), array.offset(), array.length(),
+        [&](int64_t start, int64_t length) {
+          sink.UnsafeAppend(values + start * byte_width, length * byte_width);
+        });
   }
   return num_valid;
 }

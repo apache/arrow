@@ -40,7 +40,9 @@ inline int SpacedCompress(const T* src, int num_values, const uint8_t* valid_bit
 
   arrow::internal::SetBitRunReader reader(valid_bits, valid_bits_offset, num_values);
   while (true) {
-    const auto run = reader.NextRun();
+    // Compaction does one memcpy per valid run. Inline lookup favors fragmented
+    // input, where each copy has few values over which to amortize a reader call.
+    const auto run = reader.NextRunInline();
     if (run.length == 0) {
       break;
     }
@@ -79,7 +81,9 @@ inline void SpacedExpandRightward(T* buffer, int num_values, int null_count,
   arrow::internal::ReverseSetBitRunReader reader(valid_bits, valid_bits_offset,
                                                  num_values);
   while (true) {
-    const auto run = reader.NextRun();
+    // With scattered nulls, one bitmap word can describe several backward moves.
+    // Inline the lookup so the reverse reader can reuse its boundary masks in registers.
+    const auto run = reader.NextRunInline();
     if (run.length == 0) {
       break;
     }
@@ -122,7 +126,9 @@ inline void SpacedExpandLeftward(uint8_t* buffer, int byte_width, int64_t length
 
   arrow::internal::SetBitRunReader reader(valid_bits, valid_bits_offset, length);
   while (true) {
-    const auto run = reader.NextRun();
+    // If all nulls form a prefix, the first valid run is already in place.
+    // Favor inline lookup for gaps throughout the output, which require repeated moves.
+    const auto run = reader.NextRunInline();
     if (run.length == 0) {
       break;
     }
