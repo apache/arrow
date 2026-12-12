@@ -2231,6 +2231,65 @@ TEST(TestTakeKernelWithTable, TakeTable) {
   AssertTakeTCT(schm, table_json, {"[0, 1]", "[2, 3]"}, table_json);
 }
 
+TEST(TestTakeKernelWithChunkedIndices, TakeChunkedDictionaryNested) {
+  {
+    auto struct_ty = struct_({field("x", int64())});
+    auto dict_ty = dictionary(int32(), struct_ty);
+    auto dict1 = ArrayFromJSON(struct_ty, R"([{"x": 1}, {"x": 2}])");
+    auto dict2 = ArrayFromJSON(struct_ty, R"([{"x": 2}, {"x": 3}])");
+    ASSERT_OK_AND_ASSIGN(
+        auto chunk1,
+        DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int32(), "[0, 1]"), dict1));
+    ASSERT_OK_AND_ASSIGN(
+        auto chunk2,
+        DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int32(), "[0, null]"), dict2));
+    ASSERT_OK_AND_ASSIGN(auto chunked, ChunkedArray::Make({chunk1, chunk2}));
+
+    ASSERT_OK_AND_ASSIGN(Datum taken_datum,
+                         Take(chunked, ArrayFromJSON(int32(), "[1, 2, 3, null]")));
+    auto taken = taken_datum.chunked_array();
+    ASSERT_OK(taken->ValidateFull());
+    ASSERT_EQ(taken->num_chunks(), 1);
+    auto taken_dict = checked_pointer_cast<DictionaryArray>(taken->chunk(0));
+    AssertArraysEqual(
+        *ArrayFromJSON(struct_ty, R"([{"x": 1}, {"x": 2}, {"x": 2}, {"x": 3}])"),
+        *taken_dict->dictionary());
+    AssertArraysEqual(*ArrayFromJSON(int32(), "[1, 2, null, null]"),
+                      *taken_dict->indices());
+  }
+
+  // Dense union with nested structs and nulls
+  {
+    auto a_type = struct_({field("x", int64()), field("y", utf8())});
+    auto union_ty = dense_union({field("a", a_type), field("c", null())});
+    auto dict_ty = dictionary(int32(), union_ty);
+    auto dict1 =
+        ArrayFromJSON(union_ty, R"([[0, {"x": 1, "y": "p"}], [1, null]])");
+    auto dict2 =
+        ArrayFromJSON(union_ty, R"([[1, null], [0, {"x": 7, "y": null}]])");
+    ASSERT_OK_AND_ASSIGN(
+        auto chunk1,
+        DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int32(), "[0, 1]"), dict1));
+    ASSERT_OK_AND_ASSIGN(
+        auto chunk2,
+        DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int32(), "[1, 0]"), dict2));
+    ASSERT_OK_AND_ASSIGN(auto chunked, ChunkedArray::Make({chunk1, chunk2}));
+
+    ASSERT_OK_AND_ASSIGN(Datum taken_datum,
+                         Take(chunked, ArrayFromJSON(int32(), "[3, 0, 2]")));
+    auto taken = taken_datum.chunked_array();
+    ASSERT_OK(taken->ValidateFull());
+    ASSERT_EQ(taken->num_chunks(), 1);
+    auto taken_dict = checked_pointer_cast<DictionaryArray>(taken->chunk(0));
+    AssertArraysEqual(
+        *ArrayFromJSON(union_ty,
+                       R"([[0, {"x": 1, "y": "p"}], [1, null], [1, null], )"
+                       R"([0, {"x": 7, "y": null}]])"),
+        *taken_dict->dictionary());
+    AssertArraysEqual(*ArrayFromJSON(int32(), "[2, 0, 3]"), *taken_dict->indices());
+  }
+}
+
 TEST(TestTakeMetaFunction, ArityChecking) {
   ASSERT_RAISES(Invalid, CallFunction("take", ExecBatch({}, 0)));
 }

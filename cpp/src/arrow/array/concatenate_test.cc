@@ -770,4 +770,97 @@ TEST_F(ConcatenateTest, DictionaryConcatenateWithEmptyUint16) {
   AssertArraysEqual(*dict_two, *concat_actual);
 }
 
+TEST_F(ConcatenateTest, DictionaryTypeNestedValueTypes) {
+  // Struct with nulls inside struct and null entries in dictionary
+  {
+    auto value_type = struct_({field("x", int64()), field("y", utf8())});
+    auto dict_type = dictionary(int32(), value_type);
+    ASSERT_OK_AND_ASSIGN(
+        auto one,
+        DictionaryArray::FromArrays(
+            dict_type, ArrayFromJSON(int32(), "[0, null, 1]"),
+            ArrayFromJSON(value_type, R"([{"x": 1, "y": "p"}, null])")));
+    ASSERT_OK_AND_ASSIGN(
+        auto two,
+        DictionaryArray::FromArrays(
+            dict_type, ArrayFromJSON(int32(), "[1, 0]"),
+            ArrayFromJSON(value_type, R"([{"x": 2, "y": null}, {"x": 1, "y": "p"}])")));
+    ASSERT_OK_AND_ASSIGN(auto actual, Concatenate({one, two->Slice(1)}));
+    ASSERT_OK(actual->ValidateFull());
+    ASSERT_OK_AND_ASSIGN(
+        auto expected,
+        DictionaryArray::FromArrays(
+            dict_type, ArrayFromJSON(int32(), "[0, null, 1, 2]"),
+            ArrayFromJSON(value_type,
+                          R"([{"x": 1, "y": "p"}, null, {"x": 2, "y": null}, )"
+                          R"({"x": 1, "y": "p"}])")));
+    AssertArraysEqual(*expected, *actual);
+  }
+
+  // Dense union with nested structs, nulls, and custom type codes
+  {
+    auto a_type = struct_({field("x", int64()), field("y", utf8())});
+    auto b_type = struct_({field("z", float64())});
+    auto value_type =
+        dense_union({field("a", a_type), field("b", b_type), field("c", null())},
+                    {0, 2, 5});
+    auto dict_type = dictionary(int32(), value_type);
+
+    ASSERT_OK_AND_ASSIGN(
+        auto dict0,
+        DenseUnionArray::Make(
+            *ArrayFromJSON(int8(), "[0, 2, 0, 5]"),
+            *ArrayFromJSON(int32(), "[0, 0, 1, 0]"),
+            {ArrayFromJSON(a_type, R"([{"x": 1, "y": "p"}, null])"),
+             ArrayFromJSON(b_type, R"([{"z": 2.5}])"), ArrayFromJSON(null(), "[null]")},
+            {"a", "b", "c"}, {0, 2, 5}));
+    ASSERT_OK_AND_ASSIGN(
+        auto dict1,
+        DenseUnionArray::Make(
+            *ArrayFromJSON(int8(), "[5, 0, 2, 0, 5]"),
+            *ArrayFromJSON(int32(), "[0, 0, 0, 1, 1]"),
+            {ArrayFromJSON(a_type, R"([{"x": 7, "y": null}, {"x": 1, "y": "p"}])"),
+             ArrayFromJSON(b_type, "[null]"), ArrayFromJSON(null(), "[null, null]")},
+            {"a", "b", "c"}, {0, 2, 5}));
+
+    ASSERT_OK_AND_ASSIGN(
+        auto batch0, DictionaryArray::FromArrays(
+                         dict_type, ArrayFromJSON(int32(), "[0, 1, 3]"), dict0));
+    ASSERT_OK_AND_ASSIGN(
+        auto batch1, DictionaryArray::FromArrays(
+                         dict_type, ArrayFromJSON(int32(), "[1, 2, 4]"), dict1));
+
+    ASSERT_OK_AND_ASSIGN(auto actual, Concatenate({batch0, batch1}));
+    ASSERT_OK(actual->ValidateFull());
+    ASSERT_OK_AND_ASSIGN(auto expected_dict, Concatenate({dict0, dict1}));
+    ASSERT_OK_AND_ASSIGN(
+        auto expected,
+        DictionaryArray::FromArrays(
+            dict_type, ArrayFromJSON(int32(), "[0, 1, 3, 5, 6, 8]"), expected_dict));
+    AssertArraysEqual(*expected, *actual);
+  }
+
+  // Empty dictionary combined with list dictionary
+  {
+    auto value_type = list(int64());
+    auto dict_type = dictionary(uint8(), value_type);
+    ASSERT_OK_AND_ASSIGN(
+        auto empty_dict_arr,
+        DictionaryArray::FromArrays(dict_type, ArrayFromJSON(uint8(), "[null, null]"),
+                                    ArrayFromJSON(value_type, "[]")));
+    ASSERT_OK_AND_ASSIGN(
+        auto non_empty,
+        DictionaryArray::FromArrays(dict_type, ArrayFromJSON(uint8(), "[0, 1]"),
+                                    ArrayFromJSON(value_type, "[[1, 2], null]")));
+    ASSERT_OK_AND_ASSIGN(auto actual, Concatenate({empty_dict_arr, non_empty}));
+    ASSERT_OK(actual->ValidateFull());
+    ASSERT_OK_AND_ASSIGN(
+        auto expected,
+        DictionaryArray::FromArrays(dict_type,
+                                    ArrayFromJSON(uint8(), "[null, null, 0, 1]"),
+                                    ArrayFromJSON(value_type, "[[1, 2], null]")));
+    AssertArraysEqual(*expected, *actual);
+  }
+}
+
 }  // namespace arrow

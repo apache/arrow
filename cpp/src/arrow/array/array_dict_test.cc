@@ -28,6 +28,7 @@
 #include "arrow/array/builder_decimal.h"
 #include "arrow/array/builder_dict.h"
 #include "arrow/array/builder_nested.h"
+#include "arrow/array/concatenate.h"
 #include "arrow/chunked_array.h"
 #include "arrow/status.h"
 #include "arrow/table.h"
@@ -1853,7 +1854,6 @@ TEST(TestDictionaryUnifier, ChunkedArrayExtension) {
 }
 
 TEST(TestDictionaryUnifier, ChunkedArrayNestedDict) {
-  // Dict in a dict type: unsupported
   auto inner_type = list(dictionary(uint32(), utf8()));
   auto inner_dict1 = ArrayFromJSON(inner_type, R"([["ab", "cd"], [], ["cd", null]])");
   ASSERT_OK_AND_ASSIGN(
@@ -1865,7 +1865,194 @@ TEST(TestDictionaryUnifier, ChunkedArrayNestedDict) {
       DictionaryArray::FromArrays(ArrayFromJSON(int32(), "[1, 2, 2, 0]"), inner_dict2));
   ASSERT_OK_AND_ASSIGN(auto chunked, ChunkedArray::Make({chunk1, chunk2}));
 
-  ASSERT_RAISES(NotImplemented, DictionaryUnifier::UnifyChunkedArray(chunked));
+  ASSERT_OK_AND_ASSIGN(auto unified, DictionaryUnifier::UnifyChunkedArray(chunked));
+  ASSERT_OK(unified->ValidateFull());
+  ASSERT_EQ(unified->num_chunks(), 2);
+
+  ASSERT_OK_AND_ASSIGN(auto expected_outer_dict,
+                       Concatenate({inner_dict1, inner_dict2}));
+  CheckDictionaryArray(unified->chunk(0), expected_outer_dict,
+                       ArrayFromJSON(int32(), "[2, 1, 0, 1, 2]"));
+  CheckDictionaryArray(unified->chunk(1), expected_outer_dict,
+                       ArrayFromJSON(int32(), "[4, 5, 5, 3]"));
+  auto unified_chunk0 = checked_pointer_cast<DictionaryArray>(unified->chunk(0));
+  auto unified_chunk1 = checked_pointer_cast<DictionaryArray>(unified->chunk(1));
+  ASSERT_EQ(unified_chunk0->dictionary()->data(), unified_chunk1->dictionary()->data());
+}
+
+TEST(TestDictionaryUnifier, NestedValueTypes) {
+  auto struct_ty = struct_({field("x", int64()), field("y", utf8())});
+  auto dense_union_ty = dense_union(
+      {field("a", struct_ty), field("b", struct_({field("z", float64())})),
+       field("c", null())},
+      {0, 2, 5});
+  auto sparse_union_ty = sparse_union({field("i", int64()), field("n", null())});
+
+  struct Case {
+    std::shared_ptr<DataType> value_type;
+    std::shared_ptr<Array> dict1;
+    std::shared_ptr<Array> dict2;
+    std::string indices1_json;
+    std::string indices2_json;
+    std::string expected_indices2_sliced_json;
+  };
+
+  std::vector<Case> cases = {
+      {struct_ty, ArrayFromJSON(struct_ty, R"([{"x": 1, "y": "p"}, null])"),
+       ArrayFromJSON(struct_ty, R"([{"x": 7, "y": null}, {"x": 1, "y": "p"}])"),
+       "[0, null, 1]", "[1, 0, null]", "[2, null]"},
+      {list(int64()), ArrayFromJSON(list(int64()), R"([[1, null], [], null])"),
+       ArrayFromJSON(list(int64()), R"([[2, 3], [1, null]])"), "[0, 2, 1]", "[1, null]",
+       "[null]"},
+      {large_list(int64()), ArrayFromJSON(large_list(int64()), R"([[1], null])"),
+       ArrayFromJSON(large_list(int64()), R"([[2, 3]])"), "[0, 1]", "[0, null]",
+       "[null]"},
+      {list_view(int64()), ArrayFromJSON(list_view(int64()), R"([[1, 2], null])"),
+       ArrayFromJSON(list_view(int64()), R"([[3], [1, 2]])"), "[1, 0]", "[0, 1]", "[3]"},
+      {fixed_size_list(int64(), 2),
+       ArrayFromJSON(fixed_size_list(int64(), 2), R"([[1, 2], null])"),
+       ArrayFromJSON(fixed_size_list(int64(), 2), R"([[3, null]])"), "[0, 1]", "[0, 0]",
+       "[2]"},
+      {map(utf8(), int64()),
+       ArrayFromJSON(map(utf8(), int64()), R"([[["a", 1]], null])"),
+       ArrayFromJSON(map(utf8(), int64()), R"([[["b", 2]]])"), "[0, 1]", "[0, 0]",
+       "[2]"},
+      {dense_union_ty,
+       ArrayFromJSON(
+           dense_union_ty,
+           R"([[0, {"x": 1, "y": "p"}], [2, {"z": 2.5}], [5, null]])"),
+       ArrayFromJSON(
+           dense_union_ty,
+           R"([[5, null], [0, {"x": 7, "y": null}], [2, null]])"),
+       "[0, 2, null]", "[1, 2, 0]", "[5, 3]"},
+      {sparse_union_ty, ArrayFromJSON(sparse_union_ty, R"([[0, 10], [1, null]])"),
+       ArrayFromJSON(sparse_union_ty, R"([[1, null], [0, 20]])"), "[0, 1]", "[1, 0]",
+       "[2]"},
+      {null(), ArrayFromJSON(null(), "[null]"), ArrayFromJSON(null(), "[null, null]"),
+       "[0, null]", "[1, 0]", "[1]"},
+  };
+
+  for (const auto& c : cases) {
+    ARROW_SCOPED_TRACE("value_type = ", *c.value_type);
+
+    // Direct DictionaryUnifier::Make
+    ASSERT_OK_AND_ASSIGN(auto unifier, DictionaryUnifier::Make(c.value_type));
+    std::shared_ptr<Buffer> b1, b2, b_empty;
+    ASSERT_OK(unifier->Unify(*c.dict1, &b1));
+    ASSERT_OK(unifier->Unify(*ArrayFromJSON(c.value_type, "[]"), &b_empty));
+    ASSERT_OK(unifier->Unify(*c.dict2, &b2));
+    ASSERT_RAISES(Invalid, unifier->Unify(*ArrayFromJSON(int32(), "[1]")));
+
+    std::vector<int32_t> expected_b1(static_cast<size_t>(c.dict1->length()));
+    for (int64_t i = 0; i < c.dict1->length(); ++i) {
+      expected_b1[i] = static_cast<int32_t>(i);
+    }
+    CheckTransposeMap(*b1, expected_b1);
+    ASSERT_EQ(b_empty->size(), 0);
+    std::vector<int32_t> expected_b2(static_cast<size_t>(c.dict2->length()));
+    for (int64_t i = 0; i < c.dict2->length(); ++i) {
+      expected_b2[i] = static_cast<int32_t>(c.dict1->length() + i);
+    }
+    CheckTransposeMap(*b2, expected_b2);
+
+    std::shared_ptr<DataType> out_type;
+    std::shared_ptr<Array> out_dict;
+    ASSERT_OK(unifier->GetResult(&out_type, &out_dict));
+    ASSERT_OK(out_dict->ValidateFull());
+    ASSERT_TRUE(out_type->Equals(*dictionary(int8(), c.value_type)));
+    ASSERT_OK_AND_ASSIGN(auto expected_concat_dict, Concatenate({c.dict1, c.dict2}));
+    AssertArraysEqual(*expected_concat_dict, *out_dict);
+
+    // UnifyChunkedArray with different dictionaries, empty chunk, and sliced chunk
+    for (bool ordered : {false, true}) {
+      auto dict_ty = dictionary(int32(), c.value_type, ordered);
+      ASSERT_OK_AND_ASSIGN(
+          auto chunk1, DictionaryArray::FromArrays(
+                           dict_ty, ArrayFromJSON(int32(), c.indices1_json), c.dict1));
+      ASSERT_OK_AND_ASSIGN(
+          auto chunk_empty,
+          DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int32(), "[]"),
+                                      ArrayFromJSON(c.value_type, "[]")));
+      ASSERT_OK_AND_ASSIGN(
+          auto chunk2, DictionaryArray::FromArrays(
+                           dict_ty, ArrayFromJSON(int32(), c.indices2_json), c.dict2));
+      ASSERT_OK_AND_ASSIGN(
+          auto chunked, ChunkedArray::Make({chunk1, chunk_empty, chunk2->Slice(1)}));
+
+      ASSERT_OK_AND_ASSIGN(auto unified, DictionaryUnifier::UnifyChunkedArray(chunked));
+      ASSERT_OK(unified->ValidateFull());
+      ASSERT_EQ(unified->num_chunks(), 3);
+      auto u0 = checked_pointer_cast<DictionaryArray>(unified->chunk(0));
+      auto u1 = checked_pointer_cast<DictionaryArray>(unified->chunk(1));
+      auto u2 = checked_pointer_cast<DictionaryArray>(unified->chunk(2));
+      ASSERT_EQ(u0->dictionary()->data(), u1->dictionary()->data());
+      ASSERT_EQ(u0->dictionary()->data(), u2->dictionary()->data());
+      CheckDictionaryArray(u0, expected_concat_dict,
+                           ArrayFromJSON(int32(), c.indices1_json));
+      CheckDictionaryArray(u1, expected_concat_dict, ArrayFromJSON(int32(), "[]"));
+      CheckDictionaryArray(u2, expected_concat_dict,
+                           ArrayFromJSON(int32(), c.expected_indices2_sliced_json));
+    }
+  }
+}
+
+TEST(TestDictionaryUnifier, NestedValueTypesSameDictionaryAndOverflow) {
+  auto struct_ty = struct_({field("x", int64())});
+  auto dict_ty = dictionary(int8(), struct_ty);
+  auto dict1 = ArrayFromJSON(struct_ty, R"([{"x": 1}, null])");
+  auto dict1_copy = ArrayFromJSON(struct_ty, R"([{"x": 1}, null])");
+
+  ASSERT_OK_AND_ASSIGN(
+      auto c1,
+      DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int8(), "[0, null, 1]"), dict1));
+  ASSERT_OK_AND_ASSIGN(
+      auto c2, DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int8(), "[1, 0]"),
+                                           dict1_copy));
+  ASSERT_OK_AND_ASSIGN(auto same_dict_chunked, ChunkedArray::Make({c1, c2}));
+  ASSERT_OK_AND_ASSIGN(auto unified_same,
+                       DictionaryUnifier::UnifyChunkedArray(same_dict_chunked));
+  ASSERT_OK(unified_same->ValidateFull());
+  AssertChunkedEqual(*same_dict_chunked, *unified_same);
+  auto uc0 = checked_pointer_cast<DictionaryArray>(unified_same->chunk(0));
+  auto uc1 = checked_pointer_cast<DictionaryArray>(unified_same->chunk(1));
+  ASSERT_EQ(uc0->dictionary()->data(), uc1->dictionary()->data());
+  ASSERT_EQ(uc0->dictionary()->length(), 2);
+
+  // Index overflow check for int8
+  Int64Builder x_builder;
+  ASSERT_OK(x_builder.Reserve(70));
+  for (int64_t i = 0; i < 70; ++i) {
+    x_builder.UnsafeAppend(i);
+  }
+  ASSERT_OK_AND_ASSIGN(auto x_arr, x_builder.Finish());
+  ASSERT_OK_AND_ASSIGN(auto big_dict, StructArray::Make({x_arr}, {field("x", int64())}));
+  ASSERT_OK_AND_ASSIGN(auto unifier, DictionaryUnifier::Make(struct_ty));
+  ASSERT_OK(unifier->Unify(*big_dict));
+  ASSERT_OK(unifier->Unify(*big_dict));
+  std::shared_ptr<Array> out_dict;
+  ASSERT_RAISES(Invalid, unifier->GetResultWithIndexType(int8(), &out_dict));
+
+  // UnifyChunkedArray with null index slots whose underlying buffer holds out-of-range
+  // indices
+  auto raw_indices = ArrayFromJSON(int8(), "[0, 99, 0]");
+  auto null_bitmap_buf =
+      ArrayFromJSON(boolean(), "[true, false, true]")->data()->buffers[1];
+  auto indices_with_garbage_null = ArrayData::Make(
+      int8(), 3, {null_bitmap_buf, raw_indices->data()->buffers[1]}, /*null_count=*/1);
+  auto dict2 = ArrayFromJSON(struct_ty, R"([{"x": 2}])");
+  ASSERT_OK_AND_ASSIGN(
+      auto chunk_with_garbage_null,
+      DictionaryArray::FromArrays(dict_ty, MakeArray(indices_with_garbage_null), dict2));
+  ASSERT_OK_AND_ASSIGN(auto chunked_with_garbage_null,
+                       ChunkedArray::Make({c1, chunk_with_garbage_null}));
+  ASSERT_OK_AND_ASSIGN(auto unified_garbage,
+                       DictionaryUnifier::UnifyChunkedArray(chunked_with_garbage_null));
+  ASSERT_OK(unified_garbage->ValidateFull());
+  ASSERT_OK_AND_ASSIGN(auto expected_dict, Concatenate({dict1, dict2}));
+  CheckDictionaryArray(unified_garbage->chunk(0), expected_dict,
+                       ArrayFromJSON(int8(), "[0, null, 1]"));
+  CheckDictionaryArray(unified_garbage->chunk(1), expected_dict,
+                       ArrayFromJSON(int8(), "[2, null, 2]"));
 }
 
 TEST(TestDictionaryUnifier, TableZeroColumns) {

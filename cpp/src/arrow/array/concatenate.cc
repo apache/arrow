@@ -576,7 +576,7 @@ class ConcatenateImpl {
 
   Result<BufferVector> UnifyDictionaries(const DictionaryType& d) {
     BufferVector new_index_lookup;
-    ARROW_ASSIGN_OR_RAISE(auto unifier, DictionaryUnifier::Make(d.value_type()));
+    ARROW_ASSIGN_OR_RAISE(auto unifier, DictionaryUnifier::Make(d.value_type(), pool_));
     new_index_lookup.resize(in_.size());
     for (size_t i = 0; i < in_.size(); i++) {
       auto item = in_[i];

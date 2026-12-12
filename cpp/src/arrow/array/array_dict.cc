@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "arrow/array/array_primitive.h"
+#include "arrow/array/concatenate.h"
 #include "arrow/array/data.h"
 #include "arrow/array/dict_internal.h"
 #include "arrow/array/util.h"
@@ -36,6 +37,7 @@
 #include "arrow/table.h"
 #include "arrow/type.h"
 #include "arrow/type_traits.h"
+#include "arrow/util/bit_run_reader.h"
 #include "arrow/util/bit_util.h"
 #include "arrow/util/bitmap_ops.h"
 #include "arrow/util/checked_cast.h"
@@ -187,26 +189,49 @@ Result<std::shared_ptr<ArrayData>> TransposeDictIndices(
   }
 
   // Default path: compute a buffer of transposed indices.
-  ARROW_ASSIGN_OR_RAISE(
-      auto out_buffer,
-      AllocateBuffer(data->length * (out_index_type.bit_width() / CHAR_BIT), pool));
+  const int out_index_width = out_index_type.bit_width() / CHAR_BIT;
+  ARROW_ASSIGN_OR_RAISE(auto out_buffer,
+                        AllocateBuffer(data->length * out_index_width, pool));
 
   // Shift null buffer if the original offset is non-zero
   std::shared_ptr<Buffer> null_bitmap;
-  if (data->offset != 0 && data->null_count != 0) {
-    ARROW_ASSIGN_OR_RAISE(null_bitmap, CopyBitmap(pool, data->buffers[0]->data(),
-                                                  data->offset, data->length));
-  } else {
-    null_bitmap = data->buffers[0];
+  if (data->null_count != 0) {
+    if (data->offset != 0) {
+      ARROW_ASSIGN_OR_RAISE(null_bitmap, CopyBitmap(pool, data->buffers[0]->data(),
+                                                    data->offset, data->length));
+    } else {
+      null_bitmap = data->buffers[0];
+    }
   }
 
   auto out_data = ArrayData::Make(out_type, data->length,
                                   {null_bitmap, std::move(out_buffer)}, data->null_count);
   out_data->dictionary = dictionary;
-  RETURN_NOT_OK(internal::TransposeInts(
-      in_index_type, out_index_type, data->GetValues<uint8_t>(1, 0),
-      out_data->GetMutableValues<uint8_t>(1, 0), data->offset, out_data->offset,
-      data->length, transpose_map));
+  const uint8_t* src = data->GetValues<uint8_t>(1, 0);
+  uint8_t* dest = out_data->GetMutableValues<uint8_t>(1, 0);
+  if (!data->buffers[0]) {
+    RETURN_NOT_OK(internal::TransposeInts(in_index_type, out_index_type, src, dest,
+                                          data->offset, out_data->offset, data->length,
+                                          transpose_map));
+  } else {
+    internal::BitRunReader reader(data->buffers[0]->data(), data->offset, data->length);
+    int64_t position = 0;
+    while (true) {
+      internal::BitRun run = reader.NextRun();
+      if (run.length == 0) break;
+
+      if (run.set) {
+        RETURN_NOT_OK(internal::TransposeInts(
+            in_index_type, out_index_type, src, dest, data->offset + position, position,
+            run.length, transpose_map));
+      } else {
+        std::fill(dest + position * out_index_width,
+                  dest + (position + run.length) * out_index_width, uint8_t{0});
+      }
+
+      position += run.length;
+    }
+  }
   return out_data;
 }
 
@@ -339,6 +364,18 @@ Result<std::shared_ptr<Array>> DictionaryArray::Compact(MemoryPool* pool) const 
 
 namespace {
 
+std::shared_ptr<DataType> SelectIndexType(int64_t dict_length) {
+  if (dict_length <= std::numeric_limits<int8_t>::max()) {
+    return int8();
+  } else if (dict_length <= std::numeric_limits<int16_t>::max()) {
+    return int16();
+  } else if (dict_length <= std::numeric_limits<int32_t>::max()) {
+    return int32();
+  } else {
+    return int64();
+  }
+}
+
 template <typename T>
 class DictionaryUnifierImpl : public DictionaryUnifier {
  public:
@@ -379,19 +416,9 @@ class DictionaryUnifierImpl : public DictionaryUnifier {
 
   Status GetResult(std::shared_ptr<DataType>* out_type,
                    std::shared_ptr<Array>* out_dict) override {
-    int64_t dict_length = memo_table_.size();
-    std::shared_ptr<DataType> index_type;
-    if (dict_length <= std::numeric_limits<int8_t>::max()) {
-      index_type = int8();
-    } else if (dict_length <= std::numeric_limits<int16_t>::max()) {
-      index_type = int16();
-    } else if (dict_length <= std::numeric_limits<int32_t>::max()) {
-      index_type = int32();
-    } else {
-      index_type = int64();
-    }
+    auto index_type = SelectIndexType(memo_table_.size());
     // Build unified dictionary type with the right index type
-    *out_type = arrow::dictionary(index_type, value_type_);
+    *out_type = arrow::dictionary(std::move(index_type), value_type_);
 
     // Build unified dictionary array
     ARROW_ASSIGN_OR_RAISE(
@@ -424,6 +451,80 @@ class DictionaryUnifierImpl : public DictionaryUnifier {
   MemoTableType memo_table_;
 };
 
+// DictionaryUnifier for nested and other non-memoizable value types.
+// Dictionary values do not need to be unique, so dictionaries can be
+// concatenated in order and indices offset by cumulative dictionary length
+// without requiring hashing or equality deduplication.
+class ConcatDictionaryUnifier : public DictionaryUnifier {
+ public:
+  ConcatDictionaryUnifier(MemoryPool* pool, std::shared_ptr<DataType> value_type)
+      : pool_(pool), value_type_(std::move(value_type)) {}
+
+  Status Unify(const Array& dictionary, std::shared_ptr<Buffer>* out) override {
+    if (!dictionary.type()->Equals(*value_type_)) {
+      return Status::Invalid("Dictionary type different from unifier: ",
+                             dictionary.type()->ToString());
+    }
+    const int64_t dict_length = dictionary.length();
+    if (dict_length > std::numeric_limits<int32_t>::max() - total_length_) {
+      return Status::Invalid("Unified dictionary length exceeds int32 maximum");
+    }
+    if (out != nullptr) {
+      ARROW_ASSIGN_OR_RAISE(
+          auto result,
+          AllocateBuffer(dict_length * static_cast<int64_t>(sizeof(int32_t)), pool_));
+      auto result_raw = result->mutable_data_as<int32_t>();
+      const int32_t offset = static_cast<int32_t>(total_length_);
+      for (int64_t i = 0; i < dict_length; ++i) {
+        result_raw[i] = offset + static_cast<int32_t>(i);
+      }
+      *out = std::move(result);
+    }
+    if (dict_length > 0) {
+      dictionaries_.push_back(MakeArray(dictionary.data()));
+    }
+    total_length_ += dict_length;
+    return Status::OK();
+  }
+
+  Status Unify(const Array& dictionary) override { return Unify(dictionary, nullptr); }
+
+  Status GetResult(std::shared_ptr<DataType>* out_type,
+                   std::shared_ptr<Array>* out_dict) override {
+    auto index_type = SelectIndexType(total_length_);
+    *out_type = arrow::dictionary(std::move(index_type), value_type_);
+    return BuildUnifiedDictionary(out_dict);
+  }
+
+  Status GetResultWithIndexType(const std::shared_ptr<DataType>& index_type,
+                                std::shared_ptr<Array>* out_dict) override {
+    Int64Scalar max_index(total_length_ > 0 ? total_length_ - 1 : 0);
+    if (!internal::IntegersCanFit(max_index, *index_type).ok()) {
+      return Status::Invalid(
+          "These dictionaries cannot be combined.  The unified dictionary requires a "
+          "larger index type.");
+    }
+    return BuildUnifiedDictionary(out_dict);
+  }
+
+ private:
+  Status BuildUnifiedDictionary(std::shared_ptr<Array>* out_dict) {
+    if (dictionaries_.empty()) {
+      return MakeEmptyArray(value_type_, pool_).Value(out_dict);
+    }
+    if (dictionaries_.size() == 1) {
+      *out_dict = dictionaries_[0];
+      return Status::OK();
+    }
+    return Concatenate(dictionaries_, pool_).Value(out_dict);
+  }
+
+  MemoryPool* pool_;
+  std::shared_ptr<DataType> value_type_;
+  ArrayVector dictionaries_;
+  int64_t total_length_ = 0;
+};
+
 struct MakeUnifier {
   MemoryPool* pool;
   std::shared_ptr<DataType> value_type;
@@ -434,9 +535,8 @@ struct MakeUnifier {
 
   template <typename T>
   enable_if_no_memoize<T, Status> Visit(const T&) {
-    // Default implementation for non-dictionary-supported datatypes
-    return Status::NotImplemented("Unification of ", *value_type,
-                                  " dictionaries is not implemented");
+    result.reset(new ConcatDictionaryUnifier(pool, value_type));
+    return Status::OK();
   }
 
   template <typename T>
@@ -482,10 +582,37 @@ struct RecursiveUnifier {
 
     // Unify this dictionary
     if (type->id() == Type::DICTIONARY) {
+      const auto& dict0_data = (*chunks)[0]->dictionary;
+      DCHECK_NE(dict0_data, nullptr);
+      bool dictionaries_same = true;
+      bool same_pointers = true;
+      std::shared_ptr<Array> dict0 = MakeArray(dict0_data);
+      for (size_t j = 1; j < chunks->size(); ++j) {
+        const auto& dict_data = (*chunks)[j]->dictionary;
+        DCHECK_NE(dict_data, nullptr);
+        if (dict_data != dict0_data) {
+          same_pointers = false;
+          if (!MakeArray(dict_data)->Equals(dict0)) {
+            dictionaries_same = false;
+            break;
+          }
+        }
+      }
+      if (dictionaries_same) {
+        if (!same_pointers) {
+          for (size_t j = 1; j < chunks->size(); ++j) {
+            if ((*chunks)[j]->dictionary != dict0_data) {
+              auto copy = (*chunks)[j]->Copy();
+              copy->dictionary = dict0_data;
+              (*chunks)[j] = std::move(copy);
+            }
+          }
+          changed = true;
+        }
+        return changed;
+      }
+
       const auto& dict_type = checked_cast<const DictionaryType&>(*type);
-      // XXX Ideally, we should unify dictionaries nested in value_type first,
-      // but DictionaryUnifier doesn't supported nested dictionaries anyway,
-      // so this will fail.
       ARROW_ASSIGN_OR_RAISE(auto unifier,
                             DictionaryUnifier::Make(dict_type.value_type(), this->pool));
       // Unify all dictionary array chunks
