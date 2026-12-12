@@ -1628,8 +1628,8 @@ parquet___arrow___ArrowReaderProperties__Make <- function(use_threads) {
   .Call(`_arrow_parquet___arrow___ArrowReaderProperties__Make`, use_threads)
 }
 
-parquet___arrow___ReaderProperties__Make <- function() {
-  .Call(`_arrow_parquet___arrow___ReaderProperties__Make`)
+parquet___arrow___ReaderProperties__Make <- function(footer_key) {
+  .Call(`_arrow_parquet___arrow___ReaderProperties__Make`, footer_key)
 }
 
 parquet___arrow___ReaderProperties__get_thrift_string_size_limit <- function(properties) {
