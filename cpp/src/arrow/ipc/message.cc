@@ -345,7 +345,7 @@ Status CheckBodyLength(int64_t offset, int64_t body_length, io::RandomAccessFile
 // A common continuation callback for ReadMessage and ReadMessageAsync overloads
 static Result<std::unique_ptr<Message>> ReadMessageContinued(
     int64_t offset, int32_t metadata_length, std::optional<int64_t> body_length,
-    std::shared_ptr<Buffer> metadata, io::RandomAccessFile* file, MemoryPool* pool,
+    const std::shared_ptr<Buffer>& metadata, io::RandomAccessFile* file, MemoryPool* pool,
     const FieldsLoaderFunction& fields_loader, ReadMessageState* state) {
   MessageDecoder* decoder = state->decoder.get();
   // The given buffer should contain exactly the metadata, optionally followed by the
