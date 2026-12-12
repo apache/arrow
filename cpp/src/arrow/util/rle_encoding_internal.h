@@ -30,6 +30,7 @@
 #include "arrow/util/bit_run_reader.h"
 #include "arrow/util/bit_stream_utils_internal.h"
 #include "arrow/util/bit_util.h"
+#include "arrow/util/bitmap_visit.h"
 #include "arrow/util/bpacking_internal.h"
 #include "arrow/util/logging.h"
 #include "arrow/util/macros.h"
@@ -443,6 +444,15 @@ class BitPackedRunDecoder {
     return opts.batch_size;
   }
 
+  /// Decode a literal run of bit width one directly from its bitmap.
+  [[nodiscard]] rle_size_t GetBatchOneBit(value_type* out, rle_size_t batch_size) {
+    const auto start = values_read_;
+    const auto count = Advance(batch_size);
+    auto append = [&](bool bit) { *out++ = bit; };
+    ::arrow::internal::VisitBitsUnrolled(data_, start, count, append);
+    return count;
+  }
+
  private:
   /// The pointer to the beginning of the run
   const uint8_t* data_ = nullptr;
@@ -554,6 +564,7 @@ class RleBitPackedDecoder {
     return std::visit([](const auto& dec) { return dec.remaining(); }, decoder_);
   }
 
+ protected:
   /// Process data in the current run and subsequent ones.
   ///
   /// `func` is called as `func(decoder, run_batch_size)` where `decoder` are
@@ -564,6 +575,7 @@ class RleBitPackedDecoder {
   template <typename Callable>
   rle_size_t ProcessValues(Callable&& func, rle_size_t batch_size);
 
+ private:
   /// Utility methods for retrieving spaced values.
   template <typename Converter>
   [[nodiscard]] rle_size_t GetSpaced(Converter converter,
@@ -585,6 +597,7 @@ class BitPackedDecoder : private BitPackedRunDecoder<T> {
   using value_type = T;
 
   using Base::Advance;
+  using Base::GetBatchOneBit;
 
   BitPackedDecoder() noexcept = default;
 

@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include <sstream>
+#include <type_traits>
 #include <variant>
 
 #include "arrow/util/bit_util.h"
@@ -211,6 +212,9 @@ inline void CheckLevelMinMax(const int16_t* data, int32_t size, int16_t max_leve
 
 inline int32_t LevelBitPackedDecoder::GetBatch(int16_t* out, int32_t batch_size,
                                                int16_t max_level) {
+  if (max_level == 1) {
+    return GetBatchOneBit(out, batch_size);
+  }
   const int32_t num_decoded = Base::GetBatch(out, batch_size);
   CheckLevelMinMax(out, num_decoded, max_level);
   return num_decoded;
@@ -218,6 +222,26 @@ inline int32_t LevelBitPackedDecoder::GetBatch(int16_t* out, int32_t batch_size,
 
 inline int32_t LevelRleBitPackedDecoder::GetBatch(int16_t* out, int32_t batch_size,
                                                   int16_t max_level) {
+  if (max_level == 1) {
+    return ProcessValues(
+        [&](auto& run, int32_t remaining) {
+          int32_t count;
+          if constexpr (std::is_same_v<std::decay_t<decltype(run)>,
+                                       ::arrow::util::RleRunDecoder<int16_t>>) {
+            // A repeated value occupies a whole byte, so its high bits may be set.
+            const auto value = run.value();
+            if (ARROW_PREDICT_FALSE(value > 1)) {
+              CheckLevelMinMax(&value, 1, max_level);
+            }
+            count = run.GetBatch(out, remaining, 1);
+          } else {
+            count = run.GetBatchOneBit(out, remaining);
+          }
+          out += count;
+          return count;
+        },
+        batch_size);
+  }
   const int32_t num_decoded = Base::GetBatch(out, batch_size);
   CheckLevelMinMax(out, num_decoded, max_level);
   return num_decoded;
