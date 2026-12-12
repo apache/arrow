@@ -973,6 +973,29 @@ TEST_F(TestParquetFileFormat, AmbiguousFieldReferenceDoesNotCacheStatistics) {
   }
 }
 
+TEST_F(TestParquetFileFormat, AmbiguousStructChildSkipsStatistics) {
+  auto physical =
+      schema({field("s", struct_({field("other", int32()), field("x", int32())}))});
+  auto ambiguous =
+      schema({field("s", struct_({field("x", int32()), field("x", int32())}))});
+  auto table =
+      TableFromJSON(physical, {R"([[{"other":0,"x":1}]])", R"([[{"other":0,"x":20}]])"});
+  ASSERT_OK(table->ValidateFull());
+  TableBatchReader reader(*table);
+  auto source = GetFileSource(&reader);
+  ASSERT_OK_AND_ASSIGN(auto fragment, format_->MakeFragment(*source));
+  auto filter = less(field_ref(FieldRef(0, 1)), literal(10));
+  auto options = std::make_shared<ScanOptions>();
+  options->dataset_schema = physical;
+  ASSERT_OK_AND_ASSIGN(auto bound, filter.Bind(*physical));
+  ASSERT_FINISHES_OK_AND_EQ(std::make_optional<int64_t>(1),
+                            fragment->CountRows(bound, options));
+  options->dataset_schema = ambiguous;
+  ASSERT_OK_AND_ASSIGN(auto duplicate, filter.Bind(*ambiguous));
+  ASSERT_FINISHES_OK_AND_EQ(std::optional<int64_t>{},
+                            fragment->CountRows(duplicate, options));
+}
+
 TEST_F(TestParquetFileFormat, MissingStatisticsFieldReference) {
   auto physical_schema = schema({field("x", int32())});
   auto table = TableFromJSON(physical_schema, {"[[1], [2]]", "[[20], [21]]"});

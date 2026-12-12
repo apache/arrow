@@ -597,15 +597,23 @@ struct SlicingGenerator {
 namespace {
 
 bool HasUnambiguousNames(const FieldPath& path, const Schema& schema) {
-  const FieldVector* fields = &schema.fields();
+  const DataType* parent = nullptr;
   for (int index : path.indices()) {
-    const auto& field = (*fields)[index];
-    if (std::count_if(fields->begin(), fields->end(), [&](const auto& sibling) {
-          return sibling->name() == field->name();
-        }) != 1) {
-      return false;
+    const auto& field = parent ? parent->field(index) : schema.field(index);
+    if (!parent) {
+      if (schema.GetFieldIndex(field->name()) != index) return false;
+    } else if (parent->id() == Type::STRUCT) {
+      const auto& type = checked_cast<const StructType&>(*parent);
+      if (type.GetFieldIndex(field->name()) != index) return false;
+    } else {
+      const auto& fields = parent->fields();
+      if (std::count_if(fields.begin(), fields.end(), [&](const auto& sibling) {
+            return sibling->name() == field->name();
+          }) != 1) {
+        return false;
+      }
     }
-    fields = &field->type()->fields();
+    parent = field->type().get();
   }
   return true;
 }
@@ -1073,10 +1081,9 @@ Result<std::vector<compute::Expression>> ParquetFileFragment::TestRowGroups(
     // Do not mark ambiguous positional references as having cached statistics.
     if (!ref.IsNameSequence()) continue;
     auto matches = ref.FindAll(*physical_schema_);
-    if (matches.size() != 1 || !HasUnambiguousNames(matches.front(), *physical_schema_)) {
-      continue;
-    }
+    if (matches.size() != 1) continue;
     const auto& match = matches.front();
+    if (ref.IsNested() && !HasUnambiguousNames(match, *physical_schema_)) continue;
     const SchemaField* schema_field = &manifest_->schema_fields[match[0]];
 
     for (size_t i = 1; i < match.indices().size(); ++i) {
