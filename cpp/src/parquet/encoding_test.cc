@@ -2717,16 +2717,20 @@ TYPED_TEST(TestDeltaByteArrayEncodingDirectPut, DirectPut) {
 
 TEST(DeltaByteArrayEncodingAdHoc, ArrowDirectPut) {
   auto CheckEncode = [](const std::shared_ptr<::arrow::Array>& values,
-                        const std::shared_ptr<Buffer>& encoded) {
-    auto encoder = MakeTypedEncoder<ByteArrayType>(Encoding::DELTA_BYTE_ARRAY);
-    ASSERT_NO_THROW(encoder->Put(*values));
-    auto buf = encoder->FlushValues();
-    ASSERT_TRUE(encoded->Equals(*buf));
+                        const std::shared_ptr<Buffer>& encoded, int64_t expected_bytes) {
+    const auto descr = ExampleDescr<ByteArrayType>();
+    auto encoder =
+        MakeTypedEncoder<ByteArrayType>(Encoding::DELTA_BYTE_ARRAY, false, descr.get());
+    // Check prefix reuse across Put calls, even when the second slice starts with a null.
+    encoder->Put(*values->Slice(0, 1));
+    encoder->Put(*values->Slice(1));
+    EXPECT_EQ(encoder->ReportUnencodedDataBytes(), expected_bytes);
+    ASSERT_TRUE(encoder->FlushValues()->Equals(*encoded));
   };
 
   auto CheckDecode = [](std::shared_ptr<Buffer> buf,
                         std::shared_ptr<::arrow::Array> values) {
-    int num_values = static_cast<int>(values->length());
+    int num_values = static_cast<int>(values->length() - values->null_count());
     auto decoder = MakeTypedDecoder<ByteArrayType>(Encoding::DELTA_BYTE_ARRAY);
     decoder->SetData(num_values, buf->data(), static_cast<int>(buf->size()));
 
@@ -2739,7 +2743,7 @@ TEST(DeltaByteArrayEncodingAdHoc, ArrowDirectPut) {
 
     std::shared_ptr<::arrow::Array> result;
     ASSERT_OK(acc.builder->Finish(&result));
-    ASSERT_EQ(num_values, result->length());
+    ASSERT_EQ(values->length(), result->length());
     ASSERT_OK(result->ValidateFull());
 
     ::arrow::AssertArraysEqual(*values, *result);
@@ -2754,12 +2758,17 @@ TEST(DeltaByteArrayEncodingAdHoc, ArrowDirectPut) {
                                                 std::make_shared<Buffer>(suffix_data)})
                        .ValueOrDie();
 
-    auto types = binary_like_types_for_dense_decoding();
+    const auto& prefixes = checked_cast<const ::arrow::Int32Array&>(*prefix_lengths);
+    auto expected_bytes = static_cast<int64_t>(suffix_data.size());
+    for (int64_t i = 0; i < prefixes.length(); ++i) {
+      expected_bytes += prefixes.Value(i);
+    }
 
-    for (const auto& type : types) {
+    for (const auto& type : binary_like_types_for_dense_decoding()) {
       ARROW_SCOPED_TRACE("type = ", *type);
-      auto values_array = ::arrow::ArrayFromJSON(::arrow::utf8(), values);
-      CheckEncode(values_array, encoded);
+      auto values_array = ::arrow::ArrayFromJSON(type, values);
+      ASSERT_OK(values_array->ValidateFull());
+      CheckEncode(values_array, encoded, expected_bytes);
       CheckDecode(encoded, values_array);
     }
   };
@@ -2774,7 +2783,7 @@ TEST(DeltaByteArrayEncodingAdHoc, ArrowDirectPut) {
   }
 
   {
-    auto values = R"(["axis", "axis", "axis", "axis"])";
+    auto values = R"(["axis", null, "axis", "axis", "axis"])";
     auto prefix_lengths = ::arrow::ArrayFromJSON(::arrow::int32(), R"([0, 4, 4, 4])");
     auto suffix_lengths = ::arrow::ArrayFromJSON(::arrow::int32(), R"([4, 0, 0, 0])");
 
