@@ -351,7 +351,6 @@ TEST(BlockParser, DelimiterPrefix) {
 
 TEST(BlockParser, SingleCharacterDelimiterString) {
   auto options = ParseOptions::Defaults();
-  options.delimiter = ',';
   options.delimiter_string = "|";
 
   BlockParser parser(options);
@@ -363,7 +362,7 @@ TEST(BlockParser, PadShortRows) {
   for (const std::string delimiter : {",", "||"}) {
     ARROW_SCOPED_TRACE("delimiter = ", delimiter);
     auto options = ParseOptions::Defaults();
-    options.delimiter_string = delimiter == "," ? "" : delimiter;
+    options.delimiter_string = delimiter;
     const std::string short_row = "1" + delimiter + "2\n";
 
     options.pad_short_rows = true;
@@ -405,7 +404,7 @@ TEST(BlockParser, IgnoreExtraColumns) {
   for (const std::string delimiter : {",", "||"}) {
     ARROW_SCOPED_TRACE("delimiter = ", delimiter);
     auto options = ParseOptions::Defaults();
-    options.delimiter_string = delimiter == "," ? "" : delimiter;
+    options.delimiter_string = delimiter;
     options.ignore_extra_columns = true;
     const std::string wide_row =
         "a" + delimiter + "b" + delimiter + "\"extra" + delimiter + "field\"";
@@ -432,7 +431,7 @@ TEST(BlockParser, PadAndIgnore) {
   for (const std::string delimiter : {",", "||"}) {
     ARROW_SCOPED_TRACE("delimiter = ", delimiter);
     auto options = ParseOptions::Defaults();
-    options.delimiter_string = delimiter == "," ? "" : delimiter;
+    options.delimiter_string = delimiter;
     options.pad_short_rows = true;
     options.ignore_extra_columns = true;
 

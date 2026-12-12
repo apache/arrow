@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -27,6 +28,7 @@
 #include "arrow/csv/type_fwd.h"
 #include "arrow/io/interfaces.h"
 #include "arrow/status.h"
+#include "arrow/util/macros.h"
 #include "arrow/util/visibility.h"
 
 namespace arrow {
@@ -39,10 +41,14 @@ namespace csv {
 // Silly workaround for https://github.com/michaeljones/breathe/issues/453
 constexpr char kDefaultEscapeChar = '\\';
 
+// Suppress warnings from implicitly generated constructors and assignments.
+// Explicit accesses to delimiter by callers still produce deprecation warnings.
+ARROW_SUPPRESS_DEPRECATION_WARNING
 struct ARROW_EXPORT ParseOptions {
   // Parsing options
 
-  /// Field delimiter
+  /// Field delimiter (deprecated, use delimiter_string instead).
+  ARROW_DEPRECATED("Deprecated in Arrow 27.0.0, use delimiter_string instead")
   char delimiter = ',';
   /// Whether quoting is used
   bool quoting = true;
@@ -65,7 +71,7 @@ struct ARROW_EXPORT ParseOptions {
   bool pad_short_rows = false;
   /// Whether rows with more columns than expected should ignore the extra columns.
   bool ignore_extra_columns = false;
-  /// Multi-character field delimiter.  If non-empty, overrides `delimiter`.
+  /// Field delimiter string. If non-empty, overrides `delimiter`.
   std::string delimiter_string;
 
   /// Create parsing options with default values
@@ -74,6 +80,23 @@ struct ARROW_EXPORT ParseOptions {
   /// \brief Test that all set options are valid
   Status Validate() const;
 };
+ARROW_UNSUPPRESS_DEPRECATION_WARNING
+
+namespace internal {
+
+// TODO: When removing ParseOptions::delimiter, remove this helper, default
+// delimiter_string to "," and reject empty strings in ParseOptions::Validate().
+// The returned view is valid while these options remain alive and unmodified.
+inline std::string_view GetDelimiter(const ParseOptions& options) {
+  if (!options.delimiter_string.empty()) {
+    return options.delimiter_string;
+  }
+  ARROW_SUPPRESS_DEPRECATION_WARNING
+  return {&options.delimiter, 1};
+  ARROW_UNSUPPRESS_DEPRECATION_WARNING
+}
+
+}  // namespace internal
 
 struct ARROW_EXPORT ConvertOptions {
   // Conversion options

@@ -139,7 +139,7 @@ void AssertDictConversion(const std::string& csv_string,
   }
   expected_type = dictionary(expected_indices->type(), expected_dict->type());
   ASSERT_TRUE(array->type()->Equals(*expected_type));
-  const auto& dict_array = internal::checked_cast<const DictionaryArray&>(*array);
+  const auto& dict_array = arrow::internal::checked_cast<const DictionaryArray&>(*array);
   AssertArraysEqual(*dict_array.dictionary(), *expected_dict);
   AssertArraysEqual(*dict_array.indices(), *expected_indices);
 }
@@ -635,7 +635,7 @@ TEST(TimestampConversion, UserDefinedParsersWithZone) {
 
   // Test a single parser
   options.timestamp_parsers = {TimestampParser::MakeStrptime("%m/%d/%Y %z")};
-  if (internal::kStrptimeSupportsZone) {
+  if (arrow::internal::kStrptimeSupportsZone) {
     AssertConversion<TimestampType, int64_t>(
         type, {"01/02/1970 +0000,01/03/1970 +0000\n"}, {{86400}, {172800}}, options);
   } else {
@@ -644,7 +644,7 @@ TEST(TimestampConversion, UserDefinedParsersWithZone) {
 
   // Test multiple parsers
   options.timestamp_parsers.push_back(TimestampParser::MakeISO8601());
-  if (internal::kStrptimeSupportsZone) {
+  if (arrow::internal::kStrptimeSupportsZone) {
     AssertConversion<TimestampType, int64_t>(
         type, {"01/02/1970 +0000,1970-01-03T00:00:00+0000\n"}, {{86400}, {172800}},
         options);

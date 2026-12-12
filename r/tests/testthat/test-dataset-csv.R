@@ -100,8 +100,8 @@ test_that("CSV scan options", {
 
   # Set both parse and convert options
   df <- tibble(chr = c("foo", "mynull"), chr2 = c("bar", "baz"))
-  write.table(df, dst_file, row.names = FALSE, quote = FALSE, sep = "\t")
-  ds <- open_dataset(dst_dir, format = "csv", delimiter = "\t", null_values = c("mynull"), strings_can_be_null = TRUE)
+  write.table(df, dst_file, row.names = FALSE, quote = FALSE, sep = "||")
+  ds <- open_dataset(dst_dir, format = "csv", delimiter = "||", null_values = c("mynull"), strings_can_be_null = TRUE)
   expect_equal(
     ds |> collect(),
     tibble(

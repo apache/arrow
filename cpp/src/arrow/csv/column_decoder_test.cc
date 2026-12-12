@@ -36,12 +36,13 @@
 #include "arrow/util/thread_pool.h"
 
 namespace arrow {
-namespace csv {
-
-class BlockParser;
 
 using internal::checked_cast;
 using internal::GetCpuThreadPool;
+
+namespace csv {
+
+class BlockParser;
 
 using ChunkData = std::vector<std::vector<std::string>>;
 

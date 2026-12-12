@@ -205,6 +205,16 @@ c
       end
     end
 
+    test(":delimiter") do
+      loader = Arrow::CSVLoader.new("a||b\n1||2\n", delimiter: "||")
+      def loader.parse_csv_data(*)
+        raise "Unexpected Ruby CSV fallback"
+      end
+      table = loader.load
+      assert_equal([1], table["a"].to_a)
+      assert_equal([2], table["b"].to_a)
+    end
+
     test(":column_types") do
       assert_equal(Arrow::Table.new(:count => Arrow::UInt16Array.new([1, 2, 4])),
                    load_csv(<<-CSV, column_types: {count: :uint16}))

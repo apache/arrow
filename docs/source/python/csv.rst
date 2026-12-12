@@ -104,6 +104,10 @@ and pass it to :func:`read_csv`:
     ----
     col1,"col2": [["1,"a"","2,"b"","3,"c""]]
 
+For reading, pass a non-empty Python ``str``, for example
+``ParseOptions(delimiter="||")``. If you have a byte string, decode it first.
+CSV writing requires a single ASCII character.
+
 Available parsing options are:
 
 .. autosummary::

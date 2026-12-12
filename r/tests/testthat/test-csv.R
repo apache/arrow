@@ -58,6 +58,14 @@ test_that("read_delim_arrow parsing options: delim", {
   tab2 <- read_delim_arrow(tf, delim = "\t")
   expect_equal(tab1, tab2)
   expect_equal(tbl, tab1)
+
+  for (delim in c("||", "\u2603")) {
+    writeLines(paste0("a", delim, "b\n1", delim, "2"), tf, useBytes = TRUE)
+    expect_equal(read_delim_arrow(tf, delim = delim), tibble(a = 1L, b = 2L))
+  }
+
+  expect_error(csv_parse_options(delimiter = ""))
+  expect_error(csv_parse_options(delimiter = NA_character_))
 })
 
 test_that("read_delim_arrow parsing options: quote", {
