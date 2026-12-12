@@ -1247,9 +1247,19 @@ cdef class _RecordBatchFileReader(_Weakrefable):
 
         return pyarrow_wrap_batch(batch)
 
-    # TODO(wesm): ARROW-503: Function was renamed. Remove after a period of
-    # time has passed
-    get_record_batch = get_batch
+    def get_record_batch(self, int i):
+        """
+        Read the record batch with the given index.
+
+        .. deprecated:: 27.0.0
+           Use ``get_batch`` instead.
+        """
+        warnings.warn(
+            "get_record_batch is deprecated as of 27.0.0. "
+            "Use get_batch instead.",
+            FutureWarning,
+        )
+        return _RecordBatchFileReader.get_batch(self, i)
 
     def get_batch_with_custom_metadata(self, int i):
         """

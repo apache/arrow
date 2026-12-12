@@ -168,6 +168,16 @@ def test_file_simple_roundtrip(file_fixture):
     file_fixture._check_roundtrip(as_table=False)
 
 
+def test_file_get_record_batch_deprecated(file_fixture):
+    batches = file_fixture.write_batches(num_batches=1)
+    reader = pa.ipc.open_file(pa.BufferReader(file_fixture.get_source()))
+
+    with pytest.warns(FutureWarning, match=r"get_record_batch.*get_batch"):
+        batch = reader.get_record_batch(0)
+
+    assert batch.equals(batches[0])
+
+
 def test_file_write_table(file_fixture):
     file_fixture._check_roundtrip(as_table=True)
 
