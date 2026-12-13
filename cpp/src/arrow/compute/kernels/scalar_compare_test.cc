@@ -1003,6 +1003,16 @@ TEST(TestCompareKernel, DispatchBest) {
     CheckDispatchBest(name, {float32(), int64()}, {float32(), float32()});
     CheckDispatchBest(name, {float64(), int32()}, {float64(), float64()});
 
+    CheckDispatchBest(name, {boolean(), boolean()}, {boolean(), boolean()});
+    CheckDispatchBest(name, {boolean(), int32()}, {int32(), int32()});
+    CheckDispatchBest(name, {int32(), boolean()}, {int32(), int32()});
+    CheckDispatchBest(name, {boolean(), float64()}, {float64(), float64()});
+    CheckDispatchBest(name, {float64(), boolean()}, {float64(), float64()});
+
+    CheckDispatchFails(name, {boolean(), decimal128(3, 2)});
+    CheckDispatchFails(name, {boolean(), utf8()});
+    CheckDispatchFails(name, {boolean(), timestamp(TimeUnit::SECOND)});
+
     CheckDispatchBest(name, {dictionary(int8(), float64()), float64()},
                       {float64(), float64()});
     CheckDispatchBest(name, {dictionary(int8(), float64()), int16()},
@@ -1093,6 +1103,57 @@ TEST(TestCompareKernel, GreaterWithImplicitCastsUint64EdgeCase) {
       Invalid,
       CallFunction("greater", {ArrayFromJSON(int64(), "[-1]"),
                                ArrayFromJSON(uint64(), "[18446744073709551615]")}));
+}
+
+TEST(TestCompareKernel, CompareBooleanWithNumeric) {
+  auto lhs = ArrayFromJSON(boolean(), R"([true, false, true, null])");
+  auto rhs = ArrayFromJSON(int32(), R"([2, 0, 1, 0])");
+
+  CheckScalarBinary("equal", lhs, rhs,
+                    ArrayFromJSON(boolean(), R"([false, true, true, null])"));
+  CheckScalarBinary("not_equal", lhs, rhs,
+                    ArrayFromJSON(boolean(), R"([true, false, false, null])"));
+  CheckScalarBinary("less", lhs, rhs,
+                    ArrayFromJSON(boolean(), R"([true, false, false, null])"));
+  CheckScalarBinary("less_equal", lhs, rhs,
+                    ArrayFromJSON(boolean(), R"([true, true, true, null])"));
+  CheckScalarBinary("greater", lhs, rhs,
+                    ArrayFromJSON(boolean(), R"([false, false, false, null])"));
+  CheckScalarBinary("greater_equal", lhs, rhs,
+                    ArrayFromJSON(boolean(), R"([false, true, true, null])"));
+
+  // Reversed operand order
+  CheckScalarBinary("equal", rhs, lhs,
+                    ArrayFromJSON(boolean(), R"([false, true, true, null])"));
+  CheckScalarBinary("not_equal", rhs, lhs,
+                    ArrayFromJSON(boolean(), R"([true, false, false, null])"));
+  CheckScalarBinary("less", rhs, lhs,
+                    ArrayFromJSON(boolean(), R"([false, false, false, null])"));
+  CheckScalarBinary("less_equal", rhs, lhs,
+                    ArrayFromJSON(boolean(), R"([false, true, true, null])"));
+  CheckScalarBinary("greater", rhs, lhs,
+                    ArrayFromJSON(boolean(), R"([true, false, false, null])"));
+  CheckScalarBinary("greater_equal", rhs, lhs,
+                    ArrayFromJSON(boolean(), R"([true, true, true, null])"));
+
+  // Floating point and unsigned operands
+  CheckScalarBinary("equal", ArrayFromJSON(boolean(), R"([true, false])"),
+                    ArrayFromJSON(float64(), R"([1.0, 0.0])"),
+                    ArrayFromJSON(boolean(), R"([true, true])"));
+  CheckScalarBinary("less", ArrayFromJSON(boolean(), R"([false, true])"),
+                    ArrayFromJSON(float32(), R"([0.5, 1.5])"),
+                    ArrayFromJSON(boolean(), R"([true, true])"));
+  CheckScalarBinary("greater", ArrayFromJSON(uint8(), R"([1, 0])"),
+                    ArrayFromJSON(boolean(), R"([true, false])"),
+                    ArrayFromJSON(boolean(), R"([false, false])"));
+
+  // Unsupported combinations still fail
+  ASSERT_RAISES(NotImplemented,
+                CallFunction("equal", {ArrayFromJSON(boolean(), "[true]"),
+                                       ArrayFromJSON(decimal128(3, 2), "[1.00]")}));
+  ASSERT_RAISES(NotImplemented,
+                CallFunction("equal", {ArrayFromJSON(boolean(), "[true]"),
+                                       ArrayFromJSON(utf8(), R"(["1"])")}));
 }
 
 class TestStringCompareKernel : public ::testing::Test {};
