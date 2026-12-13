@@ -22,6 +22,7 @@ import pytest
 
 import pyarrow as pa
 import pyarrow.dataset as ds
+import pyarrow.fs as fs
 import pyarrow.parquet as pq
 
 from _check import assert_type, check
@@ -82,12 +83,20 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     dset = ds.dataset(path, format="parquet")
     check(assert_type(dset.schema, pa.Schema), pa.Schema)
     check(assert_type(dset.to_table(), pa.Table), pa.Table)
+    projection = {"c": ds.field("a")}
+    check(assert_type(dset.head(1, columns=projection), pa.Table), pa.Table)
+    if TYPE_CHECKING:
+        dset.filter(None)  # type: ignore[arg-type]
 
     ipc_fragment = ds.IpcFileFormat().make_fragment(pa.py_buffer(b""))
     check(assert_type(ipc_fragment, ds.FileFragment), ds.FileFragment)
+    check(assert_type(ipc_fragment.filesystem, fs.FileSystem | None), type(None))
 
     with path.open("rb") as source:
         fragment = ds.ParquetFileFormat().make_fragment(source)
+        check(assert_type(fragment.buffer, pa.Buffer | None), type(None))
+        check(assert_type(fragment.filesystem, fs.FileSystem | None), type(None))
+        check(assert_type(fragment.to_table(columns=projection), pa.Table), pa.Table)
         subset = fragment.subset(row_group_ids=[0])
         check(assert_type(subset, ds.ParquetFileFragment), ds.ParquetFileFragment)
         split = subset.split_by_row_group()[0]

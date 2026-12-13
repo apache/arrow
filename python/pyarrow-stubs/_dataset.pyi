@@ -23,6 +23,7 @@ from typing import (
     Literal,
     NamedTuple,
     Self,
+    TypeAlias,
     TypeVar,
 )
 
@@ -36,6 +37,8 @@ from .compute import Expression
 from .fs import _SupportedFileSystem
 from .ipc import IpcWriteOptions, RecordBatchReader
 
+_Columns: TypeAlias = list[str] | dict[str, Expression]
+
 class Dataset(lib._Weakrefable):
     @property
     def partition_expression(self) -> Expression: ...
@@ -43,7 +46,7 @@ class Dataset(lib._Weakrefable):
     def get_fragments(self, filter: Expression | None = None) -> Iterator[Fragment]: ...
     def scanner(
         self,
-        columns: list[str] | dict[str, Expression] | None = None,
+        columns: _Columns | None = None,
         filter: Expression | None = None,
         batch_size: int = ...,
         batch_readahead: int = 16,
@@ -55,7 +58,7 @@ class Dataset(lib._Weakrefable):
     ) -> Scanner: ...
     def to_batches(
         self,
-        columns: list[str] | None = None,
+        columns: _Columns | None = None,
         filter: Expression | None = None,
         batch_size: int = ...,
         batch_readahead: int = 16,
@@ -67,7 +70,7 @@ class Dataset(lib._Weakrefable):
     ) -> Iterator[lib.RecordBatch]: ...
     def to_table(
         self,
-        columns: list[str] | dict[str, Expression] | None = None,
+        columns: _Columns | None = None,
         filter: Expression | None = None,
         batch_size: int = ...,
         batch_readahead: int = 16,
@@ -80,7 +83,7 @@ class Dataset(lib._Weakrefable):
     def take(
         self,
         indices: Indices,
-        columns: list[str] | None = None,
+        columns: _Columns | None = None,
         filter: Expression | None = None,
         batch_size: int = ...,
         batch_readahead: int = 16,
@@ -93,7 +96,7 @@ class Dataset(lib._Weakrefable):
     def head(
         self,
         num_rows: int,
-        columns: list[str] | None = None,
+        columns: _Columns | None = None,
         filter: Expression | None = None,
         batch_size: int = ...,
         batch_readahead: int = 16,
@@ -116,7 +119,7 @@ class Dataset(lib._Weakrefable):
     ) -> int: ...
     @property
     def schema(self) -> lib.Schema: ...
-    def filter(self, expression: Expression | None) -> Self: ...
+    def filter(self, expression: Expression) -> Self: ...
     def sort_by(
         self, sorting: str | list[tuple[str, Order]], **kwargs: Any
     ) -> InMemoryDataset: ...
@@ -228,7 +231,7 @@ class Fragment(lib._Weakrefable):
     def scanner(
         self,
         schema: lib.Schema | None = None,
-        columns: list[str] | None = None,
+        columns: _Columns | None = None,
         filter: Expression | None = None,
         batch_size: int = ...,
         batch_readahead: int = 16,
@@ -241,7 +244,7 @@ class Fragment(lib._Weakrefable):
     def to_batches(
         self,
         schema: lib.Schema | None = None,
-        columns: list[str] | None = None,
+        columns: _Columns | None = None,
         filter: Expression | None = None,
         batch_size: int = ...,
         batch_readahead: int = 16,
@@ -254,7 +257,7 @@ class Fragment(lib._Weakrefable):
     def to_table(
         self,
         schema: lib.Schema | None = None,
-        columns: list[str] | None = None,
+        columns: _Columns | None = None,
         filter: Expression | None = None,
         batch_size: int = ...,
         batch_readahead: int = 16,
@@ -267,7 +270,7 @@ class Fragment(lib._Weakrefable):
     def take(
         self,
         indices: Indices,
-        columns: list[str] | None = None,
+        columns: _Columns | None = None,
         filter: Expression | None = None,
         batch_size: int = ...,
         batch_readahead: int = 16,
@@ -280,7 +283,7 @@ class Fragment(lib._Weakrefable):
     def head(
         self,
         num_rows: int,
-        columns: list[str] | None = None,
+        columns: _Columns | None = None,
         filter: Expression | None = None,
         batch_size: int = ...,
         batch_readahead: int = 16,
@@ -313,9 +316,9 @@ class FileFragment(Fragment):
     @property
     def path(self) -> str: ...
     @property
-    def filesystem(self) -> FileSystem: ...
+    def filesystem(self) -> FileSystem | None: ...
     @property
-    def buffer(self) -> lib.Buffer: ...
+    def buffer(self) -> lib.Buffer | None: ...
     @property
     def format(self) -> FileFormat: ...
 
@@ -505,7 +508,7 @@ class Scanner(lib._Weakrefable):
     def from_dataset(
         dataset: Dataset,
         *,
-        columns: list[str] | dict[str, Expression] | None = None,
+        columns: _Columns | None = None,
         filter: Expression | None = None,
         batch_size: int = ...,
         batch_readahead: int = 16,
@@ -520,7 +523,7 @@ class Scanner(lib._Weakrefable):
         fragment: Fragment,
         *,
         schema: lib.Schema | None = None,
-        columns: list[str] | dict[str, Expression] | None = None,
+        columns: _Columns | None = None,
         filter: Expression | None = None,
         batch_size: int = ...,
         batch_readahead: int = 16,
@@ -535,7 +538,7 @@ class Scanner(lib._Weakrefable):
         source: Iterator[lib.RecordBatch] | RecordBatchReader | Any,
         *,
         schema: lib.Schema | None = None,
-        columns: list[str] | dict[str, Expression] | None = None,
+        columns: _Columns | None = None,
         filter: Expression | None = None,
         batch_size: int = ...,
         batch_readahead: int = 16,

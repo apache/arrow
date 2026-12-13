@@ -31,7 +31,6 @@ from ._dataset import (
     PartitioningFactory,
 )
 from ._dataset_parquet_encryption import ParquetDecryptionConfig
-from ._fs import FileSystem
 from ._parquet import FileDecryptionProperties, FileMetaData, RowGroupMetaData
 from .fs import _SupportedFileSystem
 from .lib import (
@@ -105,8 +104,6 @@ class ParquetFileFragment(FileFragment):
     def ensure_complete_metadata(self) -> None: ...
     @property
     def path(self) -> str: ...
-    @property
-    def filesystem(self) -> FileSystem: ...
     def open(self) -> NativeFile: ...
     @property
     def row_groups(self) -> list[RowGroupInfo]: ...
