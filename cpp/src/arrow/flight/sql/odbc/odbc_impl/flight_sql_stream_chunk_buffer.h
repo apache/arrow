@@ -39,7 +39,9 @@ class FlightStreamChunkBuffer {
   // Set only when Cancel() actually interrupts an in-progress fetch (see Cancel()),
   // so GetNext() can tell a cancellation apart from a normal end of stream.
   std::atomic<bool> cancelled_{false};
-  // It's true when fetch is operating.
+  // True while a fetch is running. A Cancel() call executed, just as the fetch
+  // finishes can still cancel it, so the *next* fetch wrongly reports HY008.
+  // This is rare and remains unfixed.
   std::atomic<bool> fetch_in_progress_{false};
 
  public:
