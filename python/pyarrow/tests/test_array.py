@@ -680,6 +680,46 @@ def test_arange():
         pa.arange(0, 10, 0)
 
 
+def test_arange_type():
+    # The default output type is unchanged
+    result = pa.arange(0, 5)
+    assert result.type == pa.int64()
+
+    for ty in [pa.int8(), pa.int16(), pa.int32(), pa.int64()]:
+        result = pa.arange(-2, 3, 1, type=ty)
+        assert result.type == ty
+        assert result.equals(pa.array([-2, -1, 0, 1, 2], type=ty))
+
+    for ty in [pa.uint8(), pa.uint16(), pa.uint32(), pa.uint64()]:
+        result = pa.arange(0, 3, 1, type=ty)
+        assert result.type == ty
+        assert result.equals(pa.array([0, 1, 2], type=ty))
+
+    # Negative steps are supported with narrower types
+    result = pa.arange(3, 0, -1, type=pa.uint8())
+    assert result.equals(pa.array([3, 2, 1], type=pa.uint8()))
+
+    # Type aliases are accepted
+    result = pa.arange(0, 5, type="int32")
+    assert result.type == pa.int32()
+    assert result.equals(pa.array([0, 1, 2, 3, 4], type=pa.int32()))
+
+    # Empty ranges keep the requested type
+    result = pa.arange(5, 5, type=pa.int16())
+    assert result.type == pa.int16()
+    assert len(result) == 0
+
+    # Values must be representable in the requested type
+    with pytest.raises(pa.ArrowInvalid, match="out of range"):
+        pa.arange(0, 300, type=pa.uint8())
+    with pytest.raises(pa.ArrowInvalid, match="out of range"):
+        pa.arange(-1, 2, type=pa.uint8())
+
+    # Only integer types are supported
+    with pytest.raises(pa.ArrowInvalid, match="unsupported output type"):
+        pa.arange(0, 5, type=pa.float64())
+
+
 def test_array_diff():
     # ARROW-6252
     arr1 = pa.array(['foo'], type=pa.utf8())

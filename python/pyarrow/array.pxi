@@ -603,7 +603,8 @@ def infer_type(values, mask=None, from_pandas=False):
     return pyarrow_wrap_data_type(out)
 
 
-def arange(int64_t start, int64_t stop, int64_t step=1, *, memory_pool=None):
+def arange(int64_t start, int64_t stop, int64_t step=1, *, type=None,
+           memory_pool=None):
     """
     Create an array of evenly spaced values within a given interval.
 
@@ -619,13 +620,18 @@ def arange(int64_t start, int64_t stop, int64_t step=1, *, memory_pool=None):
         The stopping value for the sequence. The returned array will not include this value.
     step : int, default 1
         The spacing between values.
+    type : DataType or str, optional
+        The type of the returned array. Must be an integer type; values outside
+        the representable range raise :class:`ArrowInvalid`. Defaults to
+        ``int64()``.
     memory_pool : MemoryPool, optional
         A memory pool to use for memory allocations.
 
     Raises
     ------
     ArrowInvalid
-        If `step` is zero.
+        If `step` is zero, if `type` is not an integer type, or if a value
+        cannot be represented in `type`.
 
     Returns
     -------
@@ -633,9 +639,17 @@ def arange(int64_t start, int64_t stop, int64_t step=1, *, memory_pool=None):
     """
     cdef:
         CMemoryPool* pool = maybe_unbox_memory_pool(memory_pool)
-        shared_ptr[CDataType] c_type = pyarrow_unwrap_data_type(int64())
+        shared_ptr[CDataType] c_type
+        shared_ptr[CArray] c_array
+
+    type = ensure_type(type, allow_none=True)
+    if type is None:
+        type = int64()
+    c_type = pyarrow_unwrap_data_type(type)
+
     with nogil:
         c_array = GetResultValue(Arange(start, stop, step, c_type, pool))
+
     return pyarrow_wrap_array(c_array)
 
 
