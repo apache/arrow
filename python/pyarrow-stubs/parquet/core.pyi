@@ -83,13 +83,11 @@ __all__ = (
     "filters_to_expression",
 )
 
-def filters_to_expression(
-    filters: Sequence[FilterTuple] | Sequence[Sequence[FilterTuple]],
-) -> Expression: ...
+_Filters: TypeAlias = Expression | Sequence[FilterTuple | Sequence[FilterTuple]]
+
+def filters_to_expression(filters: _Filters) -> Expression: ...
 @deprecated("use filters_to_expression")
-def _filters_to_expression(
-    filters: Sequence[FilterTuple] | Sequence[Sequence[FilterTuple]],
-) -> Expression: ...
+def _filters_to_expression(filters: _Filters) -> Expression: ...
 
 _Compression: TypeAlias = Literal[
     "gzip", "bz2", "brotli", "lz4", "zstd", "snappy", "none"
@@ -240,11 +238,7 @@ class ParquetDataset:
         filesystem: _SupportedFileSystem | None = None,
         schema: Schema | None = None,
         *,
-        filters: Expression
-        | FilterTuple
-        | Sequence[FilterTuple]
-        | Sequence[Sequence[FilterTuple]]
-        | None = None,
+        filters: _Filters | None = None,
         read_dictionary: list[str] | None = None,
         binary_type: DataType | None = None,
         list_type: type[ListType | LargeListType] | None = None,
@@ -303,11 +297,7 @@ def read_table(
     buffer_size: int = 0,
     partitioning: str | list[str] | Partitioning | PartitioningFactory | None = "hive",
     filesystem: _SupportedFileSystem | str | None = None,
-    filters: Expression
-    | FilterTuple
-    | Sequence[FilterTuple]
-    | Sequence[Sequence[tuple[Any, ...]]]
-    | None = None,
+    filters: _Filters | None = None,
     ignore_prefixes: list[str] | None = None,
     pre_buffer: bool = True,
     coerce_int96_timestamp_unit: str | None = None,

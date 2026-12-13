@@ -16,7 +16,7 @@
 # under the License.
 
 import datetime as dt
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
 from io import IOBase
 from typing import IO, Any, Literal, Protocol, TypeAlias, TypeVar
@@ -46,10 +46,7 @@ SingleOrList: TypeAlias = list[_T] | _T
 Compression: TypeAlias = Literal[
     "gzip", "bz2", "brotli", "lz4", "lz4_frame", "lz4_raw", "zstd", "snappy"
 ]
-FilterTuple: TypeAlias = (
-    tuple[str, Literal["=", "==", "!=", "<", ">", "<=", ">="], Any]
-    | tuple[str, Literal["in", "not in"], Collection[Any]]
-)
+FilterTuple: TypeAlias = tuple[str, str, Any]
 Order: TypeAlias = Literal["ascending", "descending"]
 MapsAsPydicts: TypeAlias = Literal["lossy", "strict"]
 NullEncoding: TypeAlias = Literal["mask", "encode"]

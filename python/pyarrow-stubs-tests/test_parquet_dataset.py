@@ -45,6 +45,8 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     if TYPE_CHECKING:
         instance = pa.large_list(pa.int64())
         pq.read_table(path, list_type=instance)  # type: ignore[arg-type]
+        pq.read_table(path, filters=("a", "==", 1))  # type: ignore[arg-type]
+        pq.ParquetDataset(path, filters=("a", "==", 1))  # type: ignore[arg-type]
 
     pf = pq.ParquetFile(path, list_type=pa.ListType)
     check(assert_type(pf.metadata, pq.FileMetaData), pq.FileMetaData)
@@ -66,6 +68,16 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     stats = column_dict["statistics"]
     if stats is not None:
         check(assert_type(stats["num_values"], int), int)
+
+    filters = [("a", "==", 1)]
+    filtered = pq.read_table(path, filters=filters)
+    check(assert_type(filtered, pa.Table), pa.Table)
+    filtered_dataset = pq.ParquetDataset(
+        path, filters=[[("a", "==", 1)], [("b", "in", {"y", "z"})]]
+    )
+    check(assert_type(filtered_dataset.read(), pa.Table), pa.Table)
+    expression = pq.filters_to_expression(ds.field("a") > 1)
+    check(assert_type(expression, ds.Expression), ds.Expression)
 
     dset = ds.dataset(path, format="parquet")
     check(assert_type(dset.schema, pa.Schema), pa.Schema)
