@@ -38,10 +38,13 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
         check(assert_type(writer.flavor, str | None), type(None))
         writer.write_table(table)
 
-    read_back = pq.read_table(path)
+    read_back = pq.read_table(path, list_type=pa.LargeListType)
     check(assert_type(read_back, pa.Table), pa.Table)
+    if TYPE_CHECKING:
+        instance = pa.large_list(pa.int64())
+        pq.read_table(path, list_type=instance)  # type: ignore[arg-type]
 
-    pf = pq.ParquetFile(path)
+    pf = pq.ParquetFile(path, list_type=pa.ListType)
     check(assert_type(pf.metadata, pq.FileMetaData), pq.FileMetaData)
     check(assert_type(pf.num_row_groups, int), int)
     check(assert_type(pf.read(), pa.Table), pa.Table)
