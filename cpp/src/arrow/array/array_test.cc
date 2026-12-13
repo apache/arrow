@@ -4637,7 +4637,7 @@ TEST_F(TestArray, ArangeOutputType) {
   ASSERT_ARRAYS_EQUAL(*expected, *result);
 
   // The default output type is still int64
-  ASSERT_OK_AND_ASSIGN(result, Arange(0, 3, 1, pool_));
+  ASSERT_OK_AND_ASSIGN(result, Arange(0, 3, 1));
   ASSERT_EQ(result->type_id(), Type::INT64);
 
   // Empty ranges keep the requested type
