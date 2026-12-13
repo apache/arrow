@@ -1150,7 +1150,7 @@ TEST(TestCompareKernel, CompareBooleanWithNumeric) {
   // Unsupported combinations still fail
   ASSERT_RAISES(NotImplemented,
                 CallFunction("equal", {ArrayFromJSON(boolean(), "[true]"),
-                                       ArrayFromJSON(decimal128(3, 2), "[1.00]")}));
+                                       ArrayFromJSON(decimal128(3, 2), R"(["1.00"])")}));
   ASSERT_RAISES(NotImplemented,
                 CallFunction("equal", {ArrayFromJSON(boolean(), "[true]"),
                                        ArrayFromJSON(utf8(), R"(["1"])")}));
