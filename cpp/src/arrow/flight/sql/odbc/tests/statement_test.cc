@@ -2416,11 +2416,10 @@ TEST_F(StatementMockTest, TestSQLCancelDuringFetch) {
 #ifdef _WIN32
   EXPECT_EQ(kErrorStateEmpty, captured_error_state);
 #elif defined(__APPLE__)
-  EXPECT_THAT(captured_error_state,
-              ::testing::AnyOf(kErrorStateHY008, kErrorStateEmpty));
+  EXPECT_THAT(captured_error_state, ::testing::AnyOf(kErrorStateHY008, kErrorStateEmpty));
 #else  // Linux
   EXPECT_THAT(captured_error_state, ::testing::AnyOf(kErrorStateHY008, kErrorStateHY010,
-                                                      kErrorStateNoDiagnostic));
+                                                     kErrorStateNoDiagnostic));
 #endif
 }
 
@@ -2434,7 +2433,7 @@ TEST_F(StatementRemoteTest, TestSQLCancelDuringFetch) {
               ::testing::AnyOf(kErrorStateHY008, kErrorStateS1010, kErrorStateEmpty));
 #else  // Linux
   EXPECT_THAT(captured_error_state, ::testing::AnyOf(kErrorStateHY008, kErrorStateHY010,
-                                                      kErrorStateNoDiagnostic));
+                                                     kErrorStateNoDiagnostic));
 #endif
 }
 
