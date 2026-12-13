@@ -291,7 +291,9 @@ cdef extern from "arrow/api.h" namespace "arrow" nogil:
         const CScalar& scalar, int64_t length, CMemoryPool* pool)
 
     CResult[shared_ptr[CArray]] Arange(int64_t start, int64_t stop,
-                                       int64_t step, CMemoryPool* pool)
+                                       int64_t step,
+                                       const shared_ptr[CDataType]& type,
+                                       CMemoryPool* pool)
 
     CStatus DebugPrint(const CArray& arr, int indent)
 

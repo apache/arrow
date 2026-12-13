@@ -631,9 +631,11 @@ def arange(int64_t start, int64_t stop, int64_t step=1, *, memory_pool=None):
     -------
     arange : Array
     """
-    cdef CMemoryPool* pool = maybe_unbox_memory_pool(memory_pool)
+    cdef:
+        CMemoryPool* pool = maybe_unbox_memory_pool(memory_pool)
+        shared_ptr[CDataType] c_type = pyarrow_unwrap_data_type(int64())
     with nogil:
-        c_array = GetResultValue(Arange(start, stop, step, pool))
+        c_array = GetResultValue(Arange(start, stop, step, c_type, pool))
     return pyarrow_wrap_array(c_array)
 
 

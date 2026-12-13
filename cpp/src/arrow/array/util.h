@@ -73,15 +73,18 @@ Result<std::shared_ptr<Array>> MakeEmptyArray(std::shared_ptr<DataType> type,
 ///
 /// Generates a sequence of integers from start (inclusive) to stop (exclusive)
 /// with the given step, similar to Python's range() or NumPy's arange().
-/// The resulting array will have type Int64.
+/// The resulting array will have type `type` (int64 by default).
 ///
 /// \param[in] start First value in the sequence
 /// \param[in] stop End value (exclusive)
 /// \param[in] step Spacing between values (must not be zero)
+/// \param[in] type the output type, which must be an integer type. Values must
+/// be representable in this type.
 /// \param[in] pool the memory pool to allocate memory from
-/// \return the resulting Int64Array
+/// \return the resulting array of type `type`
 ARROW_EXPORT
 Result<std::shared_ptr<Array>> Arange(int64_t start, int64_t stop, int64_t step,
+                                      std::shared_ptr<DataType> type = int64(),
                                       MemoryPool* pool = default_memory_pool());
 
 /// @}
