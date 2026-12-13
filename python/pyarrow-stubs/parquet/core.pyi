@@ -90,7 +90,20 @@ def filters_to_expression(filters: _Filters) -> Expression: ...
 def _filters_to_expression(filters: _Filters) -> Expression: ...
 
 _Compression: TypeAlias = Literal[
-    "gzip", "bz2", "brotli", "lz4", "zstd", "snappy", "none"
+    "none",
+    "snappy",
+    "gzip",
+    "brotli",
+    "lz4",
+    "lz4_raw",
+    "zstd",
+    "NONE",
+    "SNAPPY",
+    "GZIP",
+    "BROTLI",
+    "LZ4",
+    "LZ4_RAW",
+    "ZSTD",
 ]
 
 class _BloomFilterColumnOptions(TypedDict, total=False):
@@ -192,7 +205,7 @@ class ParquetWriter:
         flavor: str | None = None,
         version: Literal["1.0", "2.4", "2.6"] = ...,
         use_dictionary: bool | list[str] = True,
-        compression: _Compression | dict[str, _Compression] = "snappy",
+        compression: _Compression | dict[str, _Compression] | None = "snappy",
         write_statistics: bool | list[str] = True,
         use_deprecated_int96_timestamps: bool | None = None,
         compression_level: int | dict[str, int] | None = None,
@@ -320,7 +333,7 @@ def write_table(
     row_group_size: int | None = None,
     version: Literal["1.0", "2.4", "2.6"] = "2.6",
     use_dictionary: bool | list[str] = True,
-    compression: _Compression | dict[str, _Compression] = "snappy",
+    compression: _Compression | dict[str, _Compression] | None = "snappy",
     write_statistics: bool | list[str] = True,
     use_deprecated_int96_timestamps: bool | None = None,
     coerce_timestamps: str | None = None,
@@ -329,7 +342,7 @@ def write_table(
     flavor: str | None = None,
     filesystem: _SupportedFileSystem | str | None = None,
     compression_level: int | dict[str, int] | None = None,
-    use_byte_stream_split: bool = False,
+    use_byte_stream_split: bool | list[str] = False,
     column_encoding: str | dict[str, str] | None = None,
     data_page_version: Literal["1.0", "2.0"] = ...,
     use_compliant_nested_type: bool = True,

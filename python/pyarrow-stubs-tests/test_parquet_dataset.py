@@ -34,7 +34,8 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     table = pa.table({"a": [1, 2, 3], "b": ["x", "y", "z"]})
     path = tmp_path / "data.parquet"
     with pq.ParquetWriter(
-        path, table.schema, use_dictionary=["b"], sorting_columns=[pq.SortingColumn(0)]
+        path, table.schema, compression=None, use_dictionary=["b"],
+        sorting_columns=[pq.SortingColumn(0)]
     ) as writer:
         check(assert_type(writer.schema, pa.Schema), pa.Schema)
         check(assert_type(writer.file_handle, pa.NativeFile | None), pa.NativeFile)
@@ -44,6 +45,11 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     read_back = pq.read_table(path, list_type=pa.LargeListType)
     check(assert_type(read_back, pa.Table), pa.Table)
     if TYPE_CHECKING:
+        pq.write_table(
+            table, path, compression={"a": "lz4_raw", "b": "GZIP"},
+            use_byte_stream_split=["a"],
+        )
+        pq.write_table(table, path, compression="bz2")  # type: ignore[arg-type]
         instance = pa.large_list(pa.int64())
         pq.read_table(path, list_type=instance)  # type: ignore[arg-type]
         pq.read_table(path, filters=("a", "==", 1))  # type: ignore[arg-type]
