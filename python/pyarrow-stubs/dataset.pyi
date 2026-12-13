@@ -16,7 +16,7 @@
 # under the License.
 
 from collections.abc import Callable, Iterable, Sequence
-from typing import Literal, TypeAlias, Any
+from typing import Any, Literal, TypeAlias, overload
 
 from _typeshed import StrPath
 from pyarrow._dataset import (
@@ -136,6 +136,14 @@ _DatasetFormat: TypeAlias = Literal[
     "parquet", "ipc", "arrow", "feather", "csv", "json", "orc"
 ]
 
+@overload
+def partitioning(
+    schema: Schema,
+    field_names: None = None,
+    flavor: Literal["hive", "filename"] | None = None,
+    dictionaries: dict[str, Array] | None = None,
+) -> Partitioning: ...
+@overload
 def partitioning(
     schema: Schema | None = None,
     field_names: list[str] | None = None,
@@ -180,7 +188,7 @@ def write_dataset(
     *,
     basename_template: str | None = None,
     format: FileFormat | _DatasetFormat | None = None,
-    partitioning: Partitioning | PartitioningFactory | list[str] | None = None,
+    partitioning: Partitioning | list[str] | None = None,
     partitioning_flavor: str | None = None,
     schema: Schema | None = None,
     filesystem: _SupportedFileSystem | str | None = None,

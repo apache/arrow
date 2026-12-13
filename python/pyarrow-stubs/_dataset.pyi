@@ -163,11 +163,7 @@ class FilteredDataset(Dataset):
     def filter_expression(self) -> Expression: ...
 
 class UnionDataset(Dataset):
-    def __init__(
-        self,
-        schema: lib.Schema | None = None,
-        children: list[Dataset] | None = None,
-    ) -> None: ...
+    def __init__(self, schema: lib.Schema, children: list[Dataset]) -> None: ...
     @property
     def children(self) -> list[Dataset]: ...
 
@@ -458,13 +454,19 @@ class DatasetFactory(lib._Weakrefable):
         self,
         *,
         promote_options: str = "default",
-        fragments: list[Fragment] | int | str | None = None,
+        fragments: int | None = None,
     ) -> lib.Schema: ...
     def inspect_schemas(self) -> list[lib.Schema]: ...
 
 class FileSystemFactoryOptions(lib._Weakrefable):
-    partitioning: Partitioning
-    partitioning_factory: PartitioningFactory
+    @property
+    def partitioning(self) -> Partitioning | None: ...
+    @partitioning.setter
+    def partitioning(self, value: Partitioning) -> None: ...
+    @property
+    def partitioning_factory(self) -> PartitioningFactory | None: ...
+    @partitioning_factory.setter
+    def partitioning_factory(self, value: PartitioningFactory) -> None: ...
     partition_base_dir: str
     exclude_invalid_files: bool
     selector_ignore_prefixes: list[str]
@@ -473,7 +475,7 @@ class FileSystemFactoryOptions(lib._Weakrefable):
         self,
         partition_base_dir: str | None = None,
         partitioning: Partitioning | PartitioningFactory | None = None,
-        exclude_invalid_files: bool | None = True,
+        exclude_invalid_files: bool | None = None,
         selector_ignore_prefixes: list[str] | None = None,
     ) -> None: ...
 

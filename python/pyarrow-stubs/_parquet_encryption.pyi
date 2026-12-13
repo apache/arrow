@@ -39,7 +39,7 @@ class EncryptionConfiguration(_Weakrefable):
         self,
         footer_key: str,
         *,
-        column_keys: dict[str, str | list[str]] | None = None,
+        column_keys: dict[str, list[str]] | None = None,
         encryption_algorithm: str | None = None,
         plaintext_footer: bool | None = None,
         double_wrapping: bool | None = None,

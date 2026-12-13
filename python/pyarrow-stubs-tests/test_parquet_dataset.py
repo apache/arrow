@@ -104,6 +104,12 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     check(assert_type(dset.head(1, columns=projection), pa.Table), pa.Table)
     if TYPE_CHECKING:
         dset.filter(None)  # type: ignore[arg-type]
+        ds.UnionDataset()  # type: ignore[call-arg]  # ty: ignore[missing-argument]
+        factory = ds.UnionDatasetFactory([])
+        factory.inspect(fragments="all")  # type: ignore[arg-type]
+        factory.inspect(fragments=[])  # type: ignore[arg-type]
+        part = ds.HivePartitioning.discover()
+        ds.write_dataset(dset, tmp_path, partitioning=part)  # type: ignore[arg-type]
 
     ipc_fragment = ds.IpcFileFormat().make_fragment(pa.py_buffer(b""))
     check(assert_type(ipc_fragment, ds.FileFragment), ds.FileFragment)
@@ -130,11 +136,22 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
         check(assert_type(written_file, ds.WrittenFile), ds.WrittenFile)
 
 
-def test_partitioning_flavor() -> None:
+def test_partitioning() -> None:
     partitioning = ds.partitioning(pa.schema([("year", pa.int16())]), flavor="filename")
-    check(
-        assert_type(partitioning, ds.Partitioning | ds.PartitioningFactory),
-        ds.FilenamePartitioning,
-    )
+    check(assert_type(partitioning, ds.Partitioning), ds.FilenamePartitioning)
+    options = ds.FileSystemFactoryOptions(partitioning=partitioning)
+    factory = options.partitioning_factory
+    check(assert_type(factory, ds.PartitioningFactory | None), type(None))
+    options.partitioning_factory = ds.HivePartitioning.discover()
+    check(assert_type(options.partitioning, ds.Partitioning | None), type(None))
     if TYPE_CHECKING:
-        ds.partitioning(flavor="invalid")  # type: ignore[arg-type]
+        ds.partitioning(flavor="invalid")  # type: ignore[call-overload]
+
+
+def test_encryption_column_keys() -> None:
+    pytest.importorskip("pyarrow._parquet_encryption")
+    from pyarrow.parquet.encryption import EncryptionConfiguration
+
+    keys = {"key": ["column"]}
+    config = EncryptionConfiguration("footer", column_keys=keys)
+    check(assert_type(config.column_keys, dict[str, list[str]]), dict)
