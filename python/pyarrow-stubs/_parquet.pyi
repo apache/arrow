@@ -197,7 +197,8 @@ class _ColumnChunkMetaData(TypedDict):
     num_values: int
     path_in_schema: str
     is_stats_set: bool
-    statistics: Statistics | None
+    statistics: _Statistics | None
+    geo_statistics: dict[str, Any] | None
     compression: _Compression
     encodings: tuple[_Encoding, ...]
     has_dictionary_page: bool
@@ -205,6 +206,8 @@ class _ColumnChunkMetaData(TypedDict):
     data_page_offset: int
     total_compressed_size: int
     total_uncompressed_size: int
+    bloom_filter_offset: int | None
+    bloom_filter_length: int | None
 
 class ColumnChunkMetaData(_Weakrefable):
     def to_dict(self) -> _ColumnChunkMetaData: ...
@@ -245,6 +248,10 @@ class ColumnChunkMetaData(_Weakrefable):
     def total_compressed_size(self) -> int: ...
     @property
     def total_uncompressed_size(self) -> int: ...
+    @property
+    def bloom_filter_offset(self) -> int | None: ...
+    @property
+    def bloom_filter_length(self) -> int | None: ...
     @property
     def has_offset_index(self) -> bool: ...
     @property
@@ -287,8 +294,8 @@ class _RowGroupMetaData(TypedDict):
     num_columns: int
     num_rows: int
     total_byte_size: int
-    columns: list[ColumnChunkMetaData]
-    sorting_columns: list[SortingColumn]
+    columns: list[_ColumnChunkMetaData]
+    sorting_columns: list[_SortingColumn]
 
 class RowGroupMetaData(_Weakrefable):
     def __init__(self, parent: FileMetaData, index: int) -> None: ...
@@ -302,7 +309,7 @@ class RowGroupMetaData(_Weakrefable):
     @property
     def total_byte_size(self) -> int: ...
     @property
-    def sorting_columns(self) -> list[SortingColumn]: ...
+    def sorting_columns(self) -> tuple[SortingColumn, ...]: ...
 
 class _FileMetaData(TypedDict):
     created_by: str
@@ -311,7 +318,7 @@ class _FileMetaData(TypedDict):
     num_row_groups: int
     format_version: str
     serialized_size: int
-    row_groups: list[Any]  # List of row group metadata dictionaries
+    row_groups: list[_RowGroupMetaData]
 
 class FileMetaData(_Weakrefable):
     def __hash__(self) -> int: ...

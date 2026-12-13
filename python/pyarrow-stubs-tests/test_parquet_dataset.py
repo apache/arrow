@@ -16,7 +16,7 @@
 # under the License.
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -32,7 +32,9 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     pytest.importorskip("pyarrow._dataset")
     table = pa.table({"a": [1, 2, 3], "b": ["x", "y", "z"]})
     path = tmp_path / "data.parquet"
-    with pq.ParquetWriter(path, table.schema, use_dictionary=["b"]) as writer:
+    with pq.ParquetWriter(
+        path, table.schema, use_dictionary=["b"], sorting_columns=[pq.SortingColumn(0)]
+    ) as writer:
         check(assert_type(writer.schema, pa.Schema), pa.Schema)
         check(assert_type(writer.file_handle, pa.NativeFile | None), pa.NativeFile)
         check(assert_type(writer.flavor, str | None), type(None))
@@ -48,6 +50,22 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     check(assert_type(pf.metadata, pq.FileMetaData), pq.FileMetaData)
     check(assert_type(pf.num_row_groups, int), int)
     check(assert_type(pf.read(), pa.Table), pa.Table)
+
+    group_metadata = pf.metadata.row_group(0)
+    sorting = group_metadata.sorting_columns
+    check(assert_type(sorting, tuple[pq.SortingColumn, ...]), tuple)
+    column = group_metadata.column(0)
+    check(assert_type(column.bloom_filter_offset, int | None), type(None))
+    check(assert_type(column.bloom_filter_length, int | None), type(None))
+    row_group = pf.metadata.to_dict()["row_groups"][0]
+    check(assert_type(row_group["sorting_columns"][0]["column_index"], int), int)
+    column_dict = row_group["columns"][0]
+    check(assert_type(column_dict["bloom_filter_offset"], int | None), type(None))
+    check(assert_type(column_dict["bloom_filter_length"], int | None), type(None))
+    check(assert_type(column_dict["geo_statistics"], dict[str, Any] | None), type(None))
+    stats = column_dict["statistics"]
+    if stats is not None:
+        check(assert_type(stats["num_values"], int), int)
 
     dset = ds.dataset(path, format="parquet")
     check(assert_type(dset.schema, pa.Schema), pa.Schema)
