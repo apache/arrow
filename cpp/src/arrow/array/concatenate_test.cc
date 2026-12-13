@@ -775,11 +775,10 @@ TEST_F(ConcatenateTest, DictionaryTypeNestedValueTypes) {
   {
     auto value_type = struct_({field("x", int64()), field("y", utf8())});
     auto dict_type = dictionary(int32(), value_type);
-    ASSERT_OK_AND_ASSIGN(
-        auto one,
-        DictionaryArray::FromArrays(
-            dict_type, ArrayFromJSON(int32(), "[0, null, 1]"),
-            ArrayFromJSON(value_type, R"([{"x": 1, "y": "p"}, null])")));
+    ASSERT_OK_AND_ASSIGN(auto one,
+                         DictionaryArray::FromArrays(
+                             dict_type, ArrayFromJSON(int32(), "[0, null, 1]"),
+                             ArrayFromJSON(value_type, R"([{"x": 1, "y": "p"}, null])")));
     ASSERT_OK_AND_ASSIGN(
         auto two,
         DictionaryArray::FromArrays(
@@ -801,9 +800,8 @@ TEST_F(ConcatenateTest, DictionaryTypeNestedValueTypes) {
   {
     auto a_type = struct_({field("x", int64()), field("y", utf8())});
     auto b_type = struct_({field("z", float64())});
-    auto value_type =
-        dense_union({field("a", a_type), field("b", b_type), field("c", null())},
-                    {0, 2, 5});
+    auto value_type = dense_union(
+        {field("a", a_type), field("b", b_type), field("c", null())}, {0, 2, 5});
     auto dict_type = dictionary(int32(), value_type);
 
     ASSERT_OK_AND_ASSIGN(
@@ -823,12 +821,12 @@ TEST_F(ConcatenateTest, DictionaryTypeNestedValueTypes) {
              ArrayFromJSON(b_type, "[null]"), ArrayFromJSON(null(), "[null, null]")},
             {"a", "b", "c"}, {0, 2, 5}));
 
-    ASSERT_OK_AND_ASSIGN(
-        auto batch0, DictionaryArray::FromArrays(
-                         dict_type, ArrayFromJSON(int32(), "[0, 1, 3]"), dict0));
-    ASSERT_OK_AND_ASSIGN(
-        auto batch1, DictionaryArray::FromArrays(
-                         dict_type, ArrayFromJSON(int32(), "[1, 2, 4]"), dict1));
+    ASSERT_OK_AND_ASSIGN(auto batch0,
+                         DictionaryArray::FromArrays(
+                             dict_type, ArrayFromJSON(int32(), "[0, 1, 3]"), dict0));
+    ASSERT_OK_AND_ASSIGN(auto batch1,
+                         DictionaryArray::FromArrays(
+                             dict_type, ArrayFromJSON(int32(), "[1, 2, 4]"), dict1));
 
     ASSERT_OK_AND_ASSIGN(auto actual, Concatenate({batch0, batch1}));
     ASSERT_OK(actual->ValidateFull());
@@ -854,11 +852,10 @@ TEST_F(ConcatenateTest, DictionaryTypeNestedValueTypes) {
                                     ArrayFromJSON(value_type, "[[1, 2], null]")));
     ASSERT_OK_AND_ASSIGN(auto actual, Concatenate({empty_dict_arr, non_empty}));
     ASSERT_OK(actual->ValidateFull());
-    ASSERT_OK_AND_ASSIGN(
-        auto expected,
-        DictionaryArray::FromArrays(dict_type,
-                                    ArrayFromJSON(uint8(), "[null, null, 0, 1]"),
-                                    ArrayFromJSON(value_type, "[[1, 2], null]")));
+    ASSERT_OK_AND_ASSIGN(auto expected,
+                         DictionaryArray::FromArrays(
+                             dict_type, ArrayFromJSON(uint8(), "[null, null, 0, 1]"),
+                             ArrayFromJSON(value_type, "[[1, 2], null]")));
     AssertArraysEqual(*expected, *actual);
   }
 }

@@ -210,7 +210,7 @@ Result<std::shared_ptr<ArrayData>> TransposeDictIndices(
   out_data->dictionary = dictionary;
   const uint8_t* src = data->GetValues<uint8_t>(1, 0);
   uint8_t* dest = out_data->GetMutableValues<uint8_t>(1, 0);
-  if (!data->buffers[0]) {
+  if (!null_bitmap) {
     RETURN_NOT_OK(internal::TransposeInts(in_index_type, out_index_type, src, dest,
                                           data->offset, out_data->offset, data->length,
                                           transpose_map));
@@ -222,9 +222,9 @@ Result<std::shared_ptr<ArrayData>> TransposeDictIndices(
       if (run.length == 0) break;
 
       if (run.set) {
-        RETURN_NOT_OK(internal::TransposeInts(
-            in_index_type, out_index_type, src, dest, data->offset + position, position,
-            run.length, transpose_map));
+        RETURN_NOT_OK(internal::TransposeInts(in_index_type, out_index_type, src, dest,
+                                              data->offset + position, position,
+                                              run.length, transpose_map));
       } else {
         std::fill(dest + position * out_index_width,
                   dest + (position + run.length) * out_index_width, uint8_t{0});
@@ -499,6 +499,7 @@ class ConcatDictionaryUnifier : public DictionaryUnifier {
 
   Status GetResultWithIndexType(const std::shared_ptr<DataType>& index_type,
                                 std::shared_ptr<Array>* out_dict) override {
+    // Valid dictionary indices span [0, total_length_ - 1].
     RETURN_NOT_OK(
         CheckIndexTypeFits(total_length_ > 0 ? total_length_ - 1 : 0, *index_type));
     return BuildUnifiedDictionary(out_dict);

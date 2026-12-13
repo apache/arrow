@@ -2263,10 +2263,8 @@ TEST(TestTakeKernelWithChunkedIndices, TakeChunkedDictionaryNested) {
     auto a_type = struct_({field("x", int64()), field("y", utf8())});
     auto union_ty = dense_union({field("a", a_type), field("c", null())});
     auto dict_ty = dictionary(int32(), union_ty);
-    auto dict1 =
-        ArrayFromJSON(union_ty, R"([[0, {"x": 1, "y": "p"}], [1, null]])");
-    auto dict2 =
-        ArrayFromJSON(union_ty, R"([[1, null], [0, {"x": 7, "y": null}]])");
+    auto dict1 = ArrayFromJSON(union_ty, R"([[0, {"x": 1, "y": "p"}], [1, null]])");
+    auto dict2 = ArrayFromJSON(union_ty, R"([[1, null], [0, {"x": 7, "y": null}]])");
     ASSERT_OK_AND_ASSIGN(
         auto chunk1,
         DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int32(), "[0, 1]"), dict1));
@@ -2282,9 +2280,8 @@ TEST(TestTakeKernelWithChunkedIndices, TakeChunkedDictionaryNested) {
     ASSERT_EQ(taken->num_chunks(), 1);
     auto taken_dict = checked_pointer_cast<DictionaryArray>(taken->chunk(0));
     AssertArraysEqual(
-        *ArrayFromJSON(union_ty,
-                       R"([[0, {"x": 1, "y": "p"}], [1, null], [1, null], )"
-                       R"([0, {"x": 7, "y": null}]])"),
+        *ArrayFromJSON(union_ty, R"([[0, {"x": 1, "y": "p"}], [1, null], [1, null], )"
+                                 R"([0, {"x": 7, "y": null}]])"),
         *taken_dict->dictionary());
     AssertArraysEqual(*ArrayFromJSON(int32(), "[2, 0, 3]"), *taken_dict->indices());
   }

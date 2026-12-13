@@ -744,11 +744,14 @@ def test_ipc_nested_dictionary_replacement():
     )
 
     taken = table.take(pa.array([5, 0, 3]))
+    taken.validate(full=True)
     assert taken.to_pydict() == {
         "id": [22, 10, 20],
         "val": [None, {"x": 1, "y": "p"}, {"x": 7, "y": None}],
     }
-    assert table.combine_chunks().to_pydict() == {
+    combined = table.combine_chunks()
+    combined.validate(full=True)
+    assert combined.to_pydict() == {
         "id": [10, 11, 12, 20, 21, 22],
         "val": [
             {"x": 1, "y": "p"}, {"z": 2.5}, None,
@@ -774,6 +777,7 @@ def test_ipc_nested_dictionary_replacement():
     with pa.ipc.new_file(unified_file_buf, schema, options=opts) as writer:
         writer.write_table(table)
     t_roundtrip = pa.ipc.open_file(unified_file_buf.getvalue()).read_all()
+    t_roundtrip.validate(full=True)
     assert t_roundtrip.to_pydict() == table.to_pydict()
 
 

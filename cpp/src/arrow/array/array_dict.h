@@ -131,6 +131,11 @@ class ARROW_EXPORT DictionaryUnifier {
   virtual ~DictionaryUnifier() = default;
 
   /// \brief Construct a DictionaryUnifier
+  ///
+  /// Primitive and binary-like value types are deduplicated during unification;
+  /// nested and other non-memoizable value types are concatenated without
+  /// deduplication.
+  ///
   /// \param[in] value_type the data type of the dictionaries
   /// \param[in] pool MemoryPool to use for memory allocations
   static Result<std::unique_ptr<DictionaryUnifier>> Make(

@@ -535,16 +535,20 @@ def test_chunked_array_nested_dictionary_operations(kind):
     col = pa.chunked_array([c0, c1])
 
     unified = col.unify_dictionaries()
+    unified.validate(full=True)
     assert unified.chunk(0).dictionary.equals(unified.chunk(1).dictionary)
     assert unified.to_pylist() == expected_py
 
     combined = col.combine_chunks()
+    combined.validate(full=True)
     assert combined.to_pylist() == expected_py
     assert pa.concat_arrays([c0, c1]).equals(combined)
 
     taken = pc.take(col, pa.array([4, 1, 2, 0]))
+    taken.validate(full=True)
     assert taken.to_pylist() == [expected_py[i] for i in [4, 1, 2, 0]]
     filtered = pc.filter(col, pa.array([True, False, True, False, True]))
+    filtered.validate(full=True)
     assert filtered.to_pylist() == [expected_py[0], expected_py[2], expected_py[4]]
 
     # Identical dictionaries across chunks

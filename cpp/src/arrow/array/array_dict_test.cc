@@ -18,6 +18,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <numeric>
 #include <ostream>
 #include <string>
 #include <vector>
@@ -1869,8 +1870,7 @@ TEST(TestDictionaryUnifier, ChunkedArrayNestedDict) {
   ASSERT_OK(unified->ValidateFull());
   ASSERT_EQ(unified->num_chunks(), 2);
 
-  ASSERT_OK_AND_ASSIGN(auto expected_outer_dict,
-                       Concatenate({inner_dict1, inner_dict2}));
+  ASSERT_OK_AND_ASSIGN(auto expected_outer_dict, Concatenate({inner_dict1, inner_dict2}));
   CheckDictionaryArray(unified->chunk(0), expected_outer_dict,
                        ArrayFromJSON(int32(), "[2, 1, 0, 1, 2]"));
   CheckDictionaryArray(unified->chunk(1), expected_outer_dict,
@@ -1882,10 +1882,10 @@ TEST(TestDictionaryUnifier, ChunkedArrayNestedDict) {
 
 TEST(TestDictionaryUnifier, NestedValueTypes) {
   auto struct_ty = struct_({field("x", int64()), field("y", utf8())});
-  auto dense_union_ty = dense_union(
-      {field("a", struct_ty), field("b", struct_({field("z", float64())})),
-       field("c", null())},
-      {0, 2, 5});
+  auto dense_union_ty =
+      dense_union({field("a", struct_ty), field("b", struct_({field("z", float64())})),
+                   field("c", null())},
+                  {0, 2, 5});
   auto sparse_union_ty = sparse_union({field("i", int64()), field("n", null())});
 
   struct Case {
@@ -1913,17 +1913,13 @@ TEST(TestDictionaryUnifier, NestedValueTypes) {
        ArrayFromJSON(fixed_size_list(int64(), 2), R"([[1, 2], null])"),
        ArrayFromJSON(fixed_size_list(int64(), 2), R"([[3, null]])"), "[0, 1]", "[0, 0]",
        "[2]"},
-      {map(utf8(), int64()),
-       ArrayFromJSON(map(utf8(), int64()), R"([[["a", 1]], null])"),
-       ArrayFromJSON(map(utf8(), int64()), R"([[["b", 2]]])"), "[0, 1]", "[0, 0]",
-       "[2]"},
+      {map(utf8(), int64()), ArrayFromJSON(map(utf8(), int64()), R"([[["a", 1]], null])"),
+       ArrayFromJSON(map(utf8(), int64()), R"([[["b", 2]]])"), "[0, 1]", "[0, 0]", "[2]"},
       {dense_union_ty,
-       ArrayFromJSON(
-           dense_union_ty,
-           R"([[0, {"x": 1, "y": "p"}], [2, {"z": 2.5}], [5, null]])"),
-       ArrayFromJSON(
-           dense_union_ty,
-           R"([[5, null], [0, {"x": 7, "y": null}], [2, null]])"),
+       ArrayFromJSON(dense_union_ty,
+                     R"([[0, {"x": 1, "y": "p"}], [2, {"z": 2.5}], [5, null]])"),
+       ArrayFromJSON(dense_union_ty,
+                     R"([[5, null], [0, {"x": 7, "y": null}], [2, null]])"),
        "[0, 2, null]", "[1, 2, 0]", "[5, 3]"},
       {sparse_union_ty, ArrayFromJSON(sparse_union_ty, R"([[0, 10], [1, null]])"),
        ArrayFromJSON(sparse_union_ty, R"([[1, null], [0, 20]])"), "[0, 1]", "[1, 0]",
@@ -1944,15 +1940,12 @@ TEST(TestDictionaryUnifier, NestedValueTypes) {
     ASSERT_RAISES(Invalid, unifier->Unify(*ArrayFromJSON(int32(), "[1]")));
 
     std::vector<int32_t> expected_b1(static_cast<size_t>(c.dict1->length()));
-    for (int64_t i = 0; i < c.dict1->length(); ++i) {
-      expected_b1[i] = static_cast<int32_t>(i);
-    }
+    std::iota(expected_b1.begin(), expected_b1.end(), int32_t{0});
     CheckTransposeMap(*b1, expected_b1);
     ASSERT_EQ(b_empty->size(), 0);
     std::vector<int32_t> expected_b2(static_cast<size_t>(c.dict2->length()));
-    for (int64_t i = 0; i < c.dict2->length(); ++i) {
-      expected_b2[i] = static_cast<int32_t>(c.dict1->length() + i);
-    }
+    std::iota(expected_b2.begin(), expected_b2.end(),
+              static_cast<int32_t>(c.dict1->length()));
     CheckTransposeMap(*b2, expected_b2);
 
     std::shared_ptr<DataType> out_type;
@@ -1969,15 +1962,14 @@ TEST(TestDictionaryUnifier, NestedValueTypes) {
       ASSERT_OK_AND_ASSIGN(
           auto chunk1, DictionaryArray::FromArrays(
                            dict_ty, ArrayFromJSON(int32(), c.indices1_json), c.dict1));
-      ASSERT_OK_AND_ASSIGN(
-          auto chunk_empty,
-          DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int32(), "[]"),
-                                      ArrayFromJSON(c.value_type, "[]")));
+      ASSERT_OK_AND_ASSIGN(auto chunk_empty, DictionaryArray::FromArrays(
+                                                 dict_ty, ArrayFromJSON(int32(), "[]"),
+                                                 ArrayFromJSON(c.value_type, "[]")));
       ASSERT_OK_AND_ASSIGN(
           auto chunk2, DictionaryArray::FromArrays(
                            dict_ty, ArrayFromJSON(int32(), c.indices2_json), c.dict2));
-      ASSERT_OK_AND_ASSIGN(
-          auto chunked, ChunkedArray::Make({chunk1, chunk_empty, chunk2->Slice(1)}));
+      ASSERT_OK_AND_ASSIGN(auto chunked,
+                           ChunkedArray::Make({chunk1, chunk_empty, chunk2->Slice(1)}));
 
       ASSERT_OK_AND_ASSIGN(auto unified, DictionaryUnifier::UnifyChunkedArray(chunked));
       ASSERT_OK(unified->ValidateFull());
@@ -2006,8 +1998,8 @@ TEST(TestDictionaryUnifier, NestedValueTypesSameDictionaryAndOverflow) {
       auto c1,
       DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int8(), "[0, null, 1]"), dict1));
   ASSERT_OK_AND_ASSIGN(
-      auto c2, DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int8(), "[1, 0]"),
-                                           dict1_copy));
+      auto c2,
+      DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int8(), "[1, 0]"), dict1_copy));
   ASSERT_OK_AND_ASSIGN(auto same_dict_chunked, ChunkedArray::Make({c1, c2}));
   ASSERT_OK_AND_ASSIGN(auto unified_same,
                        DictionaryUnifier::UnifyChunkedArray(same_dict_chunked));
