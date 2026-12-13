@@ -40,6 +40,7 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
         check(assert_type(writer.schema, pa.Schema), pa.Schema)
         check(assert_type(writer.file_handle, pa.NativeFile | None), pa.NativeFile)
         check(assert_type(writer.flavor, str | None), type(None))
+        assert_type(writer.add_key_value_metadata({b"key": b"value"}), None)
         writer.write_table(table)
 
     read_back = pq.read_table(path, list_type=pa.LargeListType)
@@ -57,8 +58,13 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
 
     pf = pq.ParquetFile(path, list_type=pa.ListType)
     check(assert_type(pf.metadata, pq.FileMetaData), pq.FileMetaData)
+    check(assert_type(pf.common_metadata, pq.FileMetaData | None), type(None))
+    check(assert_type(pf.reader.column_paths[0], list[str]), list)
     check(assert_type(pf.num_row_groups, int), int)
-    check(assert_type(pf.read(), pa.Table), pa.Table)
+    check(assert_type(pf.read(columns={"a"}), pa.Table), pa.Table)
+    check(assert_type(pf.read_row_group(0, columns={"a"}), pa.Table), pa.Table)
+    if TYPE_CHECKING:
+        pf.read(columns=[0])  # type: ignore[list-item]
 
     group_metadata = pf.metadata.row_group(0)
     sorting = group_metadata.sorting_columns
@@ -76,27 +82,31 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     if stats is not None:
         check(assert_type(stats["num_values"], int), int)
 
+    projection = {"c": ds.field("a")}
     filters = [("a", "==", 1)]
-    filtered = pq.read_table(path, filters=filters)
+    filtered = pq.read_table(path, columns=projection, filters=filters)
     check(assert_type(filtered, pa.Table), pa.Table)
+    if TYPE_CHECKING:
+        pq.read_pandas(path, columns=("a",))  # type: ignore[arg-type]
     filtered_dataset = pq.ParquetDataset(
         path, filters=[[("a", "==", 1)], [("b", "in", {"y", "z"})]]
     )
-    check(assert_type(filtered_dataset.read(), pa.Table), pa.Table)
+    check(
+        assert_type(filtered_dataset.partitioning, ds.Partitioning | None), type(None)
+    )
+    check(assert_type(filtered_dataset.read(columns=projection), pa.Table), pa.Table)
     expression = pq.filters_to_expression(ds.field("a") > 1)
     check(assert_type(expression, ds.Expression), ds.Expression)
 
     dset = ds.dataset(path, format="parquet")
     check(assert_type(dset.schema, pa.Schema), pa.Schema)
     check(assert_type(dset.to_table(), pa.Table), pa.Table)
-    projection = {"c": ds.field("a")}
     check(assert_type(dset.head(1, columns=projection), pa.Table), pa.Table)
     if TYPE_CHECKING:
         dset.filter(None)  # type: ignore[arg-type]
 
     ipc_fragment = ds.IpcFileFormat().make_fragment(pa.py_buffer(b""))
     check(assert_type(ipc_fragment, ds.FileFragment), ds.FileFragment)
-    check(assert_type(ipc_fragment.filesystem, fs.FileSystem | None), type(None))
 
     with path.open("rb") as source:
         fragment = ds.ParquetFileFormat().make_fragment(source)

@@ -21,6 +21,7 @@ from typing import IO, Any, Literal, NotRequired, Self, TypeAlias, TypedDict
 
 from pyarrow import _parquet
 from pyarrow._compute import Expression
+from pyarrow._dataset import _Columns
 from pyarrow._fs import FileSystem
 from pyarrow._parquet import (
     ColumnChunkMetaData,
@@ -35,7 +36,7 @@ from pyarrow._parquet import (
     SortingColumn,
     Statistics,
 )
-from pyarrow._stubs_typing import FilterTuple, SingleOrList
+from pyarrow._stubs_typing import FilterTuple, KeyValueMetadataInput, SingleOrList
 from pyarrow.dataset import (
     ParquetFileFragment,
     Partitioning,
@@ -119,7 +120,7 @@ _BloomFilterOptions: TypeAlias = dict[str, bool | _BloomFilterColumnOptions]
 
 class ParquetFile:
     reader: ParquetReader
-    common_metadata: FileMetaData
+    common_metadata: FileMetaData | None
 
     def __init__(
         self,
@@ -159,14 +160,14 @@ class ParquetFile:
     def read_row_group(
         self,
         i: int,
-        columns: Sequence[str | int] | None = None,
+        columns: Iterable[str] | None = None,
         use_threads: bool = True,
         use_pandas_metadata: bool = False,
     ) -> Table: ...
     def read_row_groups(
         self,
         row_groups: Sequence[int],
-        columns: Iterable[str | int] | None = None,
+        columns: Iterable[str] | None = None,
         use_threads: bool = True,
         use_pandas_metadata: bool = False,
     ) -> Table: ...
@@ -174,18 +175,18 @@ class ParquetFile:
         self,
         batch_size: int = 65536,
         row_groups: Sequence[int] | None = None,
-        columns: Iterable[str | int] | None = None,
+        columns: Iterable[str] | None = None,
         use_threads: bool = True,
         use_pandas_metadata: bool = False,
     ) -> Iterator[RecordBatch]: ...
     def read(
         self,
-        columns: Sequence[str | int] | None = None,
+        columns: Iterable[str] | None = None,
         use_threads: bool = True,
         use_pandas_metadata: bool = False,
     ) -> Table: ...
     def scan_contents(
-        self, columns: Iterable[str | int] | None = None, batch_size: int = 65536
+        self, columns: Iterable[str] | None = None, batch_size: int = 65536
     ) -> int: ...
 
 class ParquetWriter:
@@ -239,7 +240,9 @@ class ParquetWriter:
     ) -> None: ...
     def write_table(self, table: Table, row_group_size: int | None = None) -> None: ...
     def close(self) -> None: ...
-    def add_key_value_metadata(self, key_value_metadata: dict[str, str]) -> None: ...
+    def add_key_value_metadata(
+        self, key_value_metadata: KeyValueMetadataInput
+    ) -> None: ...
 
 class ParquetDataset:
     def __init__(
@@ -277,7 +280,7 @@ class ParquetDataset:
     def schema(self) -> Schema: ...
     def read(
         self,
-        columns: list[str] | None = None,
+        columns: _Columns | None = None,
         use_threads: bool = True,
         use_pandas_metadata: bool = False,
         memory_pool: MemoryPool | None = None,
@@ -290,7 +293,7 @@ class ParquetDataset:
     @property
     def filesystem(self) -> FileSystem: ...
     @property
-    def partitioning(self) -> Partitioning: ...
+    def partitioning(self) -> Partitioning | None: ...
 
 def read_table(
     source: SingleOrList[str]
@@ -299,7 +302,7 @@ def read_table(
     | SingleOrList[IO[Any]]
     | Buffer,
     *,
-    columns: Sequence[str] | None = None,
+    columns: _Columns | None = None,
     use_threads: bool = True,
     schema: Schema | None = None,
     use_pandas_metadata: bool = False,
@@ -324,7 +327,7 @@ def read_table(
 ) -> Table: ...
 def read_pandas(
     source: str | Path | NativeFile | IO[Any] | Buffer,
-    columns: Sequence[str] | None = None,
+    columns: list[str] | None = None,
     **kwargs: Any,
 ) -> Table: ...
 def write_table(
