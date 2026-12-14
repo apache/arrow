@@ -620,9 +620,12 @@ TEST_F(TestArray, TestValidValues) {
 }
 
 TEST_F(TestArray, ValidateArrayOffset) {
+  // Check that each type's validation routine accounts for the array offset
+  // when computing required buffer sizes.
   for (auto type : TestArrayUtilitiesAgainstTheseTypes()) {
-    constexpr int64_t kLength = 20;
+    constexpr int64_t kLength = 10;
 
+    // Create an array using MakeArrayOfNull, to have a valid buffer layout.
     ARROW_SCOPED_TRACE("type = ", type->ToString());
     ASSERT_OK_AND_ASSIGN(auto array, MakeArrayOfNull(type, kLength));
     ASSERT_EQ(array->type(), type);
@@ -631,6 +634,8 @@ TEST_F(TestArray, ValidateArrayOffset) {
     ASSERT_EQ(array->ComputeLogicalNullCount(), kLength);
     ASSERT_EQ(array->offset(), 0);
 
+    // A non-zero offset without a corresponding length decrement should
+    // trigger validation failure due to insufficient buffer size(s).
     auto data = array->data()->Copy();
     data->offset = 8;
     array = MakeArray(data);
@@ -640,10 +645,21 @@ TEST_F(TestArray, ValidateArrayOffset) {
       ASSERT_OK(array->ValidateFull());
     } else {
       ASSERT_RAISES(Invalid, array->ValidateFull());
+      // Now size the null bitmap appropriately, in order to exercise
+      // type-specific offset checking.
+      // (note that MakeArrayOfNull creates a single shared buffer for the entire
+      //  array, which makes this part of the test slightly fragile)
+      if (internal::may_have_validity_bitmap(type->id())) {
+        ASSERT_OK_AND_ASSIGN(data->buffers[0],
+                             AllocateEmptyBitmap(data->offset + data->length));
+        array = MakeArray(data);
+        ASSERT_RAISES(Invalid, array->ValidateFull());
+      }
     }
 
+    // Decrementing the length makes the buffer sizes sufficient again.
     data->length = kLength - data->offset;
-    if (data->null_count) {
+    if (internal::may_have_validity_bitmap(type->id())) {
       data->null_count = kLength - data->offset;
     }
     array = MakeArray(data);
