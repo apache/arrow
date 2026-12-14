@@ -822,9 +822,10 @@ Result<PartitionPathFormat> HivePartitioning::FormatValues(
     } else if (!values[i]->is_valid) {
       // If no key is available just provide a placeholder segment to maintain the
       // field_index <-> path nesting relation
-      segments[i] = name + "=" + hive_options_.null_fallback;
+      segments[i] = arrow::util::UriEscape(name) + "=" + hive_options_.null_fallback;
     } else {
-      segments[i] = name + "=" + arrow::util::UriEscape(values[i]->ToString());
+      segments[i] = arrow::util::UriEscape(name) + "=" +
+                    arrow::util::UriEscape(values[i]->ToString());
     }
   }
 
