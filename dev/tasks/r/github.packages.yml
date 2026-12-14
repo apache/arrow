@@ -79,7 +79,7 @@ jobs:
       {{ macros.github_change_r_pkg_version(is_fork, '${{ needs.source.outputs.pkg_version }}')|indent }}
       - name: Install Deps
         run: |
-          brew install sccache ninja
+          brew install sccache
           brew install openssl@3.0
           brew install libxml2
       {{ macros.github_configure_aws_credentials()|indent }}

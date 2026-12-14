@@ -50,7 +50,7 @@ jobs:
 
       - name: Install System Dependencies
         run: |
-          brew install bash bison coreutils ninja
+          brew install bash bison
           echo "$(brew --prefix bison)/bin" >> $GITHUB_PATH
 
       {% if arch == "x86_64" %}
