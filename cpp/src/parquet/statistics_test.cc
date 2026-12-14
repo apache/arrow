@@ -27,6 +27,7 @@
 #include <deque>
 #include <limits>
 #include <memory>
+#include <span>
 #include <type_traits>
 #include <vector>
 
@@ -51,6 +52,7 @@
 #include "parquet/platform.h"
 #include "parquet/schema.h"
 #include "parquet/statistics.h"
+#include "parquet/statistics_internal.h"
 #include "parquet/test_util.h"
 #include "parquet/thrift_internal.h"
 #include "parquet/types.h"
@@ -372,6 +374,43 @@ TEST(Comparison, UnknownSortOrder) {
   ColumnDescriptor descr(node, 0, 0);
 
   ASSERT_THROW(Comparator::Make(&descr), ParquetException);
+}
+
+TEST(Comparison, FloatingPointTotalOrder) {
+  // The bit patterns are in IEEE 754 total order, so the indices give the
+  // expected comparison result. The numbers in parentheses are NaN payloads.
+  auto check = [](const auto& ordered_bits, auto from_bits) {
+    for (size_t i = 0; i < ordered_bits.size(); ++i) {
+      for (size_t j = 0; j < ordered_bits.size(); ++j) {
+        EXPECT_EQ(internal::TotalOrderCompare(from_bits(ordered_bits[i]),
+                                              from_bits(ordered_bits[j])),
+                  i <=> j)
+            << "comparing bit patterns " << ordered_bits[i] << " and " << ordered_bits[j];
+      }
+    }
+  };
+
+  // FLOAT16: -qNaN(2), -qNaN(1), -sNaN(1), -inf, -1, -0,
+  //          +0, +1, +inf, +sNaN(1), +qNaN(1), +qNaN(2).
+  check(std::array<uint16_t, 12>{0xfe02, 0xfe01, 0xfc01, 0xfc00, 0xbc00, 0x8000, 0x0000,
+                                 0x3c00, 0x7c00, 0x7c01, 0x7e01, 0x7e02},
+        Float16::FromBits);
+
+  // FLOAT: -qNaN(2), -qNaN(1), -sNaN(1), -inf, -1, -0,
+  //        +0, +1, +inf, +sNaN(1), +qNaN(1), +qNaN(2).
+  check(std::array<uint32_t, 12>{0xffc00002, 0xffc00001, 0xff800001, 0xff800000,
+                                 0xbf800000, 0x80000000, 0x00000000, 0x3f800000,
+                                 0x7f800000, 0x7f800001, 0x7fc00001, 0x7fc00002},
+        SafeCopy<float, uint32_t>);
+
+  // DOUBLE: -qNaN(2), -qNaN(1), -sNaN(1), -inf, -1, -0,
+  //         +0, +1, +inf, +sNaN(1), +qNaN(1), +qNaN(2).
+  check(
+      std::array<uint64_t, 12>{
+          0xfff8000000000002, 0xfff8000000000001, 0xfff0000000000001, 0xfff0000000000000,
+          0xbff0000000000000, 0x8000000000000000, 0x0000000000000000, 0x3ff0000000000000,
+          0x7ff0000000000000, 0x7ff0000000000001, 0x7ff8000000000001, 0x7ff8000000000002},
+      SafeCopy<double, uint64_t>);
 }
 
 // ----------------------------------------------------------------------
@@ -1673,6 +1712,8 @@ class TestFloatStatistics : public ::testing::Test {
         /*is_max_value_exact=*/std::nullopt);
     AssertMinMaxAre(missing_nan_count, some_nans, min, max);
     ASSERT_FALSE(missing_nan_count->nan_count().has_value());
+    some_nan_stats->Merge(*missing_nan_count);
+    ASSERT_FALSE(some_nan_stats->nan_count().has_value());
 
     auto missing_spaced_nan_count = MakeStatistics<ParquetType>(
         descr, /*encoded_min=*/{}, /*encoded_max=*/{}, /*num_values=*/0,
@@ -1735,10 +1776,7 @@ void TestFloatStatistics<Param>::TestNaNs() {
                                             min,
                                             nan};
 
-  if constexpr (std::is_same_v<DType, Float16LogicalType>) {
-    std::shared_ptr<::arrow::Array> array;
-    ::arrow::ArrayFromVector<::arrow::FixedSizeBinaryType, const uint8_t*>(
-        ::arrow::fixed_size_binary(2), {nan.ptr, max.ptr, min.ptr}, &array);
+  auto check_array = [&](const std::shared_ptr<::arrow::Array>& array) {
     ASSERT_OK(array->ValidateFull());
     auto stats = MakeStatistics<ParquetType>(&descr);
     stats->Update(*array);
@@ -1746,6 +1784,17 @@ void TestFloatStatistics<Param>::TestNaNs() {
     this->CheckEq(stats->min(), min);
     this->CheckEq(stats->max(), max);
     ASSERT_EQ(1, stats->nan_count());
+  };
+  using ArrowValue = std::conditional_t<std::is_same_v<c_type, FLBA>, Float16, c_type>;
+  auto values = ::arrow::ArrayFromJSON(::arrow::CTypeTraits<ArrowValue>::type_singleton(),
+                                       "[42, null, NaN, 3, -4, -99]");
+  check_array(values->Slice(1, 4));
+
+  if constexpr (std::is_same_v<DType, Float16LogicalType>) {
+    std::shared_ptr<::arrow::Array> binary;
+    ::arrow::ArrayFromVector<::arrow::FixedSizeBinaryType, const uint8_t*>(
+        ::arrow::fixed_size_binary(2), {nan.ptr, max.ptr, min.ptr}, &binary);
+    check_array(binary);
   }
 
   uint8_t valid_bitmap = 0b0111'1111;
@@ -1754,6 +1803,20 @@ void TestFloatStatistics<Param>::TestNaNs() {
 
   this->CheckNaNs(&descr, all_nans, some_nans, other_nans, min, max, valid_bitmap,
                   valid_bitmap_no_nans);
+
+  // All-NaN batches surround two numeric batches. The second expands both bounds.
+  const std::array input{nan, nan, negative_zero_, positive_zero_, min, max, nan, nan};
+  auto single = MakeStatistics<ParquetType>(&descr);
+  AssertMinMaxAre(single, input, min, max);
+  ASSERT_EQ(4, single->nan_count());
+
+  auto merged = MakeStatistics<ParquetType>(&descr);
+  for (size_t i = 0; i < input.size(); i += 2) {
+    auto page = MakeStatistics<ParquetType>(&descr);
+    page->Update(std::span(input).subspan(i, 2), 0);
+    merged->Merge(*page);
+  }
+  ASSERT_TRUE(single->Equals(*merged));
 }
 
 // GH-50182: an all-infinity column must report that infinity as its min/max,
@@ -1820,6 +1883,18 @@ void TestFloatNativeTotalOrder(UInt negative_nan_bits, UInt positive_nan_bits) {
   const T positive_nan = SafeCopy<T>(positive_nan_bits);
   const T positive_zero = T{0};
   std::array<T, 3> mixed{negative_nan, positive_zero, positive_nan};
+
+  // The comparator includes NaNs even when numeric values are present.
+  auto comparator = MakeComparator<DType>(&descr);
+  auto dense = comparator->GetMinMax(mixed.data(), mixed.size());
+  EXPECT_EQ(negative_nan_bits, SafeCopy<UInt>(dense.first));
+  EXPECT_EQ(positive_nan_bits, SafeCopy<UInt>(dense.second));
+  constexpr uint8_t valid_bits = 0b0000'1100;  // Skip the negative NaN at offset 1.
+  auto spaced = comparator->GetMinMaxSpaced(mixed.data(), mixed.size(), &valid_bits,
+                                            /*valid_bits_offset=*/1);
+  EXPECT_EQ(positive_zero, spaced.first);
+  EXPECT_EQ(positive_nan_bits, SafeCopy<UInt>(spaced.second));
+
   auto stats = MakeStatistics<DType>(&descr);
   stats->Update(mixed, 0);
   ASSERT_EQ(2, stats->nan_count());

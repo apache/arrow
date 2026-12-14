@@ -2576,12 +2576,10 @@ Status TypedColumnWriterImpl<ParquetType>::WriteArrowBinary(const int16_t* def_l
         data_slice, MaybeReplaceValidity(data_slice, null_count, ctx->memory_pool));
 
     current_encoder_->Put(*data_slice);
-    // Null values in ancestors count as nulls.
-    const int64_t non_null = data_slice->length() - data_slice->null_count();
     if (page_statistics_ != nullptr) {
-      page_statistics_->Update(*data_slice, /*update_counts=*/false);
-      page_statistics_->IncrementNullCount(batch_size - non_null);
-      page_statistics_->IncrementNumValues(non_null);
+      page_statistics_->Update(*data_slice);
+      // Nulls from ancestors without a leaf slot also count as Parquet nulls.
+      page_statistics_->IncrementNullCount(batch_size - data_slice->length());
     }
 
     UpdateUnencodedDataBytes();
@@ -2594,6 +2592,7 @@ Status TypedColumnWriterImpl<ParquetType>::WriteArrowBinary(const int16_t* def_l
       bloom_filter_writer_->Update(*data_slice);
     }
 
+    const int64_t non_null = data_slice->length() - data_slice->null_count();
     CommitWriteAndCheckPageLimit(batch_size, batch_num_values, batch_size - non_null,
                                  check_page);
     CheckDictionarySizeLimit();
