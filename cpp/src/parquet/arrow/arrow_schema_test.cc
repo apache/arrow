@@ -23,6 +23,7 @@
 #include "gmock/gmock-matchers.h"
 #include "gtest/gtest.h"
 
+#include "parquet/arrow/file_extension.h"
 #include "parquet/arrow/reader.h"
 #include "parquet/arrow/reader_internal.h"
 #include "parquet/arrow/schema.h"
@@ -35,7 +36,6 @@
 
 #include "arrow/array.h"
 #include "arrow/extension/json.h"
-#include "arrow/extension/parquet_file.h"
 #include "arrow/extension/parquet_variant.h"
 #include "arrow/extension/uuid.h"
 #include "arrow/ipc/writer.h"
@@ -1110,7 +1110,7 @@ TEST_F(TestConvertParquetSchema, ParquetFile) {
   auto storage = ::arrow::struct_({::arrow::field("uri", ::arrow::utf8()),
                                    ::arrow::field("offset", ::arrow::int64()),
                                    ::arrow::field("inline", ::arrow::binary())});
-  auto file_extension = ::arrow::extension::file(storage);
+  ASSERT_OK_AND_ASSIGN(auto file_extension, FileExtensionType::Make(storage));
 
   std::shared_ptr<::arrow::KeyValueMetadata> metadata;
   auto stored_schema = ::arrow::schema({::arrow::field("file", file_extension)});
@@ -1938,7 +1938,7 @@ TEST_F(TestConvertArrowSchema, ParquetFile) {
   auto storage = ::arrow::struct_({::arrow::field("inline", ::arrow::binary()),
                                    ::arrow::field("uri", ::arrow::utf8()),
                                    ::arrow::field("size", ::arrow::int64())});
-  auto file_type = ::arrow::extension::file(storage);
+  ASSERT_OK_AND_ASSIGN(auto file_type, FileExtensionType::Make(storage));
   auto arrow_fields = ::arrow::FieldVector{::arrow::field("file", file_type)};
 
   auto expected = GroupNode::Make(

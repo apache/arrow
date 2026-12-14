@@ -23,7 +23,6 @@
 #include <vector>
 
 #include "arrow/extension/json.h"
-#include "arrow/extension/parquet_file.h"
 #include "arrow/extension/parquet_variant.h"
 #include "arrow/extension/uuid.h"
 #include "arrow/extension_type.h"
@@ -39,6 +38,7 @@
 #include "arrow/util/string.h"
 #include "arrow/util/value_parsing.h"
 
+#include "parquet/arrow/file_extension.h"
 #include "parquet/arrow/schema_internal.h"
 #include "parquet/exception.h"
 #include "parquet/geospatial/util_json_internal.h"
@@ -51,7 +51,6 @@ using arrow::Field;
 using arrow::FieldVector;
 using arrow::KeyValueMetadata;
 using arrow::Status;
-using arrow::extension::kFileExtensionName;
 using arrow::internal::checked_cast;
 using arrow::internal::ToChars;
 
@@ -153,13 +152,12 @@ Status VariantToNode(
   return Status::OK();
 }
 
-Status FileToNode(const std::shared_ptr<::arrow::extension::FileExtensionType>& type,
-                  const std::string& name, bool nullable, int field_id,
-                  const WriterProperties& properties,
+Status FileToNode(const ::arrow::ExtensionType& type, const std::string& name,
+                  bool nullable, int field_id, const WriterProperties& properties,
                   const ArrowWriterProperties& arrow_properties, NodePtr* out) {
   std::vector<NodePtr> children;
-  children.reserve(type->storage_type()->num_fields());
-  for (const auto& child : type->storage_type()->fields()) {
+  children.reserve(type.storage_type()->num_fields());
+  for (const auto& child : type.storage_type()->fields()) {
     NodePtr child_node;
     RETURN_NOT_OK(
         FieldToNode(child->name(), child, properties, arrow_properties, &child_node));
@@ -519,9 +517,7 @@ Status FieldToNode(const std::string& name, const std::shared_ptr<Field>& field,
         return VariantToNode(variant_type, name, field->nullable(), field_id, properties,
                              arrow_properties, out);
       } else if (ext_type->extension_name() == kFileExtensionName) {
-        auto file_type = std::static_pointer_cast<::arrow::extension::FileExtensionType>(
-            field->type());
-        return FileToNode(file_type, name, field->nullable(), field_id, properties,
+        return FileToNode(*ext_type, name, field->nullable(), field_id, properties,
                           arrow_properties, out);
       }
 

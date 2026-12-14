@@ -133,6 +133,7 @@ endif()
 # Library config
 
 set(PARQUET_SRCS
+    arrow/file_extension.cc
     arrow/fuzz_encoding_internal.cc
     arrow/fuzz_internal.cc
     arrow/path_internal.cc
@@ -429,8 +430,11 @@ add_parquet_test(arrow-index-test SOURCES arrow/index_test.cc)
 add_parquet_test(arrow-internals-test SOURCES arrow/path_internal_test.cc
                  arrow/reconstruct_internal_test.cc)
 
-add_parquet_test(arrow-metadata-test SOURCES arrow/arrow_metadata_test.cc
-                 arrow/arrow_schema_test.cc)
+add_parquet_test(arrow-metadata-test
+                 SOURCES
+                 arrow/arrow_metadata_test.cc
+                 arrow/arrow_schema_test.cc
+                 arrow/file_extension_test.cc)
 
 if(PARQUET_REQUIRE_ENCRYPTION)
   add_parquet_test(encryption-test

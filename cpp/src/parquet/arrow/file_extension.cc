@@ -15,16 +15,27 @@
 // specific language governing permissions and limitations
 // under the License.
 
-#include "arrow/extension/parquet_file.h"
+#include "parquet/arrow/file_extension.h"
+
+#include <utility>
 
 #include "arrow/extension_type.h"
 #include "arrow/result.h"
 #include "arrow/status.h"
 #include "arrow/type.h"
 #include "arrow/type_traits.h"
+#include "arrow/util/checked_cast.h"
 #include "arrow/util/logging_internal.h"
 
-namespace arrow::extension {
+using arrow::Array;
+using arrow::ArrayData;
+using arrow::DataType;
+using arrow::ExtensionType;
+using arrow::Field;
+using arrow::Result;
+using arrow::Status;
+
+namespace parquet::arrow {
 
 namespace {
 
@@ -37,7 +48,7 @@ bool IsSupportedField(const std::shared_ptr<Field>& field) {
     return ::arrow::is_string_or_string_view(field->type()->id());
   }
   if (field->name() == "offset" || field->name() == "size") {
-    return field->type()->id() == Type::INT64;
+    return field->type()->id() == ::arrow::Type::INT64;
   }
   if (field->name() == "inline") {
     return ::arrow::is_binary_or_binary_view(field->type()->id());
@@ -83,15 +94,16 @@ std::string FileExtensionType::Serialize() const { return ""; }
 
 std::shared_ptr<Array> FileExtensionType::MakeArray(
     std::shared_ptr<ArrayData> data) const {
-  DCHECK_EQ(data->type->id(), Type::EXTENSION);
+  DCHECK_EQ(data->type->id(), ::arrow::Type::EXTENSION);
   DCHECK_EQ(kFileExtensionName,
-            internal::checked_cast<const ExtensionType&>(*data->type).extension_name());
+            ::arrow::internal::checked_cast<const ExtensionType&>(*data->type)
+                .extension_name());
   return std::make_shared<FileArray>(std::move(data));
 }
 
 bool FileExtensionType::IsSupportedStorageType(
     const std::shared_ptr<DataType>& storage_type) {
-  if (!storage_type || storage_type->id() != Type::STRUCT ||
+  if (!storage_type || storage_type->id() != ::arrow::Type::STRUCT ||
       storage_type->fields().empty()) {
     return false;
   }
@@ -112,17 +124,13 @@ bool FileExtensionType::IsSupportedStorageType(
   return true;
 }
 
-Result<std::shared_ptr<DataType>> FileExtensionType::Make(
+Result<std::shared_ptr<FileExtensionType>> FileExtensionType::Make(
     std::shared_ptr<DataType> storage_type) {
   if (!IsSupportedStorageType(storage_type)) {
     return Status::Invalid("Invalid storage type for FileExtensionType: ",
                            storage_type ? storage_type->ToString() : "null");
   }
-  return std::make_shared<FileExtensionType>(std::move(storage_type));
+  return std::shared_ptr<FileExtensionType>(new FileExtensionType(storage_type));
 }
 
-std::shared_ptr<DataType> file(std::shared_ptr<DataType> storage_type) {
-  return FileExtensionType::Make(std::move(storage_type)).ValueOrDie();
-}
-
-}  // namespace arrow::extension
+}  // namespace parquet::arrow

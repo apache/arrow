@@ -17,6 +17,7 @@
 
 parquet_srcs = files(
     '../generated/parquet_types.cpp',
+    'arrow/file_extension.cc',
     'arrow/fuzz_internal.cc',
     'arrow/path_internal.cc',
     'arrow/reader.cc',
@@ -241,6 +242,7 @@ parquet_tests = {
         'sources': files(
             'arrow/arrow_metadata_test.cc',
             'arrow/arrow_schema_test.cc',
+            'arrow/file_extension_test.cc',
         ),
     },
     'file_deserialize_test': {'sources': files('file_deserialize_test.cc')},

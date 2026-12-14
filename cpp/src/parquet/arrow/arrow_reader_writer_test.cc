@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -44,7 +45,6 @@
 #include "arrow/chunked_array.h"
 #include "arrow/compute/api.h"
 #include "arrow/extension/json.h"
-#include "arrow/extension/parquet_file.h"
 #include "arrow/io/api.h"
 #include "arrow/record_batch.h"
 #include "arrow/scalar.h"
@@ -71,6 +71,7 @@
 #include "parquet/api/reader.h"
 #include "parquet/api/writer.h"
 
+#include "parquet/arrow/file_extension.h"
 #include "parquet/arrow/fuzz_internal.h"
 #include "parquet/arrow/reader.h"
 #include "parquet/arrow/reader_internal.h"
@@ -6692,7 +6693,7 @@ class TestArrowReadWriteFileType
 TEST_P(TestArrowReadWriteFileType, FileExtensionRoundtrip) {
   const auto& test_case = GetParam();
   const auto& storage_type = test_case.storage_type;
-  auto file_type = ::arrow::extension::file(storage_type);
+  ASSERT_OK_AND_ASSIGN(auto file_type, FileExtensionType::Make(storage_type));
   auto storage_array = ::arrow::ArrayFromJSON(
       storage_type,
       R"([{"uri":"u","offset":null,"inline":null},{"uri":null,"offset":null,"inline":"x"},null])");

@@ -30,7 +30,6 @@
 #include "arrow/array.h"  // IWYU pragma: keep
 #include "arrow/array/concatenate.h"
 #include "arrow/buffer.h"
-#include "arrow/extension/parquet_file.h"
 #include "arrow/extension_type.h"
 #include "arrow/io/memory.h"
 #include "arrow/memory_pool.h"
@@ -49,6 +48,7 @@
 #include "arrow/util/tracing_internal.h"
 #include "arrow/util/type_traits.h"
 
+#include "parquet/arrow/file_extension.h"
 #include "parquet/arrow/reader_internal.h"
 #include "parquet/column_reader.h"
 #include "parquet/exception.h"
@@ -75,7 +75,6 @@ using arrow::Status;
 using arrow::StructArray;
 using arrow::Table;
 using arrow::TimestampArray;
-using arrow::extension::kFileExtensionName;
 
 using arrow::internal::checked_cast;
 using arrow::internal::Iota;
