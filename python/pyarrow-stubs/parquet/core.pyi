@@ -22,7 +22,13 @@ from typing import Any, ClassVar, Literal, Self, TypeAlias
 from _typeshed import StrPath
 from pyarrow import _parquet
 from pyarrow._compute import Expression
-from pyarrow._dataset import _Columns
+from pyarrow._dataset import (
+    Partitioning,
+    PartitioningFactory,
+    WrittenFile,
+    _Columns,
+)
+from pyarrow._dataset_parquet import ParquetFileFragment
 from pyarrow._fs import FileSystem
 from pyarrow._parquet import (
     ColumnChunkMetaData,
@@ -41,12 +47,6 @@ from pyarrow._parquet import (
     _WriterEncoding,
 )
 from pyarrow._stubs_typing import FilterTuple, KeyValueMetadataInput, Sink, Source
-from pyarrow.dataset import (
-    ParquetFileFragment,
-    Partitioning,
-    PartitioningFactory,
-    WrittenFile,
-)
 from pyarrow.fs import _SupportedFileSystem
 from pyarrow.lib import (
     DataType,

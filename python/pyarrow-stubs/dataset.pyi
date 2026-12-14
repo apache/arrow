@@ -19,6 +19,7 @@ from collections.abc import Callable, Iterable, Sequence
 from typing import Literal, TypeAlias, overload
 
 from _typeshed import StrPath
+from pyarrow._compute import Expression as Expression
 from pyarrow._dataset import (
     CsvFileFormat as CsvFileFormat,
     CsvFragmentScanOptions as CsvFragmentScanOptions,
@@ -68,15 +69,11 @@ from pyarrow._dataset_parquet_encryption import (
     ParquetDecryptionConfig as ParquetDecryptionConfig,
     ParquetEncryptionConfig as ParquetEncryptionConfig,
 )
+from pyarrow._fs import FileInfo
 from pyarrow._stubs_typing import SupportsArrowStream
-from pyarrow.compute import (
-    Expression as Expression,
-    field as field,
-    scalar as scalar,
-)
+from pyarrow.compute import field as field, scalar as scalar
+from pyarrow.fs import _SupportedFileSystem
 from pyarrow.lib import Array, RecordBatch, Schema
-
-from .fs import FileInfo, _SupportedFileSystem
 
 _orc_available: bool
 _parquet_available: bool

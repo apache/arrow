@@ -18,8 +18,14 @@
 from collections.abc import Iterable, Iterator, Sequence
 from typing import Any, ClassVar, Literal, NotRequired, TypeAlias, TypedDict
 
-from ._stubs_typing import KeyValueMetadataInput, NullPlacement, Order, Sink, Source
-from .lib import (
+from pyarrow._stubs_typing import (
+    KeyValueMetadataInput,
+    NullPlacement,
+    Order,
+    Sink,
+    Source,
+)
+from pyarrow.lib import (
     ChunkedArray,
     DataType,
     LargeListType,

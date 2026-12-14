@@ -15,15 +15,15 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from ._dataset_parquet import ParquetFileWriteOptions, ParquetFragmentScanOptions
-from ._parquet import FileDecryptionProperties
-from ._parquet_encryption import (
+from pyarrow._dataset_parquet import ParquetFileWriteOptions, ParquetFragmentScanOptions
+from pyarrow._parquet import FileDecryptionProperties
+from pyarrow._parquet_encryption import (
     CryptoFactory,
-    EncryptionConfiguration,
     DecryptionConfiguration,
+    EncryptionConfiguration,
     KmsConnectionConfig,
 )
-from .lib import _Weakrefable
+from pyarrow.lib import _Weakrefable
 
 class ParquetEncryptionConfig(_Weakrefable):
     def __init__(

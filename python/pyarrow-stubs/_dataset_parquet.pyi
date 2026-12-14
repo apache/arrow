@@ -18,8 +18,8 @@
 from collections.abc import Iterable
 from typing import Any, ClassVar, TypedDict
 
-from ._compute import Expression
-from ._dataset import (
+from pyarrow._compute import Expression
+from pyarrow._dataset import (
     DatasetFactory,
     FileFormat,
     FileFragment,
@@ -28,11 +28,11 @@ from ._dataset import (
     Partitioning,
     PartitioningFactory,
 )
-from ._dataset_parquet_encryption import ParquetDecryptionConfig
-from ._fs import FileSystem
-from ._parquet import FileDecryptionProperties, FileMetaData, RowGroupMetaData
-from ._stubs_typing import Source
-from .lib import (
+from pyarrow._dataset_parquet_encryption import ParquetDecryptionConfig
+from pyarrow._fs import FileSystem
+from pyarrow._parquet import FileDecryptionProperties, FileMetaData, RowGroupMetaData
+from pyarrow._stubs_typing import Source
+from pyarrow.lib import (
     CacheOptions,
     DataType,
     LargeListType,

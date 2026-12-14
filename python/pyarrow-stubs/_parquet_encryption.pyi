@@ -16,13 +16,12 @@
 # under the License.
 
 import datetime as dt
-
 from collections.abc import Callable
 
 from _typeshed import StrPath
 from pyarrow._fs import FileSystem
-from ._parquet import FileDecryptionProperties, FileEncryptionProperties
-from .lib import _Weakrefable
+from pyarrow._parquet import FileDecryptionProperties, FileEncryptionProperties
+from pyarrow.lib import _Weakrefable
 
 class EncryptionConfiguration(_Weakrefable):
     @property

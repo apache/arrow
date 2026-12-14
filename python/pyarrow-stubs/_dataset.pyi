@@ -25,10 +25,11 @@ from typing import (
     TypeAlias,
 )
 
-from . import _json, _parquet, csv
-from ._acero import ExecNodeOptions
-from ._fs import FileInfo, FileSelector, FileSystem
-from ._stubs_typing import (
+from pyarrow import _csv, _json, _parquet
+from pyarrow._acero import ExecNodeOptions
+from pyarrow._compute import Expression
+from pyarrow._fs import FileInfo, FileSelector, FileSystem
+from pyarrow._stubs_typing import (
     Indices,
     JoinType,
     NullPlacement,
@@ -36,14 +37,14 @@ from ._stubs_typing import (
     Source,
     SupportsArrowStream,
 )
-from .compute import Expression
-from .ipc import IpcWriteOptions, RecordBatchReader
-from .lib import (
+from pyarrow.lib import (
     Array,
     Buffer,
+    IpcWriteOptions,
     MemoryPool,
     NativeFile,
     RecordBatch,
+    RecordBatchReader,
     Schema,
     Table,
     _Weakrefable,
@@ -361,33 +362,33 @@ class FeatherFileFormat(IpcFileFormat): ...
 class CsvFileFormat(FileFormat):
     def __init__(
         self,
-        parse_options: csv.ParseOptions | None = None,
+        parse_options: _csv.ParseOptions | None = None,
         default_fragment_scan_options: CsvFragmentScanOptions
         | dict[str, Any]
         | None = None,
-        convert_options: csv.ConvertOptions | None = None,
-        read_options: csv.ReadOptions | None = None,
+        convert_options: _csv.ConvertOptions | None = None,
+        read_options: _csv.ReadOptions | None = None,
     ) -> None: ...
     def make_write_options(self, **kwargs: Any) -> CsvFileWriteOptions: ...
     @property
-    def parse_options(self) -> csv.ParseOptions: ...
+    def parse_options(self) -> _csv.ParseOptions: ...
     @parse_options.setter
-    def parse_options(self, parse_options: csv.ParseOptions) -> None: ...
+    def parse_options(self, parse_options: _csv.ParseOptions) -> None: ...
     def equals(self, other: CsvFileFormat) -> bool: ...
 
 class CsvFragmentScanOptions(FragmentScanOptions):
-    convert_options: csv.ConvertOptions
-    read_options: csv.ReadOptions
+    convert_options: _csv.ConvertOptions
+    read_options: _csv.ReadOptions
 
     def __init__(
         self,
-        convert_options: csv.ConvertOptions | None = None,
-        read_options: csv.ReadOptions | None = None,
+        convert_options: _csv.ConvertOptions | None = None,
+        read_options: _csv.ReadOptions | None = None,
     ) -> None: ...
     def equals(self, other: CsvFragmentScanOptions) -> bool: ...
 
 class CsvFileWriteOptions(FileWriteOptions):
-    write_options: csv.WriteOptions
+    write_options: _csv.WriteOptions
 
 class JsonFileFormat(FileFormat):
     def __init__(
