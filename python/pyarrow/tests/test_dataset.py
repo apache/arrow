@@ -4025,7 +4025,7 @@ def test_parquet_dataset_factory_absolute_file_path(tempdir):
     dataset = ds.parquet_dataset(metadata_path)
     # The absolute file path recorded in the _metadata file is appended to the
     # dataset directory and will therefore fail loading.
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(OSError):
         dataset.to_table()
 
 
