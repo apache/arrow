@@ -925,10 +925,49 @@ Result<std::shared_ptr<Array>> MakeEmptyArray(std::shared_ptr<DataType> type,
   return builder->Finish();
 }
 
+namespace {
+
+template <typename T>
+Status CheckArangeValue(int64_t value, const DataType& type) {
+  if (!std::in_range<T>(value)) {
+    return Status::Invalid("Arange: value ", value, " is out of range for type ",
+                           type.ToString());
+  }
+  return Status::OK();
+}
+
+template <typename T>
+Result<std::shared_ptr<Array>> FillArangeArray(int64_t start, int64_t step,
+                                               int64_t length,
+                                               std::shared_ptr<Buffer> data_buffer,
+                                               std::shared_ptr<DataType> type) {
+  auto values = reinterpret_cast<T*>(data_buffer->mutable_data());
+  int64_t value = start;
+  for (int64_t i = 0; i < length - 1; ++i) {
+    RETURN_NOT_OK(CheckArangeValue<T>(value, *type));
+    values[i] = static_cast<T>(value);
+    value += step;
+  }
+  RETURN_NOT_OK(CheckArangeValue<T>(value, *type));
+  values[length - 1] = static_cast<T>(value);
+
+  return MakeArray(
+      ArrayData::Make(std::move(type), length, {nullptr, std::move(data_buffer)}, 0));
+}
+
+}  // namespace
+
 Result<std::shared_ptr<Array>> Arange(int64_t start, int64_t stop, int64_t step,
-                                      MemoryPool* pool) {
+                                      std::shared_ptr<DataType> type, MemoryPool* pool) {
   if (step == 0) {
     return Status::Invalid("Arange step cannot be zero");
+  }
+  if (type == nullptr) {
+    return Status::Invalid("Arange: output type must not be null");
+  }
+  if (!is_integer(*type)) {
+    return Status::Invalid("Arange: unsupported output type '", type->ToString(),
+                           "': only integer types are supported");
   }
 
   auto error = [&]() {
@@ -946,30 +985,48 @@ Result<std::shared_ptr<Array>> Arange(int64_t start, int64_t stop, int64_t step,
     const uint64_t step_u = 0 - static_cast<uint64_t>(step);
     size = (range - 1) / step_u + 1;
   } else {
-    return MakeEmptyArray(int64(), pool);
+    return MakeEmptyArray(std::move(type), pool);
   }
 
+  const auto width =
+      static_cast<uint64_t>(checked_cast<const FixedWidthType&>(*type).byte_width());
   uint64_t buffer_size_u;
-  if (internal::MultiplyWithOverflow(size, sizeof(int64_t), &buffer_size_u) ||
+  if (internal::MultiplyWithOverflow(size, width, &buffer_size_u) ||
       buffer_size_u > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
     return error();
   }
-  const auto size_i64 = static_cast<int64_t>(size);
-  const auto buffer_size = static_cast<int64_t>(buffer_size_u);
+  const auto length = static_cast<int64_t>(size);
+  ARROW_ASSIGN_OR_RAISE(auto data_buffer,
+                        AllocateBuffer(static_cast<int64_t>(buffer_size_u), pool));
 
-  ARROW_ASSIGN_OR_RAISE(auto data_buffer, AllocateBuffer(buffer_size, pool));
-
-  auto values = reinterpret_cast<int64_t*>(data_buffer->mutable_data());
-  int64_t value = start;
-  int64_t i = 0;
-  for (; i < size_i64 - 1; ++i) {
-    values[i] = value;
-    value += step;
+  switch (type->id()) {
+    case Type::INT8:
+      return FillArangeArray<int8_t>(start, step, length, std::move(data_buffer),
+                                     std::move(type));
+    case Type::UINT8:
+      return FillArangeArray<uint8_t>(start, step, length, std::move(data_buffer),
+                                      std::move(type));
+    case Type::INT16:
+      return FillArangeArray<int16_t>(start, step, length, std::move(data_buffer),
+                                      std::move(type));
+    case Type::UINT16:
+      return FillArangeArray<uint16_t>(start, step, length, std::move(data_buffer),
+                                       std::move(type));
+    case Type::INT32:
+      return FillArangeArray<int32_t>(start, step, length, std::move(data_buffer),
+                                      std::move(type));
+    case Type::UINT32:
+      return FillArangeArray<uint32_t>(start, step, length, std::move(data_buffer),
+                                       std::move(type));
+    case Type::INT64:
+      return FillArangeArray<int64_t>(start, step, length, std::move(data_buffer),
+                                      std::move(type));
+    case Type::UINT64:
+      return FillArangeArray<uint64_t>(start, step, length, std::move(data_buffer),
+                                       std::move(type));
+    default:
+      return Status::Invalid("Arange: unsupported output type '", type->ToString(), "'");
   }
-  values[i] = value;
-
-  auto data = ArrayData::Make(int64(), size_i64, {nullptr, std::move(data_buffer)}, 0);
-  return MakeArray(data);
 }
 
 namespace internal {
