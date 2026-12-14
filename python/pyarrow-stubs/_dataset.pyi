@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from typing import (
     IO,
     Any,
@@ -31,7 +31,7 @@ from _typeshed import StrPath
 
 from . import _json, _parquet, csv, lib
 from ._acero import ExecNodeOptions
-from ._fs import FileSelector, FileSystem
+from ._fs import FileInfo, FileSelector, FileSystem
 from ._stubs_typing import Indices, JoinType, Order
 from .compute import Expression
 from .fs import _SupportedFileSystem
@@ -144,15 +144,19 @@ class Dataset(lib._Weakrefable):
         right_by: str | list[str] | None = None,
     ) -> InMemoryDataset: ...
 
+_InMemorySource: TypeAlias = (
+    lib.Table
+    | lib.RecordBatch
+    | lib.RecordBatchReader
+    | list[lib.Table]
+    | list[lib.RecordBatch]
+    | list[lib.Table | lib.RecordBatch]
+    | tuple[lib.Table | lib.RecordBatch, ...]
+)
+
 class InMemoryDataset(Dataset):
     def __init__(
-        self,
-        source: lib.Table
-        | lib.RecordBatch
-        | lib.RecordBatchReader
-        | Iterable[lib.RecordBatch]
-        | list[Any],
-        schema: lib.Schema | None = None,
+        self, source: _InMemorySource, schema: lib.Schema | None = None
     ) -> None: ...
 
 class FilteredDataset(Dataset):
@@ -180,9 +184,9 @@ class FileSystemDataset(Dataset):
     def from_paths(
         cls,
         paths: list[str],
-        schema: lib.Schema | None = None,
-        format: FileFormat | None = None,
-        filesystem: _SupportedFileSystem | None = None,
+        schema: lib.Schema,
+        format: FileFormat,
+        filesystem: FileSystem,
         partitions: list[Expression] | None = None,
         root_partition: Expression | None = None,
     ) -> FileSystemDataset: ...
@@ -201,7 +205,9 @@ class FileWriteOptions(lib._Weakrefable):
 
 class FileFormat(lib._Weakrefable):
     def inspect(
-        self, file: StrPath | IO[Any], filesystem: _SupportedFileSystem | None = None
+        self,
+        file: StrPath | IO[Any] | lib.Buffer | lib.BufferReader,
+        filesystem: _SupportedFileSystem | None = None,
     ) -> lib.Schema: ...
     def make_fragment(
         self,
@@ -482,8 +488,12 @@ class FileSystemFactoryOptions(lib._Weakrefable):
 class FileSystemDatasetFactory(DatasetFactory):
     def __init__(
         self,
-        filesystem: _SupportedFileSystem,
-        paths_or_selector: Collection[str] | FileSelector,
+        filesystem: FileSystem,
+        paths_or_selector: list[str]
+        | tuple[str, ...]
+        | list[FileInfo]
+        | tuple[FileInfo, ...]
+        | FileSelector,
         format: FileFormat,
         options: FileSystemFactoryOptions | None = None,
     ) -> None: ...

@@ -65,6 +65,8 @@ class ParquetFileFormat(FileFormat):
         use_buffered_stream: bool = False,
         buffer_size: int = 8192,
         dictionary_columns: list[str] | set[str] | None = None,
+        cache_options: CacheOptions | None = None,
+        decryption_config: ParquetDecryptionConfig | None = None,
         decryption_properties: FileDecryptionProperties | None = None,
     ) -> None: ...
     @property
@@ -163,7 +165,6 @@ class ParquetFragmentScanOptions(FragmentScanOptions):
     thrift_string_size_limit: int | None
     thrift_container_size_limit: int | None
     schema_depth_limit: int | None
-    decryption_config: ParquetDecryptionConfig | None
     decryption_properties: FileDecryptionProperties | None
     parquet_decryption_config: ParquetDecryptionConfig | None
     page_checksum_verification: bool

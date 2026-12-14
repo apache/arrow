@@ -28,6 +28,9 @@ pyarrow\._stubs_typing
 pyarrow\.__lib\.[a-z]+\.__all__
 pyarrow\.dataset\.__all__
 
+# from_paths defaults schema, format and filesystem to None but rejects all three defaults.
+pyarrow\._dataset\.FileSystemDataset\.from_paths
+
 # The __init__ of Cython extension types takes (*args, **kwargs) at runtime.
 pyarrow\.__lib\.[a-z]+\.[A-Za-z_]+\.__init__
 pyarrow\._compute\.(Expression|Function|FunctionRegistry|Kernel|UdfContext)\.__init__

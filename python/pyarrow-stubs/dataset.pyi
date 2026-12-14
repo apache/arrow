@@ -50,6 +50,7 @@ from pyarrow._dataset import (
     UnionDataset,
     UnionDatasetFactory,
     WrittenFile,
+    _InMemorySource,
     get_partition_keys,
 )
 from pyarrow._dataset_orc import OrcFileFormat
@@ -70,7 +71,7 @@ from pyarrow._dataset_parquet_encryption import (
 from pyarrow.compute import Expression, field, scalar
 from pyarrow.lib import Array, RecordBatch, RecordBatchReader, Schema, Table
 
-from .fs import _SupportedFileSystem
+from .fs import FileInfo, _SupportedFileSystem
 
 _orc_available: bool
 _parquet_available: bool
@@ -162,11 +163,9 @@ def dataset(
     source: StrPath
     | Sequence[Dataset]
     | Sequence[StrPath]
-    | Iterable[RecordBatch]
-    | Iterable[Table]
-    | RecordBatchReader
-    | RecordBatch
-    | Table,
+    | list[FileInfo]
+    | tuple[FileInfo, ...]
+    | _InMemorySource,
     schema: Schema | None = None,
     format: FileFormat | _DatasetFormat | None = None,
     filesystem: _SupportedFileSystem | str | None = None,

@@ -98,14 +98,25 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     expression = pq.filters_to_expression(ds.field("a") > 1)
     check(assert_type(expression, ds.Expression), ds.Expression)
 
-    dset = ds.dataset(path, format="parquet")
+    fmt = ds.ParquetFileFormat(cache_options=pa.CacheOptions(), decryption_config=None)
+    buffer = pa.py_buffer(path.read_bytes())
+    check(assert_type(fmt.inspect(buffer), pa.Schema), pa.Schema)
+    local = fs.LocalFileSystem()
+    infos = local.get_file_info([str(path)])
+    factory = ds.FileSystemDatasetFactory(local, infos, fmt)
+    check(assert_type(factory.inspect(), pa.Schema), pa.Schema)
+    dset = ds.dataset(infos, format=fmt)
     check(assert_type(dset.schema, pa.Schema), pa.Schema)
     check(assert_type(dset.to_table(), pa.Table), pa.Table)
     check(assert_type(dset.head(1, columns=projection), pa.Table), pa.Table)
     if TYPE_CHECKING:
         dset.filter(None)  # type: ignore[arg-type]
         ds.UnionDataset()  # type: ignore[call-arg]  # ty: ignore[missing-argument]
-        factory = ds.UnionDatasetFactory([])
+        opts = ds.ParquetFragmentScanOptions()
+        opts.decryption_config  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
+        ds.dataset(iter([table]), schema=table.schema)  # type: ignore[arg-type]
+        ds.FileSystemDataset.from_paths([str(path)])  # type: ignore[call-arg]  # ty: ignore[missing-argument]  # noqa: E501
+        ds.FileSystemDatasetFactory(local, {str(path)}, fmt)  # type: ignore[arg-type]
         factory.inspect(fragments="all")  # type: ignore[arg-type]
         factory.inspect(fragments=[])  # type: ignore[arg-type]
         part = ds.HivePartitioning.discover()
@@ -115,7 +126,7 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     check(assert_type(ipc_fragment, ds.FileFragment), ds.FileFragment)
 
     with path.open("rb") as source:
-        fragment = ds.ParquetFileFormat().make_fragment(source)
+        fragment = fmt.make_fragment(source)
         check(assert_type(fragment.buffer, pa.Buffer | None), type(None))
         check(assert_type(fragment.filesystem, fs.FileSystem | None), type(None))
         check(assert_type(fragment.to_table(columns=projection), pa.Table), pa.Table)
@@ -131,7 +142,10 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     ds.write_dataset(
         table, tmp_path / "ds", format="parquet", file_visitor=written.append
     )
-    pq.write_to_dataset(table, tmp_path / "pq", file_visitor=written.append)
+    batch = table.to_batches()[0]
+    pq.write_to_dataset(batch, tmp_path / "pq", file_visitor=written.append)
+    if TYPE_CHECKING:
+        pq.write_to_dataset(table.column(0), tmp_path)  # type: ignore[arg-type]
     for written_file in written:
         check(assert_type(written_file, ds.WrittenFile), ds.WrittenFile)
 
