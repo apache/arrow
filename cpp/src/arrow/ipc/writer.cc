@@ -136,17 +136,6 @@ bool HasSameBuffers(const ArrayData& lhs, const ArrayData& rhs) {
          HasSameBuffers(*lhs.dictionary, *rhs.dictionary);
 }
 
-bool CanCompareMetadataAndNulls(const ArrayData& lhs, const ArrayData& rhs) {
-  if (lhs.length != rhs.length ||
-      (lhs.type != rhs.type && !lhs.type->Equals(*rhs.type))) {
-    return false;
-  }
-  const int64_t lhs_nulls = lhs.null_count.load();
-  const int64_t rhs_nulls = rhs.null_count.load();
-  return lhs_nulls == kUnknownNullCount || rhs_nulls == kUnknownNullCount ||
-         lhs_nulls == rhs_nulls;
-}
-
 bool CanCompareArrayValues(const ArrayData& data) {
   const DataType* type = data.type.get();
   if (type->id() == Type::EXTENSION) {
@@ -168,52 +157,17 @@ bool CanCompareArrayValues(const ArrayData& data) {
   return data.dictionary == nullptr || CanCompareArrayValues(*data.dictionary);
 }
 
-bool CanCompareDictionaries(const ArrayData& lhs, const ArrayData& rhs) {
-  return CanCompareMetadataAndNulls(lhs, rhs) && CanCompareArrayValues(lhs) &&
-         CanCompareArrayValues(rhs);
-}
-
 bool DictionariesEqual(const Array& lhs, const Array& rhs,
                        const EqualOptions& equal_options) {
   return HasSameBuffers(*lhs.data(), *rhs.data()) ||
-         (CanCompareDictionaries(*lhs.data(), *rhs.data()) &&
+         (lhs.length() == rhs.length() &&
+          (lhs.type() == rhs.type() || lhs.type()->Equals(*rhs.type())) &&
+          CanCompareArrayValues(*lhs.data()) && CanCompareArrayValues(*rhs.data()) &&
           ArrayEquals(lhs, rhs, equal_options));
 }
 
-bool DictionaryDataEqual(const std::shared_ptr<ArrayData>& lhs,
-                         const std::shared_ptr<ArrayData>& rhs,
-                         const EqualOptions& equal_options) {
-  return HasSameBuffers(*lhs, *rhs) ||
-         (CanCompareDictionaries(*lhs, *rhs) &&
-          ArrayEquals(*MakeArray(lhs), *MakeArray(rhs), equal_options));
-}
-
-size_t HashArrayBuffers(const ArrayData& data) {
-  size_t h = static_cast<size_t>(data.type->id());
-  hash_combine(h, data.length);
-  hash_combine(h, data.offset);
-  hash_combine(h, data.buffers.size());
-  for (const auto& buf : data.buffers) {
-    if (buf == nullptr) {
-      hash_combine(h, static_cast<size_t>(0));
-    } else {
-      hash_combine(h, static_cast<int>(buf->device_type()));
-      hash_combine(h, buf->address());
-      hash_combine(h, buf->size());
-    }
-  }
-  hash_combine(h, data.child_data.size());
-  for (const auto& child : data.child_data) {
-    hash_combine(h, child == nullptr ? static_cast<size_t>(0) : HashArrayBuffers(*child));
-  }
-  if (data.dictionary != nullptr) {
-    hash_combine(h, HashArrayBuffers(*data.dictionary));
-  }
-  return h;
-}
-
-size_t HashDictionaryValueKey(const DataType& value_type, int64_t length,
-                              const std::vector<int64_t>& child_ids) {
+size_t HashDictionaryBucketKey(const DataType& value_type, int64_t length,
+                               const std::vector<int64_t>& child_ids) {
   size_t h = static_cast<size_t>(value_type.id());
   hash_combine(h, length);
   for (int64_t child_id : child_ids) {
@@ -238,6 +192,7 @@ struct DedupNode {
 
 struct DedupDictEntry {
   int64_t id;
+  bool canonical;
   std::shared_ptr<DataType> value_type;
   std::shared_ptr<ArrayData> dict_data;
   std::shared_ptr<Array> array;
@@ -314,8 +269,16 @@ struct DedupMapperBuilder {
         entry.dictionary = data.dictionary;
         entry.seen = true;
       } else if (entry.consistent &&
-                 !DictionaryDataEqual(data.dictionary, entry.dictionary, equal_options)) {
-        entry.consistent = false;
+                 !HasSameBuffers(*data.dictionary, *entry.dictionary)) {
+        const auto& prev = *entry.dictionary;
+        const auto& curr = *data.dictionary;
+        if (prev.length != curr.length ||
+            (prev.type != curr.type && !prev.type->Equals(*curr.type)) ||
+            !CanCompareArrayValues(prev) || !CanCompareArrayValues(curr) ||
+            !ArrayEquals(*MakeArray(entry.dictionary), *MakeArray(data.dictionary),
+                         equal_options)) {
+          entry.consistent = false;
+        }
       }
       target = data.dictionary.get();
     }
@@ -337,8 +300,7 @@ struct DedupMapperBuilder {
     DictionaryFieldMapper mapper;
     std::vector<int64_t> assigned_ids(fields.size(), -1);
     std::vector<DedupDictEntry> entries;
-    std::unordered_map<size_t, std::vector<size_t>> buffer_buckets;
-    std::unordered_map<size_t, std::vector<size_t>> value_buckets;
+    std::unordered_map<size_t, std::vector<size_t>> buckets;
     entries.reserve(fields.size());
     int64_t next_id = 0;
 
@@ -357,13 +319,11 @@ struct DedupMapperBuilder {
         child_ids.push_back(assigned_ids[child_idx]);
       }
 
-      size_t buf_key = HashArrayBuffers(*entry.dictionary);
-      for (int64_t child_id : child_ids) {
-        hash_combine(buf_key, child_id);
-      }
-      auto& buf_candidates = buffer_buckets[buf_key];
+      size_t bucket_key =
+          HashDictionaryBucketKey(*entry.value_type, entry.dictionary->length, child_ids);
+      auto& candidates = buckets[bucket_key];
       int64_t matched_id = -1;
-      for (size_t candidate_idx : buf_candidates) {
+      for (size_t candidate_idx : candidates) {
         const DedupDictEntry& candidate = entries[candidate_idx];
         if (candidate.child_dict_ids == child_ids &&
             candidate.value_type->Equals(*entry.value_type) &&
@@ -375,17 +335,15 @@ struct DedupMapperBuilder {
 
       if (matched_id == -1) {
         const bool cpu_comparable = CanCompareArrayValues(*entry.dictionary);
-        std::vector<size_t>* val_candidates = nullptr;
         std::shared_ptr<Array> entry_arr;
         if (cpu_comparable) {
-          size_t val_key = HashDictionaryValueKey(*entry.value_type,
-                                                  entry.dictionary->length, child_ids);
-          val_candidates = &value_buckets[val_key];
-          for (size_t candidate_idx : *val_candidates) {
+          for (size_t candidate_idx : candidates) {
             DedupDictEntry& candidate = entries[candidate_idx];
-            if (candidate.child_dict_ids != child_ids ||
+            if (!candidate.canonical ||
+                candidate.dict_data->length != entry.dictionary->length ||
+                candidate.child_dict_ids != child_ids ||
                 !candidate.value_type->Equals(*entry.value_type) ||
-                !CanCompareMetadataAndNulls(*entry.dictionary, *candidate.dict_data)) {
+                !CanCompareArrayValues(*candidate.dict_data)) {
               continue;
             }
             if (!entry_arr) {
@@ -406,13 +364,10 @@ struct DedupMapperBuilder {
           matched_id = next_id++;
         }
         const size_t new_entry_idx = entries.size();
-        entries.push_back(DedupDictEntry{matched_id, entry.value_type, entry.dictionary,
-                                         is_new_group ? std::move(entry_arr) : nullptr,
-                                         std::move(child_ids)});
-        buf_candidates.push_back(new_entry_idx);
-        if (is_new_group && cpu_comparable) {
-          val_candidates->push_back(new_entry_idx);
-        }
+        entries.push_back(DedupDictEntry{
+            matched_id, is_new_group, entry.value_type, entry.dictionary,
+            is_new_group ? std::move(entry_arr) : nullptr, std::move(child_ids)});
+        candidates.push_back(new_entry_idx);
       }
 
       assigned_ids[idx] = matched_id;
