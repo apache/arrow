@@ -16,7 +16,7 @@
 # under the License.
 
 from collections.abc import Callable, Iterable, Sequence
-from typing import Any, Literal, TypeAlias, overload
+from typing import Literal, TypeAlias, overload
 
 from _typeshed import StrPath
 from pyarrow._dataset import (
@@ -171,4 +171,3 @@ def write_dataset(
     create_dir: bool = True,
     preserve_order: bool = False,
 ) -> None: ...
-def _get_partition_keys(partition_expression: Expression) -> dict[str, Any]: ...

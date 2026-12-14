@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from typing import (
     Any,
     ClassVar,
@@ -24,8 +24,6 @@ from typing import (
     Self,
     TypeAlias,
 )
-
-from _typeshed import StrPath
 
 from . import _json, _parquet, csv
 from ._acero import ExecNodeOptions
@@ -603,28 +601,7 @@ class WrittenFile(_Weakrefable):
         self, path: str, metadata: _parquet.FileMetaData | None, size: int
     ) -> None: ...
 
-def _filesystemdataset_write(
-    data: Scanner,
-    base_dir: StrPath,
-    basename_template: str,
-    filesystem: FileSystem,
-    partitioning: Partitioning,
-    preserve_order: bool,
-    file_options: FileWriteOptions,
-    max_partitions: int,
-    file_visitor: Callable[[WrittenFile], object] | None,
-    existing_data_behavior: Literal["error", "overwrite_or_ignore", "delete_matching"],
-    max_open_files: int,
-    max_rows_per_file: int,
-    min_rows_per_group: int,
-    max_rows_per_group: int,
-    create_dir: bool,
-) -> None: ...
-
-class _ScanNodeOptions(ExecNodeOptions):
-    def _set_options(self, dataset: Dataset, scan_options: dict[str, Any]) -> None: ...
-
-class ScanNodeOptions(_ScanNodeOptions):
+class ScanNodeOptions(ExecNodeOptions):
     def __init__(
         self,
         dataset: Dataset,
