@@ -2495,12 +2495,9 @@ TEST_F(StatementBlockingServerTest, TestSQLCancelDuringFetch) {
     std::this_thread::yield();
   }
 
-  // A regression that prevents `SQLCancel()` from waking the blocked producer
-  // could hang this test forever. The test would hold `cancel_mutex` while the server
-  // waits in `BlockUntilReleased()`, and the release would never run because it comes
-  // after the loop. The watchdog prevents this: if cancellation does not stop the
-  // fetch before the timeout, it fails the test and releases the blocked fetch so
-  // cleanup can finish.
+  // If `SQLCancel()` cannot wake the blocked producer, the test may hang while
+  // holding `cancel_mutex`. The watchdog prevents this by failing after the timeout
+  // and releasing the fetch so cleanup can continue.
   std::mutex watchdog_mutex;
   std::condition_variable watchdog_cv;
   bool cancel_loop_done = false;
