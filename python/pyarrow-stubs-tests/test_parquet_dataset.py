@@ -221,7 +221,9 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
         table, tmp_path / "ds", format="parquet", partitioning=("b",),
         partitioning_flavor="hive", file_visitor=written.append,
     )
-    pq.write_to_dataset(batches[0], tmp_path / "pq", file_visitor=written.append)
+    pq.write_to_dataset(
+        batches[0], tmp_path / "pq", partitioning=("b",), file_visitor=written.append
+    )
     if TYPE_CHECKING:
         ds.Scanner.from_batches(1)  # type: ignore[arg-type]
         ds.write_dataset(1, tmp_path)  # type: ignore[arg-type]

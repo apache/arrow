@@ -106,6 +106,8 @@ def parquet_dataset(
     format: ParquetFileFormat | None = None,
     partitioning: Partitioning | PartitioningFactory | str | list[str] | None = None,
     partition_base_dir: str | None = None,
+    *,
+    restrict_column_chunk_paths: bool = True,
 ) -> FileSystemDataset: ...
 @overload
 def dataset(

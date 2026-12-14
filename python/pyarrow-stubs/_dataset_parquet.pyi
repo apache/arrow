@@ -198,12 +198,14 @@ class ParquetFactoryOptions(_Weakrefable):
     @partitioning_factory.setter
     def partitioning_factory(self, value: PartitioningFactory) -> None: ...
     validate_column_chunk_paths: bool
+    restrict_column_chunk_paths: bool
 
     def __init__(
         self,
         partition_base_dir: str | None = None,
         partitioning: Partitioning | PartitioningFactory | None = None,
         validate_column_chunk_paths: bool = False,
+        restrict_column_chunk_paths: bool = True,
     ) -> None: ...
 
 class ParquetDatasetFactory(DatasetFactory):
