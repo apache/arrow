@@ -267,82 +267,123 @@ void InspectDedupChunkDictionaries(
   InspectDedupChildren(pos, *type, data.child_data, by_path, fields);
 }
 
-Result<DictionaryFieldMapper> BuildDeduplicatedMapper(const Table& table) {
-  const auto& schema = *table.schema();
+struct DedupMapperBuilder {
   std::vector<DedupDictField> fields;
   std::unordered_map<FieldPath, size_t, FieldPath::Hash> by_path;
-  std::vector<bool> column_has_dicts(schema.num_fields(), false);
-
+  std::vector<bool> column_has_dicts;
   internal::FieldPosition root;
-  for (int col = 0; col < schema.num_fields(); ++col) {
-    const size_t before = fields.size();
-    CollectDedupDictFields(root.child(col), *schema.field(col), &fields, &by_path,
-                           nullptr);
-    column_has_dicts[col] = fields.size() > before;
+
+  bool Init(const Schema& schema) {
+    column_has_dicts.assign(schema.num_fields(), false);
+    for (int col = 0; col < schema.num_fields(); ++col) {
+      const size_t before = fields.size();
+      CollectDedupDictFields(root.child(col), *schema.field(col), &fields, &by_path,
+                             nullptr);
+      column_has_dicts[col] = fields.size() > before;
+    }
+    return fields.size() > 1;
   }
 
-  if (fields.size() <= 1) {
-    return DictionaryFieldMapper(schema);
-  }
-
-  for (int col = 0; col < schema.num_fields(); ++col) {
-    if (!column_has_dicts[col]) {
-      continue;
-    }
-    auto col_pos = root.child(col);
-    for (const auto& chunk : table.column(col)->chunks()) {
-      InspectDedupChunkDictionaries(col_pos, *chunk->data(), by_path, &fields);
-    }
-  }
-
-  DictionaryFieldMapper mapper;
-  std::vector<int64_t> assigned_ids(fields.size(), -1);
-  std::vector<DedupCanonicalDict> groups;
-  std::unordered_map<size_t, std::vector<size_t>> buckets;
-  int64_t next_id = 0;
-
-  for (size_t idx = 0; idx < fields.size(); ++idx) {
-    DedupDictField& entry = fields[idx];
-    if (!entry.seen || !entry.consistent) {
-      int64_t id = next_id++;
-      assigned_ids[idx] = id;
-      RETURN_NOT_OK(mapper.AddField(id, std::move(entry.path)));
-      continue;
-    }
-
-    std::vector<int64_t> child_ids;
-    child_ids.reserve(entry.nested_children.size());
-    for (size_t child_idx : entry.nested_children) {
-      child_ids.push_back(assigned_ids[child_idx]);
-    }
-
-    size_t key = HashArrayBuffers(*entry.dictionary);
-    for (int64_t child_id : child_ids) {
-      HashCombine(&key, static_cast<size_t>(child_id));
-    }
-    auto& candidates = buckets[key];
-    int64_t matched_id = -1;
-    for (size_t group_idx : candidates) {
-      const DedupCanonicalDict& group = groups[group_idx];
-      if (group.child_dict_ids == child_ids &&
-          group.value_type->Equals(*entry.value_type) &&
-          HasSameBuffers(*entry.dictionary, *group.dict_data)) {
-        matched_id = group.id;
-        break;
+  void InspectBatch(const RecordBatch& batch) {
+    for (int col = 0; col < batch.num_columns(); ++col) {
+      if (column_has_dicts[col]) {
+        InspectDedupChunkDictionaries(root.child(col), *batch.column_data(col), by_path,
+                                      &fields);
       }
     }
-
-    if (matched_id == -1) {
-      matched_id = next_id++;
-      candidates.push_back(groups.size());
-      groups.push_back(DedupCanonicalDict{matched_id, entry.value_type, entry.dictionary,
-                                          std::move(child_ids)});
-    }
-    assigned_ids[idx] = matched_id;
-    RETURN_NOT_OK(mapper.AddField(matched_id, std::move(entry.path)));
   }
 
-  return mapper;
+  Result<DictionaryFieldMapper> Finish() {
+    DictionaryFieldMapper mapper;
+    std::vector<int64_t> assigned_ids(fields.size(), -1);
+    std::vector<DedupCanonicalDict> groups;
+    std::unordered_map<size_t, std::vector<size_t>> buckets;
+    int64_t next_id = 0;
+
+    for (size_t idx = 0; idx < fields.size(); ++idx) {
+      DedupDictField& entry = fields[idx];
+      if (!entry.seen || !entry.consistent) {
+        int64_t id = next_id++;
+        assigned_ids[idx] = id;
+        RETURN_NOT_OK(mapper.AddField(id, std::move(entry.path)));
+        continue;
+      }
+
+      std::vector<int64_t> child_ids;
+      child_ids.reserve(entry.nested_children.size());
+      for (size_t child_idx : entry.nested_children) {
+        child_ids.push_back(assigned_ids[child_idx]);
+      }
+
+      size_t key = HashArrayBuffers(*entry.dictionary);
+      for (int64_t child_id : child_ids) {
+        HashCombine(&key, static_cast<size_t>(child_id));
+      }
+      auto& candidates = buckets[key];
+      int64_t matched_id = -1;
+      for (size_t group_idx : candidates) {
+        const DedupCanonicalDict& group = groups[group_idx];
+        if (group.child_dict_ids == child_ids &&
+            group.value_type->Equals(*entry.value_type) &&
+            HasSameBuffers(*entry.dictionary, *group.dict_data)) {
+          matched_id = group.id;
+          break;
+        }
+      }
+
+      if (matched_id == -1) {
+        matched_id = next_id++;
+        candidates.push_back(groups.size());
+        groups.push_back(DedupCanonicalDict{matched_id, entry.value_type,
+                                            entry.dictionary, std::move(child_ids)});
+      }
+      assigned_ids[idx] = matched_id;
+      RETURN_NOT_OK(mapper.AddField(matched_id, std::move(entry.path)));
+    }
+
+    return mapper;
+  }
+};
+
+Result<DictionaryFieldMapper> BuildDeduplicatedMapper(const Table& table) {
+  DedupMapperBuilder builder;
+  if (!builder.Init(*table.schema())) {
+    return DictionaryFieldMapper(*table.schema());
+  }
+  for (int col = 0; col < table.num_columns(); ++col) {
+    if (!builder.column_has_dicts[col]) {
+      continue;
+    }
+    auto col_pos = builder.root.child(col);
+    for (const auto& chunk : table.column(col)->chunks()) {
+      InspectDedupChunkDictionaries(col_pos, *chunk->data(), builder.by_path,
+                                    &builder.fields);
+    }
+  }
+  return builder.Finish();
+}
+
+Result<DictionaryFieldMapper> BuildDeduplicatedMapper(const RecordBatch& batch) {
+  DedupMapperBuilder builder;
+  if (!builder.Init(*batch.schema())) {
+    return DictionaryFieldMapper(*batch.schema());
+  }
+  builder.InspectBatch(batch);
+  return builder.Finish();
+}
+
+Result<DictionaryFieldMapper> BuildDeduplicatedMapper(const RecordBatchVector& batches) {
+  const auto& schema = *batches[0]->schema();
+  DedupMapperBuilder builder;
+  if (!builder.Init(schema)) {
+    return DictionaryFieldMapper(schema);
+  }
+  for (const auto& batch : batches) {
+    if (batch->schema()->Equals(schema, false)) {
+      builder.InspectBatch(*batch);
+    }
+  }
+  return builder.Finish();
 }
 
 Status GetTruncatedBitmap(int64_t offset, int64_t length,
@@ -1131,10 +1172,22 @@ Status WriteRecordBatch(const RecordBatch& batch, int64_t buffer_start_offset,
   return WriteIpcPayload(payload, options, dst, metadata_length);
 }
 
+namespace internal {
+Result<std::shared_ptr<RecordBatchWriter>> MakeStreamWriterWithMapper(
+    io::OutputStream* sink, const std::shared_ptr<Schema>& schema,
+    const IpcWriteOptions& options, std::shared_ptr<DictionaryFieldMapper> mapper);
+}  // namespace internal
+
 Status WriteRecordBatchStream(const std::vector<std::shared_ptr<RecordBatch>>& batches,
                               const IpcWriteOptions& options, io::OutputStream* dst) {
+  std::shared_ptr<DictionaryFieldMapper> mapper;
+  if (options.deduplicate_dictionaries && !batches.empty()) {
+    ARROW_ASSIGN_OR_RAISE(auto dedup, BuildDeduplicatedMapper(batches));
+    mapper = std::make_shared<DictionaryFieldMapper>(std::move(dedup));
+  }
   ARROW_ASSIGN_OR_RAISE(std::shared_ptr<RecordBatchWriter> writer,
-                        MakeStreamWriter(dst, batches[0]->schema(), options));
+                        internal::MakeStreamWriterWithMapper(dst, batches[0]->schema(),
+                                                             options, std::move(mapper)));
   for (const auto& batch : batches) {
     DCHECK(batch->schema()->Equals(*batches[0]->schema())) << "Schemas unequal";
     RETURN_NOT_OK(writer->WriteRecordBatch(*batch));
@@ -1505,6 +1558,13 @@ class ARROW_EXPORT IpcFormatWriter : public RecordBatchWriter {
       return Status::Invalid("Tried to write record batch with different schema");
     }
 
+    if (!started_ && !dedup_applied_ && options_.deduplicate_dictionaries &&
+        is_file_format_ && !options_.emit_dictionary_deltas &&
+        mapper_->num_fields() > 1) {
+      ARROW_ASSIGN_OR_RAISE(*mapper_, BuildDeduplicatedMapper(batch));
+      dedup_applied_ = true;
+    }
+
     RETURN_NOT_OK(CheckStarted());
 
     RETURN_NOT_OK(WriteDictionaries(batch));
@@ -1528,9 +1588,11 @@ class ARROW_EXPORT IpcFormatWriter : public RecordBatchWriter {
                             DictionaryUnifier::UnifyTable(table, options_.memory_pool));
       table_to_write = unified_table.get();
     }
-    if (!started_ && options_.deduplicate_dictionaries && mapper_->num_fields() > 1 &&
+    if (!started_ && !dedup_applied_ && options_.deduplicate_dictionaries &&
+        mapper_->num_fields() > 1 && table_to_write->num_rows() > 0 &&
         table_to_write->schema()->Equals(schema_, false)) {
       ARROW_ASSIGN_OR_RAISE(*mapper_, BuildDeduplicatedMapper(*table_to_write));
+      dedup_applied_ = true;
     }
     return RecordBatchWriter::WriteTable(*table_to_write, max_chunksize);
   }
@@ -1651,6 +1713,7 @@ class ARROW_EXPORT IpcFormatWriter : public RecordBatchWriter {
   std::unordered_map<int64_t, std::shared_ptr<Array>> last_dictionaries_;
 
   bool started_ = false;
+  bool dedup_applied_ = false;
   bool closed_ = false;
   IpcWriteOptions options_;
   WriteStats stats_;
@@ -1873,6 +1936,14 @@ Result<std::shared_ptr<RecordBatchWriter>> MakeFileWriter(
 }
 
 namespace internal {
+
+Result<std::shared_ptr<RecordBatchWriter>> MakeStreamWriterWithMapper(
+    io::OutputStream* sink, const std::shared_ptr<Schema>& schema,
+    const IpcWriteOptions& options, std::shared_ptr<DictionaryFieldMapper> mapper) {
+  return std::make_shared<internal::IpcFormatWriter>(
+      std::make_unique<internal::PayloadStreamWriter>(sink, options), schema, options,
+      /*is_file_format=*/false, std::move(mapper));
+}
 
 Result<std::unique_ptr<RecordBatchWriter>> OpenRecordBatchWriter(
     std::unique_ptr<IpcPayloadWriter> sink, const std::shared_ptr<Schema>& schema,

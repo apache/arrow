@@ -750,6 +750,16 @@ def test_deduplicate_dictionaries(format_fixture):
         writer.write_table(t_copy)
         assert writer.stats.num_dictionary_batches == 2
 
+    if format_fixture.is_file:
+        batch = table.to_batches()[0]
+        sink_batch = pa.BufferOutputStream()
+        with format_fixture._get_writer(sink_batch, batch.schema) as writer:
+            writer.write_batch(batch)
+            assert writer.stats.num_dictionary_batches == 2
+        with pa.ipc.open_file(sink_batch.getvalue()) as reader:
+            assert reader.read_all().equals(table)
+            assert reader.stats.num_dictionary_batches == 2
+
 
 def test_envvar_set_legacy_ipc_format():
     schema = pa.schema([pa.field('foo', pa.int32())])

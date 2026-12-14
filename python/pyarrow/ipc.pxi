@@ -260,10 +260,10 @@ cdef class IpcWriteOptions(_Weakrefable):
         This parameter is ignored when writing to the IPC stream format as
         the IPC stream format can support replacement dictionaries.
     deduplicate_dictionaries : bool, default False
-        If true then calls to write_table (before any batches have been written)
-        will assign the same dictionary id to fields whose dictionaries share
-        the same memory buffers and device, emitting each distinct dictionary
-        once.
+        If true, fields whose dictionaries share the same memory buffers and
+        device (checked before the schema is written in write_table, or in
+        write_batch for the IPC file format when emit_dictionary_deltas is False)
+        are assigned a single dictionary id and emitted once.
     """
     __slots__ = ()
 

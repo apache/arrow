@@ -2753,6 +2753,25 @@ class TestDictionaryReplacement : public ::testing::Test {
     EXPECT_EQ(read_stats_.num_replaced_dictionaries, 0);
     EXPECT_EQ(read_stats_.num_dictionary_deltas, 0);
 
+    // IPC file WriteRecordBatch and WriteRecordBatchStream paths also deduplicate
+    if (WriterHelper::kIsFileFormat) {
+      RecordBatchVector batch_out;
+      ASSERT_OK(RoundTrip(in_batches, &batch_out));
+      CheckStatsConsistent();
+      CheckBatchesLogical(in_batches, batch_out);
+      EXPECT_EQ(write_stats_.num_dictionary_batches, 2);
+    } else {
+      ASSERT_OK_AND_ASSIGN(auto stream_sink, io::BufferOutputStream::Create());
+      ASSERT_OK(WriteRecordBatchStream(in_batches, write_options_, stream_sink.get()));
+      ASSERT_OK_AND_ASSIGN(auto stream_buf, stream_sink->Finish());
+      io::BufferReader reader_src(stream_buf);
+      ASSERT_OK_AND_ASSIGN(auto stream_reader,
+                           RecordBatchStreamReader::Open(&reader_src));
+      ASSERT_OK_AND_ASSIGN(auto stream_out, stream_reader->ToRecordBatches());
+      CheckBatchesLogical(in_batches, stream_out);
+      EXPECT_EQ(stream_reader->stats().num_dictionary_batches, 2);
+    }
+
     // Distinct buffer allocations with equal values do not trigger value scans
     auto copy_schema = schema({field("c0", dictionary(int8(), utf8())),
                                field("c1", dictionary(int8(), utf8()))});

@@ -120,12 +120,13 @@ struct ARROW_EXPORT IpcWriteOptions {
   /// and deltas.
   bool unify_dictionaries = false;
 
-  /// \brief Whether to deduplicate identical dictionaries across fields
+  /// \brief Whether to deduplicate dictionaries sharing buffers across fields
   ///
-  /// If true, RecordBatchWriter::WriteTable (before any record batch is written)
-  /// assigns a single dictionary id to fields whose dictionaries have matching value
-  /// types and share the same memory buffers and device, emitting each distinct
-  /// dictionary once.
+  /// When enabled, if dictionaries across fields have matching value types and share
+  /// the same memory buffers and device, the writer assigns a shared dictionary id
+  /// and emits each distinct dictionary once (applied before the schema is written in
+  /// WriteTable, WriteRecordBatchStream, and IPC file WriteRecordBatch when
+  /// emit_dictionary_deltas is false).
   bool deduplicate_dictionaries = false;
 
   /// \brief Format version to use for IPC messages and their metadata.
