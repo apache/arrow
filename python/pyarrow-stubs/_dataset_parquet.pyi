@@ -120,7 +120,7 @@ class ParquetFileFragment(FileFragment):
         self,
         filter: Expression | None = None,
         schema: Schema | None = None,
-        row_group_ids: list[int] | None = None,
+        row_group_ids: Iterable[int] | None = None,
     ) -> ParquetFileFragment: ...
 
 class ParquetReadOptions(_Weakrefable):

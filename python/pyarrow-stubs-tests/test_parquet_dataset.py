@@ -18,7 +18,7 @@
 import io
 from collections.abc import Hashable
 from pathlib import Path, PurePath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
 
@@ -112,6 +112,11 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     group_metadata = pf.metadata.row_group(0)
     sorting = group_metadata.sorting_columns
     check(assert_type(sorting, tuple[pq.SortingColumn, ...]), tuple)
+    keys, _ = pq.SortingColumn.to_ordering(table.schema, iter(sorting))
+    check(
+        assert_type(keys, tuple[tuple[str, Literal["ascending", "descending"]], ...]),
+        tuple,
+    )
     column = group_metadata.column(0)
     check(assert_type(column.file_path, str), str)
     check(assert_type(column.bloom_filter_offset, int | None), type(None))
@@ -161,6 +166,7 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     check(assert_type(factory.inspect(), pa.Schema), pa.Schema)
     dset = ds.dataset(infos, format=fmt)
     check(assert_type(dset.files, list[str]), list)
+    check(assert_type(next(dset.get_fragments()), ds.FileFragment), ds.FileFragment)
     check(assert_type(ds.dataset([dset]).children, list[ds.Dataset]), list)
     check(assert_type(ds.dataset(table), ds.InMemoryDataset), ds.InMemoryDataset)
     check(assert_type(dset.schema, pa.Schema), pa.Schema)
@@ -203,7 +209,7 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
         check(assert_type(fragment.buffer, pa.Buffer | None), type(None))
         check(assert_type(fragment.filesystem, fs.FileSystem | None), type(None))
         check(assert_type(fragment.to_table(columns=projection), pa.Table), pa.Table)
-        subset = fragment.subset(row_group_ids=[0])
+        subset = fragment.subset(row_group_ids=(0,))
         check(assert_type(subset, ds.ParquetFileFragment), ds.ParquetFileFragment)
         split = subset.split_by_row_group()[0]
         check(assert_type(split, ds.ParquetFileFragment), ds.ParquetFileFragment)
@@ -242,8 +248,12 @@ def test_partitioning() -> None:
         ["year"], max_partition_dictionary_size=None
     )
     check(assert_type(options.partitioning, ds.Partitioning | None), type(None))
+    hive_factory = ds.partitioning(flavor="hive")
+    check(assert_type(hive_factory, ds.PartitioningFactory), ds.PartitioningFactory)
+    dictionaries = ds.HivePartitioning(partitioning.schema).dictionaries
+    check(assert_type(dictionaries, list[pa.Array | None]), list)
     if TYPE_CHECKING:
-        ds.partitioning(flavor="invalid")  # type: ignore[call-overload]
+        ds.partitioning(flavor="invalid")  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
         # Partitioning defines __eq__ without __hash__
         _: Hashable = partitioning  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
 

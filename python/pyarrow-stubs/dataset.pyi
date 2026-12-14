@@ -94,6 +94,21 @@ def partitioning(
 ) -> Partitioning: ...
 @overload
 def partitioning(
+    schema: Schema,
+    field_names: None = None,
+    flavor: Literal["hive", "filename"] | None = None,
+    *,
+    dictionaries: Literal["infer"],
+) -> PartitioningFactory: ...
+@overload
+def partitioning(
+    schema: None = None,
+    field_names: list[str] | None = None,
+    flavor: Literal["hive", "filename"] | None = None,
+    dictionaries: dict[str, Array] | Literal["infer"] | None = None,
+) -> PartitioningFactory: ...
+@overload
+def partitioning(
     schema: Schema | None = None,
     field_names: list[str] | None = None,
     flavor: Literal["hive", "filename"] | None = None,

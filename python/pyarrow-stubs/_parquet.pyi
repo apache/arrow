@@ -18,7 +18,7 @@
 from collections.abc import Iterable, Iterator, Sequence
 from typing import Any, ClassVar, Literal, NotRequired, TypeAlias, TypedDict
 
-from ._stubs_typing import KeyValueMetadataInput, Order, Sink, Source
+from ._stubs_typing import KeyValueMetadataInput, NullPlacement, Order, Sink, Source
 from .lib import (
     ChunkedArray,
     DataType,
@@ -288,12 +288,12 @@ class SortingColumn:
         sort_keys: Sequence[str]
         | Sequence[tuple[str, Order]]
         | Sequence[str | tuple[str, Order]],
-        null_placement: Literal["at_start", "at_end"] = "at_end",
+        null_placement: NullPlacement = "at_end",
     ) -> tuple[SortingColumn, ...]: ...
     @staticmethod
     def to_ordering(
-        schema: Schema, sorting_columns: tuple[SortingColumn, ...] | list[SortingColumn]
-    ) -> tuple[Sequence[tuple[str, Order]], Literal["at_start", "at_end"]]: ...
+        schema: Schema, sorting_columns: Iterable[SortingColumn]
+    ) -> tuple[tuple[tuple[str, Order], ...], NullPlacement]: ...
     @property
     def column_index(self) -> int: ...
     @property

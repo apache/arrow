@@ -214,6 +214,9 @@ class FileSystemDataset(Dataset):
     def files(self) -> list[str]: ...
     @property
     def format(self) -> FileFormat: ...
+    def get_fragments(
+        self, filter: Expression | None = None
+    ) -> Iterator[FileFragment]: ...
 
 class FileWriteOptions(_Weakrefable):
     @property
@@ -423,7 +426,7 @@ class PartitioningFactory(_Weakrefable):
 
 class KeyValuePartitioning(Partitioning):
     @property
-    def dictionaries(self) -> list[Any]: ...
+    def dictionaries(self) -> list[Array | None]: ...
 
 class DirectoryPartitioning(KeyValuePartitioning):
     @staticmethod
@@ -623,5 +626,10 @@ class _ScanNodeOptions(ExecNodeOptions):
 
 class ScanNodeOptions(_ScanNodeOptions):
     def __init__(
-        self, dataset: Dataset, *, require_sequenced_output: bool = False, **kwargs: Any
+        self,
+        dataset: Dataset,
+        *,
+        require_sequenced_output: bool = False,
+        implicit_ordering: bool = False,
+        **kwargs: Any,
     ) -> None: ...
