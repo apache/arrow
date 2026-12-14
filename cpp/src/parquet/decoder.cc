@@ -991,14 +991,21 @@ class DictDecoderImpl : public TypedDecoderImpl<Type>, public DictDecoder<Type> 
     if (null_count == 0) {
       PARQUET_THROW_NOT_OK(binary_builder->AppendIndices(indices_buffer, num_values));
     } else {
+      PARQUET_THROW_NOT_OK(binary_builder->Reserve(num_values));
       // AppendIndices takes a byte validity mask, not a bitmap.
-      std::vector<uint8_t> valid_bytes(num_values);
-      auto* out = valid_bytes.data();
-      auto unpack_bit = [&](bool valid) { *out++ = static_cast<uint8_t>(valid); };
-      ::arrow::internal::VisitBitsUnrolled(valid_bits, valid_bits_offset, num_values,
-                                           unpack_bit);
-      PARQUET_THROW_NOT_OK(
-          binary_builder->AppendIndices(indices_buffer, num_values, valid_bytes.data()));
+      constexpr int kBatchSize = 1024;
+      std::array<uint8_t, kBatchSize> valid_bytes;
+      int offset = 0;
+      while (offset < num_values) {
+        const int batch_size = std::min(num_values - offset, kBatchSize);
+        auto* out = valid_bytes.data();
+        auto unpack_bit = [&](bool valid) { *out++ = static_cast<uint8_t>(valid); };
+        ::arrow::internal::VisitBitsUnrolled(valid_bits, valid_bits_offset + offset,
+                                             batch_size, unpack_bit);
+        PARQUET_THROW_NOT_OK(binary_builder->AppendIndices(
+            indices_buffer + offset, batch_size, valid_bytes.data()));
+        offset += batch_size;
+      }
     }
     this->num_values_ -= num_values - null_count;
     return num_values - null_count;
