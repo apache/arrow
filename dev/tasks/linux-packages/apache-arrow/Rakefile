@@ -33,6 +33,13 @@ class ApacheArrowPackageTask < PackageTask
   end
 
   private
+  def docker_build_options(os, architecture)
+    [
+      "--build-arg",
+      "ROLLING_IMAGE_REVISION=#{detect_env("LINUX_PACKAGES_ROLLING_IMAGE_REVISION")}",
+    ]
+  end
+
   def define_archive_task
     file @archive_name do
       case @version
