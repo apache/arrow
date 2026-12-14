@@ -18,7 +18,7 @@
 import enum
 
 from collections.abc import Iterable
-from typing import Any, TypeAlias, TypedDict
+from typing import Any, Final, TypeAlias, TypedDict
 
 from pyarrow.lib import Array, ChunkedArray
 
@@ -52,17 +52,15 @@ class CategoricalDescription(TypedDict):
     is_dictionary: bool
     categories: _PyArrowColumn | None
 
-class Endianness(enum.Enum):
-    LITTLE = "<"
-    BIG = ">"
-    NATIVE = "="
-    NA = "|"
+class Endianness:
+    LITTLE: Final = "<"
+    BIG: Final = ">"
+    NATIVE: Final = "="
+    NA: Final = "|"
 
 class NoBufferPresent(Exception): ...
 
 class _PyArrowColumn:
-    _col: Array | ChunkedArray
-
     def __init__(
         self, column: Array | ChunkedArray, allow_copy: bool = True
     ) -> None: ...

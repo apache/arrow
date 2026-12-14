@@ -32,9 +32,9 @@ class DataFrameObject(Protocol):
     ) -> Any: ...
 
 ColumnObject: TypeAlias = Any
+BufferObject: TypeAlias = Any
 
 def from_dataframe(df: DataFrameObject, allow_copy: bool = True) -> Table: ...
-def _from_dataframe(df: DataFrameObject, allow_copy: bool = True) -> Table: ...
 def protocol_df_chunk_to_pyarrow(
     df: DataFrameObject, allow_copy: bool = True
 ) -> RecordBatch: ...
@@ -54,7 +54,7 @@ def buffers_to_array(
     allow_copy: bool = True,
 ) -> Array: ...
 def validity_buffer_from_mask(
-    validity_buff: Buffer,
+    validity_buff: BufferObject,
     validity_dtype: Dtype,
     describe_null: ColumnNullType,
     length: int,
