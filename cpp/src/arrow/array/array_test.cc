@@ -619,6 +619,54 @@ TEST_F(TestArray, TestValidValues) {
   }
 }
 
+TEST_F(TestArray, ValidateArrayOffset) {
+  // Check that each type's validation routine accounts for the array offset
+  // when computing required buffer sizes.
+  for (auto type : TestArrayUtilitiesAgainstTheseTypes()) {
+    constexpr int64_t kLength = 10;
+
+    // Create an array using MakeArrayOfNull, to have a valid buffer layout.
+    ARROW_SCOPED_TRACE("type = ", type->ToString());
+    ASSERT_OK_AND_ASSIGN(auto array, MakeArrayOfNull(type, kLength));
+    ASSERT_EQ(array->type(), type);
+    ASSERT_OK(array->ValidateFull());
+    ASSERT_EQ(array->length(), kLength);
+    ASSERT_EQ(array->ComputeLogicalNullCount(), kLength);
+    ASSERT_EQ(array->offset(), 0);
+
+    // A non-zero offset without a corresponding length decrement should
+    // trigger validation failure due to insufficient buffer size(s).
+    auto data = array->data()->Copy();
+    data->offset = 8;
+    array = MakeArray(data);
+    if (type->id() == Type::NA) {
+      // Null type has neither buffers nor child arrays, so its offset can
+      // be anything.
+      ASSERT_OK(array->ValidateFull());
+    } else {
+      ASSERT_RAISES(Invalid, array->ValidateFull());
+      // Now size the null bitmap appropriately, in order to exercise
+      // type-specific offset checking.
+      // (note that MakeArrayOfNull creates a single shared buffer for the entire
+      //  array, which makes this part of the test slightly fragile)
+      if (internal::may_have_validity_bitmap(type->id())) {
+        ASSERT_OK_AND_ASSIGN(data->buffers[0],
+                             AllocateEmptyBitmap(data->offset + data->length));
+        array = MakeArray(data);
+        ASSERT_RAISES(Invalid, array->ValidateFull());
+      }
+    }
+
+    // Decrementing the length makes the buffer sizes sufficient again.
+    data->length = kLength - data->offset;
+    if (internal::may_have_validity_bitmap(type->id())) {
+      data->null_count = kLength - data->offset;
+    }
+    array = MakeArray(data);
+    ASSERT_OK(array->ValidateFull());
+  }
+}
+
 void AssertAppendScalar(MemoryPool* pool, const std::shared_ptr<Scalar>& scalar) {
   std::unique_ptr<arrow::ArrayBuilder> builder;
   auto null_scalar = MakeNullScalar(scalar->type);
@@ -1210,6 +1258,11 @@ TEST_F(TestArray, ValidateBuffersPrimitive) {
 
   // Data buffer too small
   data = ArrayData::Make(int64(), 2, {null_buffer, data_buffer}, kUnknownNullCount, 1);
+  array = MakeArray(data);
+  ASSERT_RAISES(Invalid, array->Validate());
+
+  // Offset < 0
+  data = ArrayData::Make(int64(), 2, {null_buffer, data_buffer}, kUnknownNullCount, -1);
   array = MakeArray(data);
   ASSERT_RAISES(Invalid, array->Validate());
 }
