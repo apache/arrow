@@ -149,7 +149,11 @@ class _ContentDefinedChunkingOptions(TypedDict):
     max_chunk_size: int
     norm_level: NotRequired[int]
 
-_BloomFilterOptions: TypeAlias = dict[str, bool | _BloomFilterColumnOptions]
+_BloomFilterOptions: TypeAlias = (
+    dict[str, bool]
+    | dict[str, _BloomFilterColumnOptions]
+    | dict[str, bool | _BloomFilterColumnOptions]
+)
 
 class _Statistics(TypedDict):
     has_min_max: bool

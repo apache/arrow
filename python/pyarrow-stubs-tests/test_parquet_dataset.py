@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import io
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -61,13 +62,17 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
         _pq.ParquetWriter(
             path, table.schema, use_dictionary=False, column_encoding="PLAIN_DICTIONARY"  # type: ignore[arg-type]  # noqa: E501
         )
+        bloom: dict[str, bool] = {"a": True}
         pq.write_table(
             table, path, compression={"a": "lz4_raw", "b": "GZIP"},
-            use_byte_stream_split=["a"],
+            use_byte_stream_split=["a"], bloom_filter_options=bloom,
         )
         pq.write_table(table, path, compression="bz2")  # type: ignore[arg-type]
         pq.write_table(table, path, compression="lzo")  # type: ignore[arg-type]
         pq.write_metadata(table.schema, tmp_path / "_metadata")
+        pq.write_metadata(table.schema, io.BytesIO())
+        pq.read_metadata(pa.py_buffer(b""))
+        pq.read_schema(pa.py_buffer(b""))
         instance = pa.large_list(pa.int64())
         pq.read_table(path, list_type=instance)  # type: ignore[arg-type]
         pq.read_table([pa.OSFile(str(path))])  # type: ignore[arg-type]
@@ -132,6 +137,8 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     check(assert_type(expression, ds.Expression), ds.Expression)
 
     ds.ParquetFileFormat({"dictionary_columns": ["b"]}, {"pre_buffer": False})
+    ds.CsvFileFormat(default_fragment_scan_options={})
+    ds.JsonFileFormat(default_fragment_scan_options={})
     fmt = ds.ParquetFileFormat(cache_options=pa.CacheOptions(), decryption_config=None)
     fmt.default_fragment_scan_options = None
     scan_opts = ds.ParquetFragmentScanOptions()
@@ -148,7 +155,13 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     check(assert_type(dset.schema, pa.Schema), pa.Schema)
     check(assert_type(dset.to_table(), pa.Table), pa.Table)
     check(assert_type(dset.head(1, columns=projection), pa.Table), pa.Table)
+    sorted_ds = dset.sort_by([("a", "ascending", "at_end")])
+    check(assert_type(sorted_ds, ds.InMemoryDataset), ds.InMemoryDataset)
     if TYPE_CHECKING:
+        fmt.inspect(pa.OSFile(str(path)))
+        ds.parquet_dataset(path.name, filesystem=uri, partitioning=["a"])
+        ds.write_dataset(dset, tmp_path, file_visitor=lambda f: f.path)
+        ds.write_dataset(dset, tmp_path, partitioning_flavor="invalid")  # type: ignore[arg-type]  # noqa: E501
         dset.filter(None)  # type: ignore[arg-type]
         dset.join_asof(dset, "a", "b", 1, right_on=["a"])  # type: ignore[arg-type]
         ds.UnionDataset()  # type: ignore[call-arg]  # ty: ignore[missing-argument]
@@ -182,6 +195,7 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
         split = subset.split_by_row_group()[0]
         check(assert_type(split, ds.ParquetFileFragment), ds.ParquetFileFragment)
         ds.FileSystemDataset((split,), table.schema, fmt)
+        ds.UnionDataset(dset.schema, (dset,))
         group = split.row_groups[0]
         check(assert_type(group, ds.RowGroupInfo), ds.RowGroupInfo)
         check(assert_type(group.metadata, pq.RowGroupMetaData), pq.RowGroupMetaData)
@@ -191,7 +205,8 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     check(assert_type(ds.Scanner.from_batches(table), ds.Scanner), ds.Scanner)
     written: list[ds.WrittenFile] = []
     ds.write_dataset(
-        table, tmp_path / "ds", format="parquet", file_visitor=written.append
+        table, tmp_path / "ds", format="parquet", partitioning=("b",),
+        partitioning_flavor="hive", file_visitor=written.append,
     )
     pq.write_to_dataset(batches[0], tmp_path / "pq", file_visitor=written.append)
     if TYPE_CHECKING:

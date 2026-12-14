@@ -35,7 +35,6 @@ from ._fs import FileSystem
 from ._parquet import FileDecryptionProperties, FileMetaData, RowGroupMetaData
 from .lib import (
     Buffer,
-    BufferReader,
     CacheOptions,
     DataType,
     LargeListType,
@@ -79,7 +78,7 @@ class ParquetFileFormat(FileFormat):
     def default_extname(self) -> str: ...
     def make_fragment(
         self,
-        file: StrPath | IO[Any] | Buffer | BufferReader,
+        file: StrPath | IO[Any] | Buffer | NativeFile,
         filesystem: FileSystem | None = None,
         partition_expression: Expression | None = None,
         row_groups: Iterable[int] | None = None,

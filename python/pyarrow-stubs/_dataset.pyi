@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import (
     IO,
     Any,
@@ -30,7 +30,7 @@ from _typeshed import StrPath
 from . import _json, _parquet, csv, lib
 from ._acero import ExecNodeOptions
 from ._fs import FileInfo, FileSelector, FileSystem
-from ._stubs_typing import Indices, JoinType, Order, SupportsArrowStream
+from ._stubs_typing import Indices, JoinType, NullPlacement, Order, SupportsArrowStream
 from .compute import Expression
 from .ipc import IpcWriteOptions, RecordBatchReader
 
@@ -118,7 +118,9 @@ class Dataset(lib._Weakrefable):
     def schema(self) -> lib.Schema: ...
     def filter(self, expression: Expression) -> Self: ...
     def sort_by(
-        self, sorting: str | list[tuple[str, Order]], **kwargs: Any
+        self,
+        sorting: str | Sequence[tuple[str, Order] | tuple[str, Order, NullPlacement]],
+        **kwargs: Any,
     ) -> InMemoryDataset: ...
     def join(
         self,
@@ -164,7 +166,7 @@ class FilteredDataset(Dataset):
     def filter_expression(self) -> Expression: ...
 
 class UnionDataset(Dataset):
-    def __init__(self, schema: lib.Schema, children: list[Dataset]) -> None: ...
+    def __init__(self, schema: lib.Schema, children: Iterable[Dataset]) -> None: ...
     @property
     def children(self) -> list[Dataset]: ...
 
@@ -204,12 +206,12 @@ class FileFormat(lib._Weakrefable):
     default_fragment_scan_options: FragmentScanOptions | None
     def inspect(
         self,
-        file: StrPath | IO[Any] | lib.Buffer | lib.BufferReader,
+        file: StrPath | IO[Any] | lib.Buffer | lib.NativeFile,
         filesystem: FileSystem | None = None,
     ) -> lib.Schema: ...
     def make_fragment(
         self,
-        file: StrPath | IO[Any] | lib.Buffer | lib.BufferReader,
+        file: StrPath | IO[Any] | lib.Buffer | lib.NativeFile,
         filesystem: FileSystem | None = None,
         partition_expression: Expression | None = None,
         *,
@@ -340,7 +342,9 @@ class CsvFileFormat(FileFormat):
     def __init__(
         self,
         parse_options: csv.ParseOptions | None = None,
-        default_fragment_scan_options: CsvFragmentScanOptions | None = None,
+        default_fragment_scan_options: CsvFragmentScanOptions
+        | dict[str, Any]
+        | None = None,
         convert_options: csv.ConvertOptions | None = None,
         read_options: csv.ReadOptions | None = None,
     ) -> None: ...
@@ -368,7 +372,9 @@ class CsvFileWriteOptions(FileWriteOptions):
 class JsonFileFormat(FileFormat):
     def __init__(
         self,
-        default_fragment_scan_options: JsonFragmentScanOptions | None = None,
+        default_fragment_scan_options: JsonFragmentScanOptions
+        | dict[str, Any]
+        | None = None,
         parse_options: _json.ParseOptions | None = None,
         read_options: _json.ReadOptions | None = None,
     ) -> None: ...
@@ -583,7 +589,7 @@ def _filesystemdataset_write(
     preserve_order: bool,
     file_options: FileWriteOptions,
     max_partitions: int,
-    file_visitor: Callable[[WrittenFile], None] | None,
+    file_visitor: Callable[[WrittenFile], object] | None,
     existing_data_behavior: Literal["error", "overwrite_or_ignore", "delete_matching"],
     max_open_files: int,
     max_rows_per_file: int,

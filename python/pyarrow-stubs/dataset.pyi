@@ -155,9 +155,9 @@ def partitioning(
 def parquet_dataset(
     metadata_path: StrPath,
     schema: Schema | None = None,
-    filesystem: _SupportedFileSystem | None = None,
+    filesystem: _SupportedFileSystem | str | None = None,
     format: ParquetFileFormat | None = None,
-    partitioning: Partitioning | PartitioningFactory | str | None = None,
+    partitioning: Partitioning | PartitioningFactory | str | list[str] | None = None,
     partition_base_dir: str | None = None,
 ) -> FileSystemDataset: ...
 def dataset(
@@ -174,7 +174,7 @@ def dataset(
     partition_base_dir: str | None = None,
     exclude_invalid_files: bool | None = None,
     ignore_prefixes: list[str] | None = None,
-) -> FileSystemDataset | UnionDataset | InMemoryDataset | Dataset: ...
+) -> FileSystemDataset | UnionDataset | InMemoryDataset: ...
 def write_dataset(
     data: _InMemorySource
     | Dataset
@@ -185,8 +185,8 @@ def write_dataset(
     *,
     basename_template: str | None = None,
     format: FileFormat | _DatasetFormat | None = None,
-    partitioning: Partitioning | list[str] | None = None,
-    partitioning_flavor: str | None = None,
+    partitioning: Partitioning | list[str] | tuple[str, ...] | None = None,
+    partitioning_flavor: Literal["hive", "filename"] | None = None,
     schema: Schema | None = None,
     filesystem: _SupportedFileSystem | str | None = None,
     file_options: FileWriteOptions | None = None,
@@ -196,7 +196,7 @@ def write_dataset(
     max_rows_per_file: int | None = None,
     min_rows_per_group: int | None = None,
     max_rows_per_group: int | None = None,
-    file_visitor: Callable[[WrittenFile], None] | None = None,
+    file_visitor: Callable[[WrittenFile], object] | None = None,
     existing_data_behavior: Literal[
         "error", "overwrite_or_ignore", "delete_matching"
     ] = "error",
