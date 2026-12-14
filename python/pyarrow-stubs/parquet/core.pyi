@@ -17,7 +17,7 @@
 
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
-from typing import Any, Literal, Self, TypeAlias
+from typing import Any, ClassVar, Literal, Self, TypeAlias
 
 from _typeshed import StrPath
 from pyarrow import _parquet
@@ -222,6 +222,7 @@ class ParquetWriter:
     ) -> None: ...
 
 class ParquetDataset:
+    __hash__: ClassVar[None]  # type: ignore[assignment]
     def __init__(
         self,
         path_or_paths: _ParquetSource,
