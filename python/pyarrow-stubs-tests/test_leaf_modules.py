@@ -138,3 +138,29 @@ def test_cuda() -> None:
             cbuf.copy_from_host([1, 2, 3])  # type: ignore[arg-type]
             writer.writeat(0, [1, 2, 3])  # type: ignore[arg-type]
             ctx.buffer_from_object([1, 2, 3])  # type: ignore[arg-type]
+
+
+def test_pandas_compat() -> None:
+    pytest.importorskip("pandas")
+    import numpy as np
+    import pandas as pd
+
+    import pyarrow.pandas_compat as pandas_compat
+
+    series = pd.Series([1, 2, 3])
+    index = pd.Index([1, 2, 3])
+    check(assert_type(pandas_compat.get_logical_type_from_numpy(series), str), str)
+    check(assert_type(pandas_compat.get_logical_type_from_numpy(index), str), str)
+    dtype_from_series, _ = pandas_compat.get_extension_dtype_info(series)
+    check(assert_type(dtype_from_series, str), str)
+    dtype_from_index, _ = pandas_compat.get_extension_dtype_info(index)
+    check(assert_type(dtype_from_index, str), str)
+    numpy_type_map = pandas_compat.get_numpy_logical_type_map()
+    check(
+        assert_type(numpy_type_map, dict[type[np.generic] | str, str]), dict
+    )
+    check(assert_type(numpy_type_map["datetime64[D]"], str), str)
+
+    if TYPE_CHECKING:
+        pandas_compat.get_logical_type_from_numpy([1, 2, 3])  # type: ignore[arg-type]
+        pandas_compat.get_extension_dtype_info([1, 2, 3])  # type: ignore[arg-type]

@@ -30,7 +30,6 @@ from pyarrow.__lib.error import *  # noqa: F401,F403
 from pyarrow.__lib.io import *  # noqa: F401,F403
 from pyarrow.__lib.ipc import *  # noqa: F401,F403
 from pyarrow.__lib.memory import *  # noqa: F401,F403
-from pyarrow.__lib.pandas_shim import *  # noqa: F401,F403
 from pyarrow.__lib.scalar import *  # noqa: F401,F403
 from pyarrow.__lib.table import *  # noqa: F401,F403
 from pyarrow.__lib.tensor import *  # noqa: F401,F403

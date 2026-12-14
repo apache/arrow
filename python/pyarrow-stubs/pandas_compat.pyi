@@ -15,32 +15,35 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from typing import Any, TypedDict, TypeVar
+from typing import Any, TypedDict
 
 import numpy as np
 import pandas as pd
 
 from pandas import DatetimeTZDtype
 
-from pyarrow.lib import Array, DataType, Schema, Table, _pandas_api as _pandas_api
-
-_T = TypeVar("_T")
+from pyarrow.lib import Array, DataType, Schema, Table
 
 def get_logical_type_map() -> dict[int, str]: ...
 def get_logical_type(arrow_type: DataType) -> str: ...
-def get_numpy_logical_type_map() -> dict[type[np.generic], str]: ...
-def get_logical_type_from_numpy(pandas_collection: Any) -> str: ...
-def get_extension_dtype_info(column: Any) -> tuple[str, dict[str, Any]]: ...
+def get_numpy_logical_type_map() -> dict[type[np.generic] | str, str]: ...
+def get_logical_type_from_numpy(pandas_collection: pd.Series | pd.Index) -> str: ...
+def get_extension_dtype_info(
+    column: pd.Series | pd.Index,
+) -> tuple[str, dict[str, Any] | None]: ...
 
 class _ColumnMetadata(TypedDict):
-    name: str
+    name: str | None
     field_name: str
-    pandas_type: int
+    pandas_type: str
     numpy_type: str
     metadata: dict[str, Any] | None
 
 def get_column_metadata(
-    column: pd.Series | pd.Index, name: str, arrow_type: DataType, field_name: str
+    column: pd.Series | pd.Index,
+    name: str | None,
+    arrow_type: DataType,
+    field_name: str,
 ) -> _ColumnMetadata: ...
 def construct_metadata(
     columns_to_convert: list[pd.Series],
@@ -62,8 +65,10 @@ def dataframe_to_arrays(
     nthreads: int = 1,
     columns: list[str] | None = None,
     safe: bool = True,
-) -> tuple[Array, Schema, int]: ...
-def get_datetimetz_type(values: _T, dtype: Any, type_: Any) -> tuple[_T, DataType]: ...
+) -> tuple[list[Array], Schema, int | None]: ...
+def get_datetimetz_type(
+    values: Any, dtype: Any, type_: DataType | None
+) -> tuple[Any, DataType | None]: ...
 def make_datetimetz(unit: str, tz: str) -> DatetimeTZDtype: ...
 def table_to_dataframe(
     options: Any,
