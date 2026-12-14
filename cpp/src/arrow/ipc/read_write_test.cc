@@ -31,6 +31,7 @@
 #include "arrow/array.h"
 #include "arrow/array/builder_primitive.h"
 #include "arrow/buffer_builder.h"
+#include "arrow/device.h"
 #include "arrow/io/file.h"
 #include "arrow/io/memory.h"
 #include "arrow/io/test_common.h"
@@ -2685,7 +2686,7 @@ class TestDictionaryReplacement : public ::testing::Test {
 
   void TestDeduplicateDictionaries() {
     auto shared_dict = ArrayFromJSON(utf8(), R"(["USD", "EUR", "GBP"])");
-    auto shared_dict_copy = ArrayFromJSON(utf8(), R"(["USD", "EUR", "GBP"])");
+    auto distinct_copy = ArrayFromJSON(utf8(), R"(["USD", "EUR", "GBP"])");
     auto other_dict = ArrayFromJSON(utf8(), R"(["AAPL", "MSFT"])");
 
     auto f0_type = dictionary(int8(), utf8());
@@ -2699,18 +2700,17 @@ class TestDictionaryReplacement : public ::testing::Test {
     ASSERT_OK_AND_ASSIGN(auto col0_c0,
                          DictionaryArray::FromArrays(
                              f0_type, ArrayFromJSON(int8(), "[0, 1]"), shared_dict));
-    ASSERT_OK_AND_ASSIGN(
-        auto col0_c1, DictionaryArray::FromArrays(
-                          f0_type, ArrayFromJSON(int8(), "[2, null]"), shared_dict_copy));
+    ASSERT_OK_AND_ASSIGN(auto col0_c1,
+                         DictionaryArray::FromArrays(
+                             f0_type, ArrayFromJSON(int8(), "[2, null]"), shared_dict));
 
     ASSERT_OK_AND_ASSIGN(
         auto col1_c0, DictionaryArray::FromArrays(
                           f1_type, ArrayFromJSON(int32(), "[2, 0, 1, 0]"), shared_dict));
 
-    ASSERT_OK_AND_ASSIGN(
-        auto u0_arr,
-        DictionaryArray::FromArrays(dictionary(int32(), utf8()),
-                                    ArrayFromJSON(int32(), "[1, 0]"), shared_dict_copy));
+    ASSERT_OK_AND_ASSIGN(auto u0_arr, DictionaryArray::FromArrays(
+                                          dictionary(int32(), utf8()),
+                                          ArrayFromJSON(int32(), "[1, 0]"), shared_dict));
     ASSERT_OK_AND_ASSIGN(auto u1_inner, DictionaryArray::FromArrays(
                                             dictionary(int16(), utf8()),
                                             ArrayFromJSON(int16(), "[2]"), shared_dict));
@@ -2752,11 +2752,84 @@ class TestDictionaryReplacement : public ::testing::Test {
     EXPECT_EQ(read_stats_.num_dictionary_batches, 2);
     EXPECT_EQ(read_stats_.num_replaced_dictionaries, 0);
     EXPECT_EQ(read_stats_.num_dictionary_deltas, 0);
+
+    // Distinct buffer allocations with equal values do not trigger value scans
+    auto copy_schema = schema({field("c0", dictionary(int8(), utf8())),
+                               field("c1", dictionary(int8(), utf8()))});
+    ASSERT_OK_AND_ASSIGN(
+        auto copy_arr0,
+        DictionaryArray::FromArrays(dictionary(int8(), utf8()),
+                                    ArrayFromJSON(int8(), "[0, 1]"), shared_dict));
+    ASSERT_OK_AND_ASSIGN(
+        auto copy_arr1,
+        DictionaryArray::FromArrays(dictionary(int8(), utf8()),
+                                    ArrayFromJSON(int8(), "[1, 0]"), distinct_copy));
+    ASSERT_OK_AND_ASSIGN(auto copy_batch,
+                         RecordBatch::FromStructArray(*StructArray::Make(
+                             {copy_arr0, copy_arr1}, copy_schema->fields())));
+    RecordBatchVector out_copy;
+    ASSERT_OK(RoundTripTable({copy_batch}, &out_copy));
+    CheckStatsConsistent();
+    CheckBatches({copy_batch}, out_copy);
+    EXPECT_EQ(write_stats_.num_dictionary_batches, 2);
   }
 
   void TestDeduplicateDictionariesEdgeCases() {
-    // Same outer values with differing inner dictionary value orders cannot share outer
-    // id
+    class TestCpuDevice : public Device {
+     public:
+      explicit TestCpuDevice(int64_t id) : Device(/*is_cpu=*/true), id_(id) {}
+
+      const char* type_name() const override { return "test_cpu"; }
+      std::string ToString() const override { return "TestCpuDevice"; }
+      bool Equals(const Device& other) const override {
+        return std::string(other.type_name()) == type_name() &&
+               checked_cast<const TestCpuDevice&>(other).id_ == id_;
+      }
+      int64_t device_id() const override { return id_; }
+      DeviceAllocationType device_type() const override {
+        return DeviceAllocationType::kCPU;
+      }
+      std::shared_ptr<MemoryManager> default_memory_manager() override { return nullptr; }
+
+     private:
+      int64_t id_;
+    };
+
+    class TestCpuMemoryManager : public MemoryManager {
+     public:
+      explicit TestCpuMemoryManager(std::shared_ptr<Device> device)
+          : MemoryManager(std::move(device)) {}
+
+      Result<std::shared_ptr<io::RandomAccessFile>> GetBufferReader(
+          std::shared_ptr<Buffer> buf) override {
+        return std::make_shared<io::BufferReader>(std::move(buf));
+      }
+      Result<std::shared_ptr<io::OutputStream>> GetBufferWriter(
+          std::shared_ptr<Buffer> buf) override {
+        return Status::NotImplemented("readonly");
+      }
+      Result<std::unique_ptr<Buffer>> AllocateBuffer(int64_t size) override {
+        return Status::NotImplemented("readonly");
+      }
+    };
+
+    auto wrap_buffers_on_mm = [](const std::shared_ptr<ArrayData>& src,
+                                 const std::shared_ptr<MemoryManager>& mm) {
+      std::vector<std::shared_ptr<Buffer>> wrapped;
+      wrapped.reserve(src->buffers.size());
+      for (const auto& buf : src->buffers) {
+        if (buf == nullptr) {
+          wrapped.push_back(nullptr);
+        } else {
+          wrapped.push_back(
+              std::make_shared<Buffer>(buf->address(), buf->size(), mm, buf));
+        }
+      }
+      return ArrayData::Make(src->type, src->length, std::move(wrapped), src->child_data,
+                             src->dictionary, src->null_count.load(), src->offset);
+    };
+
+    // Nested dictionaries with matching outer values but unshared inner buffers
     auto inner_ty = list(dictionary(int8(), utf8()));
     auto outer_ty = dictionary(int8(), inner_ty);
     ASSERT_OK_AND_ASSIGN(auto inner_a,
@@ -2790,26 +2863,46 @@ class TestDictionaryReplacement : public ::testing::Test {
     CheckBatches({nested_batch}, out_nested);
     EXPECT_EQ(write_stats_.num_dictionary_batches, 4);
 
-    // Distinct ArrayData wrapping shared dictionary buffers
+    // Identical buffer addresses deduplicate when Device::Equals matches
     auto raw_dict = ArrayFromJSON(utf8(), R"(["p", "q", "r"])");
-    auto shared_buf_dict =
-        ArrayData::Make(raw_dict->type(), raw_dict->length(), raw_dict->data()->buffers,
-                        raw_dict->data()->child_data, raw_dict->data()->dictionary,
-                        raw_dict->data()->GetNullCount(), raw_dict->offset());
+    auto mm_dev0_a =
+        std::make_shared<TestCpuMemoryManager>(std::make_shared<TestCpuDevice>(0));
+    auto mm_dev0_b =
+        std::make_shared<TestCpuMemoryManager>(std::make_shared<TestCpuDevice>(0));
+    auto mm_dev1 =
+        std::make_shared<TestCpuMemoryManager>(std::make_shared<TestCpuDevice>(1));
+
+    auto dict_dev0_a = wrap_buffers_on_mm(raw_dict->data(), mm_dev0_a);
+    auto dict_dev0_b = wrap_buffers_on_mm(raw_dict->data(), mm_dev0_b);
+    auto dict_dev1 = wrap_buffers_on_mm(raw_dict->data(), mm_dev1);
+
     auto buf_dict_ty = dictionary(int8(), utf8());
     auto buf_schema = schema({field("b0", buf_dict_ty), field("b1", buf_dict_ty)});
-    ASSERT_OK_AND_ASSIGN(
-        auto ba0, DictionaryArray::FromArrays(buf_dict_ty,
-                                              ArrayFromJSON(int8(), "[0, 2]"), raw_dict));
-    auto ba1 = MakeArray(ArrayData::Make(buf_dict_ty, 2, ba0->data()->buffers, {},
-                                         shared_buf_dict, /*null_count=*/0));
-    ASSERT_OK_AND_ASSIGN(auto buf_batch, RecordBatch::FromStructArray(*StructArray::Make(
-                                             {ba0, ba1}, buf_schema->fields())));
-    RecordBatchVector out_buf;
-    ASSERT_OK(RoundTripTable({buf_batch}, &out_buf));
+    auto ba0_a = MakeArray(ArrayData::Make(
+        buf_dict_ty, 2, {nullptr, ArrayFromJSON(int8(), "[0, 2]")->data()->buffers[1]},
+        {}, dict_dev0_a, /*null_count=*/0));
+    auto ba0_b = MakeArray(ArrayData::Make(buf_dict_ty, 2, ba0_a->data()->buffers, {},
+                                           dict_dev0_b, /*null_count=*/0));
+    ASSERT_OK_AND_ASSIGN(auto same_dev_batch,
+                         RecordBatch::FromStructArray(
+                             *StructArray::Make({ba0_a, ba0_b}, buf_schema->fields())));
+    RecordBatchVector out_same_dev;
+    ASSERT_OK(RoundTripTable({same_dev_batch}, &out_same_dev));
     CheckStatsConsistent();
-    CheckBatches({buf_batch}, out_buf);
+    CheckBatches({same_dev_batch}, out_same_dev);
     EXPECT_EQ(write_stats_.num_dictionary_batches, 1);
+
+    // Same buffer addresses on non-equal devices do not deduplicate
+    auto ba1_diff_dev = MakeArray(ArrayData::Make(buf_dict_ty, 2, ba0_a->data()->buffers,
+                                                  {}, dict_dev1, /*null_count=*/0));
+    ASSERT_OK_AND_ASSIGN(auto diff_dev_batch,
+                         RecordBatch::FromStructArray(*StructArray::Make(
+                             {ba0_a, ba1_diff_dev}, buf_schema->fields())));
+    RecordBatchVector out_diff_dev;
+    ASSERT_OK(RoundTripTable({diff_dev_batch}, &out_diff_dev));
+    CheckStatsConsistent();
+    CheckBatches({diff_dev_batch}, out_diff_dev);
+    EXPECT_EQ(write_stats_.num_dictionary_batches, 2);
 
     // Identical nested dictionaries share both inner and outer ids
     ASSERT_OK_AND_ASSIGN(auto match_struct,
@@ -2835,22 +2928,34 @@ class TestDictionaryReplacement : public ::testing::Test {
       auto dict_ty = dictionary(int32(), utf8());
       auto c0_0 = ArrayFromJSON(dict_ty, R"(["x", "y"])");
       auto c0_1 = ArrayFromJSON(dict_ty, R"(["y", "z"])");
+      auto shared_u = ArrayFromJSON(utf8(), R"(["x", "y", "z"])");
       ASSERT_OK_AND_ASSIGN(
-          auto c1_all,
-          DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int32(), "[0, 1, 2, 0]"),
-                                      ArrayFromJSON(utf8(), R"(["x", "y", "z"])")));
+          auto c1_arr, DictionaryArray::FromArrays(
+                           dict_ty, ArrayFromJSON(int32(), "[0, 1, 2, 0]"), shared_u));
+      ASSERT_OK_AND_ASSIGN(
+          auto c2_arr, DictionaryArray::FromArrays(
+                           dict_ty, ArrayFromJSON(int32(), "[2, 1, 0, 1]"), shared_u));
       ASSERT_OK_AND_ASSIGN(auto chunked0, ChunkedArray::Make({c0_0, c0_1}, dict_ty));
-      auto chunked1 = std::make_shared<ChunkedArray>(c1_all);
-      auto u_schema = schema({field("c0", dict_ty), field("c1", dict_ty)});
-      auto u_table = Table::Make(u_schema, {chunked0, chunked1});
+      auto u_schema =
+          schema({field("c0", dict_ty), field("c1", dict_ty), field("c2", dict_ty)});
+      auto u_table =
+          Table::Make(u_schema, {chunked0, std::make_shared<ChunkedArray>(c1_arr),
+                                 std::make_shared<ChunkedArray>(c2_arr)});
 
       write_options_.unify_dictionaries = true;
       ASSERT_OK_AND_ASSIGN(auto in_u, TableBatchReader(*u_table).ToRecordBatches());
-      RecordBatchVector out_u;
-      ASSERT_OK(RoundTripTable(in_u, &out_u));
-      CheckStatsConsistent();
+      ASSERT_OK_AND_ASSIGN(auto sink, io::BufferOutputStream::Create());
+      ASSERT_OK_AND_ASSIGN(auto u_writer, MakeFileWriter(sink, u_schema, write_options_));
+      ASSERT_OK(u_writer->WriteTable(*u_table));
+      ASSERT_OK(u_writer->Close());
+      EXPECT_EQ(u_writer->stats().num_dictionary_batches, 2);
+
+      ASSERT_OK_AND_ASSIGN(auto u_buf, sink->Finish());
+      auto u_reader_src = std::make_shared<io::BufferReader>(u_buf);
+      ASSERT_OK_AND_ASSIGN(auto u_reader, RecordBatchFileReader::Open(u_reader_src));
+      ASSERT_OK_AND_ASSIGN(auto out_u_table, u_reader->ToTable());
+      ASSERT_OK_AND_ASSIGN(auto out_u, TableBatchReader(*out_u_table).ToRecordBatches());
       CheckBatchesLogical(in_u, out_u);
-      EXPECT_EQ(write_stats_.num_dictionary_batches, 1);
       write_options_.unify_dictionaries = false;
     } else {
       // Changing field keeps its own dict_id while constant fields still deduplicate

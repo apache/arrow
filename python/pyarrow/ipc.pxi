@@ -261,9 +261,9 @@ cdef class IpcWriteOptions(_Weakrefable):
         the IPC stream format can support replacement dictionaries.
     deduplicate_dictionaries : bool, default False
         If true then calls to write_table (before any batches have been written)
-        will deduplicate identical dictionaries across fields so matching
-        dictionary fields share a single dictionary id in the schema and emit
-        the dictionary once.
+        will assign the same dictionary id to fields whose dictionaries share
+        the same memory buffers and device, emitting each distinct dictionary
+        once.
     """
     __slots__ = ()
 

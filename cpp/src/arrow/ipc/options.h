@@ -122,11 +122,10 @@ struct ARROW_EXPORT IpcWriteOptions {
 
   /// \brief Whether to deduplicate identical dictionaries across fields
   ///
-  /// When writing a Table before any record batches have been written, dictionary
-  /// fields with matching value types and identical dictionary contents will share
-  /// a single dictionary id in the schema and emit the dictionary once.
-  ///
-  /// Note that enabling this option has a runtime cost.
+  /// If true, RecordBatchWriter::WriteTable (before any record batch is written)
+  /// assigns a single dictionary id to fields whose dictionaries have matching value
+  /// types and share the same memory buffers and device, emitting each distinct
+  /// dictionary once.
   bool deduplicate_dictionaries = false;
 
   /// \brief Format version to use for IPC messages and their metadata.

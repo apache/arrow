@@ -699,11 +699,11 @@ def test_dictionary_delta(format_fixture):
 
 def test_deduplicate_dictionaries(format_fixture):
     shared_dict = pa.array([f"CCY_{i}" for i in range(50)])
-    shared_copy = pa.array([f"CCY_{i}" for i in range(50)])
+    distinct_copy = pa.array([f"CCY_{i}" for i in range(50)])
     other_dict = pa.array(["AAPL", "MSFT"])
 
     u0 = pa.DictionaryArray.from_arrays(pa.array([0, 1, None], pa.int32()), shared_dict)
-    u1 = pa.DictionaryArray.from_arrays(pa.array([2, 3], pa.int8()), shared_copy)
+    u1 = pa.DictionaryArray.from_arrays(pa.array([2, 3], pa.int8()), shared_dict)
     u2 = pa.DictionaryArray.from_arrays(pa.array([0], pa.int32()), other_dict)
     union_arr = pa.UnionArray.from_dense(
         pa.array([0, 1, 0, 2, 1, 0], pa.int8()),
@@ -712,7 +712,7 @@ def test_deduplicate_dictionaries(format_fixture):
         field_names=["c0", "c1", "other"],
     )
     top_col = pa.DictionaryArray.from_arrays(
-        pa.array([0, 1, 2, 3, 4, 5], pa.int16()), shared_copy
+        pa.array([0, 1, 2, 3, 4, 5], pa.int16()), shared_dict
     )
     table = pa.table({"top": top_col, "trades": union_arr})
 
@@ -740,6 +740,15 @@ def test_deduplicate_dictionaries(format_fixture):
     roundtrip.validate(full=True)
     assert roundtrip.equals(table)
     assert reader.stats.num_dictionary_batches == 2
+
+    t_copy = pa.table({
+        "a": pa.DictionaryArray.from_arrays(pa.array([0, 1], pa.int8()), shared_dict),
+        "b": pa.DictionaryArray.from_arrays(pa.array([1, 0], pa.int8()), distinct_copy),
+    })
+    sink_copy = pa.BufferOutputStream()
+    with format_fixture._get_writer(sink_copy, t_copy.schema) as writer:
+        writer.write_table(t_copy)
+        assert writer.stats.num_dictionary_batches == 2
 
 
 def test_envvar_set_legacy_ipc_format():
