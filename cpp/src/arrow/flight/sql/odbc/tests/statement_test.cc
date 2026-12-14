@@ -17,6 +17,7 @@
 #include "arrow/flight/sql/odbc/tests/odbc_test_suite.h"
 
 #include "arrow/flight/sql/odbc/odbc_impl/platform.h"
+#include "arrow/flight/sql/odbc/tests/blocking_flight_sql_server.h"
 
 #include <sql.h>
 #include <sqltypes.h>
@@ -2329,132 +2330,6 @@ TYPED_TEST(StatementTest, TestSQLCancelOnIdleStatement) {
 
 namespace {
 
-class BlockingDoGetFlightSqlServer;
-
-// Wraps a FlightDataStream so its first Next() call blocks until released.
-class BlockingFlightDataStream : public FlightDataStream {
- public:
-  BlockingFlightDataStream(std::unique_ptr<FlightDataStream> inner,
-                           BlockingDoGetFlightSqlServer* server)
-      : inner_(std::move(inner)), server_(server) {}
-
-  std::shared_ptr<Schema> schema() override { return inner_->schema(); }
-  arrow::Result<FlightPayload> GetSchemaPayload() override {
-    return inner_->GetSchemaPayload();
-  }
-  arrow::Result<FlightPayload> Next() override;
-  Status Close() override { return inner_->Close(); }
-
- private:
-  std::unique_ptr<FlightDataStream> inner_;
-  BlockingDoGetFlightSqlServer* server_;
-  bool blocked_once_ = false;
-};
-
-// A Flight SQL server, used only for `TestSQLCancelDuringFetch`,
-// that always returns the same single-row result and can withhold that
-// row until released.
-class BlockingDoGetFlightSqlServer : public FlightSqlServerBase {
- public:
-  static arrow::Result<std::shared_ptr<BlockingDoGetFlightSqlServer>> Create() {
-    return std::make_shared<BlockingDoGetFlightSqlServer>();
-  }
-
-  // The single-column schema every query returns, regardless of its SQL text.
-  static std::shared_ptr<Schema> RowSchema() { return schema({field("x", int32())}); }
-
-  // The next DoGetPreparedStatement() call blocks until ReleaseBlockedDoGet().
-  void ArmBlockOnNextDoGet() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    armed_ = true;
-  }
-
-  // Waits until the armed DoGet has reached the block point. Returns false on
-  // timeout.
-  bool WaitUntilDoGetBlocked(std::chrono::milliseconds timeout) {
-    std::unique_lock<std::mutex> lock(mutex_);
-    return cv_.wait_for(lock, timeout, [this] { return blocked_; });
-  }
-
-  // Releases a DoGet currently paused by the armed block. Safe to call even if
-  // nothing is blocked.
-  void ReleaseBlockedDoGet() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    released_ = true;
-    cv_.notify_all();
-  }
-
-  // SQLExecDirect() always prepares then executes, so only the prepared-statement
-  // RPCs below are ever used.
-  arrow::Result<ActionCreatePreparedStatementResult> CreatePreparedStatement(
-      const ServerCallContext& context,
-      const ActionCreatePreparedStatementRequest& request) override {
-    return ActionCreatePreparedStatementResult{RowSchema(), arrow::schema({}),
-                                               "single-row"};
-  }
-
-  Status ClosePreparedStatement(
-      const ServerCallContext& context,
-      const ActionClosePreparedStatementRequest& request) override {
-    return Status::OK();
-  }
-
-  arrow::Result<std::unique_ptr<FlightInfo>> GetFlightInfoPreparedStatement(
-      const ServerCallContext& context, const PreparedStatementQuery& command,
-      const FlightDescriptor& descriptor) override {
-    std::vector<FlightEndpoint> endpoints{
-        FlightEndpoint{Ticket{descriptor.cmd}, {}, std::nullopt, ""}};
-    ARROW_ASSIGN_OR_RAISE(
-        auto info, FlightInfo::Make(*RowSchema(), descriptor, endpoints, 1, -1, false));
-    return std::make_unique<FlightInfo>(std::move(info));
-  }
-
-  arrow::Result<std::unique_ptr<FlightDataStream>> DoGetPreparedStatement(
-      const ServerCallContext& context, const PreparedStatementQuery& command) override {
-    auto batch = RecordBatchFromJSON(RowSchema(), "[[1]]");
-    ARROW_ASSIGN_OR_RAISE(auto reader,
-                          arrow::RecordBatchReader::Make({batch}, RowSchema()));
-    std::unique_ptr<FlightDataStream> stream =
-        std::make_unique<RecordBatchStream>(reader);
-
-    bool should_block;
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      should_block = armed_;
-      armed_ = false;
-    }
-    if (!should_block) {
-      return stream;
-    }
-    return std::make_unique<BlockingFlightDataStream>(std::move(stream), this);
-  }
-
-  // Called by BlockingFlightDataStream's first Next() call.
-  void BlockUntilReleased() {
-    std::unique_lock<std::mutex> lock(mutex_);
-    blocked_ = true;
-    cv_.notify_all();
-    cv_.wait(lock, [this] { return released_; });
-    blocked_ = false;
-    released_ = false;
-  }
-
- private:
-  std::mutex mutex_;
-  std::condition_variable cv_;
-  bool armed_ = false;
-  bool blocked_ = false;
-  bool released_ = false;
-};
-
-arrow::Result<FlightPayload> BlockingFlightDataStream::Next() {
-  if (!blocked_once_) {
-    blocked_once_ = true;
-    server_->BlockUntilReleased();
-  }
-  return inner_->Next();
-}
-
 // Regression test for GH-55790: SQLCancel must be safe to call from another thread
 // and must stop an in-progress fetch promptly. The mock and remote fixtures below
 // checks its own captured SQLSTATE.
@@ -2536,42 +2411,46 @@ void RunSQLCancelDuringFetchTest(SQLHSTMT stmt, std::string* captured_error_stat
 }
 }  // namespace
 
-// This mock test uses its own dedicated, blockable server, so SQLCancel() always
-// occurs during an actively running fetch, and HY008 is the only possible value.
-TEST_F(StatementMockTest, TestSQLCancelDuringFetch) {
-  ASSERT_OK_AND_ASSIGN(auto location, Location::ForGrpcTcp("0.0.0.0", 0));
-  arrow::flight::FlightServerOptions options(location);
-  ASSERT_OK_AND_ASSIGN(auto server, BlockingDoGetFlightSqlServer::Create());
-  ASSERT_OK(server->Init(options));
-  struct ShutdownServerOnExit {
-    BlockingDoGetFlightSqlServer* server;
-    ~ShutdownServerOnExit() {
-      EXPECT_OK(server->Shutdown());
-      EXPECT_OK(server->Wait());
-    }
-  } shutdown_server_on_exit{server.get()};
+// A dedicated blockable Flight SQL server.
+// Starts the server, connects, and allocates the statement in SetUp(); TearDown()
+// releases any blocked fetch before freeing the statement, disconnecting, and
+// shutting the server down, so a stream that is still blocked when a test fails
+// never makes SQLFreeHandle() hang joining its producer.
+//
+// Future GH-55800 tests can reuse this fixture.
+class StatementBlockingServerTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    ASSERT_OK_AND_ASSIGN(auto location, Location::ForGrpcTcp("0.0.0.0", 0));
+    arrow::flight::FlightServerOptions options(location);
+    ASSERT_OK_AND_ASSIGN(server_, BlockingDoGetFlightSqlServer::Create());
+    ASSERT_OK(server_->Init(options));
 
-  std::string connect_str =
-      "driver={Apache Arrow Flight SQL ODBC Driver};HOST=localhost;port=" +
-      std::to_string(server->port()) + ";useEncryption=false;UseWideChar=true;";
+    std::string connect_str =
+        "driver={Apache Arrow Flight SQL ODBC Driver};HOST=localhost;port=" +
+        std::to_string(server_->port()) + ";useEncryption=false;UseWideChar=true;";
+    ASSERT_NO_FATAL_FAILURE(ODBCTestBase::Connect(connect_str, env, conn));
+    ASSERT_EQ(SQL_SUCCESS, SQLAllocHandle(SQL_HANDLE_STMT, conn, &stmt));
+  }
 
+  void TearDown() override {
+    server_->ReleaseBlockedFetch();
+    SQLFreeHandle(SQL_HANDLE_STMT, stmt);
+    ODBCTestBase::Disconnect(env, conn);
+    EXPECT_OK(server_->Shutdown());
+    EXPECT_OK(server_->Wait());
+  }
+
+  std::shared_ptr<BlockingDoGetFlightSqlServer> server_;
   SQLHENV env = SQL_NULL_HENV;
   SQLHDBC conn = SQL_NULL_HDBC;
-  ASSERT_NO_FATAL_FAILURE(ODBCTestBase::Connect(connect_str, env, conn));
-  struct DisconnectOnExit {
-    SQLHENV& env;
-    SQLHDBC& conn;
-    ~DisconnectOnExit() { ODBCTestBase::Disconnect(env, conn); }
-  } disconnect_on_exit{env, conn};
-
   SQLHSTMT stmt = SQL_NULL_HSTMT;
-  ASSERT_EQ(SQL_SUCCESS, SQLAllocHandle(SQL_HANDLE_STMT, conn, &stmt));
-  struct FreeStmtOnExit {
-    SQLHSTMT stmt;
-    ~FreeStmtOnExit() { SQLFreeHandle(SQL_HANDLE_STMT, stmt); }
-  } free_stmt_on_exit{stmt};
+};
 
-  server->ArmBlockOnNextDoGet();
+// This mock test uses its own dedicated, blockable server, so SQLCancel() always
+// occurs during an actively running fetch, and HY008 is the only possible value.
+TEST_F(StatementBlockingServerTest, TestSQLCancelDuringFetch) {
+  server_->ArmBlockOnNextFetch();
 
   ASSIGN_SQLWCHAR_ARR_AND_LEN(wsql, L"SELECT 1;");
   ASSERT_EQ(SQL_SUCCESS, SQLExecDirect(stmt, wsql, wsql_len))
@@ -2602,19 +2481,41 @@ TEST_F(StatementMockTest, TestSQLCancelDuringFetch) {
     BlockingDoGetFlightSqlServer* server;
     std::thread& t;
     ~ReleaseAndJoinOnExit() {
-      server->ReleaseBlockedDoGet();
+      server->ReleaseBlockedFetch();
       if (t.joinable()) {
         t.join();
       }
     }
-  } release_and_join_on_exit{server.get(), fetch_thread};
+  } release_and_join_on_exit{server_.get(), fetch_thread};
 
   // Confirm no row has been delivered yet and SQLFetch() has been dispatched.
-  ASSERT_TRUE(server->WaitUntilDoGetBlocked(std::chrono::seconds(10)))
-      << "Mock server never reached the DoGet() block point";
+  ASSERT_TRUE(server_->WaitUntilFetchBlocked(std::chrono::seconds(10)))
+      << "Mock server never reached the fetch block point";
   while (!fetch_started.load()) {
     std::this_thread::yield();
   }
+
+  // A regression that prevents `SQLCancel()` from waking the blocked producer
+  // could hang this test forever. The test would hold `cancel_mutex` while the server
+  // waits in `BlockUntilReleased()`, and the release would never run because it comes
+  // after the loop. The watchdog prevents this: if cancellation does not stop the
+  // fetch before the timeout, it fails the test and releases the blocked fetch so
+  // cleanup can finish.
+  std::mutex watchdog_mutex;
+  std::condition_variable watchdog_cv;
+  bool cancel_loop_done = false;
+  std::thread watchdog_thread([&]() {
+    std::unique_lock<std::mutex> lock(watchdog_mutex);
+    if (!watchdog_cv.wait_for(lock, std::chrono::seconds(15),
+                              [&] { return cancel_loop_done; })) {
+      ADD_FAILURE() << "SQLCancel() never interrupted the fetch within the timeout";
+      server_->ReleaseBlockedFetch();
+    }
+  });
+  struct JoinWatchdogOnExit {
+    std::thread& t;
+    ~JoinWatchdogOnExit() { t.join(); }
+  } join_watchdog_on_exit{watchdog_thread};
 
   // `fetch_in_progress_` may not be set yet, so retry until `SQLCancel()`
   // interrupts the fetch. Each attempt holds `cancel_mutex`, keeping it
@@ -2630,7 +2531,13 @@ TEST_F(StatementMockTest, TestSQLCancelDuringFetch) {
     std::this_thread::yield();
   }
 
-  server->ReleaseBlockedDoGet();
+  {
+    std::lock_guard<std::mutex> lock(watchdog_mutex);
+    cancel_loop_done = true;
+  }
+  watchdog_cv.notify_all();
+
+  server_->ReleaseBlockedFetch();
   fetch_thread.join();
 
   ASSERT_EQ(SQL_ERROR, final_rc.load());
