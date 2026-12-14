@@ -340,7 +340,7 @@ def write_to_dataset(
     partition_cols: Iterable[str] | None = None,
     filesystem: _SupportedFileSystem | str | None = None,
     schema: Schema | None = None,
-    partitioning: Partitioning | list[str] | None = None,
+    partitioning: Partitioning | list[str] | tuple[str, ...] | None = None,
     basename_template: str | None = None,
     use_threads: bool | None = None,
     file_visitor: Callable[[WrittenFile], object] | None = None,
