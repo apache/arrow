@@ -1,0 +1,128 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+name: PR Triage
+
+on:
+  schedule:
+    - cron: '17 22 * * *'
+  workflow_dispatch:
+
+permissions:
+  issues: read
+  pull-requests: write
+
+concurrency:
+  group: pr-triage
+  cancel-in-progress: false
+
+jobs:
+  check_pull_requests:
+    if: github.repository == 'apache/arrow'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const pendingLabel = "Status: pending";
+            const acceptedLabel = "Status: accepted";
+
+            // Retrieve all open issues awaiting triage.
+            const issues = await github.paginate(
+              github.rest.issues.listForRepo,
+              {
+                ...context.repo,
+                state: "open",
+                labels: pendingLabel,
+                per_page: 100
+              }
+            );
+
+            const pendingIssues = new Set(
+              issues
+                .filter(issue => !issue.pull_request)
+                .map(issue => issue.number)
+            );
+
+            if (pendingIssues.size === 0) {
+              return;
+            }
+
+            // Retrieve all open pull requests.
+            const pulls = await github.paginate(
+              github.rest.pulls.list,
+              {
+                ...context.repo,
+                state: "open",
+                per_page: 100
+              }
+            );
+
+            for (const pr of pulls) {
+              // Read the issue reference populated by Boring Cyborg.
+              // Support both complete and partial fixes.
+              const match = (pr.body || "").match(
+                /^[ \t]*\*[ \t]+GitHub Issue:[ \t]+(?:Closes|Refs)[ \t]+#(\d+)\b/im
+              );
+
+              if (!match) {
+                continue;
+              }
+
+              const issueNumber = Number(match[1]);
+
+              if (!pendingIssues.has(issueNumber)) {
+                continue;
+              }
+
+              // Check whether the issue has been accepted
+              // since retrieving the pending issues.
+              const { data: issue } =
+                await github.rest.issues.get({
+                  ...context.repo,
+                  issue_number: issueNumber
+                });
+
+              const labels = issue.labels.map(label => label.name);
+
+              if (issue.state !== "open" ||
+                  !labels.includes(pendingLabel) ||
+                  labels.includes(acceptedLabel)) {
+                continue;
+              }
+
+              await github.rest.issues.createComment({
+                ...context.repo,
+                issue_number: pr.number,
+                body: [
+                  "Thank you for your contribution!",
+                  `The associated issue #${issueNumber} is still awaiting triage. Please wait until the issue is labelled \`${acceptedLabel}\` before working on it.`,
+                  "This pull request can be reopened once the issue has been accepted."
+                ].join("\n\n")
+              });
+
+              await github.rest.pulls.update({
+                ...context.repo,
+                pull_number: pr.number,
+                state: "closed"
+              });
+
+              core.info(
+                `Closed PR #${pr.number} for pending issue #${issueNumber}`
+              );
+            }
