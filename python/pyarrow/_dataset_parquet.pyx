@@ -1021,8 +1021,8 @@ cdef class ParquetFactoryOptions(_Weakrefable):
         data. If this flag is set construction of a ParquetDatasetFactory will
         raise an error if ColumnChunk data is not resident in a single file.
     restrict_column_chunk_paths : bool, default True
-        Ensure that ColumnChunk paths don't point to arbitrary filesystem
-        locations.
+        Ensure that ColumnChunk paths don't point to locations outside the
+        dataset base directory.
         Warning: this option should only be disabled if the data comes from a
         trusted source.
     """

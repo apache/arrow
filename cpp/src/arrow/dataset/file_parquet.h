@@ -324,7 +324,8 @@ struct ParquetFactoryOptions {
   /// data is not resident in a single file.
   bool validate_column_chunk_paths = false;
 
-  /// Ensure that ColumnChunk paths don't point to arbitrary filesystem locations.
+  /// Ensure that ColumnChunk paths don't point to locations outside the dataset
+  /// base directory.
   ///
   /// Warning: this option should only be disabled if the data comes from a
   /// trusted source.

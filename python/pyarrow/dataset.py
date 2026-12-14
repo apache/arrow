@@ -546,8 +546,8 @@ def parquet_dataset(metadata_path, schema=None, filesystem=None, format=None,
         The ignored files will still be part of the Dataset, but will not
         have partition information.
     restrict_column_chunk_paths : bool, default True
-        Ensure that ColumnChunk paths don't point to arbitrary filesystem
-        locations.
+        Ensure that ColumnChunk paths don't point to locations outside the
+        dataset base directory.
         Warning: this option should only be disabled if the data comes from a
         trusted source.
 
