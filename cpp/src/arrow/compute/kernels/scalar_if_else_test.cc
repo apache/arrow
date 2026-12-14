@@ -4043,10 +4043,9 @@ TEST(TestChooseKernel, RejectIncompatibleValueTypes) {
 
   CheckDispatchExactFails(
       "choose", {int64(), timestamp(TimeUnit::SECOND), timestamp(TimeUnit::MILLI)});
-  CheckDispatchExactFails("choose",
-                          {int64(), fixed_size_binary(2), fixed_size_binary(3)});
+  CheckDispatchFails("choose", {int64(), fixed_size_binary(2), fixed_size_binary(3)});
   CheckDispatchExact("choose", {int64(), fixed_size_binary(2), fixed_size_binary(2)});
-  CheckDispatchExactFails("choose", {int64(), decimal128(3, 2), decimal128(4, 3)});
+  CheckDispatchFails("choose", {int64(), decimal128(3, 2), decimal128(4, 3)});
 
   CheckDispatchFails("choose", {int64(), timestamp(TimeUnit::SECOND, "UTC"),
                                 timestamp(TimeUnit::SECOND, "Asia/Tokyo")});
