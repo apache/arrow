@@ -16,7 +16,7 @@
 # under the License.
 
 from collections.abc import Iterable
-from typing import Any, TypedDict
+from typing import Any, ClassVar, TypedDict
 
 from ._compute import Expression
 from ._dataset import (
@@ -89,6 +89,7 @@ class _NameStats(TypedDict):
     max: Any
 
 class RowGroupInfo:
+    __hash__: ClassVar[None]  # type: ignore[assignment]
     id: int
     metadata: RowGroupMetaData
     schema: Schema
@@ -123,6 +124,7 @@ class ParquetFileFragment(FileFragment):
     ) -> ParquetFileFragment: ...
 
 class ParquetReadOptions(_Weakrefable):
+    __hash__: ClassVar[None]  # type: ignore[assignment]
     dictionary_columns: set[str]
 
     def __init__(

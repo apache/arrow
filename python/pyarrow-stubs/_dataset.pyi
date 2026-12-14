@@ -18,6 +18,7 @@
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import (
     Any,
+    ClassVar,
     Literal,
     NamedTuple,
     Self,
@@ -26,7 +27,7 @@ from typing import (
 
 from _typeshed import StrPath
 
-from . import _json, _parquet, csv, lib
+from . import _json, _parquet, csv
 from ._acero import ExecNodeOptions
 from ._fs import FileInfo, FileSelector, FileSystem
 from ._stubs_typing import (
@@ -39,13 +40,23 @@ from ._stubs_typing import (
 )
 from .compute import Expression
 from .ipc import IpcWriteOptions, RecordBatchReader
+from .lib import (
+    Array,
+    Buffer,
+    MemoryPool,
+    NativeFile,
+    RecordBatch,
+    Schema,
+    Table,
+    _Weakrefable,
+)
 
 _Columns: TypeAlias = list[str] | dict[str, Expression]
 
-class Dataset(lib._Weakrefable):
+class Dataset(_Weakrefable):
     @property
     def partition_expression(self) -> Expression: ...
-    def replace_schema(self, schema: lib.Schema) -> Self: ...
+    def replace_schema(self, schema: Schema) -> Self: ...
     def get_fragments(self, filter: Expression | None = None) -> Iterator[Fragment]: ...
     def scanner(
         self,
@@ -57,7 +68,7 @@ class Dataset(lib._Weakrefable):
         fragment_scan_options: FragmentScanOptions | None = None,
         use_threads: bool = True,
         cache_metadata: bool = True,
-        memory_pool: lib.MemoryPool | None = None,
+        memory_pool: MemoryPool | None = None,
     ) -> Scanner: ...
     def to_batches(
         self,
@@ -69,8 +80,8 @@ class Dataset(lib._Weakrefable):
         fragment_scan_options: FragmentScanOptions | None = None,
         use_threads: bool = True,
         cache_metadata: bool = True,
-        memory_pool: lib.MemoryPool | None = None,
-    ) -> Iterator[lib.RecordBatch]: ...
+        memory_pool: MemoryPool | None = None,
+    ) -> Iterator[RecordBatch]: ...
     def to_table(
         self,
         columns: _Columns | None = None,
@@ -81,8 +92,8 @@ class Dataset(lib._Weakrefable):
         fragment_scan_options: FragmentScanOptions | None = None,
         use_threads: bool = True,
         cache_metadata: bool = True,
-        memory_pool: lib.MemoryPool | None = None,
-    ) -> lib.Table: ...
+        memory_pool: MemoryPool | None = None,
+    ) -> Table: ...
     def take(
         self,
         indices: Indices,
@@ -94,8 +105,8 @@ class Dataset(lib._Weakrefable):
         fragment_scan_options: FragmentScanOptions | None = None,
         use_threads: bool = True,
         cache_metadata: bool = True,
-        memory_pool: lib.MemoryPool | None = None,
-    ) -> lib.Table: ...
+        memory_pool: MemoryPool | None = None,
+    ) -> Table: ...
     def head(
         self,
         num_rows: int,
@@ -107,8 +118,8 @@ class Dataset(lib._Weakrefable):
         fragment_scan_options: FragmentScanOptions | None = None,
         use_threads: bool = True,
         cache_metadata: bool = True,
-        memory_pool: lib.MemoryPool | None = None,
-    ) -> lib.Table: ...
+        memory_pool: MemoryPool | None = None,
+    ) -> Table: ...
     def count_rows(
         self,
         filter: Expression | None = None,
@@ -118,10 +129,10 @@ class Dataset(lib._Weakrefable):
         fragment_scan_options: FragmentScanOptions | None = None,
         use_threads: bool = True,
         cache_metadata: bool = True,
-        memory_pool: lib.MemoryPool | None = None,
+        memory_pool: MemoryPool | None = None,
     ) -> int: ...
     @property
-    def schema(self) -> lib.Schema: ...
+    def schema(self) -> Schema: ...
     def filter(self, expression: Expression) -> Self: ...
     def sort_by(
         self,
@@ -150,18 +161,18 @@ class Dataset(lib._Weakrefable):
     ) -> InMemoryDataset: ...
 
 _InMemorySource: TypeAlias = (
-    lib.Table
-    | lib.RecordBatch
-    | lib.RecordBatchReader
-    | list[lib.Table]
-    | list[lib.RecordBatch]
-    | list[lib.Table | lib.RecordBatch]
-    | tuple[lib.Table | lib.RecordBatch, ...]
+    Table
+    | RecordBatch
+    | RecordBatchReader
+    | list[Table]
+    | list[RecordBatch]
+    | list[Table | RecordBatch]
+    | tuple[Table | RecordBatch, ...]
 )
 
 class InMemoryDataset(Dataset):
     def __init__(
-        self, source: _InMemorySource, schema: lib.Schema | None = None
+        self, source: _InMemorySource, schema: Schema | None = None
     ) -> None: ...
 
 class FilteredDataset(Dataset):
@@ -172,7 +183,7 @@ class FilteredDataset(Dataset):
     def filter_expression(self) -> Expression: ...
 
 class UnionDataset(Dataset):
-    def __init__(self, schema: lib.Schema, children: Iterable[Dataset]) -> None: ...
+    def __init__(self, schema: Schema, children: Iterable[Dataset]) -> None: ...
     @property
     def children(self) -> list[Dataset]: ...
 
@@ -180,7 +191,7 @@ class FileSystemDataset(Dataset):
     def __init__(
         self,
         fragments: Iterable[FileFragment],
-        schema: lib.Schema,
+        schema: Schema,
         format: FileFormat,
         filesystem: FileSystem | None = None,
         root_partition: Expression | None = None,
@@ -189,7 +200,7 @@ class FileSystemDataset(Dataset):
     def from_paths(
         cls,
         paths: list[str],
-        schema: lib.Schema,
+        schema: Schema,
         format: FileFormat,
         filesystem: FileSystem,
         partitions: list[Expression] | None = None,
@@ -204,20 +215,21 @@ class FileSystemDataset(Dataset):
     @property
     def format(self) -> FileFormat: ...
 
-class FileWriteOptions(lib._Weakrefable):
+class FileWriteOptions(_Weakrefable):
     @property
     def format(self) -> FileFormat: ...
 
-class FileFormat(lib._Weakrefable):
+class FileFormat(_Weakrefable):
+    __hash__: ClassVar[None]  # type: ignore[assignment]
     default_fragment_scan_options: FragmentScanOptions | None
     def inspect(
         self,
-        file: Source | lib.NativeFile,
+        file: Source | NativeFile,
         filesystem: FileSystem | None = None,
-    ) -> lib.Schema: ...
+    ) -> Schema: ...
     def make_fragment(
         self,
-        file: Source | lib.NativeFile,
+        file: Source | NativeFile,
         filesystem: FileSystem | None = None,
         partition_expression: Expression | None = None,
         *,
@@ -227,14 +239,14 @@ class FileFormat(lib._Weakrefable):
     @property
     def default_extname(self) -> str: ...
 
-class Fragment(lib._Weakrefable):
+class Fragment(_Weakrefable):
     @property
-    def physical_schema(self) -> lib.Schema: ...
+    def physical_schema(self) -> Schema: ...
     @property
     def partition_expression(self) -> Expression: ...
     def scanner(
         self,
-        schema: lib.Schema | None = None,
+        schema: Schema | None = None,
         columns: _Columns | None = None,
         filter: Expression | None = None,
         batch_size: int = ...,
@@ -243,11 +255,11 @@ class Fragment(lib._Weakrefable):
         fragment_scan_options: FragmentScanOptions | None = None,
         use_threads: bool = True,
         cache_metadata: bool = True,
-        memory_pool: lib.MemoryPool | None = None,
+        memory_pool: MemoryPool | None = None,
     ) -> Scanner: ...
     def to_batches(
         self,
-        schema: lib.Schema | None = None,
+        schema: Schema | None = None,
         columns: _Columns | None = None,
         filter: Expression | None = None,
         batch_size: int = ...,
@@ -256,11 +268,11 @@ class Fragment(lib._Weakrefable):
         fragment_scan_options: FragmentScanOptions | None = None,
         use_threads: bool = True,
         cache_metadata: bool = True,
-        memory_pool: lib.MemoryPool | None = None,
-    ) -> Iterator[lib.RecordBatch]: ...
+        memory_pool: MemoryPool | None = None,
+    ) -> Iterator[RecordBatch]: ...
     def to_table(
         self,
-        schema: lib.Schema | None = None,
+        schema: Schema | None = None,
         columns: _Columns | None = None,
         filter: Expression | None = None,
         batch_size: int = ...,
@@ -269,8 +281,8 @@ class Fragment(lib._Weakrefable):
         fragment_scan_options: FragmentScanOptions | None = None,
         use_threads: bool = True,
         cache_metadata: bool = True,
-        memory_pool: lib.MemoryPool | None = None,
-    ) -> lib.Table: ...
+        memory_pool: MemoryPool | None = None,
+    ) -> Table: ...
     def take(
         self,
         indices: Indices,
@@ -282,8 +294,8 @@ class Fragment(lib._Weakrefable):
         fragment_scan_options: FragmentScanOptions | None = None,
         use_threads: bool = True,
         cache_metadata: bool = True,
-        memory_pool: lib.MemoryPool | None = None,
-    ) -> lib.Table: ...
+        memory_pool: MemoryPool | None = None,
+    ) -> Table: ...
     def head(
         self,
         num_rows: int,
@@ -295,8 +307,8 @@ class Fragment(lib._Weakrefable):
         fragment_scan_options: FragmentScanOptions | None = None,
         use_threads: bool = True,
         cache_metadata: bool = True,
-        memory_pool: lib.MemoryPool | None = None,
-    ) -> lib.Table: ...
+        memory_pool: MemoryPool | None = None,
+    ) -> Table: ...
     def count_rows(
         self,
         filter: Expression | None = None,
@@ -306,7 +318,7 @@ class Fragment(lib._Weakrefable):
         fragment_scan_options: FragmentScanOptions | None = None,
         use_threads: bool = True,
         cache_metadata: bool = True,
-        memory_pool: lib.MemoryPool | None = None,
+        memory_pool: MemoryPool | None = None,
     ) -> int: ...
 
 class FilteredFragment(Fragment):
@@ -316,17 +328,18 @@ class FilteredFragment(Fragment):
     def filter_expression(self) -> Expression: ...
 
 class FileFragment(Fragment):
-    def open(self) -> lib.NativeFile: ...
+    def open(self) -> NativeFile: ...
     @property
     def path(self) -> str: ...
     @property
     def filesystem(self) -> FileSystem | None: ...
     @property
-    def buffer(self) -> lib.Buffer | None: ...
+    def buffer(self) -> Buffer | None: ...
     @property
     def format(self) -> FileFormat: ...
 
-class FragmentScanOptions(lib._Weakrefable):
+class FragmentScanOptions(_Weakrefable):
+    __hash__: ClassVar[None]  # type: ignore[assignment]
     @property
     def type_name(self) -> str: ...
 
@@ -397,13 +410,14 @@ class JsonFragmentScanOptions(FragmentScanOptions):
     ) -> None: ...
     def equals(self, other: JsonFragmentScanOptions) -> bool: ...
 
-class Partitioning(lib._Weakrefable):
+class Partitioning(_Weakrefable):
+    __hash__: ClassVar[None]  # type: ignore[assignment]
     def parse(self, path: str) -> Expression: ...
     def format(self, expr: Expression) -> tuple[str, str]: ...
     @property
-    def schema(self) -> lib.Schema: ...
+    def schema(self) -> Schema: ...
 
-class PartitioningFactory(lib._Weakrefable):
+class PartitioningFactory(_Weakrefable):
     @property
     def type_name(self) -> str: ...
 
@@ -417,21 +431,21 @@ class DirectoryPartitioning(KeyValuePartitioning):
         field_names: list[str] | None = None,
         infer_dictionary: bool = False,
         max_partition_dictionary_size: int = 0,
-        schema: lib.Schema | None = None,
+        schema: Schema | None = None,
         segment_encoding: Literal["uri", "none"] = "uri",
     ) -> PartitioningFactory: ...
     def __init__(
         self,
-        schema: lib.Schema,
-        dictionaries: dict[str, lib.Array] | None = None,
+        schema: Schema,
+        dictionaries: dict[str, Array] | None = None,
         segment_encoding: Literal["uri", "none"] = "uri",
     ) -> None: ...
 
 class HivePartitioning(KeyValuePartitioning):
     def __init__(
         self,
-        schema: lib.Schema,
-        dictionaries: dict[str, lib.Array] | None = None,
+        schema: Schema,
+        dictionaries: dict[str, Array] | None = None,
         null_fallback: str = "__HIVE_DEFAULT_PARTITION__",
         segment_encoding: Literal["uri", "none"] = "uri",
     ) -> None: ...
@@ -440,37 +454,37 @@ class HivePartitioning(KeyValuePartitioning):
         infer_dictionary: bool = False,
         max_partition_dictionary_size: int = 0,
         null_fallback: str = "__HIVE_DEFAULT_PARTITION__",
-        schema: lib.Schema | None = None,
+        schema: Schema | None = None,
         segment_encoding: Literal["uri", "none"] = "uri",
     ) -> PartitioningFactory: ...
 
 class FilenamePartitioning(KeyValuePartitioning):
     def __init__(
         self,
-        schema: lib.Schema,
-        dictionaries: dict[str, lib.Array] | None = None,
+        schema: Schema,
+        dictionaries: dict[str, Array] | None = None,
         segment_encoding: Literal["uri", "none"] = "uri",
     ) -> None: ...
     @staticmethod
     def discover(
         field_names: list[str] | None = None,
         infer_dictionary: bool = False,
-        schema: lib.Schema | None = None,
+        schema: Schema | None = None,
         segment_encoding: Literal["uri", "none"] = "uri",
     ) -> PartitioningFactory: ...
 
-class DatasetFactory(lib._Weakrefable):
+class DatasetFactory(_Weakrefable):
     root_partition: Expression
-    def finish(self, schema: lib.Schema | None = None) -> Dataset: ...
+    def finish(self, schema: Schema | None = None) -> Dataset: ...
     def inspect(
         self,
         *,
         promote_options: str = "default",
         fragments: int | None = None,
-    ) -> lib.Schema: ...
-    def inspect_schemas(self) -> list[lib.Schema]: ...
+    ) -> Schema: ...
+    def inspect_schemas(self) -> list[Schema]: ...
 
-class FileSystemFactoryOptions(lib._Weakrefable):
+class FileSystemFactoryOptions(_Weakrefable):
     @property
     def partitioning(self) -> Partitioning | None: ...
     @partitioning.setter
@@ -507,19 +521,19 @@ class FileSystemDatasetFactory(DatasetFactory):
 class UnionDatasetFactory(DatasetFactory):
     def __init__(self, factories: list[DatasetFactory]) -> None: ...
 
-class RecordBatchIterator(lib._Weakrefable):
+class RecordBatchIterator(_Weakrefable):
     def __iter__(self) -> Self: ...
-    def __next__(self) -> lib.RecordBatch: ...
+    def __next__(self) -> RecordBatch: ...
 
 class TaggedRecordBatch(NamedTuple):
-    record_batch: lib.RecordBatch
+    record_batch: RecordBatch
     fragment: Fragment
 
-class TaggedRecordBatchIterator(lib._Weakrefable):
+class TaggedRecordBatchIterator(_Weakrefable):
     def __iter__(self) -> Self: ...
     def __next__(self) -> TaggedRecordBatch: ...
 
-class Scanner(lib._Weakrefable):
+class Scanner(_Weakrefable):
     @staticmethod
     def from_dataset(
         dataset: Dataset,
@@ -532,13 +546,13 @@ class Scanner(lib._Weakrefable):
         fragment_scan_options: FragmentScanOptions | None = None,
         use_threads: bool = True,
         cache_metadata: bool = True,
-        memory_pool: lib.MemoryPool | None = None,
+        memory_pool: MemoryPool | None = None,
     ) -> Scanner: ...
     @staticmethod
     def from_fragment(
         fragment: Fragment,
         *,
-        schema: lib.Schema | None = None,
+        schema: Schema | None = None,
         columns: _Columns | None = None,
         filter: Expression | None = None,
         batch_size: int = ...,
@@ -547,13 +561,13 @@ class Scanner(lib._Weakrefable):
         fragment_scan_options: FragmentScanOptions | None = None,
         use_threads: bool = True,
         cache_metadata: bool = True,
-        memory_pool: lib.MemoryPool | None = None,
+        memory_pool: MemoryPool | None = None,
     ) -> Scanner: ...
     @staticmethod
     def from_batches(
-        source: Iterable[lib.RecordBatch] | RecordBatchReader | SupportsArrowStream,
+        source: Iterable[RecordBatch] | RecordBatchReader | SupportsArrowStream,
         *,
-        schema: lib.Schema | None = None,
+        schema: Schema | None = None,
         columns: _Columns | None = None,
         filter: Expression | None = None,
         batch_size: int = ...,
@@ -562,23 +576,23 @@ class Scanner(lib._Weakrefable):
         fragment_scan_options: FragmentScanOptions | None = None,
         use_threads: bool = True,
         cache_metadata: bool = True,
-        memory_pool: lib.MemoryPool | None = None,
+        memory_pool: MemoryPool | None = None,
     ) -> Scanner: ...
     @property
-    def dataset_schema(self) -> lib.Schema: ...
+    def dataset_schema(self) -> Schema: ...
     @property
-    def projected_schema(self) -> lib.Schema: ...
-    def to_batches(self) -> Iterator[lib.RecordBatch]: ...
+    def projected_schema(self) -> Schema: ...
+    def to_batches(self) -> Iterator[RecordBatch]: ...
     def scan_batches(self) -> TaggedRecordBatchIterator: ...
-    def to_table(self) -> lib.Table: ...
-    def take(self, indices: Indices) -> lib.Table: ...
-    def head(self, num_rows: int) -> lib.Table: ...
+    def to_table(self) -> Table: ...
+    def take(self, indices: Indices) -> Table: ...
+    def head(self, num_rows: int) -> Table: ...
     def count_rows(self) -> int: ...
     def to_reader(self) -> RecordBatchReader: ...
 
 def get_partition_keys(partition_expression: Expression) -> dict[str, Any]: ...
 
-class WrittenFile(lib._Weakrefable):
+class WrittenFile(_Weakrefable):
     path: str
     metadata: _parquet.FileMetaData | None
     size: int

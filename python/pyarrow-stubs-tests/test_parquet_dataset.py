@@ -16,6 +16,7 @@
 # under the License.
 
 import io
+from collections.abc import Hashable
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any
 
@@ -236,6 +237,8 @@ def test_partitioning() -> None:
     check(assert_type(options.partitioning, ds.Partitioning | None), type(None))
     if TYPE_CHECKING:
         ds.partitioning(flavor="invalid")  # type: ignore[call-overload]
+        # Partitioning defines __eq__ without __hash__
+        _: Hashable = partitioning  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
 
 
 def test_encryption() -> None:
