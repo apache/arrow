@@ -16,7 +16,7 @@
 # under the License.
 
 from collections.abc import Hashable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -111,3 +111,30 @@ def test_flight_invalid_usage() -> None:
         flight.Action("type", None)  # type: ignore[arg-type]
         _: Hashable = flight.Ticket(b"ticket")  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
         flight.RecordBatchStream(None)  # type: ignore[arg-type]
+
+
+def test_cuda() -> None:
+    # The cuda calls need a GPU, so these checks are static only.
+    if TYPE_CHECKING:
+        import pyarrow.cuda as cuda
+
+        class _DeviceArray:
+            @property
+            def __cuda_array_interface__(self) -> dict[str, Any]:
+                return {}
+
+        def _use(
+            ctx: cuda.Context, cbuf: cuda.CudaBuffer, writer: cuda.BufferWriter
+        ) -> None:
+            assert_type(ctx.buffer_from_data(memoryview(b"data")), cuda.CudaBuffer)
+            assert_type(ctx.foreign_buffer(0, 0, base=object()), cuda.CudaBuffer)
+            assert_type(cbuf.copy_from_host(bytearray(b"data")), int)
+            writer.writeat(0, b"data")
+            assert_type(writer.seek(0), int)
+            assert_type(ctx.buffer_from_object(cbuf), cuda.CudaBuffer)
+            assert_type(ctx.buffer_from_object(_DeviceArray()), cuda.CudaBuffer)
+
+            ctx.buffer_from_data([1, 2, 3])  # type: ignore[arg-type]
+            cbuf.copy_from_host([1, 2, 3])  # type: ignore[arg-type]
+            writer.writeat(0, [1, 2, 3])  # type: ignore[arg-type]
+            ctx.buffer_from_object([1, 2, 3])  # type: ignore[arg-type]
