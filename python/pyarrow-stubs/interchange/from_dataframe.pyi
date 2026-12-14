@@ -19,7 +19,7 @@ from typing import Any, Protocol, TypeAlias
 
 from pyarrow.lib import Array, Buffer, DataType, DictionaryArray, RecordBatch, Table
 
-from .column import (
+from pyarrow.interchange.column import (
     ColumnBuffers,
     ColumnNullType,
     Dtype,

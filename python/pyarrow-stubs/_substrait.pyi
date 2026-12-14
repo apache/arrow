@@ -18,8 +18,8 @@
 from collections.abc import Callable
 from typing import Any
 
-from ._compute import Expression
-from .lib import Buffer, RecordBatchReader, Schema, Table, _Weakrefable
+from pyarrow._compute import Expression
+from pyarrow.lib import Buffer, RecordBatchReader, Schema, Table, _Weakrefable
 
 def run_query(
     plan: Buffer | int,

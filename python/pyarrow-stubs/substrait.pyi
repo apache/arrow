@@ -16,23 +16,12 @@
 # under the License.
 
 from pyarrow._substrait import (
-    BoundExpressions,
-    SubstraitSchema,
-    deserialize_expressions,
-    deserialize_schema,
-    get_supported_functions,
-    run_query,
-    serialize_expressions,
-    serialize_schema,
+    BoundExpressions as BoundExpressions,
+    SubstraitSchema as SubstraitSchema,
+    deserialize_expressions as deserialize_expressions,
+    deserialize_schema as deserialize_schema,
+    get_supported_functions as get_supported_functions,
+    run_query as run_query,
+    serialize_expressions as serialize_expressions,
+    serialize_schema as serialize_schema,
 )
-
-__all__ = [
-    "BoundExpressions",
-    "get_supported_functions",
-    "run_query",
-    "deserialize_expressions",
-    "serialize_expressions",
-    "deserialize_schema",
-    "serialize_schema",
-    "SubstraitSchema",
-]

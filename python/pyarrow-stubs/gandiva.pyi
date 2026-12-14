@@ -18,7 +18,15 @@
 from collections.abc import Iterable, Sequence
 from typing import Any, Literal
 
-from .lib import Array, DataType, Field, MemoryPool, RecordBatch, Schema, _Weakrefable
+from pyarrow.lib import (
+    Array,
+    DataType,
+    Field,
+    MemoryPool,
+    RecordBatch,
+    Schema,
+    _Weakrefable,
+)
 
 class Node(_Weakrefable):
     def return_type(self) -> DataType: ...

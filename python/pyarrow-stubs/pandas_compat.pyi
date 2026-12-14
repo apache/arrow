@@ -22,7 +22,7 @@ import pandas as pd
 
 from pandas import DatetimeTZDtype
 
-from .lib import Array, DataType, Schema, Table, _pandas_api as _pandas_api
+from pyarrow.lib import Array, DataType, Schema, Table, _pandas_api as _pandas_api
 
 _T = TypeVar("_T")
 

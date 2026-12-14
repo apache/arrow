@@ -22,7 +22,7 @@ from typing import Any, TypeAlias, TypedDict
 
 from pyarrow.lib import Array, ChunkedArray
 
-from .buffer import _PyArrowBuffer
+from pyarrow.interchange.buffer import _PyArrowBuffer
 
 class DtypeKind(enum.IntEnum):
     INT = 0

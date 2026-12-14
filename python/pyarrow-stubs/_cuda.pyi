@@ -21,7 +21,7 @@ import cuda
 from numba.cuda.cudadrv import driver as _numba_driver
 from numpy.typing import ArrayLike
 
-from . import lib
+from pyarrow import lib
 
 class Context(lib._Weakrefable):
     def __init__(self, device_number: int = 0, handle: int | None = None) -> None: ...
