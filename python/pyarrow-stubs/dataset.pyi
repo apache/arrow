@@ -190,7 +190,7 @@ def write_dataset(
     schema: Schema | None = None,
     filesystem: _SupportedFileSystem | str | None = None,
     file_options: FileWriteOptions | None = None,
-    use_threads: bool | None = True,
+    use_threads: bool = True,
     max_partitions: int | None = None,
     max_open_files: int | None = None,
     max_rows_per_file: int | None = None,

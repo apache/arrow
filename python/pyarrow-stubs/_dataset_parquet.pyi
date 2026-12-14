@@ -31,8 +31,8 @@ from ._dataset import (
     PartitioningFactory,
 )
 from ._dataset_parquet_encryption import ParquetDecryptionConfig
+from ._fs import FileSystem
 from ._parquet import FileDecryptionProperties, FileMetaData, RowGroupMetaData
-from .fs import _SupportedFileSystem
 from .lib import (
     Buffer,
     BufferReader,
@@ -80,7 +80,7 @@ class ParquetFileFormat(FileFormat):
     def make_fragment(
         self,
         file: StrPath | IO[Any] | Buffer | BufferReader,
-        filesystem: _SupportedFileSystem | None = None,
+        filesystem: FileSystem | None = None,
         partition_expression: Expression | None = None,
         row_groups: Iterable[int] | None = None,
         *,
@@ -126,6 +126,8 @@ class ParquetFileFragment(FileFragment):
     ) -> ParquetFileFragment: ...
 
 class ParquetReadOptions(_Weakrefable):
+    dictionary_columns: set[str]
+
     def __init__(
         self,
         dictionary_columns: list[str] | set[str] | None = None,
@@ -133,10 +135,6 @@ class ParquetReadOptions(_Weakrefable):
         binary_type: DataType | None = None,
         list_type: type[ListType | LargeListType] | None = None,
     ) -> None: ...
-    @property
-    def dictionary_columns(self) -> set[str]: ...
-    @dictionary_columns.setter
-    def dictionary_columns(self, columns: list[str] | set[str]) -> None: ...
     @property
     def coerce_int96_timestamp_unit(self) -> str: ...
     @coerce_int96_timestamp_unit.setter
@@ -156,19 +154,23 @@ class ParquetFileWriteOptions(FileWriteOptions):
     def _set_properties(self) -> None: ...
     def _set_arrow_properties(self) -> None: ...
     def _set_encryption_config(self) -> None: ...
-    # accept passthrough options used in tests
-    def __init__(self, **kwargs: Any) -> None: ...
 
 class ParquetFragmentScanOptions(FragmentScanOptions):
     use_buffered_stream: bool
     buffer_size: int
     pre_buffer: bool
-    cache_options: CacheOptions | None
-    thrift_string_size_limit: int | None
-    thrift_container_size_limit: int | None
-    schema_depth_limit: int | None
-    decryption_properties: FileDecryptionProperties | None
-    parquet_decryption_config: ParquetDecryptionConfig | None
+    cache_options: CacheOptions
+    thrift_string_size_limit: int
+    thrift_container_size_limit: int
+    schema_depth_limit: int
+    @property
+    def decryption_properties(self) -> FileDecryptionProperties | None: ...
+    @decryption_properties.setter
+    def decryption_properties(self, config: FileDecryptionProperties) -> None: ...
+    @property
+    def parquet_decryption_config(self) -> ParquetDecryptionConfig | None: ...
+    @parquet_decryption_config.setter
+    def parquet_decryption_config(self, config: ParquetDecryptionConfig) -> None: ...
     page_checksum_verification: bool
     arrow_extensions_enabled: bool
 
@@ -190,9 +192,15 @@ class ParquetFragmentScanOptions(FragmentScanOptions):
     def equals(self, other: ParquetFragmentScanOptions) -> bool: ...
 
 class ParquetFactoryOptions(_Weakrefable):
-    partition_base_dir: str | None
-    partitioning: Partitioning | PartitioningFactory | None
-    partitioning_factory: PartitioningFactory | None
+    partition_base_dir: str
+    @property
+    def partitioning(self) -> Partitioning | None: ...
+    @partitioning.setter
+    def partitioning(self, value: Partitioning) -> None: ...
+    @property
+    def partitioning_factory(self) -> PartitioningFactory | None: ...
+    @partitioning_factory.setter
+    def partitioning_factory(self, value: PartitioningFactory) -> None: ...
     validate_column_chunk_paths: bool
 
     def __init__(
@@ -206,7 +214,7 @@ class ParquetDatasetFactory(DatasetFactory):
     def __init__(
         self,
         metadata_path: str,
-        filesystem: _SupportedFileSystem,
-        format: FileFormat,
+        filesystem: FileSystem,
+        format: ParquetFileFormat,
         options: ParquetFactoryOptions | None = None,
     ) -> None: ...

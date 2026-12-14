@@ -19,12 +19,10 @@ from collections.abc import Callable, Iterable, Iterator
 from typing import (
     IO,
     Any,
-    Generic,
     Literal,
     NamedTuple,
     Self,
     TypeAlias,
-    TypeVar,
 )
 
 from _typeshed import StrPath
@@ -34,7 +32,6 @@ from ._acero import ExecNodeOptions
 from ._fs import FileInfo, FileSelector, FileSystem
 from ._stubs_typing import Indices, JoinType, Order, SupportsArrowStream
 from .compute import Expression
-from .fs import _SupportedFileSystem
 from .ipc import IpcWriteOptions, RecordBatchReader
 
 _Columns: TypeAlias = list[str] | dict[str, Expression]
@@ -140,7 +137,7 @@ class Dataset(lib._Weakrefable):
         on: str,
         by: str | list[str],
         tolerance: int,
-        right_on: str | list[str] | None = None,
+        right_on: str | None = None,
         right_by: str | list[str] | None = None,
     ) -> InMemoryDataset: ...
 
@@ -174,10 +171,10 @@ class UnionDataset(Dataset):
 class FileSystemDataset(Dataset):
     def __init__(
         self,
-        fragments: list[Fragment],
+        fragments: Iterable[FileFragment],
         schema: lib.Schema,
         format: FileFormat,
-        filesystem: _SupportedFileSystem | None = None,
+        filesystem: FileSystem | None = None,
         root_partition: Expression | None = None,
     ) -> None: ...
     @classmethod
@@ -204,15 +201,16 @@ class FileWriteOptions(lib._Weakrefable):
     def format(self) -> FileFormat: ...
 
 class FileFormat(lib._Weakrefable):
+    default_fragment_scan_options: FragmentScanOptions | None
     def inspect(
         self,
         file: StrPath | IO[Any] | lib.Buffer | lib.BufferReader,
-        filesystem: _SupportedFileSystem | None = None,
+        filesystem: FileSystem | None = None,
     ) -> lib.Schema: ...
     def make_fragment(
         self,
         file: StrPath | IO[Any] | lib.Buffer | lib.BufferReader,
-        filesystem: _SupportedFileSystem | None = None,
+        filesystem: FileSystem | None = None,
         partition_expression: Expression | None = None,
         *,
         file_size: int | None = None,
@@ -220,10 +218,6 @@ class FileFormat(lib._Weakrefable):
     def make_write_options(self) -> FileWriteOptions: ...
     @property
     def default_extname(self) -> str: ...
-    @property
-    def default_fragment_scan_options(self) -> FragmentScanOptions: ...
-    @default_fragment_scan_options.setter
-    def default_fragment_scan_options(self, options: FragmentScanOptions) -> None: ...
 
 class Fragment(lib._Weakrefable):
     @property
@@ -501,11 +495,9 @@ class FileSystemDatasetFactory(DatasetFactory):
 class UnionDatasetFactory(DatasetFactory):
     def __init__(self, factories: list[DatasetFactory]) -> None: ...
 
-_RecordBatchT = TypeVar("_RecordBatchT", bound=lib.RecordBatch)
-
-class RecordBatchIterator(lib._Weakrefable, Generic[_RecordBatchT]):
+class RecordBatchIterator(lib._Weakrefable):
     def __iter__(self) -> Self: ...
-    def __next__(self) -> _RecordBatchT: ...
+    def __next__(self) -> lib.RecordBatch: ...
 
 class TaggedRecordBatch(NamedTuple):
     record_batch: lib.RecordBatch
@@ -586,7 +578,7 @@ def _filesystemdataset_write(
     data: Scanner,
     base_dir: StrPath,
     basename_template: str,
-    filesystem: _SupportedFileSystem,
+    filesystem: FileSystem,
     partitioning: Partitioning,
     preserve_order: bool,
     file_options: FileWriteOptions,

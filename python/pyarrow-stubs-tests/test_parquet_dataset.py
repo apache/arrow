@@ -21,6 +21,8 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 import pyarrow as pa
+import pyarrow._dataset as _ds
+import pyarrow._parquet as _pq
 import pyarrow.dataset as ds
 import pyarrow.fs as fs
 import pyarrow.parquet as pq
@@ -42,16 +44,29 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
         check(assert_type(writer.file_handle, pa.NativeFile | None), pa.NativeFile)
         check(assert_type(writer.flavor, str | None), type(None))
         assert_type(writer.add_key_value_metadata({b"key": b"value"}), None)
+        assert_type(writer.writer.add_key_value_metadata({b"k": b"v"}), None)
         writer.write_table(table)
+
+    raw_writer = _pq.ParquetWriter(
+        tmp_path / "raw.parquet", table.schema, False, {"a": "lz4_raw", "b": "none"},
+        "2.6", ("a",), None, False, None, None, 1024, False, None, False,
+        {"a": "PLAIN"}, "V2", sorting_columns=[pq.SortingColumn(0)],
+    )
+    raw_writer.close()
 
     read_back = pq.read_table(path, list_type=pa.LargeListType)
     check(assert_type(read_back, pa.Table), pa.Table)
     if TYPE_CHECKING:
+        _pq.ParquetWriter(path, table.schema, compression="UNCOMPRESSED")  # type: ignore[arg-type]  # noqa: E501
+        _pq.ParquetWriter(
+            path, table.schema, use_dictionary=False, column_encoding="PLAIN_DICTIONARY"  # type: ignore[arg-type]  # noqa: E501
+        )
         pq.write_table(
             table, path, compression={"a": "lz4_raw", "b": "GZIP"},
             use_byte_stream_split=["a"],
         )
         pq.write_table(table, path, compression="bz2")  # type: ignore[arg-type]
+        pq.write_table(table, path, compression="lzo")  # type: ignore[arg-type]
         pq.write_metadata(table.schema, tmp_path / "_metadata")
         instance = pa.large_list(pa.int64())
         pq.read_table(path, list_type=instance)  # type: ignore[arg-type]
@@ -72,16 +87,26 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     check(assert_type(pf.read_row_group(0, columns={"a"}), pa.Table), pa.Table)
     if TYPE_CHECKING:
         pf.read(columns=[0])  # type: ignore[list-item]
+        pf.reader.scan_contents(column_indices=["a"])  # type: ignore[list-item]
+        pf.metadata.write_metadata_file(pa.py_buffer(b""))  # type: ignore[arg-type]
+        pq.RowGroupMetaData(pf.metadata, 0)  # type: ignore[call-arg]  # ty: ignore[too-many-positional-arguments]  # noqa: E501
+
+    col_schema = pf.metadata.schema.column(0)
+    check(assert_type(col_schema.length, int), int)
+    if TYPE_CHECKING:
+        _: str = col_schema.converted_type
 
     group_metadata = pf.metadata.row_group(0)
     sorting = group_metadata.sorting_columns
     check(assert_type(sorting, tuple[pq.SortingColumn, ...]), tuple)
     column = group_metadata.column(0)
+    check(assert_type(column.file_path, str), str)
     check(assert_type(column.bloom_filter_offset, int | None), type(None))
     check(assert_type(column.bloom_filter_length, int | None), type(None))
     row_group = pf.metadata.to_dict()["row_groups"][0]
     check(assert_type(row_group["sorting_columns"][0]["column_index"], int), int)
     column_dict = row_group["columns"][0]
+    check(assert_type(column_dict["file_path"], str), str)
     check(assert_type(column_dict["bloom_filter_offset"], int | None), type(None))
     check(assert_type(column_dict["bloom_filter_length"], int | None), type(None))
     check(assert_type(column_dict["geo_statistics"], dict[str, Any] | None), type(None))
@@ -108,6 +133,11 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
 
     ds.ParquetFileFormat({"dictionary_columns": ["b"]}, {"pre_buffer": False})
     fmt = ds.ParquetFileFormat(cache_options=pa.CacheOptions(), decryption_config=None)
+    fmt.default_fragment_scan_options = None
+    scan_opts = ds.ParquetFragmentScanOptions()
+    check(assert_type(scan_opts.cache_options, pa.CacheOptions), pa.CacheOptions)
+    pq_factory_opts = ds.ParquetFactoryOptions()
+    check(assert_type(pq_factory_opts.partition_base_dir, str), str)
     buffer = pa.py_buffer(path.read_bytes())
     check(assert_type(fmt.inspect(buffer), pa.Schema), pa.Schema)
     local = fs.LocalFileSystem()
@@ -120,9 +150,16 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     check(assert_type(dset.head(1, columns=projection), pa.Table), pa.Table)
     if TYPE_CHECKING:
         dset.filter(None)  # type: ignore[arg-type]
+        dset.join_asof(dset, "a", "b", 1, right_on=["a"])  # type: ignore[arg-type]
         ds.UnionDataset()  # type: ignore[call-arg]  # ty: ignore[missing-argument]
-        opts = ds.ParquetFragmentScanOptions()
-        opts.decryption_config  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
+        scan_opts.decryption_config  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
+        scan_opts.decryption_properties = None  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
+        pq_factory_opts.partitioning = None  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
+        ds.ParquetReadOptions().dictionary_columns = ["a"]  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
+        ds.ParquetFileWriteOptions(compression="snappy")  # type: ignore[call-arg]  # ty: ignore[unknown-argument]  # noqa: E501
+        ds.ParquetDatasetFactory(str(path), local, ds.IpcFileFormat())  # type: ignore[arg-type]  # noqa: E501
+        ds.ParquetDatasetFactory(str(path), uri, fmt)  # type: ignore[arg-type]
+        _ds.RecordBatchIterator[pa.RecordBatch]  # type: ignore[misc]  # ty: ignore[not-subscriptable]  # noqa: E501
         ds.dataset(iter([table]), schema=table.schema)  # type: ignore[arg-type]
         ds.FileSystemDataset.from_paths([str(path)])  # type: ignore[call-arg]  # ty: ignore[missing-argument]  # noqa: E501
         ds.FileSystemDatasetFactory(local, {str(path)}, fmt)  # type: ignore[arg-type]
@@ -130,6 +167,7 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
         factory.inspect(fragments=[])  # type: ignore[arg-type]
         part = ds.HivePartitioning.discover()
         ds.write_dataset(dset, tmp_path, partitioning=part)  # type: ignore[arg-type]
+        ds.write_dataset(dset, tmp_path, use_threads=None)  # type: ignore[arg-type]
 
     ipc_fragment = ds.IpcFileFormat().make_fragment(pa.py_buffer(b""))
     check(assert_type(ipc_fragment, ds.FileFragment), ds.FileFragment)
@@ -143,6 +181,7 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
         check(assert_type(subset, ds.ParquetFileFragment), ds.ParquetFileFragment)
         split = subset.split_by_row_group()[0]
         check(assert_type(split, ds.ParquetFileFragment), ds.ParquetFileFragment)
+        ds.FileSystemDataset((split,), table.schema, fmt)
         group = split.row_groups[0]
         check(assert_type(group, ds.RowGroupInfo), ds.RowGroupInfo)
         check(assert_type(group.metadata, pq.RowGroupMetaData), pq.RowGroupMetaData)
@@ -175,10 +214,20 @@ def test_partitioning() -> None:
         ds.partitioning(flavor="invalid")  # type: ignore[call-overload]
 
 
-def test_encryption_column_keys() -> None:
+def test_encryption() -> None:
     pytest.importorskip("pyarrow._parquet_encryption")
-    from pyarrow.parquet.encryption import EncryptionConfiguration
+    import pyarrow._parquet_encryption as _pe
+    import pyarrow.parquet.encryption as pe
 
     keys = {"key": ["column"]}
-    config = EncryptionConfiguration("footer", column_keys=keys)
+    config = pe.EncryptionConfiguration("footer", column_keys=keys)
     check(assert_type(config.column_keys, dict[str, list[str]]), dict)
+    decryption = pe.DecryptionConfiguration(cache_lifetime=60, read_kms_url=True)
+    check(assert_type(decryption.read_kms_url, bool), bool)
+    if TYPE_CHECKING:
+        pe.FileSystemKeyMaterialStore  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
+        config.footer_key = "other"  # type: ignore[misc]  # ty: ignore[invalid-assignment]  # noqa: E501
+        _pe.KeyMaterial.parse("not-bytes")  # type: ignore[arg-type]
+        store = _pe.FileSystemKeyMaterialStore()
+        assert_type(store.get_key_id_set(), list[bytes])
+        store.get_key_material(b"k")

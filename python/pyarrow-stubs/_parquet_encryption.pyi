@@ -25,7 +25,8 @@ from ._parquet import FileDecryptionProperties, FileEncryptionProperties
 from .lib import _Weakrefable
 
 class EncryptionConfiguration(_Weakrefable):
-    footer_key: str
+    @property
+    def footer_key(self) -> str: ...
     column_keys: dict[str, list[str]]
     encryption_algorithm: str
     plaintext_footer: bool
@@ -50,8 +51,17 @@ class EncryptionConfiguration(_Weakrefable):
     ) -> None: ...
 
 class DecryptionConfiguration(_Weakrefable):
-    cache_lifetime: dt.timedelta
-    def __init__(self, *, cache_lifetime: dt.timedelta | None = None) -> None: ...
+    @property
+    def cache_lifetime(self) -> dt.timedelta: ...
+    @cache_lifetime.setter
+    def cache_lifetime(self, value: dt.timedelta | float) -> None: ...
+    read_kms_url: bool
+    def __init__(
+        self,
+        *,
+        cache_lifetime: dt.timedelta | float | None = None,
+        read_kms_url: bool | None = None,
+    ) -> None: ...
 
 class KmsConnectionConfig(_Weakrefable):
     kms_instance_id: str
@@ -121,11 +131,11 @@ class KeyMaterial(_Weakrefable):
     @property
     def kms_instance_url(self) -> str: ...
     @staticmethod
-    def parse(key_material_string: str) -> KeyMaterial: ...
+    def parse(key_material_string: bytes) -> KeyMaterial: ...
 
 class FileSystemKeyMaterialStore(_Weakrefable):
-    def get_key_material(self, key_id: str) -> KeyMaterial: ...
-    def get_key_id_set(self) -> list[str]: ...
+    def get_key_material(self, key_id: str | bytes) -> KeyMaterial: ...
+    def get_key_id_set(self) -> list[bytes]: ...
     @classmethod
     def for_file(
         cls,

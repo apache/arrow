@@ -20,11 +20,11 @@ from typing import IO, Any, Literal, NotRequired, TypeAlias, TypedDict
 
 from _typeshed import StrPath
 
-from ._stubs_typing import Order
+from ._stubs_typing import KeyValueMetadataInput, Order
 from .lib import (
     Buffer,
     ChunkedArray,
-    KeyValueMetadata,
+    DataType,
     LargeListType,
     ListType,
     MemoryPool,
@@ -33,7 +33,6 @@ from .lib import (
     Schema,
     Table,
     _Weakrefable,
-    DataType,
 )
 
 _PhysicalType: TypeAlias = Literal[
@@ -62,6 +61,8 @@ _LogicTypeName: TypeAlias = Literal[
     "JSON",
     "BSON",
     "UUID",
+    "GEOMETRY",
+    "GEOGRAPHY",
     "NONE",
     "UNKNOWN",
 ]
@@ -103,6 +104,15 @@ _Encoding: TypeAlias = Literal[
     "BYTE_STREAM_SPLIT",
     "UNKNOWN",
 ]
+_WriterEncoding: TypeAlias = Literal[
+    "PLAIN",
+    "BIT_PACKED",
+    "RLE",
+    "BYTE_STREAM_SPLIT",
+    "DELTA_BINARY_PACKED",
+    "DELTA_LENGTH_BYTE_ARRAY",
+    "DELTA_BYTE_ARRAY",
+]
 _Compression: TypeAlias = Literal[
     "UNCOMPRESSED",
     "SNAPPY",
@@ -112,6 +122,22 @@ _Compression: TypeAlias = Literal[
     "LZ4",
     "ZSTD",
     "UNKNOWN",
+]
+_WriterCompression: TypeAlias = Literal[
+    "none",
+    "snappy",
+    "gzip",
+    "brotli",
+    "lz4",
+    "lz4_raw",
+    "zstd",
+    "NONE",
+    "SNAPPY",
+    "GZIP",
+    "BROTLI",
+    "LZ4",
+    "LZ4_RAW",
+    "ZSTD",
 ]
 
 class _BloomFilterColumnOptions(TypedDict, total=False):
@@ -162,7 +188,7 @@ class Statistics(_Weakrefable):
     @property
     def logical_type(self) -> ParquetLogicalType: ...
     @property
-    def converted_type(self) -> _ConvertedType | None: ...
+    def converted_type(self) -> _ConvertedType: ...
 
 class GeoStatistics(_Weakrefable):
     def to_dict(self) -> dict[str, Any]: ...
@@ -192,7 +218,7 @@ class ParquetLogicalType(_Weakrefable):
 
 class _ColumnChunkMetaData(TypedDict):
     file_offset: int
-    file_path: str | None
+    file_path: str
     physical_type: _PhysicalType
     num_values: int
     path_in_schema: str
@@ -215,7 +241,7 @@ class ColumnChunkMetaData(_Weakrefable):
     @property
     def file_offset(self) -> int: ...
     @property
-    def file_path(self) -> str | None: ...
+    def file_path(self) -> str: ...
     @property
     def physical_type(self) -> _PhysicalType: ...
     @property
@@ -298,7 +324,6 @@ class _RowGroupMetaData(TypedDict):
     sorting_columns: list[_SortingColumn]
 
 class RowGroupMetaData(_Weakrefable):
-    def __init__(self, parent: FileMetaData, index: int) -> None: ...
     def equals(self, other: RowGroupMetaData) -> bool: ...
     def column(self, i: int) -> ColumnChunkMetaData: ...
     def to_dict(self) -> _RowGroupMetaData: ...
@@ -343,9 +368,7 @@ class FileMetaData(_Weakrefable):
     def row_group(self, i: int) -> RowGroupMetaData: ...
     def set_file_path(self, path: str) -> None: ...
     def append_row_groups(self, other: FileMetaData) -> None: ...
-    def write_metadata_file(
-        self, where: StrPath | Buffer | NativeFile | IO[Any]
-    ) -> None: ...
+    def write_metadata_file(self, where: StrPath | NativeFile | IO[Any]) -> None: ...
 
 class ParquetSchema(_Weakrefable):
     def __init__(self, container: FileMetaData) -> None: ...
@@ -374,13 +397,13 @@ class ColumnSchema(_Weakrefable):
     @property
     def logical_type(self) -> ParquetLogicalType: ...
     @property
-    def converted_type(self) -> _ConvertedType | None: ...
+    def converted_type(self) -> _ConvertedType: ...
     @property
-    def length(self) -> int | None: ...
+    def length(self) -> int: ...
     @property
-    def precision(self) -> int | None: ...
+    def precision(self) -> int: ...
     @property
-    def scale(self) -> int | None: ...
+    def scale(self) -> int: ...
 
 class ParquetReader(_Weakrefable):
     def __init__(self, memory_pool: MemoryPool | None = None) -> None: ...
@@ -416,25 +439,28 @@ class ParquetReader(_Weakrefable):
     def iter_batches(
         self,
         batch_size: int,
-        row_groups: list[int] | range,
-        column_indices: list[str] | list[int] | None = None,
+        row_groups: Iterable[int],
+        column_indices: Iterable[int] | None = None,
         use_threads: bool = True,
     ) -> Iterator[RecordBatch]: ...
     def read_row_group(
-        self, i: int, column_indices: list[int] | None = None, use_threads: bool = True
+        self,
+        i: int,
+        column_indices: Iterable[int] | None = None,
+        use_threads: bool = True,
     ) -> Table: ...
     def read_row_groups(
         self,
-        row_groups: Sequence[int] | range,
-        column_indices: list[str] | list[int] | None = None,
+        row_groups: Iterable[int],
+        column_indices: Iterable[int] | None = None,
         use_threads: bool = True,
     ) -> Table: ...
     def read_all(
-        self, column_indices: list[int] | None = None, use_threads: bool = True
+        self, column_indices: Iterable[int] | None = None, use_threads: bool = True
     ) -> Table: ...
     def scan_contents(
         self,
-        column_indices: Sequence[str] | Sequence[int] | None = None,
+        column_indices: Iterable[int] | None = None,
         batch_size: int = 65536,
     ) -> int: ...
     def column_name_idx(self, column_name: str) -> int: ...
@@ -448,20 +474,21 @@ class ParquetWriter(_Weakrefable):
         self,
         where: StrPath | NativeFile | IO[Any],
         schema: Schema,
-        use_dictionary: bool | list[str] | None = None,
-        compression: _Compression | dict[str, _Compression] | str | None = None,
-        version: str | None = None,
-        write_statistics: bool | list[str] | None = None,
+        use_dictionary: bool | Iterable[str] | None = None,
+        compression: _WriterCompression | dict[str, _WriterCompression] | None = None,
+        version: Literal["1.0", "2.4", "2.6"] | None = None,
+        write_statistics: bool | Iterable[str] | None = None,
         memory_pool: MemoryPool | None = None,
         use_deprecated_int96_timestamps: bool = False,
         coerce_timestamps: Literal["ms", "us"] | None = None,
         data_page_size: int | None = None,
+        max_rows_per_page: int | None = None,
         allow_truncated_timestamps: bool = False,
         compression_level: int | dict[str, int] | None = None,
-        use_byte_stream_split: bool | list[str] = False,
-        column_encoding: _Encoding | dict[str, _Encoding] | None = None,
-        writer_engine_version: str | None = None,
-        data_page_version: str | None = None,
+        use_byte_stream_split: bool | Iterable[str] = False,
+        column_encoding: _WriterEncoding | dict[str, _WriterEncoding] | None = None,
+        writer_engine_version: Literal["V1", "V2"] = ...,
+        data_page_version: Literal["1.0", "2.0"] | None = None,
         use_compliant_nested_type: bool = True,
         encryption_properties: FileEncryptionProperties | None = None,
         write_batch_size: int | None = None,
@@ -469,17 +496,18 @@ class ParquetWriter(_Weakrefable):
         store_schema: bool = True,
         write_page_index: bool = False,
         write_page_checksum: bool = False,
-        sorting_columns: tuple[SortingColumn, ...] | None = None,
+        sorting_columns: Sequence[SortingColumn] | None = None,
         store_decimal_as_integer: bool = False,
-        write_time_adjusted_to_utc: bool = False,
-        max_rows_per_page: int | None = None,
         use_content_defined_chunking: bool | _ContentDefinedChunkingOptions = False,
+        write_time_adjusted_to_utc: bool = False,
         bloom_filter_options: _BloomFilterOptions | None = None,
         min_compression_savings: float = 0.01,
     ) -> None: ...
     def close(self) -> None: ...
     def write_table(self, table: Table, row_group_size: int | None = None) -> None: ...
-    def add_key_value_metadata(self, key_value_metadata: KeyValueMetadata) -> None: ...
+    def add_key_value_metadata(
+        self, key_value_metadata: KeyValueMetadataInput
+    ) -> None: ...
     @property
     def metadata(self) -> FileMetaData: ...
 
