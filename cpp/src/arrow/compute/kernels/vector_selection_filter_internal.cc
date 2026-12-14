@@ -247,7 +247,7 @@ class PrimitiveFilterImpl {
       ::arrow::internal::VisitSetBitRunsVoid</*kInlineNextRun=*/true>(
           filter_data, filter_.offset, values_length_,
           [&](int64_t position, int64_t length) {
-            if (length == 1) {
+            if (kByteWidth > 0 && length == 1) {
               WriteValue(position);
             } else {
               WriteValueSegment(position, length);
