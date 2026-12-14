@@ -2580,10 +2580,18 @@ TEST_F(StatementMockTest, TestSQLCancelDuringFetch) {
   std::atomic<bool> fetch_started{false};
   std::atomic<SQLRETURN> final_rc{SQL_SUCCESS};
   std::string captured_error_state;
+  // `cancel_mutex` protects the actual fetch error from a late `SQLCancel()` call.
+  // It remains locked while the code updates `stop_cancelling` and reads the
+  // diagnostic state. This prevents `SQLCancel()` from running between the return of
+  //`SQLFetch()` and the diagnostic capture by `GetOdbcErrorState()`.
+  std::mutex cancel_mutex;
+  bool stop_cancelling = false;
   std::thread fetch_thread([&]() {
     fetch_started = true;
     SQLRETURN rc = SQLFetch(stmt);
     final_rc = rc;
+    std::lock_guard<std::mutex> lock(cancel_mutex);
+    stop_cancelling = true;
     if (rc != SQL_SUCCESS) {
       captured_error_state = GetOdbcErrorState(SQL_HANDLE_STMT, stmt);
     }
@@ -2608,10 +2616,17 @@ TEST_F(StatementMockTest, TestSQLCancelDuringFetch) {
     std::this_thread::yield();
   }
 
-  // fetch_in_progress_ may not be set yet, so retry until SQLCancel() actually
-  // interrupts the fetch. The fetch cannot succeed while it remains blocked.
-  for (int attempt = 0; attempt < 10000 && final_rc.load() == SQL_SUCCESS; ++attempt) {
-    ASSERT_EQ(SQL_SUCCESS, SQLCancel(stmt));
+  // `fetch_in_progress_` may not be set yet, so retry until `SQLCancel()`
+  // interrupts the fetch. Each attempt holds `cancel_mutex`, keeping it
+  // synchronized with the fetch thread’s diagnostic capture above.
+  for (int attempt = 0; attempt < 10000; ++attempt) {
+    {
+      std::lock_guard<std::mutex> lock(cancel_mutex);
+      if (stop_cancelling) {
+        break;
+      }
+      ASSERT_EQ(SQL_SUCCESS, SQLCancel(stmt));
+    }
     std::this_thread::yield();
   }
 
