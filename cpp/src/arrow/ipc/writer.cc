@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <iomanip>
 #include <limits>
 #include <memory>
@@ -34,6 +35,7 @@
 #include "arrow/array.h"
 #include "arrow/buffer.h"
 #include "arrow/chunked_array.h"
+#include "arrow/compare.h"
 #include "arrow/device.h"
 #include "arrow/extension_type.h"
 #include "arrow/io/interfaces.h"
@@ -54,6 +56,7 @@
 #include "arrow/util/checked_cast.h"
 #include "arrow/util/compression.h"
 #include "arrow/util/endian.h"
+#include "arrow/util/hash_util.h"
 #include "arrow/util/int_util_overflow.h"
 #include "arrow/util/key_value_metadata.h"
 #include "arrow/util/logging_internal.h"
@@ -67,6 +70,7 @@ namespace arrow {
 using internal::checked_cast;
 using internal::checked_pointer_cast;
 using internal::CopyBitmap;
+using internal::hash_combine;
 
 namespace ipc {
 
@@ -132,30 +136,79 @@ bool HasSameBuffers(const ArrayData& lhs, const ArrayData& rhs) {
          HasSameBuffers(*lhs.dictionary, *rhs.dictionary);
 }
 
-void HashCombine(size_t* seed, size_t value) {
-  *seed ^= value + 0x9e3779b9 + (*seed << 6) + (*seed >> 2);
+bool CanCompareArrayValues(const ArrayData& data) {
+  const DataType* type = data.type.get();
+  if (type->id() == Type::EXTENSION) {
+    type = checked_cast<const ExtensionType&>(*type).storage_type().get();
+  }
+  if (type->id() == Type::DICTIONARY && data.dictionary == nullptr) {
+    return false;
+  }
+  for (const auto& buf : data.buffers) {
+    if (buf != nullptr && !buf->is_cpu()) {
+      return false;
+    }
+  }
+  for (const auto& child : data.child_data) {
+    if (child == nullptr || !CanCompareArrayValues(*child)) {
+      return false;
+    }
+  }
+  return data.dictionary == nullptr || CanCompareArrayValues(*data.dictionary);
+}
+
+bool DictionariesEqual(const std::shared_ptr<ArrayData>& lhs,
+                       const std::shared_ptr<ArrayData>& rhs,
+                       const EqualOptions& equal_options) {
+  if (HasSameBuffers(*lhs, *rhs)) {
+    return true;
+  }
+  if (lhs->length != rhs->length ||
+      (lhs->type != rhs->type && !lhs->type->Equals(*rhs->type))) {
+    return false;
+  }
+  const int64_t lhs_nulls = lhs->null_count.load();
+  const int64_t rhs_nulls = rhs->null_count.load();
+  if (lhs_nulls != kUnknownNullCount && rhs_nulls != kUnknownNullCount &&
+      lhs_nulls != rhs_nulls) {
+    return false;
+  }
+  if (!CanCompareArrayValues(*lhs) || !CanCompareArrayValues(*rhs)) {
+    return false;
+  }
+  return ArrayEquals(*MakeArray(lhs), *MakeArray(rhs), equal_options);
 }
 
 size_t HashArrayBuffers(const ArrayData& data) {
   size_t h = static_cast<size_t>(data.type->id());
-  HashCombine(&h, static_cast<size_t>(data.length));
-  HashCombine(&h, static_cast<size_t>(data.offset));
-  HashCombine(&h, data.buffers.size());
+  hash_combine(h, data.length);
+  hash_combine(h, data.offset);
+  hash_combine(h, data.buffers.size());
   for (const auto& buf : data.buffers) {
     if (buf == nullptr) {
-      HashCombine(&h, 0);
+      hash_combine(h, static_cast<size_t>(0));
     } else {
-      HashCombine(&h, static_cast<size_t>(buf->device_type()));
-      HashCombine(&h, static_cast<size_t>(buf->address()));
-      HashCombine(&h, static_cast<size_t>(buf->size()));
+      hash_combine(h, static_cast<int>(buf->device_type()));
+      hash_combine(h, buf->address());
+      hash_combine(h, buf->size());
     }
   }
-  HashCombine(&h, data.child_data.size());
+  hash_combine(h, data.child_data.size());
   for (const auto& child : data.child_data) {
-    HashCombine(&h, child == nullptr ? 0 : HashArrayBuffers(*child));
+    hash_combine(h, child == nullptr ? static_cast<size_t>(0) : HashArrayBuffers(*child));
   }
   if (data.dictionary != nullptr) {
-    HashCombine(&h, HashArrayBuffers(*data.dictionary));
+    hash_combine(h, HashArrayBuffers(*data.dictionary));
+  }
+  return h;
+}
+
+size_t HashDictionaryValueKey(const DataType& value_type, int64_t length,
+                              const std::vector<int64_t>& child_ids) {
+  size_t h = static_cast<size_t>(value_type.id());
+  hash_combine(h, length);
+  for (int64_t child_id : child_ids) {
+    hash_combine(h, child_id);
   }
   return h;
 }
@@ -169,7 +222,7 @@ struct DedupDictField {
   bool consistent = true;
 };
 
-struct DedupCanonicalDict {
+struct DedupDictEntry {
   int64_t id;
   std::shared_ptr<DataType> value_type;
   std::shared_ptr<ArrayData> dict_data;
@@ -257,7 +310,8 @@ void InspectDedupChunkDictionaries(
       entry.seen = true;
       return;
     }
-    if (!entry.consistent || HasSameBuffers(*data.dictionary, *entry.dictionary)) {
+    if (!entry.consistent || DictionariesEqual(data.dictionary, entry.dictionary,
+                                               EqualOptions().nans_equal(true))) {
       return;
     }
     entry.consistent = false;
@@ -296,8 +350,10 @@ struct DedupMapperBuilder {
   Result<DictionaryFieldMapper> Finish() {
     DictionaryFieldMapper mapper;
     std::vector<int64_t> assigned_ids(fields.size(), -1);
-    std::vector<DedupCanonicalDict> groups;
-    std::unordered_map<size_t, std::vector<size_t>> buckets;
+    std::vector<DedupDictEntry> entries;
+    std::unordered_map<size_t, std::vector<size_t>> buffer_buckets;
+    std::unordered_map<size_t, std::vector<size_t>> value_buckets;
+    const auto equal_options = EqualOptions().nans_equal(true);
     int64_t next_id = 0;
 
     for (size_t idx = 0; idx < fields.size(); ++idx) {
@@ -315,28 +371,53 @@ struct DedupMapperBuilder {
         child_ids.push_back(assigned_ids[child_idx]);
       }
 
-      size_t key = HashArrayBuffers(*entry.dictionary);
+      size_t buf_key = HashArrayBuffers(*entry.dictionary);
       for (int64_t child_id : child_ids) {
-        HashCombine(&key, static_cast<size_t>(child_id));
+        hash_combine(buf_key, child_id);
       }
-      auto& candidates = buckets[key];
+      auto& buf_candidates = buffer_buckets[buf_key];
       int64_t matched_id = -1;
-      for (size_t group_idx : candidates) {
-        const DedupCanonicalDict& group = groups[group_idx];
-        if (group.child_dict_ids == child_ids &&
-            group.value_type->Equals(*entry.value_type) &&
-            HasSameBuffers(*entry.dictionary, *group.dict_data)) {
-          matched_id = group.id;
+      for (size_t candidate_idx : buf_candidates) {
+        const DedupDictEntry& candidate = entries[candidate_idx];
+        if (candidate.child_dict_ids == child_ids &&
+            candidate.value_type->Equals(*entry.value_type) &&
+            HasSameBuffers(*entry.dictionary, *candidate.dict_data)) {
+          matched_id = candidate.id;
           break;
         }
       }
 
       if (matched_id == -1) {
-        matched_id = next_id++;
-        candidates.push_back(groups.size());
-        groups.push_back(DedupCanonicalDict{matched_id, entry.value_type,
-                                            entry.dictionary, std::move(child_ids)});
+        const bool cpu_comparable = CanCompareArrayValues(*entry.dictionary);
+        std::vector<size_t>* val_candidates = nullptr;
+        if (cpu_comparable) {
+          size_t val_key = HashDictionaryValueKey(*entry.value_type,
+                                                  entry.dictionary->length, child_ids);
+          val_candidates = &value_buckets[val_key];
+          for (size_t candidate_idx : *val_candidates) {
+            const DedupDictEntry& candidate = entries[candidate_idx];
+            if (candidate.child_dict_ids == child_ids &&
+                candidate.value_type->Equals(*entry.value_type) &&
+                DictionariesEqual(entry.dictionary, candidate.dict_data, equal_options)) {
+              matched_id = candidate.id;
+              break;
+            }
+          }
+        }
+
+        const bool is_new_group = (matched_id == -1);
+        if (is_new_group) {
+          matched_id = next_id++;
+        }
+        const size_t new_entry_idx = entries.size();
+        entries.push_back(DedupDictEntry{matched_id, entry.value_type, entry.dictionary,
+                                         std::move(child_ids)});
+        buf_candidates.push_back(new_entry_idx);
+        if (is_new_group && cpu_comparable) {
+          val_candidates->push_back(new_entry_idx);
+        }
       }
+
       assigned_ids[idx] = matched_id;
       RETURN_NOT_OK(mapper.AddField(matched_id, std::move(entry.path)));
     }
@@ -1627,6 +1708,19 @@ class ARROW_EXPORT IpcFormatWriter : public RecordBatchWriter {
     ARROW_ASSIGN_OR_RAISE(const auto dictionaries, CollectDictionaries(batch, *mapper_));
     const auto equal_options = EqualOptions().nans_equal(true);
 
+    if (mapper_->num_dicts() < mapper_->num_fields()) {
+      std::unordered_map<int64_t, std::shared_ptr<ArrayData>> seen_in_batch;
+      seen_in_batch.reserve(static_cast<size_t>(mapper_->num_dicts()));
+      for (const auto& pair : dictionaries) {
+        auto [it, inserted] = seen_in_batch.emplace(pair.first, pair.second->data());
+        if (!inserted &&
+            !DictionariesEqual(it->second, pair.second->data(), equal_options)) {
+          return Status::Invalid("Fields sharing dictionary id ", pair.first,
+                                 " have conflicting dictionaries in the same batch");
+        }
+      }
+    }
+
     for (const auto& pair : dictionaries) {
       int64_t dictionary_id = pair.first;
       const auto& dictionary = pair.second;
@@ -1636,20 +1730,13 @@ class ARROW_EXPORT IpcFormatWriter : public RecordBatchWriter {
       const bool dictionary_exists = (*last_dictionary != nullptr);
       int64_t delta_start = 0;
       if (dictionary_exists) {
-        if (HasSameBuffers(*(*last_dictionary)->data(), *dictionary->data())) {
-          // Fast shortcut for a common case.
-          // Same dictionary buffers => no need to emit it again
+        if (DictionariesEqual((*last_dictionary)->data(), dictionary->data(),
+                              equal_options)) {
+          // Same dictionary buffers or values => no need to emit it again
           continue;
         }
         const int64_t last_length = (*last_dictionary)->length();
         const int64_t new_length = dictionary->length();
-        if (new_length == last_length &&
-            ((*last_dictionary)->Equals(dictionary, equal_options))) {
-          // Same dictionary by value => no need to emit it again
-          // (while this can have a CPU cost, this code path is required
-          //  for the IPC file format)
-          continue;
-        }
 
         // (the read path doesn't support outer dictionary deltas, don't emit them)
         if (new_length > last_length && options_.emit_dictionary_deltas &&

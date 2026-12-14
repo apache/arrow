@@ -2772,9 +2772,12 @@ class TestDictionaryReplacement : public ::testing::Test {
       EXPECT_EQ(stream_reader->stats().num_dictionary_batches, 2);
     }
 
-    // Distinct buffer allocations with equal values do not trigger value scans
+    // Identical values in separate CPU buffer allocations also deduplicate,
+    // while different values of matching type and length stay distinct.
+    auto distinct_values = ArrayFromJSON(utf8(), R"(["CAD", "CHF", "JPY"])");
     auto copy_schema = schema({field("c0", dictionary(int8(), utf8())),
-                               field("c1", dictionary(int8(), utf8()))});
+                               field("c1", dictionary(int8(), utf8())),
+                               field("c2", dictionary(int8(), utf8()))});
     ASSERT_OK_AND_ASSIGN(
         auto copy_arr0,
         DictionaryArray::FromArrays(dictionary(int8(), utf8()),
@@ -2783,30 +2786,54 @@ class TestDictionaryReplacement : public ::testing::Test {
         auto copy_arr1,
         DictionaryArray::FromArrays(dictionary(int8(), utf8()),
                                     ArrayFromJSON(int8(), "[1, 0]"), distinct_copy));
+    ASSERT_OK_AND_ASSIGN(
+        auto copy_arr2,
+        DictionaryArray::FromArrays(dictionary(int8(), utf8()),
+                                    ArrayFromJSON(int8(), "[2, 0]"), distinct_values));
     ASSERT_OK_AND_ASSIGN(auto copy_batch,
                          RecordBatch::FromStructArray(*StructArray::Make(
-                             {copy_arr0, copy_arr1}, copy_schema->fields())));
+                             {copy_arr0, copy_arr1, copy_arr2}, copy_schema->fields())));
     RecordBatchVector out_copy;
     ASSERT_OK(RoundTripTable({copy_batch}, &out_copy));
     CheckStatsConsistent();
     CheckBatches({copy_batch}, out_copy);
     EXPECT_EQ(write_stats_.num_dictionary_batches, 2);
+
+    // Distinct CPU buffers with NaN values deduplicate via nans_equal semantics.
+    auto nan_dict_a = ArrayFromJSON(float64(), "[1.0, NaN]");
+    auto nan_dict_b = ArrayFromJSON(float64(), "[1.0, NaN]");
+    auto nan_ty = dictionary(int8(), float64());
+    ASSERT_OK_AND_ASSIGN(
+        auto nan_arr0,
+        DictionaryArray::FromArrays(nan_ty, ArrayFromJSON(int8(), "[0, 1]"), nan_dict_a));
+    ASSERT_OK_AND_ASSIGN(
+        auto nan_arr1,
+        DictionaryArray::FromArrays(nan_ty, ArrayFromJSON(int8(), "[1, 0]"), nan_dict_b));
+    auto nan_schema = schema({field("n0", nan_ty), field("n1", nan_ty)});
+    ASSERT_OK_AND_ASSIGN(auto nan_batch,
+                         RecordBatch::FromStructArray(*StructArray::Make(
+                             {nan_arr0, nan_arr1}, nan_schema->fields())));
+    RecordBatchVector out_nan;
+    ASSERT_OK(RoundTripTable({nan_batch}, &out_nan));
+    CheckStatsConsistent();
+    CheckBatchesLogical({nan_batch}, out_nan);
+    EXPECT_EQ(write_stats_.num_dictionary_batches, 1);
   }
 
   void TestDeduplicateDictionariesEdgeCases() {
-    class TestCpuDevice : public Device {
+    class TestNonCpuDevice : public Device {
      public:
-      explicit TestCpuDevice(int64_t id) : Device(/*is_cpu=*/true), id_(id) {}
+      explicit TestNonCpuDevice(int64_t id) : Device(/*is_cpu=*/false), id_(id) {}
 
-      const char* type_name() const override { return "test_cpu"; }
-      std::string ToString() const override { return "TestCpuDevice"; }
+      const char* type_name() const override { return "test_non_cpu"; }
+      std::string ToString() const override { return "TestNonCpuDevice"; }
       bool Equals(const Device& other) const override {
         return std::string(other.type_name()) == type_name() &&
-               checked_cast<const TestCpuDevice&>(other).id_ == id_;
+               checked_cast<const TestNonCpuDevice&>(other).id_ == id_;
       }
       int64_t device_id() const override { return id_; }
       DeviceAllocationType device_type() const override {
-        return DeviceAllocationType::kCPU;
+        return DeviceAllocationType::kEXT_DEV;
       }
       std::shared_ptr<MemoryManager> default_memory_manager() override { return nullptr; }
 
@@ -2814,14 +2841,14 @@ class TestDictionaryReplacement : public ::testing::Test {
       int64_t id_;
     };
 
-    class TestCpuMemoryManager : public MemoryManager {
+    class TestNonCpuMemoryManager : public MemoryManager {
      public:
-      explicit TestCpuMemoryManager(std::shared_ptr<Device> device)
+      explicit TestNonCpuMemoryManager(std::shared_ptr<Device> device)
           : MemoryManager(std::move(device)) {}
 
       Result<std::shared_ptr<io::RandomAccessFile>> GetBufferReader(
           std::shared_ptr<Buffer> buf) override {
-        return std::make_shared<io::BufferReader>(std::move(buf));
+        return Status::NotImplemented("non-cpu");
       }
       Result<std::shared_ptr<io::OutputStream>> GetBufferWriter(
           std::shared_ptr<Buffer> buf) override {
@@ -2829,6 +2856,16 @@ class TestDictionaryReplacement : public ::testing::Test {
       }
       Result<std::unique_ptr<Buffer>> AllocateBuffer(int64_t size) override {
         return Status::NotImplemented("readonly");
+      }
+    };
+
+    class NonCpuBufferOutputStream : public io::BufferOutputStream {
+     public:
+      explicit NonCpuBufferOutputStream(const std::shared_ptr<ResizableBuffer>& buffer)
+          : io::BufferOutputStream(buffer) {}
+      using io::BufferOutputStream::Write;
+      Status Write(const std::shared_ptr<Buffer>& data) override {
+        return Write(reinterpret_cast<const void*>(data->address()), data->size());
       }
     };
 
@@ -2882,46 +2919,76 @@ class TestDictionaryReplacement : public ::testing::Test {
     CheckBatches({nested_batch}, out_nested);
     EXPECT_EQ(write_stats_.num_dictionary_batches, 4);
 
-    // Identical buffer addresses deduplicate when Device::Equals matches
-    auto raw_dict = ArrayFromJSON(utf8(), R"(["p", "q", "r"])");
+    // Non-CPU buffers with identical addresses deduplicate only when Device::Equals
+    // matches
+    auto raw_indices = ArrayFromJSON(int32(), "[0, 1]");
+    auto raw_dict = ArrayFromJSON(int64(), "[10, 20]");
     auto mm_dev0_a =
-        std::make_shared<TestCpuMemoryManager>(std::make_shared<TestCpuDevice>(0));
+        std::make_shared<TestNonCpuMemoryManager>(std::make_shared<TestNonCpuDevice>(0));
     auto mm_dev0_b =
-        std::make_shared<TestCpuMemoryManager>(std::make_shared<TestCpuDevice>(0));
+        std::make_shared<TestNonCpuMemoryManager>(std::make_shared<TestNonCpuDevice>(0));
     auto mm_dev1 =
-        std::make_shared<TestCpuMemoryManager>(std::make_shared<TestCpuDevice>(1));
+        std::make_shared<TestNonCpuMemoryManager>(std::make_shared<TestNonCpuDevice>(1));
 
     auto dict_dev0_a = wrap_buffers_on_mm(raw_dict->data(), mm_dev0_a);
     auto dict_dev0_b = wrap_buffers_on_mm(raw_dict->data(), mm_dev0_b);
     auto dict_dev1 = wrap_buffers_on_mm(raw_dict->data(), mm_dev1);
 
-    auto buf_dict_ty = dictionary(int8(), utf8());
+    auto buf_dict_ty = dictionary(int32(), int64());
     auto buf_schema = schema({field("b0", buf_dict_ty), field("b1", buf_dict_ty)});
-    auto ba0_a = MakeArray(ArrayData::Make(
-        buf_dict_ty, 2, {nullptr, ArrayFromJSON(int8(), "[0, 2]")->data()->buffers[1]},
-        {}, dict_dev0_a, /*null_count=*/0));
-    auto ba0_b = MakeArray(ArrayData::Make(buf_dict_ty, 2, ba0_a->data()->buffers, {},
-                                           dict_dev0_b, /*null_count=*/0));
-    ASSERT_OK_AND_ASSIGN(auto same_dev_batch,
-                         RecordBatch::FromStructArray(
-                             *StructArray::Make({ba0_a, ba0_b}, buf_schema->fields())));
-    RecordBatchVector out_same_dev;
-    ASSERT_OK(RoundTripTable({same_dev_batch}, &out_same_dev));
-    CheckStatsConsistent();
-    CheckBatches({same_dev_batch}, out_same_dev);
-    EXPECT_EQ(write_stats_.num_dictionary_batches, 1);
+    auto make_non_cpu_dict_array = [&](const std::shared_ptr<ArrayData>& dict_data,
+                                       const std::shared_ptr<MemoryManager>& mm) {
+      auto wrapped_idx = wrap_buffers_on_mm(raw_indices->data(), mm);
+      return MakeArray(ArrayData::Make(buf_dict_ty, wrapped_idx->length,
+                                       wrapped_idx->buffers, {}, dict_data,
+                                       /*null_count=*/0));
+    };
+    auto ba0_a = make_non_cpu_dict_array(dict_dev0_a, mm_dev0_a);
+    auto ba0_b = make_non_cpu_dict_array(dict_dev0_b, mm_dev0_b);
+    ASSERT_OK_AND_ASSIGN(auto expected_cpu_a,
+                         DictionaryArray::FromArrays(buf_dict_ty, raw_indices, raw_dict));
+    auto expected_cpu_batch =
+        RecordBatch::Make(buf_schema, 2, {expected_cpu_a, expected_cpu_a});
 
-    // Same buffer addresses on non-equal devices do not deduplicate
-    auto ba1_diff_dev = MakeArray(ArrayData::Make(buf_dict_ty, 2, ba0_a->data()->buffers,
-                                                  {}, dict_dev1, /*null_count=*/0));
-    ASSERT_OK_AND_ASSIGN(auto diff_dev_batch,
-                         RecordBatch::FromStructArray(*StructArray::Make(
-                             {ba0_a, ba1_diff_dev}, buf_schema->fields())));
-    RecordBatchVector out_diff_dev;
-    ASSERT_OK(RoundTripTable({diff_dev_batch}, &out_diff_dev));
-    CheckStatsConsistent();
-    CheckBatches({diff_dev_batch}, out_diff_dev);
-    EXPECT_EQ(write_stats_.num_dictionary_batches, 2);
+    auto write_non_cpu_and_check = [&](const std::shared_ptr<RecordBatch>& batch,
+                                       int64_t expected_dict_batches) {
+      ASSERT_OK_AND_ASSIGN(auto owned_buf, AllocateResizableBuffer(0));
+      std::shared_ptr<ResizableBuffer> out_buf = std::move(owned_buf);
+      auto non_cpu_sink = std::make_shared<NonCpuBufferOutputStream>(out_buf);
+      std::shared_ptr<RecordBatchWriter> dev_writer;
+      if (WriterHelper::kIsFileFormat) {
+        ASSERT_OK_AND_ASSIGN(dev_writer,
+                             MakeFileWriter(non_cpu_sink, buf_schema, write_options_));
+      } else {
+        ASSERT_OK_AND_ASSIGN(dev_writer,
+                             MakeStreamWriter(non_cpu_sink, buf_schema, write_options_));
+      }
+      ASSERT_OK_AND_ASSIGN(auto dev_table, Table::FromRecordBatches({batch}));
+      ASSERT_OK(dev_writer->WriteTable(*dev_table));
+      ASSERT_OK(dev_writer->Close());
+      EXPECT_EQ(dev_writer->stats().num_dictionary_batches, expected_dict_batches);
+      ASSERT_OK_AND_ASSIGN(auto finished_buf, non_cpu_sink->Finish());
+
+      RecordBatchVector read_out;
+      auto reader_src = std::make_shared<io::BufferReader>(finished_buf);
+      if (WriterHelper::kIsFileFormat) {
+        ASSERT_OK_AND_ASSIGN(auto file_reader, RecordBatchFileReader::Open(reader_src));
+        ASSERT_OK_AND_ASSIGN(auto rt, file_reader->ToTable());
+        ASSERT_OK_AND_ASSIGN(read_out, TableBatchReader(*rt).ToRecordBatches());
+      } else {
+        ASSERT_OK_AND_ASSIGN(auto stream_reader,
+                             RecordBatchStreamReader::Open(reader_src));
+        ASSERT_OK_AND_ASSIGN(read_out, stream_reader->ToRecordBatches());
+      }
+      CheckBatches({expected_cpu_batch}, read_out);
+    };
+
+    auto same_dev_batch = RecordBatch::Make(buf_schema, 2, {ba0_a, ba0_b});
+    write_non_cpu_and_check(same_dev_batch, 1);
+
+    auto ba1_diff_dev = make_non_cpu_dict_array(dict_dev1, mm_dev1);
+    auto diff_dev_batch = RecordBatch::Make(buf_schema, 2, {ba0_a, ba1_diff_dev});
+    write_non_cpu_and_check(diff_dev_batch, 2);
 
     // Identical nested dictionaries share both inner and outer ids
     ASSERT_OK_AND_ASSIGN(auto match_struct,
@@ -2967,7 +3034,7 @@ class TestDictionaryReplacement : public ::testing::Test {
       ASSERT_OK_AND_ASSIGN(auto u_writer, MakeFileWriter(sink, u_schema, write_options_));
       ASSERT_OK(u_writer->WriteTable(*u_table));
       ASSERT_OK(u_writer->Close());
-      EXPECT_EQ(u_writer->stats().num_dictionary_batches, 2);
+      EXPECT_EQ(u_writer->stats().num_dictionary_batches, 1);
 
       ASSERT_OK_AND_ASSIGN(auto u_buf, sink->Finish());
       auto u_reader_src = std::make_shared<io::BufferReader>(u_buf);
@@ -2997,6 +3064,27 @@ class TestDictionaryReplacement : public ::testing::Test {
       CheckBatches({b0, b1}, out_stream);
       EXPECT_EQ(write_stats_.num_dictionary_batches, 3);
       EXPECT_EQ(read_stats_.num_replaced_dictionaries, 1);
+
+      // Diverging fields that already share a dict_id return Invalid instead of
+      // corrupting
+      auto div_schema = schema({field("c0", dict_ty), field("c1", dict_ty)});
+      auto div_b0 = RecordBatch::Make(
+          div_schema, 1,
+          {*DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int32(), "[0]"), shared),
+           *DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int32(), "[1]"), shared)});
+      auto div_b1 = RecordBatch::Make(
+          div_schema, 1,
+          {*DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int32(), "[0]"), repl),
+           *DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int32(), "[0]"), shared)});
+      ASSERT_OK_AND_ASSIGN(auto div_table0, Table::FromRecordBatches({div_b0}));
+      ASSERT_OK_AND_ASSIGN(auto div_sink, io::BufferOutputStream::Create());
+      ASSERT_OK_AND_ASSIGN(auto div_writer,
+                           MakeStreamWriter(div_sink, div_schema, write_options_));
+      ASSERT_OK(div_writer->WriteTable(*div_table0));
+      EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid,
+                                      ::testing::HasSubstr("conflicting dictionaries"),
+                                      div_writer->WriteRecordBatch(*div_b1));
+      ASSERT_OK(div_writer->Close());
     }
   }
 
