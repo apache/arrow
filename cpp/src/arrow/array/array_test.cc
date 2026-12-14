@@ -619,6 +619,38 @@ TEST_F(TestArray, TestValidValues) {
   }
 }
 
+TEST_F(TestArray, ValidateArrayOffset) {
+  for (auto type : TestArrayUtilitiesAgainstTheseTypes()) {
+    constexpr int64_t kLength = 20;
+
+    ARROW_SCOPED_TRACE("type = ", type->ToString());
+    ASSERT_OK_AND_ASSIGN(auto array, MakeArrayOfNull(type, kLength));
+    ASSERT_EQ(array->type(), type);
+    ASSERT_OK(array->ValidateFull());
+    ASSERT_EQ(array->length(), kLength);
+    ASSERT_EQ(array->ComputeLogicalNullCount(), kLength);
+    ASSERT_EQ(array->offset(), 0);
+
+    auto data = array->data()->Copy();
+    data->offset = 8;
+    array = MakeArray(data);
+    if (type->id() == Type::NA) {
+      // Null type has neither buffers nor child arrays, so its offset can
+      // be anything.
+      ASSERT_OK(array->ValidateFull());
+    } else {
+      ASSERT_RAISES(Invalid, array->ValidateFull());
+    }
+
+    data->length = kLength - data->offset;
+    if (data->null_count) {
+      data->null_count = kLength - data->offset;
+    }
+    array = MakeArray(data);
+    ASSERT_OK(array->ValidateFull());
+  }
+}
+
 void AssertAppendScalar(MemoryPool* pool, const std::shared_ptr<Scalar>& scalar) {
   std::unique_ptr<arrow::ArrayBuilder> builder;
   auto null_scalar = MakeNullScalar(scalar->type);
@@ -1210,6 +1242,11 @@ TEST_F(TestArray, ValidateBuffersPrimitive) {
 
   // Data buffer too small
   data = ArrayData::Make(int64(), 2, {null_buffer, data_buffer}, kUnknownNullCount, 1);
+  array = MakeArray(data);
+  ASSERT_RAISES(Invalid, array->Validate());
+
+  // Offset < 0
+  data = ArrayData::Make(int64(), 2, {null_buffer, data_buffer}, kUnknownNullCount, -1);
   array = MakeArray(data);
   ASSERT_RAISES(Invalid, array->Validate());
 }
