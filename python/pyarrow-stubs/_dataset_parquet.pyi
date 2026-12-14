@@ -16,9 +16,7 @@
 # under the License.
 
 from collections.abc import Iterable
-from typing import IO, Any, TypedDict
-
-from _typeshed import StrPath
+from typing import Any, TypedDict
 
 from ._compute import Expression
 from ._dataset import (
@@ -33,8 +31,8 @@ from ._dataset import (
 from ._dataset_parquet_encryption import ParquetDecryptionConfig
 from ._fs import FileSystem
 from ._parquet import FileDecryptionProperties, FileMetaData, RowGroupMetaData
+from ._stubs_typing import Source
 from .lib import (
-    Buffer,
     CacheOptions,
     DataType,
     LargeListType,
@@ -65,7 +63,7 @@ class ParquetFileFormat(FileFormat):
         list_type: type[ListType | LargeListType] | None = None,
         use_buffered_stream: bool = False,
         buffer_size: int = 8192,
-        dictionary_columns: list[str] | set[str] | None = None,
+        dictionary_columns: Iterable[str] | None = None,
         cache_options: CacheOptions | None = None,
         decryption_config: ParquetDecryptionConfig | None = None,
         decryption_properties: FileDecryptionProperties | None = None,
@@ -78,7 +76,7 @@ class ParquetFileFormat(FileFormat):
     def default_extname(self) -> str: ...
     def make_fragment(
         self,
-        file: StrPath | IO[Any] | Buffer | NativeFile,
+        file: Source | NativeFile,
         filesystem: FileSystem | None = None,
         partition_expression: Expression | None = None,
         row_groups: Iterable[int] | None = None,
@@ -129,7 +127,7 @@ class ParquetReadOptions(_Weakrefable):
 
     def __init__(
         self,
-        dictionary_columns: list[str] | set[str] | None = None,
+        dictionary_columns: Iterable[str] | None = None,
         coerce_int96_timestamp_unit: str | None = None,
         binary_type: DataType | None = None,
         list_type: type[ListType | LargeListType] | None = None,
@@ -150,9 +148,6 @@ class ParquetReadOptions(_Weakrefable):
 
 class ParquetFileWriteOptions(FileWriteOptions):
     def update(self, **kwargs: Any) -> None: ...
-    def _set_properties(self) -> None: ...
-    def _set_arrow_properties(self) -> None: ...
-    def _set_encryption_config(self) -> None: ...
 
 class ParquetFragmentScanOptions(FragmentScanOptions):
     use_buffered_stream: bool

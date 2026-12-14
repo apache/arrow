@@ -16,13 +16,10 @@
 # under the License.
 
 from collections.abc import Iterable, Iterator, Sequence
-from typing import IO, Any, Literal, NotRequired, TypeAlias, TypedDict
+from typing import Any, Literal, NotRequired, TypeAlias, TypedDict
 
-from _typeshed import StrPath
-
-from ._stubs_typing import KeyValueMetadataInput, Order
+from ._stubs_typing import KeyValueMetadataInput, Order, Sink, Source
 from .lib import (
-    Buffer,
     ChunkedArray,
     DataType,
     LargeListType,
@@ -157,8 +154,8 @@ _BloomFilterOptions: TypeAlias = (
 
 class _Statistics(TypedDict):
     has_min_max: bool
-    min: Any | None
-    max: Any | None
+    min: Any
+    max: Any
     null_count: int | None
     distinct_count: int | None
     num_values: int
@@ -174,13 +171,13 @@ class Statistics(_Weakrefable):
     @property
     def has_distinct_count(self) -> bool: ...
     @property
-    def min_raw(self) -> Any | None: ...
+    def min_raw(self) -> bool | int | float | bytes | None: ...
     @property
-    def max_raw(self) -> Any | None: ...
+    def max_raw(self) -> bool | int | float | bytes | None: ...
     @property
-    def min(self) -> Any | None: ...
+    def min(self) -> Any: ...
     @property
-    def max(self) -> Any | None: ...
+    def max(self) -> Any: ...
     @property
     def null_count(self) -> int | None: ...
     @property
@@ -372,7 +369,7 @@ class FileMetaData(_Weakrefable):
     def row_group(self, i: int) -> RowGroupMetaData: ...
     def set_file_path(self, path: str) -> None: ...
     def append_row_groups(self, other: FileMetaData) -> None: ...
-    def write_metadata_file(self, where: StrPath | NativeFile | IO[Any]) -> None: ...
+    def write_metadata_file(self, where: Sink) -> None: ...
 
 class ParquetSchema(_Weakrefable):
     def __init__(self, container: FileMetaData) -> None: ...
@@ -413,10 +410,10 @@ class ParquetReader(_Weakrefable):
     def __init__(self, memory_pool: MemoryPool | None = None) -> None: ...
     def open(
         self,
-        source: StrPath | Buffer | NativeFile | IO[Any],
+        source: Source | NativeFile,
         *,
         use_memory_map: bool = False,
-        read_dictionary: Iterable[int] | Iterable[str] | None = None,
+        read_dictionary: Iterable[int | str] | None = None,
         metadata: FileMetaData | None = None,
         binary_type: DataType | None = None,
         list_type: type[ListType | LargeListType] | None = None,
@@ -476,7 +473,7 @@ class ParquetReader(_Weakrefable):
 class ParquetWriter(_Weakrefable):
     def __init__(
         self,
-        where: StrPath | NativeFile | IO[Any],
+        where: Sink,
         schema: Schema,
         use_dictionary: bool | Iterable[str] | None = None,
         compression: _WriterCompression | dict[str, _WriterCompression] | None = None,

@@ -17,7 +17,6 @@
 
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import (
-    IO,
     Any,
     Literal,
     NamedTuple,
@@ -30,7 +29,14 @@ from _typeshed import StrPath
 from . import _json, _parquet, csv, lib
 from ._acero import ExecNodeOptions
 from ._fs import FileInfo, FileSelector, FileSystem
-from ._stubs_typing import Indices, JoinType, NullPlacement, Order, SupportsArrowStream
+from ._stubs_typing import (
+    Indices,
+    JoinType,
+    NullPlacement,
+    Order,
+    Source,
+    SupportsArrowStream,
+)
 from .compute import Expression
 from .ipc import IpcWriteOptions, RecordBatchReader
 
@@ -206,12 +212,12 @@ class FileFormat(lib._Weakrefable):
     default_fragment_scan_options: FragmentScanOptions | None
     def inspect(
         self,
-        file: StrPath | IO[Any] | lib.Buffer | lib.NativeFile,
+        file: Source | lib.NativeFile,
         filesystem: FileSystem | None = None,
     ) -> lib.Schema: ...
     def make_fragment(
         self,
-        file: StrPath | IO[Any] | lib.Buffer | lib.NativeFile,
+        file: Source | lib.NativeFile,
         filesystem: FileSystem | None = None,
         partition_expression: Expression | None = None,
         *,

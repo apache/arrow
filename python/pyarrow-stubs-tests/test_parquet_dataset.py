@@ -22,18 +22,20 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 import pyarrow as pa
-import pyarrow._dataset as _ds
-import pyarrow._parquet as _pq
-import pyarrow.dataset as ds
 import pyarrow.fs as fs
-import pyarrow.parquet as pq
 
 from _check import assert_type, check
 
+pytest.importorskip("pyarrow._parquet")
+pytest.importorskip("pyarrow._dataset")
+
+import pyarrow._dataset as _ds  # noqa: E402
+import pyarrow._parquet as _pq  # noqa: E402
+import pyarrow.dataset as ds  # noqa: E402
+import pyarrow.parquet as pq  # noqa: E402
+
 
 def test_parquet_and_dataset(tmp_path: Path) -> None:
-    pytest.importorskip("pyarrow._parquet")
-    pytest.importorskip("pyarrow._dataset")
     table = pa.table({"a": [1, 2, 3], "b": ["x", "y", "z"]})
     path = tmp_path / "data.parquet"
     uri = tmp_path.as_uri()

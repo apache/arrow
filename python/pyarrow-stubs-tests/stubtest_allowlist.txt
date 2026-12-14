@@ -22,11 +22,9 @@
 #   python scripts/run_stubtest.py --generate-allowlist
 
 # Stub-only modules. The pyarrow.__lib modules are checked against
-# pyarrow.lib, which has no __all__. pyarrow.dataset uses a stub-only __all__
-# to mark its re-exports.
+# pyarrow.lib, which has no __all__.
 pyarrow\._stubs_typing
 pyarrow\.__lib\.[a-z]+\.__all__
-pyarrow\.dataset\.__all__
 
 # from_paths defaults schema, format and filesystem to None but rejects all three defaults.
 pyarrow\._dataset\.FileSystemDataset\.from_paths
