@@ -283,7 +283,7 @@ Result<DictionaryFieldMapper> BuildDeduplicatedMapper(const Table& table) {
     column_has_dicts[col] = fields.size() > before;
   }
 
-  if (fields.empty()) {
+  if (fields.size() <= 1) {
     return DictionaryFieldMapper(schema);
   }
 
@@ -1540,7 +1540,7 @@ class ARROW_EXPORT IpcFormatWriter : public RecordBatchWriter {
                             DictionaryUnifier::UnifyTable(table, options_.memory_pool));
       table_to_write = unified_table.get();
     }
-    if (!started_ && options_.deduplicate_dictionaries &&
+    if (!started_ && options_.deduplicate_dictionaries && mapper_->num_fields() > 1 &&
         table_to_write->schema()->Equals(schema_, false)) {
       ARROW_ASSIGN_OR_RAISE(*mapper_, BuildDeduplicatedMapper(*table_to_write));
     }

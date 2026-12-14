@@ -2734,7 +2734,6 @@ class TestDictionaryReplacement : public ::testing::Test {
         Table::Make(table_schema, {col0_chunked, std::make_shared<ChunkedArray>(col1_c0),
                                    std::make_shared<ChunkedArray>(col2_arr)});
 
-    // Baseline without deduplication: 5 dictionary fields -> 5 dictionary batches
     WriterHelper baseline_helper;
     ASSERT_OK(baseline_helper.Init(table_schema, write_options_));
     ASSERT_OK(baseline_helper.writer_->WriteTable(*table));
@@ -2742,7 +2741,6 @@ class TestDictionaryReplacement : public ::testing::Test {
     ASSERT_OK(baseline_helper.Finish(&baseline_stats));
     EXPECT_EQ(baseline_stats.num_dictionary_batches, 5);
 
-    // With deduplication enabled: 4 shared utf8 fields become 1 + 1 distinct = 2
     write_options_.deduplicate_dictionaries = true;
     ASSERT_OK_AND_ASSIGN(auto in_batches, TableBatchReader(*table).ToRecordBatches());
 
@@ -2757,7 +2755,8 @@ class TestDictionaryReplacement : public ::testing::Test {
   }
 
   void TestDeduplicateDictionariesEdgeCases() {
-    // Nested dictionaries where outer values are equal while inner dict order differs
+    // Same outer values with differing inner dictionary value orders cannot share outer
+    // id
     auto inner_ty = list(dictionary(int8(), utf8()));
     auto outer_ty = dictionary(int8(), inner_ty);
     ASSERT_OK_AND_ASSIGN(auto inner_a,
@@ -2791,7 +2790,7 @@ class TestDictionaryReplacement : public ::testing::Test {
     CheckBatches({nested_batch}, out_nested);
     EXPECT_EQ(write_stats_.num_dictionary_batches, 4);
 
-    // Separate ArrayData instances sharing the same underlying dictionary buffers
+    // Distinct ArrayData wrapping shared dictionary buffers
     auto raw_dict = ArrayFromJSON(utf8(), R"(["p", "q", "r"])");
     auto shared_buf_dict =
         ArrayData::Make(raw_dict->type(), raw_dict->length(), raw_dict->data()->buffers,
@@ -2812,7 +2811,7 @@ class TestDictionaryReplacement : public ::testing::Test {
     CheckBatches({buf_batch}, out_buf);
     EXPECT_EQ(write_stats_.num_dictionary_batches, 1);
 
-    // Matching nested dictionaries deduplicate both inner and outer
+    // Identical nested dictionaries share both inner and outer ids
     ASSERT_OK_AND_ASSIGN(auto match_struct,
                          StructArray::Make({nest_c0, nest_c0}, nested_schema->fields()));
     ASSERT_OK_AND_ASSIGN(auto match_batch, RecordBatch::FromStructArray(match_struct));
@@ -2822,7 +2821,6 @@ class TestDictionaryReplacement : public ::testing::Test {
     CheckBatches({match_batch}, out_match);
     EXPECT_EQ(write_stats_.num_dictionary_batches, 2);
 
-    // Empty table with 0 rows
     auto empty_schema = schema({field("a", dictionary(int32(), utf8())),
                                 field("b", dictionary(int32(), utf8()))});
     ASSERT_OK_AND_ASSIGN(auto empty_table, Table::MakeEmpty(empty_schema));
@@ -2833,7 +2831,6 @@ class TestDictionaryReplacement : public ::testing::Test {
     ASSERT_OK(empty_helper.Finish(&empty_stats));
     EXPECT_EQ(empty_stats.num_record_batches, 0);
 
-    // unify_dictionaries + deduplicate_dictionaries in File format
     if (WriterHelper::kIsFileFormat) {
       auto dict_ty = dictionary(int32(), utf8());
       auto c0_0 = ArrayFromJSON(dict_ty, R"(["x", "y"])");
@@ -2856,8 +2853,7 @@ class TestDictionaryReplacement : public ::testing::Test {
       EXPECT_EQ(write_stats_.num_dictionary_batches, 1);
       write_options_.unify_dictionaries = false;
     } else {
-      // Stream format: inconsistent column keeps its own dict_id while constant cols
-      // share
+      // Changing field keeps its own dict_id while constant fields still deduplicate
       auto dict_ty = dictionary(int32(), utf8());
       auto shared = ArrayFromJSON(utf8(), R"(["x", "y"])");
       auto repl = ArrayFromJSON(utf8(), R"(["z"])");
@@ -2875,7 +2871,6 @@ class TestDictionaryReplacement : public ::testing::Test {
       ASSERT_OK(RoundTripTable({b0, b1}, &out_stream));
       CheckStatsConsistent();
       CheckBatches({b0, b1}, out_stream);
-      // 1 shared id for (c0, c1) + 1 initial + 1 replacement for vary = 3
       EXPECT_EQ(write_stats_.num_dictionary_batches, 3);
       EXPECT_EQ(read_stats_.num_replaced_dictionaries, 1);
     }
