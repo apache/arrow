@@ -24,8 +24,10 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include "arrow/array.h"
 #include "arrow/io/buffered.h"
 #include "arrow/io/file.h"
+#include "arrow/table.h"
 #include "arrow/testing/gtest_util.h"
 #include "arrow/util/bit_util.h"
 #include "arrow/util/bitmap_builders.h"
@@ -33,6 +35,7 @@
 #include "arrow/util/config.h"
 #include "arrow/util/key_value_metadata.h"
 
+#include "parquet/arrow/writer.h"
 #include "parquet/bloom_filter.h"
 #include "parquet/bloom_filter_writer.h"
 #include "parquet/column_page.h"
@@ -856,6 +859,294 @@ TYPED_TEST(TestPrimitiveWriter, DictionaryFallbackVersion2_0) {
                                        ParquetDataPageVersion::V1);
   this->TestDictionaryFallbackEncoding(ParquetVersion::PARQUET_2_6,
                                        ParquetDataPageVersion::V2);
+}
+
+TEST(TestDictionaryFallbackCriteria, CumulativeMetricsAndFallback) {
+  static thread_local std::vector<DictionaryFallbackInputs> snapshots;
+  const auto criteria = [](const DictionaryFallbackInputs& metrics) noexcept {
+    snapshots.push_back(metrics);
+    // Request fallback after two full pages and two values in the open page.
+    return metrics.current_plain_value_bytes == 40 &&
+           metrics.dictionary_encoded_bytes_upper_bound() >=
+               metrics.current_plain_value_bytes;
+  };
+  const auto schema = std::static_pointer_cast<schema::GroupNode>(schema::GroupNode::Make(
+      "schema", Repetition::REQUIRED,
+      {schema::PrimitiveNode::Make("value", Repetition::REQUIRED, Type::INT32)}));
+  const std::vector<int32_t> values{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+
+  for (auto version : {ParquetDataPageVersion::V1, ParquetDataPageVersion::V2}) {
+    snapshots.clear();
+    snapshots.reserve(values.size());
+    auto sink = CreateOutputStream();
+    auto properties = WriterProperties::Builder()
+                          .dictionary_fallback_criteria(criteria)
+                          ->data_page_version(version)
+                          ->dictionary_pagesize_limit(1 << 20)
+                          ->write_batch_size(2)
+                          ->max_rows_per_page(4)
+                          ->build();
+    auto writer = ParquetFileWriter::Open(sink, schema, properties);
+    auto* column = static_cast<Int32Writer*>(writer->AppendRowGroup()->NextColumn());
+    ASSERT_EQ(values.size(),
+              column->WriteBatch(values.size(), nullptr, nullptr, values.data()));
+    ASSERT_EQ(snapshots.size(), 5);
+    auto* next_column = static_cast<Int32Writer*>(writer->AppendRowGroup()->NextColumn());
+    ASSERT_EQ(next_column->WriteBatch(2, nullptr, nullptr, values.data()), 2);
+    writer->Close();
+
+    ASSERT_EQ(snapshots.size(), 6);
+    for (size_t i = 0; i < 5; ++i) {
+      EXPECT_EQ(snapshots[i].current_plain_value_bytes, 8 * (i + 1));
+    }
+    EXPECT_EQ(snapshots[0].current_dictionary_payload_bytes, 8);
+    EXPECT_EQ(snapshots[0].current_closed_page_index_bytes, 0);
+    EXPECT_EQ(snapshots[0].current_open_page_index_bytes_upper_bound, 3);
+    // The first batch in a new row group starts with a fresh dictionary and counts.
+    const auto& next_group_inputs = snapshots.back();
+    EXPECT_EQ(next_group_inputs.current_dictionary_payload_bytes, 8);
+    EXPECT_EQ(next_group_inputs.current_closed_page_index_bytes, 0);
+    EXPECT_EQ(next_group_inputs.current_open_page_index_bytes_upper_bound, 3);
+    EXPECT_EQ(next_group_inputs.current_plain_value_bytes, 8);
+
+    ASSERT_OK_AND_ASSIGN(auto buffer, sink->Finish());
+    auto reader =
+        ParquetFileReader::Open(std::make_shared<::arrow::io::BufferReader>(buffer));
+    auto group = reader->RowGroup(0);
+    auto pages = group->GetColumnPageReader(0);
+    auto dictionary = pages->NextPage();
+    ASSERT_NE(dictionary, nullptr);
+    ASSERT_EQ(dictionary->type(), PageType::DICTIONARY_PAGE);
+    auto first = std::static_pointer_cast<DataPage>(pages->NextPage());
+    ASSERT_NE(first, nullptr);
+    EXPECT_EQ(first->encoding(), Encoding::RLE_DICTIONARY);
+    EXPECT_EQ(first->num_values(), 4);
+    EXPECT_EQ(snapshots[1].current_dictionary_payload_bytes, 16);
+    EXPECT_EQ(snapshots[1].current_closed_page_index_bytes, first->size());
+    EXPECT_EQ(snapshots[1].current_open_page_index_bytes_upper_bound, 0);
+    auto second = std::static_pointer_cast<DataPage>(pages->NextPage());
+    ASSERT_NE(second, nullptr);
+    EXPECT_EQ(second->encoding(), Encoding::RLE_DICTIONARY);
+    EXPECT_EQ(second->num_values(), 4);
+    const int64_t closed_index_bytes = first->size() + second->size();
+    EXPECT_EQ(snapshots[3].current_closed_page_index_bytes, closed_index_bytes);
+    EXPECT_EQ(snapshots[3].current_open_page_index_bytes_upper_bound, 0);
+    auto dictionary_tail = std::static_pointer_cast<DataPage>(pages->NextPage());
+    ASSERT_NE(dictionary_tail, nullptr);
+    EXPECT_EQ(dictionary_tail->encoding(), Encoding::RLE_DICTIONARY);
+    EXPECT_EQ(dictionary_tail->num_values(), 2);
+    EXPECT_EQ(snapshots[4].current_dictionary_payload_bytes, dictionary->size());
+    EXPECT_EQ(snapshots[4].current_closed_page_index_bytes, closed_index_bytes);
+    EXPECT_GE(snapshots[4].current_open_page_index_bytes_upper_bound,
+              dictionary_tail->size());
+    auto fallback_page = std::static_pointer_cast<DataPage>(pages->NextPage());
+    ASSERT_NE(fallback_page, nullptr);
+    EXPECT_EQ(fallback_page->encoding(), Encoding::PLAIN);
+    EXPECT_EQ(fallback_page->num_values(), 2);
+    EXPECT_EQ(pages->NextPage(), nullptr);
+
+    auto column_reader = std::static_pointer_cast<Int32Reader>(group->Column(0));
+    std::vector<int32_t> actual(values.size());
+    const int64_t value_count = values.size();
+    int64_t offset = 0;
+    while (offset < value_count) {
+      int64_t values_read = 0;
+      const auto levels_read = column_reader->ReadBatch(
+          value_count - offset, nullptr, nullptr, actual.data() + offset, &values_read);
+      ASSERT_GT(values_read, 0);
+      ASSERT_EQ(levels_read, values_read);
+      offset += values_read;
+    }
+    EXPECT_FALSE(column_reader->HasNext());
+    EXPECT_EQ(actual, values);
+  }
+}
+
+TEST(TestDictionaryFallbackCriteria, NullableByteArrayAndSizeLimit) {
+  static thread_local std::vector<DictionaryFallbackInputs> snapshots;
+  const auto keep_dictionary = [](const DictionaryFallbackInputs& metrics) noexcept {
+    snapshots.push_back(metrics);
+    return false;
+  };
+  auto array = ::arrow::ArrayFromJSON(::arrow::utf8(),
+                                      R"([null, null, "a", null, "bc", "d", "e", "f"])");
+  auto table = ::arrow::Table::Make(
+      ::arrow::schema({::arrow::field("value", array->type())}), {array});
+  std::vector<DictionaryFallbackInputs> snapshots_with_statistics;
+  for (auto level :
+       {SizeStatisticsLevel::PageAndColumnChunk, SizeStatisticsLevel::None}) {
+    SCOPED_TRACE(static_cast<int>(level));
+    snapshots.clear();
+    snapshots.reserve(4);
+    auto properties = WriterProperties::Builder()
+                          .dictionary_fallback_criteria(keep_dictionary)
+                          ->dictionary_pagesize_limit(16)
+                          ->write_batch_size(2)
+                          ->max_rows_per_page(4)
+                          ->set_size_statistics_level(level)
+                          ->build();
+    auto sink = CreateOutputStream();
+    ASSERT_OK(parquet::arrow::WriteTable(*table, ::arrow::default_memory_pool(), sink,
+                                         array->length(), properties));
+    ASSERT_EQ(snapshots.size(), 3);
+    EXPECT_EQ(snapshots[0].current_plain_value_bytes, 0);
+    // An all-null open page needs only the bit-width byte for its index stream.
+    EXPECT_EQ(snapshots[0].current_open_page_index_bytes_upper_bound, 1);
+    EXPECT_EQ(snapshots[1].current_plain_value_bytes, 5);
+    EXPECT_EQ(snapshots[2].current_plain_value_bytes, 16);
+
+    ASSERT_OK_AND_ASSIGN(auto buffer, sink->Finish());
+    auto reader =
+        ParquetFileReader::Open(std::make_shared<::arrow::io::BufferReader>(buffer));
+    auto size_statistics =
+        reader->metadata()->RowGroup(0)->ColumnChunk(0)->size_statistics();
+    if (level == SizeStatisticsLevel::PageAndColumnChunk) {
+      ASSERT_NE(size_statistics, nullptr);
+      // Include payload bytes from both dictionary and fallback pages.
+      EXPECT_EQ(size_statistics->unencoded_byte_array_data_bytes, 6);
+      snapshots_with_statistics = snapshots;
+    } else {
+      EXPECT_EQ(size_statistics, nullptr);
+      ASSERT_EQ(snapshots.size(), snapshots_with_statistics.size());
+      for (size_t i = 0; i < snapshots.size(); ++i) {
+        const auto& actual = snapshots[i];
+        const auto& expected = snapshots_with_statistics[i];
+        EXPECT_EQ(actual.current_dictionary_payload_bytes,
+                  expected.current_dictionary_payload_bytes);
+        EXPECT_EQ(actual.current_closed_page_index_bytes,
+                  expected.current_closed_page_index_bytes);
+        EXPECT_EQ(actual.current_open_page_index_bytes_upper_bound,
+                  expected.current_open_page_index_bytes_upper_bound);
+        EXPECT_EQ(actual.current_plain_value_bytes, expected.current_plain_value_bytes);
+      }
+    }
+
+    auto pages = reader->RowGroup(0)->GetColumnPageReader(0);
+    auto dictionary = pages->NextPage();
+    ASSERT_NE(dictionary, nullptr);
+    ASSERT_EQ(dictionary->type(), PageType::DICTIONARY_PAGE);
+    EXPECT_EQ(dictionary->size(), 16);
+    for (auto encoding :
+         {Encoding::RLE_DICTIONARY, Encoding::RLE_DICTIONARY, Encoding::PLAIN}) {
+      auto page = std::static_pointer_cast<DataPage>(pages->NextPage());
+      ASSERT_NE(page, nullptr);
+      EXPECT_EQ(page->encoding(), encoding);
+    }
+    EXPECT_EQ(pages->NextPage(), nullptr);
+  }
+}
+
+TEST(TestDictionaryFallbackCriteria, DefersFallbackUntilRecordBoundary) {
+  const auto criteria = [](const DictionaryFallbackInputs& metrics) noexcept {
+    return metrics.current_plain_value_bytes == 8;
+  };
+  const auto schema = std::static_pointer_cast<schema::GroupNode>(schema::GroupNode::Make(
+      "schema", Repetition::REQUIRED,
+      {schema::PrimitiveNode::Make("value", Repetition::REPEATED, Type::INT32)}));
+  auto properties = WriterProperties::Builder()
+                        .dictionary_fallback_criteria(criteria)
+                        ->data_page_version(ParquetDataPageVersion::V2)
+                        ->dictionary_pagesize_limit(1 << 20)
+                        ->build();
+  auto sink = CreateOutputStream();
+  auto writer = ParquetFileWriter::Open(sink, schema, properties);
+  auto* column = static_cast<Int32Writer*>(writer->AppendRowGroup()->NextColumn());
+  const int32_t values[] = {1, 2, 3, 4, 5};
+  const int16_t definitions[] = {1, 1, 1, 1, 1};
+  const int16_t repetitions[] = {0, 1, 1, 0, 1};
+  ASSERT_EQ(column->WriteBatch(2, definitions, repetitions, values), 2);
+  ASSERT_EQ(column->WriteBatch(3, definitions + 2, repetitions + 2, values + 2), 3);
+  writer->Close();
+
+  ASSERT_OK_AND_ASSIGN(auto buffer, sink->Finish());
+  auto reader =
+      ParquetFileReader::Open(std::make_shared<::arrow::io::BufferReader>(buffer));
+  auto pages = reader->RowGroup(0)->GetColumnPageReader(0);
+  auto dictionary = pages->NextPage();
+  ASSERT_NE(dictionary, nullptr);
+  ASSERT_EQ(dictionary->type(), PageType::DICTIONARY_PAGE);
+  auto first = std::static_pointer_cast<DataPageV2>(pages->NextPage());
+  ASSERT_NE(first, nullptr);
+  EXPECT_EQ(first->num_values(), 3);
+  EXPECT_EQ(first->num_rows(), 1);
+  EXPECT_EQ(first->encoding(), Encoding::RLE_DICTIONARY);
+  auto second = std::static_pointer_cast<DataPageV2>(pages->NextPage());
+  ASSERT_NE(second, nullptr);
+  EXPECT_EQ(second->num_values(), 2);
+  EXPECT_EQ(second->num_rows(), 1);
+  EXPECT_EQ(second->encoding(), Encoding::PLAIN);
+  EXPECT_EQ(pages->NextPage(), nullptr);
+}
+
+TEST(TestDictionaryFallbackCriteria, EvaluatesAtPageCloseBetweenBatches) {
+  static thread_local int callback_count;
+  const auto criteria = [](const DictionaryFallbackInputs& metrics) noexcept {
+    ++callback_count;
+    return metrics.current_open_page_index_bytes_upper_bound == 0 &&
+           metrics.current_closed_page_index_bytes > 0;
+  };
+  auto array =
+      ::arrow::ArrayFromJSON(::arrow::list(::arrow::int32()), "[[1, 2], [3, 4], [5, 6]]");
+  auto schema = ::arrow::schema({::arrow::field("values", array->type())});
+  auto properties = WriterProperties::Builder()
+                        .dictionary_fallback_criteria(criteria)
+                        ->data_page_version(ParquetDataPageVersion::V2)
+                        ->dictionary_pagesize_limit(1 << 20)
+                        ->max_rows_per_page(1)
+                        ->write_batch_size(2)
+                        ->build();
+
+  for (const auto& chunks : {::arrow::ArrayVector{array},
+                             ::arrow::ArrayVector{array->Slice(0, 1), array->Slice(1, 1),
+                                                  array->Slice(2, 1)}}) {
+    SCOPED_TRACE(chunks.size());
+    auto table =
+        ::arrow::Table::Make(schema, {std::make_shared<::arrow::ChunkedArray>(chunks)});
+    callback_count = 0;
+    auto sink = CreateOutputStream();
+    ASSERT_OK(parquet::arrow::WriteTable(*table, ::arrow::default_memory_pool(), sink,
+                                         table->num_rows(), properties));
+    // The first chunk also triggers a callback while the page is open.
+    EXPECT_EQ(callback_count, chunks.size() == 1 ? 1 : 2);
+    ASSERT_OK_AND_ASSIGN(auto buffer, sink->Finish());
+    auto reader =
+        ParquetFileReader::Open(std::make_shared<::arrow::io::BufferReader>(buffer));
+    ASSERT_EQ(reader->metadata()->num_row_groups(), 1);
+    auto pages = reader->RowGroup(0)->GetColumnPageReader(0);
+    auto dictionary = pages->NextPage();
+    ASSERT_NE(dictionary, nullptr);
+    ASSERT_EQ(dictionary->type(), PageType::DICTIONARY_PAGE);
+    for (auto encoding : {Encoding::RLE_DICTIONARY, Encoding::PLAIN, Encoding::PLAIN}) {
+      auto page = pages->NextPage();
+      ASSERT_NE(page, nullptr);
+      ASSERT_EQ(page->type(), PageType::DATA_PAGE_V2);
+      EXPECT_EQ(static_cast<const DataPageV2&>(*page).encoding(), encoding);
+    }
+    EXPECT_EQ(pages->NextPage(), nullptr);
+  }
+}
+
+TEST(TestDictionaryFallbackCriteria, SkipsDirectDictionaryAndContentDefinedChunking) {
+  const auto criteria = [](const DictionaryFallbackInputs&) noexcept {
+    ADD_FAILURE() << "Unexpected dictionary fallback criteria call";
+    return true;
+  };
+  auto dictionary =
+      ::arrow::DictArrayFromJSON(::arrow::dictionary(::arrow::int32(), ::arrow::utf8()),
+                                 "[0, 1, 0]", R"(["a", "b"])");
+  auto dense = ::arrow::ArrayFromJSON(::arrow::utf8(), R"(["a", "b", "a"])");
+  for (const auto& array : {dictionary, dense}) {
+    WriterProperties::Builder builder;
+    builder.dictionary_fallback_criteria(criteria)->write_batch_size(2);
+    if (array == dense) {
+      builder.enable_content_defined_chunking();
+    }
+    auto table = ::arrow::Table::Make(
+        ::arrow::schema({::arrow::field("value", array->type())}), {array});
+    auto sink = CreateOutputStream();
+    ASSERT_OK(parquet::arrow::WriteTable(*table, ::arrow::default_memory_pool(), sink,
+                                         array->length(), builder.build()));
+  }
 }
 
 TEST(TestWriter, NullValuesBuffer) {

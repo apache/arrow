@@ -528,6 +528,12 @@ class DictEncoderImpl : public EncoderImpl, virtual public DictEncoder<DType> {
     return kDataPageBitWidthBytes + encoder.len();
   }
 
+  int64_t EncodedIndexSizeUpperBound() const override {
+    return kDataPageBitWidthBytes +
+           ::arrow::util::RleBitPackedEncoder::MaxBufferSize(
+               bit_width(), static_cast<int64_t>(buffered_indices_.size()));
+  }
+
   /// Returns a conservative estimate of the number of bytes needed to encode the buffered
   /// indices. Used to size the buffer passed to WriteIndices().
   int64_t EstimatedDataEncodedSize() override {
