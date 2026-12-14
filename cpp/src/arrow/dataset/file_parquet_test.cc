@@ -1241,8 +1241,7 @@ void TestNaNCount(const std::shared_ptr<DataType>& type,
   stats = ::parquet::Statistics::Make(&descr, &encoded_stats, 10);
   expression = ParquetFileFragment::EvaluateStatisticsAsExpression(*field, *stats);
   check_expression(expression,
-                   "((((x >= 1) and (x <= 100)) or is_nan(x)) or "
-                   "is_null(x, {nan_is_null=false}))");
+                   "(((x >= 1) and (x <= 100)) or is_null(x, {nan_is_null=true}))");
 
   encoded_stats.set_null_count(0);
   encoded_stats.ClearMinMax();
