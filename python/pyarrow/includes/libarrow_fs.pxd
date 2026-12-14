@@ -93,8 +93,6 @@ cdef extern from "arrow/filesystem/api.h" namespace "arrow::fs" nogil:
         "arrow::fs::FileSystemFromUriOrPath"(const c_string& uri,
                                              c_string* out_path)
 
-    c_bool CIsLikelyUri "arrow::fs::IsLikelyUri"(const c_string& path)
-
     cdef cppclass CFileSystemGlobalOptions \
             "arrow::fs::FileSystemGlobalOptions":
         c_string tls_ca_file_path
@@ -312,6 +310,10 @@ cdef extern from "arrow/filesystem/api.h" namespace "arrow::fs" nogil:
         const c_string& destination_base_dir,
         const CIOContext& io_context,
         int64_t chunk_size, c_bool use_threads)
+
+
+cdef extern from "arrow/filesystem/path_util.h" namespace "arrow::fs::internal" nogil:
+    c_bool CIsLikelyUri "arrow::fs::internal::IsLikelyUri"(const c_string& path)
 
 
 # Callbacks for implementing Python filesystems

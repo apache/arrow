@@ -55,7 +55,7 @@ using ::arrow::internal::PlatformFilename;
 namespace {
 
 Status ValidatePath(std::string_view s) {
-  if (IsLikelyUri(s)) {
+  if (internal::IsLikelyUri(s)) {
     return Status::Invalid("Expected a local filesystem path, got a URI: '", s, "'");
   }
   return Status::OK();

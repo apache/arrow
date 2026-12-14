@@ -45,7 +45,7 @@ namespace internal {
 namespace {
 
 Status ValidatePath(std::string_view s) {
-  if (IsLikelyUri(s)) {
+  if (internal::IsLikelyUri(s)) {
     return Status::Invalid("Expected a filesystem path, got a URI: '", s, "'");
   }
   return Status::OK();
