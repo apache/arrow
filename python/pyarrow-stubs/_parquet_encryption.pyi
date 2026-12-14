@@ -16,10 +16,10 @@
 # under the License.
 
 import datetime as dt
-import pathlib
 
 from collections.abc import Callable
 
+from _typeshed import StrPath
 from pyarrow._fs import FileSystem
 from ._parquet import FileDecryptionProperties, FileEncryptionProperties
 from .lib import _Weakrefable
@@ -91,14 +91,14 @@ class CryptoFactory(_Weakrefable):
         self,
         kms_connection_config: KmsConnectionConfig,
         encryption_config: EncryptionConfiguration,
-        parquet_file_path: str | pathlib.Path | None = None,
+        parquet_file_path: StrPath | None = None,
         filesystem: FileSystem | None = None,
     ) -> FileEncryptionProperties: ...
     def file_decryption_properties(
         self,
         kms_connection_config: KmsConnectionConfig,
         decryption_config: DecryptionConfiguration | None = None,
-        parquet_file_path: str | pathlib.Path | None = None,
+        parquet_file_path: StrPath | None = None,
         filesystem: FileSystem | None = None,
     ) -> FileDecryptionProperties: ...
     def remove_cache_entries_for_token(self, access_token: str) -> None: ...
@@ -106,7 +106,7 @@ class CryptoFactory(_Weakrefable):
     def rotate_master_keys(
         self,
         kms_connection_config: KmsConnectionConfig,
-        parquet_file_path: str | pathlib.Path,
+        parquet_file_path: StrPath,
         filesystem: FileSystem | None = None,
         double_wrapping: bool = True,
         cache_lifetime_seconds: float = 600,
@@ -139,7 +139,7 @@ class FileSystemKeyMaterialStore(_Weakrefable):
     @classmethod
     def for_file(
         cls,
-        parquet_file_path: str | pathlib.Path,
+        parquet_file_path: StrPath,
         filesystem: FileSystem | None = None,
     ) -> FileSystemKeyMaterialStore: ...
 

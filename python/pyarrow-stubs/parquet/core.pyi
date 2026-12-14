@@ -19,6 +19,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import IO, Any, Literal, Self, TypeAlias
 
+from _typeshed import StrPath
 from pyarrow import _parquet
 from pyarrow._compute import Expression
 from pyarrow._dataset import _Columns
@@ -39,7 +40,7 @@ from pyarrow._parquet import (
     _ContentDefinedChunkingOptions,
     _WriterCompression,
 )
-from pyarrow._stubs_typing import FilterTuple, KeyValueMetadataInput, SingleOrList
+from pyarrow._stubs_typing import FilterTuple, KeyValueMetadataInput
 from pyarrow.dataset import (
     ParquetFileFragment,
     Partitioning,
@@ -87,6 +88,16 @@ __all__ = (
 )
 
 _Filters: TypeAlias = Expression | Sequence[FilterTuple | Sequence[FilterTuple]]
+_ParquetSource: TypeAlias = (
+    StrPath
+    | list[str]
+    | list[Path]
+    | list[str | Path]
+    | list[StrPath]
+    | NativeFile
+    | IO[Any]
+    | Buffer
+)
 
 def filters_to_expression(filters: _Filters) -> Expression: ...
 @deprecated("use filters_to_expression")
@@ -98,7 +109,7 @@ class ParquetFile:
 
     def __init__(
         self,
-        source: str | Path | Buffer | NativeFile | IO[Any],
+        source: StrPath | Buffer | NativeFile | IO[Any],
         *,
         metadata: FileMetaData | None = None,
         common_metadata: FileMetaData | None = None,
@@ -167,14 +178,14 @@ class ParquetWriter:
     flavor: str | None
     schema_changed: bool
     schema: Schema
-    where: str | Path | IO[Any] | NativeFile
+    where: StrPath | IO[Any] | NativeFile
     file_handle: NativeFile | None
     writer: _parquet.ParquetWriter
     is_open: bool
 
     def __init__(
         self,
-        where: str | Path | IO[Any] | NativeFile,
+        where: StrPath | IO[Any] | NativeFile,
         schema: Schema,
         filesystem: _SupportedFileSystem | str | None = None,
         flavor: str | None = None,
@@ -223,11 +234,7 @@ class ParquetWriter:
 class ParquetDataset:
     def __init__(
         self,
-        path_or_paths: SingleOrList[str]
-        | SingleOrList[Path]
-        | NativeFile
-        | IO[Any]
-        | Buffer,
+        path_or_paths: _ParquetSource,
         filesystem: _SupportedFileSystem | str | None = None,
         schema: Schema | None = None,
         *,
@@ -273,7 +280,7 @@ class ParquetDataset:
     def partitioning(self) -> Partitioning | None: ...
 
 def read_table(
-    source: SingleOrList[str] | SingleOrList[Path] | NativeFile | IO[Any] | Buffer,
+    source: _ParquetSource,
     *,
     columns: _Columns | None = None,
     use_threads: bool = True,
@@ -299,13 +306,13 @@ def read_table(
     memory_pool: MemoryPool | None = None,
 ) -> Table: ...
 def read_pandas(
-    source: SingleOrList[str] | SingleOrList[Path] | NativeFile | IO[Any] | Buffer,
+    source: _ParquetSource,
     columns: list[str] | None = None,
     **kwargs: Any,
 ) -> Table: ...
 def write_table(
     table: Table,
-    where: str | Path | NativeFile | IO[Any],
+    where: StrPath | NativeFile | IO[Any],
     row_group_size: int | None = None,
     version: Literal["1.0", "2.4", "2.6"] = "2.6",
     use_dictionary: bool | list[str] = True,
@@ -339,7 +346,7 @@ def write_table(
 ) -> None: ...
 def write_to_dataset(
     table: Table | RecordBatch,
-    root_path: str | Path,
+    root_path: StrPath,
     partition_cols: list[str] | None = None,
     filesystem: _SupportedFileSystem | str | None = None,
     schema: Schema | None = None,
@@ -353,20 +360,20 @@ def write_to_dataset(
 ) -> None: ...
 def write_metadata(
     schema: Schema,
-    where: str | Path | IO[Any] | NativeFile,
+    where: StrPath | IO[Any] | NativeFile,
     metadata_collector: list[FileMetaData] | None = None,
     filesystem: _SupportedFileSystem | str | None = None,
     **kwargs: Any,
 ) -> None: ...
 def read_metadata(
-    where: str | Path | Buffer | IO[Any] | NativeFile,
+    where: StrPath | Buffer | IO[Any] | NativeFile,
     memory_map: bool = False,
     decryption_properties: FileDecryptionProperties | None = None,
     filesystem: _SupportedFileSystem | str | None = None,
     arrow_extensions_enabled: bool = True,
 ) -> FileMetaData: ...
 def read_schema(
-    where: str | Path | Buffer | IO[Any] | NativeFile,
+    where: StrPath | Buffer | IO[Any] | NativeFile,
     memory_map: bool = False,
     decryption_properties: FileDecryptionProperties | None = None,
     filesystem: _SupportedFileSystem | str | None = None,

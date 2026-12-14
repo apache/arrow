@@ -19,7 +19,7 @@ import datetime as dt
 from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
 from io import IOBase
-from typing import IO, Any, Literal, Protocol, TypeAlias, TypeVar
+from typing import IO, Any, Literal, Protocol, TypeAlias
 
 import numpy as np
 from _typeshed import StrPath, SupportsRead, SupportsWrite
@@ -39,9 +39,6 @@ from pyarrow.lib import (
     UInt64Scalar,
     UInt8Scalar,
 )
-
-_T = TypeVar("_T")
-SingleOrList: TypeAlias = list[_T] | _T
 
 Compression: TypeAlias = Literal[
     "gzip", "bz2", "brotli", "lz4", "lz4_frame", "lz4_raw", "zstd", "snappy"

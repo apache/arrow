@@ -16,7 +16,7 @@
 # under the License.
 
 import io
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -75,6 +75,9 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
         pq.read_schema(pa.py_buffer(b""))
         instance = pa.large_list(pa.int64())
         pq.read_table(path, list_type=instance)  # type: ignore[arg-type]
+        mixed_paths: list[str | Path] = [str(path), path]
+        pq.read_table(mixed_paths)
+        pq.ParquetFile(PurePath(path))
         pq.read_table([pa.OSFile(str(path))])  # type: ignore[arg-type]
         pq.read_table([path.open("rb")])  # type: ignore[arg-type]
         pq.read_table(path, filters=("a", "==", 1))  # type: ignore[arg-type]
