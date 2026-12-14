@@ -1964,10 +1964,17 @@ TEST_F(TestFixedSizeListArray, ToTensorNulls) {
 }
 
 TEST_F(TestFixedSizeListArray, ToTensorZeroLength) {
-  auto array = ArrayFromJSON(fixed_size_list(int64(), 2), "[]");
-  ASSERT_OK_AND_ASSIGN(auto tensor, array->ToTensor());
-  ASSERT_OK(tensor->Validate());
-  ASSERT_EQ(std::vector<int64_t>({0, 2}), tensor->shape());
+  auto from_json = ArrayFromJSON(fixed_size_list(int64(), 2), "[]");
+  auto values = std::make_shared<Int64Array>(0, nullptr);
+  ASSERT_OK(values->ValidateFull());
+  ASSERT_OK_AND_ASSIGN(auto without_buffer, FixedSizeListArray::FromArrays(values, 2));
+
+  for (const auto& array : {from_json, without_buffer}) {
+    ASSERT_OK(array->ValidateFull());
+    ASSERT_OK_AND_ASSIGN(auto tensor, array->ToTensor());
+    ASSERT_OK(tensor->Validate());
+    ASSERT_EQ(std::vector<int64_t>({0, 2}), tensor->shape());
+  }
 }
 
 TEST_F(TestFixedSizeListArray, ToTensorUnsupportedType) {
