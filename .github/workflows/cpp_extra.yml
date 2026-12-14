@@ -578,23 +578,33 @@ jobs:
           submodules: recursive
       - name: Install Dependencies
         run: |
-          brew bundle --file=cpp/Brewfile
+          if [ "${{ matrix.architecture }}" = "AMD64" ]; then
+            # Homebrew 7 has no macOS x86_64 bottles, so cpp/Brewfile
+            # would build most formulae (llvm, grpc, ...) from source.
+            # Dependencies are BUNDLED and the runner image already
+            # provides OpenSSL, CMake and Ninja, so only install what
+            # is missing.
+            brew install libiodbc
+            sudo ci/scripts/install_ccache.sh 4.14.4 /usr/local
+          else
+            brew bundle --file=cpp/Brewfile
 
-          # We want to use bundled RE2 for static linking. If
-          # Homebrew's RE2 is installed, its header file may be used.
-          # We uninstall Homebrew's RE2 to ensure using bundled RE2.
-          brew uninstall grpc || : # gRPC depends on RE2
-          brew uninstall grpc@1.54 || : # gRPC 1.54 may be installed too
-          brew uninstall re2
+            # We want to use bundled RE2 for static linking. If
+            # Homebrew's RE2 is installed, its header file may be used.
+            # We uninstall Homebrew's RE2 to ensure using bundled RE2.
+            brew uninstall grpc || : # gRPC depends on RE2
+            brew uninstall grpc@1.54 || : # gRPC 1.54 may be installed too
+            brew uninstall re2
 
-          # We want to use bundled Protobuf for static linking. If
-          # Homebrew's Protobuf is installed, its library file may be
-          # used on test  We uninstall Homebrew's Protobuf to ensure using
-          # bundled Protobuf.
-          brew uninstall protobuf
+            # We want to use bundled Protobuf for static linking. If
+            # Homebrew's Protobuf is installed, its library file may be
+            # used on test  We uninstall Homebrew's Protobuf to ensure using
+            # bundled Protobuf.
+            brew uninstall protobuf
 
-          # We want to use bundled Boost for static linking.
-          brew uninstall boost
+            # We want to use bundled Boost for static linking.
+            brew uninstall boost
+          fi
 
           # We want to use bundled simdjson. Homebrew's simdjson is
           # installed as a dependency of node and its headers in
