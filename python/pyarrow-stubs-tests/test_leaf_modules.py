@@ -15,6 +15,11 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from collections.abc import Hashable
+from typing import TYPE_CHECKING
+
+import pytest
+
 import pyarrow as pa
 import pyarrow.interchange as interchange
 import pyarrow.util as pa_util
@@ -31,3 +36,78 @@ def test_interchange() -> None:
 
 def test_util() -> None:
     check(assert_type(pa_util.guid(), str), str)
+
+
+def test_flight() -> None:
+    pytest.importorskip("pyarrow._flight")
+    import pyarrow.flight as flight
+
+    options = flight.FlightCallOptions(headers=((k, v) for k, v in [("k", b"v")]))
+    check(assert_type(options.headers, list[tuple[bytes, bytes]]), list)
+
+    error = flight.FlightError("message", extra_info="info")
+    check(assert_type(error.extra_info, bytes), bytes)
+
+    action = flight.Action("type", memoryview(b"body"))
+    check(assert_type(flight.Action.deserialize(action.serialize()), flight.Action),
+          flight.Action)
+    action_type = flight.ActionType("type", "description")
+    check(assert_type(action_type.make_action(b"body"), flight.Action), flight.Action)
+
+    result = flight.Result(bytearray(b"body"))
+    check(assert_type(flight.Result.deserialize(result.serialize()), flight.Result),
+          flight.Result)
+
+    auth = flight.BasicAuth("user", "password")
+    check(assert_type(auth.serialize(), bytes), bytes)
+
+    descriptor = flight.FlightDescriptor.for_command("command")
+    check(assert_type(flight.FlightDescriptor.deserialize(descriptor.serialize()),
+                      flight.FlightDescriptor), flight.FlightDescriptor)
+
+    ticket = flight.Ticket("ticket")
+    check(assert_type(ticket.ticket, bytes), bytes)
+    check(assert_type(flight.Ticket.deserialize(ticket.serialize()), flight.Ticket),
+          flight.Ticket)
+
+    location = flight.Location("grpc://localhost:1234")
+    check(assert_type(location.uri, bytes), bytes)
+
+    endpoint = flight.FlightEndpoint(ticket, iter(["grpc://localhost:1234"]))
+    check(assert_type(endpoint.app_metadata, bytes), bytes)
+    check(assert_type(flight.FlightEndpoint.deserialize(endpoint.serialize()),
+                      flight.FlightEndpoint), flight.FlightEndpoint)
+
+    schema = pa.schema([("a", pa.int64())])
+    schema_result = flight.SchemaResult(schema)
+    check(assert_type(flight.SchemaResult.deserialize(schema_result.serialize()),
+                      flight.SchemaResult), flight.SchemaResult)
+
+    info = flight.FlightInfo(schema, descriptor, [endpoint])
+    check(assert_type(info.app_metadata, bytes), bytes)
+    check(assert_type(flight.FlightInfo.deserialize(info.serialize()),
+                      flight.FlightInfo), flight.FlightInfo)
+
+    if TYPE_CHECKING:
+        def _write(writer: flight.FlightStreamWriter) -> None:
+            writer.write_metadata(memoryview(b"metadata"))
+
+        flight.connect(
+            "grpc://localhost:1234",
+            tls_root_certs=b"cert",
+            disable_server_verification=None,
+            middleware=(),
+            generic_options=((k, v) for k, v in [("key", 1)]),
+        )
+        flight.GeneratorStream(schema, [(pa.record_batch([[1]], names=["a"]), b"meta")])
+
+
+def test_flight_invalid_usage() -> None:
+    if TYPE_CHECKING:
+        import pyarrow.flight as flight
+
+        flight.CertKeyPair(cert=None, key=b"key")  # type: ignore[arg-type]
+        flight.FlightError("message", extra_info=None)  # type: ignore[arg-type]
+        flight.Action("type", None)  # type: ignore[arg-type]
+        _: Hashable = flight.Ticket(b"ticket")  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
+        flight.RecordBatchStream(None)  # type: ignore[arg-type]

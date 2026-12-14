@@ -120,12 +120,6 @@ files = ["pyarrow-stubs", "pyarrow-stubs-tests"]
 # usage is rejected, so an ignore that is no longer needed is an error there.
 warn_unused_ignores = true
 
-# Modules that will be annotated in later PRs (GH-32609). Treat them as Any
-# rather than type checking their sources.
-[[tool.mypy.overrides]]
-module = ["pyarrow.ipc"]
-follow_imports = "skip"
-
 # Optional dependencies without type hints.
 [[tool.mypy.overrides]]
 module = ["cuda", "fsspec", "numba.*", "sparse"]
@@ -155,7 +149,6 @@ reportMissingModuleSource = false
 replace-imports-with-any = [
     "cuda",
     "numba.**",
-    "pyarrow.ipc",
     "sparse",
 ]
 
