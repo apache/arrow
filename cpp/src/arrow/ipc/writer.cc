@@ -136,6 +136,17 @@ bool HasSameBuffers(const ArrayData& lhs, const ArrayData& rhs) {
          HasSameBuffers(*lhs.dictionary, *rhs.dictionary);
 }
 
+bool CanCompareMetadataAndNulls(const ArrayData& lhs, const ArrayData& rhs) {
+  if (lhs.length != rhs.length ||
+      (lhs.type != rhs.type && !lhs.type->Equals(*rhs.type))) {
+    return false;
+  }
+  const int64_t lhs_nulls = lhs.null_count.load();
+  const int64_t rhs_nulls = rhs.null_count.load();
+  return lhs_nulls == kUnknownNullCount || rhs_nulls == kUnknownNullCount ||
+         lhs_nulls == rhs_nulls;
+}
+
 bool CanCompareArrayValues(const ArrayData& data) {
   const DataType* type = data.type.get();
   if (type->id() == Type::EXTENSION) {
@@ -157,26 +168,24 @@ bool CanCompareArrayValues(const ArrayData& data) {
   return data.dictionary == nullptr || CanCompareArrayValues(*data.dictionary);
 }
 
-bool DictionariesEqual(const std::shared_ptr<ArrayData>& lhs,
-                       const std::shared_ptr<ArrayData>& rhs,
+bool CanCompareDictionaries(const ArrayData& lhs, const ArrayData& rhs) {
+  return CanCompareMetadataAndNulls(lhs, rhs) && CanCompareArrayValues(lhs) &&
+         CanCompareArrayValues(rhs);
+}
+
+bool DictionariesEqual(const Array& lhs, const Array& rhs,
                        const EqualOptions& equal_options) {
-  if (HasSameBuffers(*lhs, *rhs)) {
-    return true;
-  }
-  if (lhs->length != rhs->length ||
-      (lhs->type != rhs->type && !lhs->type->Equals(*rhs->type))) {
-    return false;
-  }
-  const int64_t lhs_nulls = lhs->null_count.load();
-  const int64_t rhs_nulls = rhs->null_count.load();
-  if (lhs_nulls != kUnknownNullCount && rhs_nulls != kUnknownNullCount &&
-      lhs_nulls != rhs_nulls) {
-    return false;
-  }
-  if (!CanCompareArrayValues(*lhs) || !CanCompareArrayValues(*rhs)) {
-    return false;
-  }
-  return ArrayEquals(*MakeArray(lhs), *MakeArray(rhs), equal_options);
+  return HasSameBuffers(*lhs.data(), *rhs.data()) ||
+         (CanCompareDictionaries(*lhs.data(), *rhs.data()) &&
+          ArrayEquals(lhs, rhs, equal_options));
+}
+
+bool DictionaryDataEqual(const std::shared_ptr<ArrayData>& lhs,
+                         const std::shared_ptr<ArrayData>& rhs,
+                         const EqualOptions& equal_options) {
+  return HasSameBuffers(*lhs, *rhs) ||
+         (CanCompareDictionaries(*lhs, *rhs) &&
+          ArrayEquals(*MakeArray(lhs), *MakeArray(rhs), equal_options));
 }
 
 size_t HashArrayBuffers(const ArrayData& data) {
@@ -222,128 +231,105 @@ struct DedupDictField {
   bool consistent = true;
 };
 
+struct DedupNode {
+  int64_t dict_index = -1;
+  std::vector<std::pair<int, size_t>> children;
+};
+
 struct DedupDictEntry {
   int64_t id;
   std::shared_ptr<DataType> value_type;
   std::shared_ptr<ArrayData> dict_data;
+  std::shared_ptr<Array> array;
   std::vector<int64_t> child_dict_ids;
 };
 
-void CollectDedupDictFields(
-    const internal::FieldPosition& pos, const Field& field,
-    std::vector<DedupDictField>* fields,
-    std::unordered_map<FieldPath, size_t, FieldPath::Hash>* by_path,
-    std::vector<size_t>* nested_children) {
-  const DataType* type = field.type().get();
-  if (type->id() == Type::EXTENSION) {
-    type = checked_cast<const ExtensionType&>(*type).storage_type().get();
-  }
-  if (type->id() == Type::DICTIONARY) {
-    const auto& dict_type = checked_cast<const DictionaryType&>(*type);
-    std::vector<size_t> child_indices;
-    const auto& value_type = dict_type.value_type();
-    for (int i = 0; i < value_type->num_fields(); ++i) {
-      CollectDedupDictFields(pos.child(i), *value_type->field(i), fields, by_path,
-                             &child_indices);
-    }
-    size_t idx = fields->size();
-    auto path = pos.path();
-    by_path->emplace(FieldPath(path), idx);
-    auto& dict_field = fields->emplace_back();
-    dict_field.path = std::move(path);
-    dict_field.value_type = value_type;
-    dict_field.nested_children = std::move(child_indices);
-    if (nested_children != nullptr) {
-      nested_children->push_back(idx);
-    }
-  } else {
-    for (int i = 0; i < type->num_fields(); ++i) {
-      CollectDedupDictFields(pos.child(i), *type->field(i), fields, by_path,
-                             nested_children);
-    }
-  }
-}
-
-void InspectDedupChunkDictionaries(
-    const internal::FieldPosition& pos, const ArrayData& data,
-    const std::unordered_map<FieldPath, size_t, FieldPath::Hash>& by_path,
-    std::vector<DedupDictField>* fields);
-
-void InspectDedupChildren(
-    const internal::FieldPosition& pos, const DataType& type,
-    const ArrayDataVector& children,
-    const std::unordered_map<FieldPath, size_t, FieldPath::Hash>& by_path,
-    std::vector<DedupDictField>* fields) {
-  for (int i = 0; i < type.num_fields() && i < static_cast<int>(children.size()); ++i) {
-    if (children[i] != nullptr) {
-      InspectDedupChunkDictionaries(pos.child(i), *children[i], by_path, fields);
-    }
-  }
-}
-
-void InspectDedupChunkDictionaries(
-    const internal::FieldPosition& pos, const ArrayData& data,
-    const std::unordered_map<FieldPath, size_t, FieldPath::Hash>& by_path,
-    std::vector<DedupDictField>* fields) {
-  const DataType* type = data.type.get();
-  if (type->id() == Type::EXTENSION) {
-    type = checked_cast<const ExtensionType&>(*type).storage_type().get();
-  }
-  if (type->id() == Type::DICTIONARY) {
-    const auto& dict_type = checked_cast<const DictionaryType&>(*type);
-    if (data.dictionary != nullptr) {
-      InspectDedupChildren(pos, *dict_type.value_type(), data.dictionary->child_data,
-                           by_path, fields);
-    }
-
-    auto it = by_path.find(FieldPath(pos.path()));
-    if (it == by_path.end()) {
-      return;
-    }
-    DedupDictField& entry = (*fields)[it->second];
-    if (data.dictionary == nullptr) {
-      entry.consistent = false;
-      return;
-    }
-    if (!entry.seen) {
-      entry.dictionary = data.dictionary;
-      entry.seen = true;
-      return;
-    }
-    if (!entry.consistent || DictionariesEqual(data.dictionary, entry.dictionary,
-                                               EqualOptions().nans_equal(true))) {
-      return;
-    }
-    entry.consistent = false;
-    return;
-  }
-
-  InspectDedupChildren(pos, *type, data.child_data, by_path, fields);
-}
-
 struct DedupMapperBuilder {
   std::vector<DedupDictField> fields;
-  std::unordered_map<FieldPath, size_t, FieldPath::Hash> by_path;
-  std::vector<bool> column_has_dicts;
-  internal::FieldPosition root;
+  std::vector<DedupNode> nodes;
+  std::vector<std::pair<int, size_t>> top_nodes;
+  EqualOptions equal_options = EqualOptions().nans_equal(true);
+
+  int64_t BuildNode(const internal::FieldPosition& pos, const Field& field,
+                    std::vector<size_t>* nested_children) {
+    const DataType* type = field.type().get();
+    if (type->id() == Type::EXTENSION) {
+      type = checked_cast<const ExtensionType&>(*type).storage_type().get();
+    }
+    const bool is_dict = (type->id() == Type::DICTIONARY);
+    std::vector<size_t> child_indices;
+    const DataType* container =
+        is_dict ? checked_cast<const DictionaryType&>(*type).value_type().get() : type;
+    std::vector<std::pair<int, size_t>> child_nodes;
+    for (int i = 0; i < container->num_fields(); ++i) {
+      int64_t child_node = BuildNode(pos.child(i), *container->field(i),
+                                     is_dict ? &child_indices : nested_children);
+      if (child_node >= 0) {
+        child_nodes.emplace_back(i, static_cast<size_t>(child_node));
+      }
+    }
+    if (is_dict) {
+      const size_t dict_idx = fields.size();
+      auto& dict_field = fields.emplace_back();
+      dict_field.path = pos.path();
+      dict_field.value_type = checked_cast<const DictionaryType&>(*type).value_type();
+      dict_field.nested_children = std::move(child_indices);
+      if (nested_children != nullptr) {
+        nested_children->push_back(dict_idx);
+      }
+      const int64_t node_idx = static_cast<int64_t>(nodes.size());
+      nodes.push_back(DedupNode{static_cast<int64_t>(dict_idx), std::move(child_nodes)});
+      return node_idx;
+    }
+    if (child_nodes.empty()) {
+      return -1;
+    }
+    const int64_t node_idx = static_cast<int64_t>(nodes.size());
+    nodes.push_back(DedupNode{-1, std::move(child_nodes)});
+    return node_idx;
+  }
 
   bool Init(const Schema& schema) {
-    column_has_dicts.assign(schema.num_fields(), false);
+    internal::FieldPosition root;
+    top_nodes.reserve(static_cast<size_t>(schema.num_fields()));
     for (int col = 0; col < schema.num_fields(); ++col) {
-      const size_t before = fields.size();
-      CollectDedupDictFields(root.child(col), *schema.field(col), &fields, &by_path,
-                             nullptr);
-      column_has_dicts[col] = fields.size() > before;
+      int64_t node = BuildNode(root.child(col), *schema.field(col), nullptr);
+      if (node >= 0) {
+        top_nodes.emplace_back(col, static_cast<size_t>(node));
+      }
     }
     return fields.size() > 1;
   }
 
-  void InspectBatch(const RecordBatch& batch) {
-    for (int col = 0; col < batch.num_columns(); ++col) {
-      if (column_has_dicts[col]) {
-        InspectDedupChunkDictionaries(root.child(col), *batch.column_data(col), by_path,
-                                      &fields);
+  void InspectNode(size_t node_idx, const ArrayData& data) {
+    const DedupNode& node = nodes[node_idx];
+    const ArrayData* target = &data;
+    if (node.dict_index >= 0) {
+      DedupDictField& entry = fields[static_cast<size_t>(node.dict_index)];
+      if (data.dictionary == nullptr) {
+        entry.consistent = false;
+        return;
       }
+      if (!entry.seen) {
+        entry.dictionary = data.dictionary;
+        entry.seen = true;
+      } else if (entry.consistent &&
+                 !DictionaryDataEqual(data.dictionary, entry.dictionary, equal_options)) {
+        entry.consistent = false;
+      }
+      target = data.dictionary.get();
+    }
+    for (const auto& [field_idx, child_node] : node.children) {
+      if (field_idx < static_cast<int>(target->child_data.size()) &&
+          target->child_data[field_idx] != nullptr) {
+        InspectNode(child_node, *target->child_data[field_idx]);
+      }
+    }
+  }
+
+  void InspectBatch(const RecordBatch& batch) {
+    for (const auto& [col, node_idx] : top_nodes) {
+      InspectNode(node_idx, *batch.column_data(col));
     }
   }
 
@@ -353,7 +339,7 @@ struct DedupMapperBuilder {
     std::vector<DedupDictEntry> entries;
     std::unordered_map<size_t, std::vector<size_t>> buffer_buckets;
     std::unordered_map<size_t, std::vector<size_t>> value_buckets;
-    const auto equal_options = EqualOptions().nans_equal(true);
+    entries.reserve(fields.size());
     int64_t next_id = 0;
 
     for (size_t idx = 0; idx < fields.size(); ++idx) {
@@ -390,15 +376,25 @@ struct DedupMapperBuilder {
       if (matched_id == -1) {
         const bool cpu_comparable = CanCompareArrayValues(*entry.dictionary);
         std::vector<size_t>* val_candidates = nullptr;
+        std::shared_ptr<Array> entry_arr;
         if (cpu_comparable) {
           size_t val_key = HashDictionaryValueKey(*entry.value_type,
                                                   entry.dictionary->length, child_ids);
           val_candidates = &value_buckets[val_key];
           for (size_t candidate_idx : *val_candidates) {
-            const DedupDictEntry& candidate = entries[candidate_idx];
-            if (candidate.child_dict_ids == child_ids &&
-                candidate.value_type->Equals(*entry.value_type) &&
-                DictionariesEqual(entry.dictionary, candidate.dict_data, equal_options)) {
+            DedupDictEntry& candidate = entries[candidate_idx];
+            if (candidate.child_dict_ids != child_ids ||
+                !candidate.value_type->Equals(*entry.value_type) ||
+                !CanCompareMetadataAndNulls(*entry.dictionary, *candidate.dict_data)) {
+              continue;
+            }
+            if (!entry_arr) {
+              entry_arr = MakeArray(entry.dictionary);
+            }
+            if (!candidate.array) {
+              candidate.array = MakeArray(candidate.dict_data);
+            }
+            if (ArrayEquals(*entry_arr, *candidate.array, equal_options)) {
               matched_id = candidate.id;
               break;
             }
@@ -411,6 +407,7 @@ struct DedupMapperBuilder {
         }
         const size_t new_entry_idx = entries.size();
         entries.push_back(DedupDictEntry{matched_id, entry.value_type, entry.dictionary,
+                                         is_new_group ? std::move(entry_arr) : nullptr,
                                          std::move(child_ids)});
         buf_candidates.push_back(new_entry_idx);
         if (is_new_group && cpu_comparable) {
@@ -431,14 +428,9 @@ Result<DictionaryFieldMapper> BuildDeduplicatedMapper(const Table& table) {
   if (!builder.Init(*table.schema())) {
     return DictionaryFieldMapper(*table.schema());
   }
-  for (int col = 0; col < table.num_columns(); ++col) {
-    if (!builder.column_has_dicts[col]) {
-      continue;
-    }
-    auto col_pos = builder.root.child(col);
+  for (const auto& [col, node_idx] : builder.top_nodes) {
     for (const auto& chunk : table.column(col)->chunks()) {
-      InspectDedupChunkDictionaries(col_pos, *chunk->data(), builder.by_path,
-                                    &builder.fields);
+      builder.InspectNode(node_idx, *chunk->data());
     }
   }
   return builder.Finish();
@@ -1253,30 +1245,6 @@ Status WriteRecordBatch(const RecordBatch& batch, int64_t buffer_start_offset,
   return WriteIpcPayload(payload, options, dst, metadata_length);
 }
 
-namespace internal {
-Result<std::shared_ptr<RecordBatchWriter>> MakeStreamWriterWithMapper(
-    io::OutputStream* sink, const std::shared_ptr<Schema>& schema,
-    const IpcWriteOptions& options, std::shared_ptr<DictionaryFieldMapper> mapper);
-}  // namespace internal
-
-Status WriteRecordBatchStream(const std::vector<std::shared_ptr<RecordBatch>>& batches,
-                              const IpcWriteOptions& options, io::OutputStream* dst) {
-  std::shared_ptr<DictionaryFieldMapper> mapper;
-  if (options.deduplicate_dictionaries && !batches.empty()) {
-    ARROW_ASSIGN_OR_RAISE(auto dedup, BuildDeduplicatedMapper(batches));
-    mapper = std::make_shared<DictionaryFieldMapper>(std::move(dedup));
-  }
-  ARROW_ASSIGN_OR_RAISE(std::shared_ptr<RecordBatchWriter> writer,
-                        internal::MakeStreamWriterWithMapper(dst, batches[0]->schema(),
-                                                             options, std::move(mapper)));
-  for (const auto& batch : batches) {
-    DCHECK(batch->schema()->Equals(*batches[0]->schema())) << "Schemas unequal";
-    RETURN_NOT_OK(writer->WriteRecordBatch(*batch));
-  }
-  RETURN_NOT_OK(writer->Close());
-  return Status::OK();
-}
-
 namespace {
 
 Status WriteTensorHeader(const Tensor& tensor, io::OutputStream* dst,
@@ -1709,12 +1677,12 @@ class ARROW_EXPORT IpcFormatWriter : public RecordBatchWriter {
     const auto equal_options = EqualOptions().nans_equal(true);
 
     if (mapper_->num_dicts() < mapper_->num_fields()) {
-      std::unordered_map<int64_t, std::shared_ptr<ArrayData>> seen_in_batch;
+      std::unordered_map<int64_t, const Array*> seen_in_batch;
       seen_in_batch.reserve(static_cast<size_t>(mapper_->num_dicts()));
       for (const auto& pair : dictionaries) {
-        auto [it, inserted] = seen_in_batch.emplace(pair.first, pair.second->data());
-        if (!inserted &&
-            !DictionariesEqual(it->second, pair.second->data(), equal_options)) {
+        auto [it, inserted] = seen_in_batch.emplace(pair.first, pair.second.get());
+        if (!inserted && it->second != pair.second.get() &&
+            !DictionariesEqual(*it->second, *pair.second, equal_options)) {
           return Status::Invalid("Fields sharing dictionary id ", pair.first,
                                  " have conflicting dictionaries in the same batch");
         }
@@ -1730,8 +1698,7 @@ class ARROW_EXPORT IpcFormatWriter : public RecordBatchWriter {
       const bool dictionary_exists = (*last_dictionary != nullptr);
       int64_t delta_start = 0;
       if (dictionary_exists) {
-        if (DictionariesEqual((*last_dictionary)->data(), dictionary->data(),
-                              equal_options)) {
+        if (DictionariesEqual(**last_dictionary, *dictionary, equal_options)) {
           // Same dictionary buffers or values => no need to emit it again
           continue;
         }
@@ -2000,6 +1967,23 @@ Result<std::shared_ptr<RecordBatchWriter>> MakeStreamWriter(
       options, /*is_file_format=*/false);
 }
 
+Status WriteRecordBatchStream(const std::vector<std::shared_ptr<RecordBatch>>& batches,
+                              const IpcWriteOptions& options, io::OutputStream* dst) {
+  std::shared_ptr<DictionaryFieldMapper> mapper;
+  if (options.deduplicate_dictionaries && !batches.empty()) {
+    ARROW_ASSIGN_OR_RAISE(auto dedup, BuildDeduplicatedMapper(batches));
+    mapper = std::make_shared<DictionaryFieldMapper>(std::move(dedup));
+  }
+  std::shared_ptr<RecordBatchWriter> writer = std::make_shared<internal::IpcFormatWriter>(
+      std::make_unique<internal::PayloadStreamWriter>(dst, options), batches[0]->schema(),
+      options, /*is_file_format=*/false, std::move(mapper));
+  for (const auto& batch : batches) {
+    DCHECK(batch->schema()->Equals(*batches[0]->schema())) << "Schemas unequal";
+    RETURN_NOT_OK(writer->WriteRecordBatch(*batch));
+  }
+  return writer->Close();
+}
+
 Result<std::shared_ptr<RecordBatchWriter>> MakeFileWriter(
     io::OutputStream* sink, const std::shared_ptr<Schema>& schema,
     const IpcWriteOptions& options,
@@ -2023,14 +2007,6 @@ Result<std::shared_ptr<RecordBatchWriter>> MakeFileWriter(
 }
 
 namespace internal {
-
-Result<std::shared_ptr<RecordBatchWriter>> MakeStreamWriterWithMapper(
-    io::OutputStream* sink, const std::shared_ptr<Schema>& schema,
-    const IpcWriteOptions& options, std::shared_ptr<DictionaryFieldMapper> mapper) {
-  return std::make_shared<internal::IpcFormatWriter>(
-      std::make_unique<internal::PayloadStreamWriter>(sink, options), schema, options,
-      /*is_file_format=*/false, std::move(mapper));
-}
 
 Result<std::unique_ptr<RecordBatchWriter>> OpenRecordBatchWriter(
     std::unique_ptr<IpcPayloadWriter> sink, const std::shared_ptr<Schema>& schema,
