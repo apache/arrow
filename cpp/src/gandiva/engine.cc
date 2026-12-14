@@ -151,9 +151,6 @@ arrow::Result<T> AsArrowResult(llvm::Expected<T>& expected,
 // clang's driver rewrites the triple; the JIT does not, so do it here.
 // https://github.com/llvm/llvm-project/pull/210674 fixes this in LLVM.
 Status UseMacOSXTriple(llvm::Triple* triple) {
-  if (triple->getOS() != llvm::Triple::Darwin) {
-    return Status::OK();
-  }
   char version[64]{};
   size_t size = sizeof(version);
   if (sysctlbyname("kern.osproductversion", version, &size, nullptr, 0) != 0) {
