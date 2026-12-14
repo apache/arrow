@@ -161,6 +161,14 @@ struct DedupCanonicalDict {
   std::vector<int64_t> child_dict_ids;
 };
 
+const std::shared_ptr<Array>& EnsureDictArray(const std::shared_ptr<ArrayData>& data,
+                                              std::shared_ptr<Array>* cache) {
+  if (*cache == nullptr) {
+    *cache = MakeArray(data);
+  }
+  return *cache;
+}
+
 void CollectDedupDictFields(
     const internal::FieldPosition& pos, const Field& field,
     std::vector<DedupDictField>* fields,
@@ -181,9 +189,10 @@ void CollectDedupDictFields(
     size_t idx = fields->size();
     auto path = pos.path();
     by_path->emplace(FieldPath(path), idx);
-    fields->push_back(DedupDictField{std::move(path), value_type,
-                                     std::move(child_indices), nullptr, nullptr, nullptr,
-                                     false, true});
+    auto& dict_field = fields->emplace_back();
+    dict_field.path = std::move(path);
+    dict_field.value_type = value_type;
+    dict_field.nested_children = std::move(child_indices);
     if (nested_children != nullptr) {
       nested_children->push_back(idx);
     }
@@ -198,6 +207,24 @@ void CollectDedupDictFields(
 void InspectDedupChunkDictionaries(
     const internal::FieldPosition& pos, const ArrayData& data,
     const std::unordered_map<FieldPath, size_t, FieldPath::Hash>& by_path,
+    std::vector<DedupDictField>* fields, const EqualOptions& equal_options);
+
+void InspectDedupChildren(
+    const internal::FieldPosition& pos, const DataType& type,
+    const ArrayDataVector& children,
+    const std::unordered_map<FieldPath, size_t, FieldPath::Hash>& by_path,
+    std::vector<DedupDictField>* fields, const EqualOptions& equal_options) {
+  for (int i = 0; i < type.num_fields() && i < static_cast<int>(children.size()); ++i) {
+    if (children[i] != nullptr) {
+      InspectDedupChunkDictionaries(pos.child(i), *children[i], by_path, fields,
+                                    equal_options);
+    }
+  }
+}
+
+void InspectDedupChunkDictionaries(
+    const internal::FieldPosition& pos, const ArrayData& data,
+    const std::unordered_map<FieldPath, size_t, FieldPath::Hash>& by_path,
     std::vector<DedupDictField>* fields, const EqualOptions& equal_options) {
   const DataType* type = data.type.get();
   if (type->id() == Type::EXTENSION) {
@@ -205,17 +232,9 @@ void InspectDedupChunkDictionaries(
   }
   if (type->id() == Type::DICTIONARY) {
     const auto& dict_type = checked_cast<const DictionaryType&>(*type);
-    const auto& value_type = dict_type.value_type();
     if (data.dictionary != nullptr) {
-      const auto& dict_children = data.dictionary->child_data;
-      for (int i = 0;
-           i < value_type->num_fields() && i < static_cast<int>(dict_children.size());
-           ++i) {
-        if (dict_children[i] != nullptr) {
-          InspectDedupChunkDictionaries(pos.child(i), *dict_children[i], by_path, fields,
-                                        equal_options);
-        }
-      }
+      InspectDedupChildren(pos, *dict_type.value_type(), data.dictionary->child_data,
+                           by_path, fields, equal_options);
     }
 
     auto it = by_path.find(FieldPath(pos.path()));
@@ -238,10 +257,8 @@ void InspectDedupChunkDictionaries(
          HasSameBuffers(*data.dictionary, *entry.last_equal))) {
       return;
     }
-    if (!entry.dict_array) {
-      entry.dict_array = MakeArray(entry.dictionary);
-    }
-    if (MakeArray(data.dictionary)->Equals(entry.dict_array, equal_options)) {
+    const auto& base_array = EnsureDictArray(entry.dictionary, &entry.dict_array);
+    if (MakeArray(data.dictionary)->Equals(base_array, equal_options)) {
       entry.last_equal = data.dictionary.get();
     } else {
       entry.consistent = false;
@@ -249,13 +266,7 @@ void InspectDedupChunkDictionaries(
     return;
   }
 
-  for (int i = 0; i < type->num_fields() && i < static_cast<int>(data.child_data.size());
-       ++i) {
-    if (data.child_data[i] != nullptr) {
-      InspectDedupChunkDictionaries(pos.child(i), *data.child_data[i], by_path, fields,
-                                    equal_options);
-    }
-  }
+  InspectDedupChildren(pos, *type, data.child_data, by_path, fields, equal_options);
 }
 
 Result<DictionaryFieldMapper> BuildDeduplicatedMapper(const Table& table) {
@@ -291,7 +302,6 @@ Result<DictionaryFieldMapper> BuildDeduplicatedMapper(const Table& table) {
   DictionaryFieldMapper mapper;
   std::vector<int64_t> assigned_ids(fields.size(), -1);
   std::vector<DedupCanonicalDict> groups;
-  std::unordered_map<const ArrayData*, size_t> ptr_to_group;
   std::unordered_map<DedupDictBucketKey, std::vector<size_t>, DedupDictBucketHash>
       buckets;
   int64_t next_id = 0;
@@ -311,18 +321,6 @@ Result<DictionaryFieldMapper> BuildDeduplicatedMapper(const Table& table) {
       child_ids.push_back(assigned_ids[child_idx]);
     }
 
-    if (child_ids.empty()) {
-      auto ptr_it = ptr_to_group.find(entry.dictionary.get());
-      if (ptr_it != ptr_to_group.end()) {
-        const auto& group = groups[ptr_it->second];
-        if (group.value_type->Equals(*entry.value_type)) {
-          assigned_ids[idx] = group.id;
-          RETURN_NOT_OK(mapper.AddField(group.id, std::move(entry.path)));
-          continue;
-        }
-      }
-    }
-
     DedupDictBucketKey key{entry.value_type->id(), entry.dictionary->length,
                            entry.dictionary->GetNullCount()};
     auto& candidates = buckets[key];
@@ -337,13 +335,9 @@ Result<DictionaryFieldMapper> BuildDeduplicatedMapper(const Table& table) {
         matched_id = group.id;
         break;
       }
-      if (!entry.dict_array) {
-        entry.dict_array = MakeArray(entry.dictionary);
-      }
-      if (!group.dict_array) {
-        group.dict_array = MakeArray(group.dict_data);
-      }
-      if (entry.dict_array->Equals(group.dict_array, equal_options)) {
+      const auto& lhs = EnsureDictArray(entry.dictionary, &entry.dict_array);
+      const auto& rhs = EnsureDictArray(group.dict_data, &group.dict_array);
+      if (lhs->Equals(rhs, equal_options)) {
         matched_id = group.id;
         break;
       }
@@ -351,11 +345,7 @@ Result<DictionaryFieldMapper> BuildDeduplicatedMapper(const Table& table) {
 
     if (matched_id == -1) {
       matched_id = next_id++;
-      size_t new_group_idx = groups.size();
-      if (child_ids.empty()) {
-        ptr_to_group.emplace(entry.dictionary.get(), new_group_idx);
-      }
-      candidates.push_back(new_group_idx);
+      candidates.push_back(groups.size());
       groups.push_back(DedupCanonicalDict{matched_id, entry.value_type, entry.dictionary,
                                           std::move(entry.dict_array),
                                           std::move(child_ids)});
