@@ -259,6 +259,11 @@ cdef class IpcWriteOptions(_Weakrefable):
 
         This parameter is ignored when writing to the IPC stream format as
         the IPC stream format can support replacement dictionaries.
+    deduplicate_dictionaries : bool, default False
+        If true then calls to write_table (before any batches have been written)
+        will deduplicate identical dictionaries across fields so matching
+        dictionary fields share a single dictionary id in the schema and emit
+        the dictionary once.
     """
     __slots__ = ()
 
@@ -268,7 +273,8 @@ cdef class IpcWriteOptions(_Weakrefable):
                  bint allow_64bit=False, use_legacy_format=False,
                  compression=None, bint use_threads=True,
                  bint emit_dictionary_deltas=False,
-                 bint unify_dictionaries=False):
+                 bint unify_dictionaries=False,
+                 bint deduplicate_dictionaries=False):
         self.c_options = CIpcWriteOptions.Defaults()
         self.allow_64bit = allow_64bit
         self.use_legacy_format = use_legacy_format
@@ -278,6 +284,7 @@ cdef class IpcWriteOptions(_Weakrefable):
         self.use_threads = use_threads
         self.emit_dictionary_deltas = emit_dictionary_deltas
         self.unify_dictionaries = unify_dictionaries
+        self.deduplicate_dictionaries = deduplicate_dictionaries
 
     @property
     def allow_64bit(self):
@@ -349,6 +356,14 @@ cdef class IpcWriteOptions(_Weakrefable):
     def unify_dictionaries(self, bint value):
         self.c_options.unify_dictionaries = value
 
+    @property
+    def deduplicate_dictionaries(self):
+        return self.c_options.deduplicate_dictionaries
+
+    @deduplicate_dictionaries.setter
+    def deduplicate_dictionaries(self, bint value):
+        self.c_options.deduplicate_dictionaries = value
+
     def __repr__(self):
         compression_repr = f"compression=\"{self.compression}\" " \
             if self.compression is not None else ""
@@ -362,7 +377,8 @@ cdef class IpcWriteOptions(_Weakrefable):
                 f"{compression_repr}"
                 f"use_threads={self.use_threads} "
                 f"emit_dictionary_deltas={self.emit_dictionary_deltas} "
-                f"unify_dictionaries={self.unify_dictionaries}>")
+                f"unify_dictionaries={self.unify_dictionaries} "
+                f"deduplicate_dictionaries={self.deduplicate_dictionaries}>")
 
 
 cdef IpcWriteOptions wrap_ipc_write_options(CIpcWriteOptions c):
@@ -377,6 +393,7 @@ cdef IpcWriteOptions wrap_ipc_write_options(CIpcWriteOptions c):
         use_threads=c.use_threads,
         emit_dictionary_deltas=c.emit_dictionary_deltas,
         unify_dictionaries=c.unify_dictionaries,
+        deduplicate_dictionaries=c.deduplicate_dictionaries,
     )
 
 

@@ -1401,10 +1401,18 @@ Status WriteFileFooter(const Schema& schema, const std::vector<FileBlock>& dicti
                        const std::vector<FileBlock>& record_batches,
                        const std::shared_ptr<const KeyValueMetadata>& metadata,
                        io::OutputStream* out) {
+  DictionaryFieldMapper mapper(schema);
+  return WriteFileFooter(schema, mapper, dictionaries, record_batches, metadata, out);
+}
+
+Status WriteFileFooter(const Schema& schema, const DictionaryFieldMapper& mapper,
+                       const std::vector<FileBlock>& dictionaries,
+                       const std::vector<FileBlock>& record_batches,
+                       const std::shared_ptr<const KeyValueMetadata>& metadata,
+                       io::OutputStream* out) {
   FBB fbb;
 
   flatbuffers::Offset<flatbuf::Schema> fb_schema;
-  DictionaryFieldMapper mapper(schema);
   RETURN_NOT_OK(SchemaToFlatbuffer(fbb, schema, mapper, &fb_schema));
 
 #ifndef NDEBUG

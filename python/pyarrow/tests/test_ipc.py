@@ -510,6 +510,14 @@ def test_write_options():
     options.use_threads = False
     assert options.use_threads is False
 
+    assert options.deduplicate_dictionaries is False
+    options.deduplicate_dictionaries = True
+    assert options.deduplicate_dictionaries is True
+    assert "deduplicate_dictionaries=True" in repr(options)
+
+    opt_kw = pa.ipc.IpcWriteOptions(deduplicate_dictionaries=True)
+    assert opt_kw.deduplicate_dictionaries is True
+
     if pa.Codec.is_available('lz4'):
         options = pa.ipc.IpcWriteOptions(
             metadata_version=pa.ipc.MetadataVersion.V4,
@@ -687,6 +695,51 @@ def test_dictionary_delta(format_fixture):
         assert st.num_dictionary_batches == 4
         assert st.num_replaced_dictionaries == 3
         assert st.num_dictionary_deltas == 0
+
+
+def test_deduplicate_dictionaries(format_fixture):
+    shared_dict = pa.array([f"CCY_{i}" for i in range(50)])
+    shared_copy = pa.array([f"CCY_{i}" for i in range(50)])
+    other_dict = pa.array(["AAPL", "MSFT"])
+
+    u0 = pa.DictionaryArray.from_arrays(pa.array([0, 1, None], pa.int32()), shared_dict)
+    u1 = pa.DictionaryArray.from_arrays(pa.array([2, 3], pa.int8()), shared_copy)
+    u2 = pa.DictionaryArray.from_arrays(pa.array([0], pa.int32()), other_dict)
+    union_arr = pa.UnionArray.from_dense(
+        pa.array([0, 1, 0, 2, 1, 0], pa.int8()),
+        pa.array([0, 0, 1, 0, 1, 2], pa.int32()),
+        [u0, u1, u2],
+        field_names=["c0", "c1", "other"],
+    )
+    top_col = pa.DictionaryArray.from_arrays(
+        pa.array([0, 1, 2, 3, 4, 5], pa.int16()), shared_copy
+    )
+    table = pa.table({"top": top_col, "trades": union_arr})
+
+    sink_raw = pa.BufferOutputStream()
+    with format_fixture._get_writer(sink_raw, table.schema) as writer:
+        writer.write_table(table)
+        raw_stats = writer.stats
+    assert raw_stats.num_dictionary_batches == 4
+    raw_buf = sink_raw.getvalue()
+
+    format_fixture.options = pa.ipc.IpcWriteOptions(deduplicate_dictionaries=True)
+    sink_dedup = pa.BufferOutputStream()
+    with format_fixture._get_writer(sink_dedup, table.schema) as writer:
+        writer.write_table(table)
+        dedup_stats = writer.stats
+    assert dedup_stats.num_dictionary_batches == 2
+    dedup_buf = sink_dedup.getvalue()
+    assert dedup_buf.size < raw_buf.size
+
+    if format_fixture.is_file:
+        reader = pa.ipc.open_file(dedup_buf)
+    else:
+        reader = pa.ipc.open_stream(dedup_buf)
+    roundtrip = reader.read_all()
+    roundtrip.validate(full=True)
+    assert roundtrip.equals(table)
+    assert reader.stats.num_dictionary_batches == 2
 
 
 def test_envvar_set_legacy_ipc_format():
@@ -1405,6 +1458,7 @@ def write_options_args(request):
             "use_threads": True,
             "emit_dictionary_deltas": False,
             "unify_dictionaries": False,
+            "deduplicate_dictionaries": False,
         }
     elif request.param == "all":
         return {
@@ -1415,6 +1469,7 @@ def write_options_args(request):
             "use_threads": False,
             "emit_dictionary_deltas": True,
             "unify_dictionaries": True,
+            "deduplicate_dictionaries": True,
         }
     else:
         return {}

@@ -2683,6 +2683,204 @@ class TestDictionaryReplacement : public ::testing::Test {
     }
   }
 
+  void TestDeduplicateDictionaries() {
+    auto shared_dict = ArrayFromJSON(utf8(), R"(["USD", "EUR", "GBP"])");
+    auto shared_dict_copy = ArrayFromJSON(utf8(), R"(["USD", "EUR", "GBP"])");
+    auto other_dict = ArrayFromJSON(utf8(), R"(["AAPL", "MSFT"])");
+
+    auto f0_type = dictionary(int8(), utf8());
+    auto f1_type = dictionary(int32(), utf8(), /*ordered=*/true);
+    auto u_struct_type = struct_({field("ccy", dictionary(int16(), utf8()))});
+    auto union_type =
+        dense_union({field("u0", dictionary(int32(), utf8())), field("u1", u_struct_type),
+                     field("u2", dictionary(int32(), utf8()))},
+                    {0, 2, 5});
+
+    ASSERT_OK_AND_ASSIGN(auto col0_c0,
+                         DictionaryArray::FromArrays(
+                             f0_type, ArrayFromJSON(int8(), "[0, 1]"), shared_dict));
+    ASSERT_OK_AND_ASSIGN(
+        auto col0_c1, DictionaryArray::FromArrays(
+                          f0_type, ArrayFromJSON(int8(), "[2, null]"), shared_dict_copy));
+
+    ASSERT_OK_AND_ASSIGN(
+        auto col1_c0, DictionaryArray::FromArrays(
+                          f1_type, ArrayFromJSON(int32(), "[2, 0, 1, 0]"), shared_dict));
+
+    ASSERT_OK_AND_ASSIGN(
+        auto u0_arr,
+        DictionaryArray::FromArrays(dictionary(int32(), utf8()),
+                                    ArrayFromJSON(int32(), "[1, 0]"), shared_dict_copy));
+    ASSERT_OK_AND_ASSIGN(auto u1_inner, DictionaryArray::FromArrays(
+                                            dictionary(int16(), utf8()),
+                                            ArrayFromJSON(int16(), "[2]"), shared_dict));
+    ASSERT_OK_AND_ASSIGN(
+        auto u1_arr,
+        StructArray::Make({u1_inner}, {field("ccy", dictionary(int16(), utf8()))}));
+    ASSERT_OK_AND_ASSIGN(auto u2_arr, DictionaryArray::FromArrays(
+                                          dictionary(int32(), utf8()),
+                                          ArrayFromJSON(int32(), "[0, 1]"), other_dict));
+    ASSERT_OK_AND_ASSIGN(
+        auto col2_arr,
+        DenseUnionArray::Make(*ArrayFromJSON(int8(), "[0, 2, 5, 0]"),
+                              *ArrayFromJSON(int32(), "[0, 0, 0, 1]"),
+                              {u0_arr, u1_arr, u2_arr}, {"u0", "u1", "u2"}, {0, 2, 5}));
+
+    auto table_schema =
+        schema({field("f0", f0_type), field("f1", f1_type), field("f2", union_type)});
+    ASSERT_OK_AND_ASSIGN(auto col0_chunked,
+                         ChunkedArray::Make({col0_c0, col0_c1}, f0_type));
+    auto table =
+        Table::Make(table_schema, {col0_chunked, std::make_shared<ChunkedArray>(col1_c0),
+                                   std::make_shared<ChunkedArray>(col2_arr)});
+
+    // Baseline without deduplication: 5 dictionary fields -> 5 dictionary batches
+    WriterHelper baseline_helper;
+    ASSERT_OK(baseline_helper.Init(table_schema, write_options_));
+    ASSERT_OK(baseline_helper.writer_->WriteTable(*table));
+    WriteStats baseline_stats;
+    ASSERT_OK(baseline_helper.Finish(&baseline_stats));
+    EXPECT_EQ(baseline_stats.num_dictionary_batches, 5);
+
+    // With deduplication enabled: 4 shared utf8 fields become 1 + 1 distinct = 2
+    write_options_.deduplicate_dictionaries = true;
+    ASSERT_OK_AND_ASSIGN(auto in_batches, TableBatchReader(*table).ToRecordBatches());
+
+    RecordBatchVector out_batches;
+    ASSERT_OK(RoundTripTable(in_batches, &out_batches));
+    CheckStatsConsistent();
+    CheckBatchesLogical(in_batches, out_batches);
+    EXPECT_EQ(write_stats_.num_dictionary_batches, 2);
+    EXPECT_EQ(read_stats_.num_dictionary_batches, 2);
+    EXPECT_EQ(read_stats_.num_replaced_dictionaries, 0);
+    EXPECT_EQ(read_stats_.num_dictionary_deltas, 0);
+  }
+
+  void TestDeduplicateDictionariesEdgeCases() {
+    // Nested dictionaries where outer values are equal while inner dict order differs
+    auto inner_ty = list(dictionary(int8(), utf8()));
+    auto outer_ty = dictionary(int8(), inner_ty);
+    ASSERT_OK_AND_ASSIGN(auto inner_a,
+                         DictionaryArray::FromArrays(
+                             dictionary(int8(), utf8()), ArrayFromJSON(int8(), "[0]"),
+                             ArrayFromJSON(utf8(), R"(["a", "b"])")));
+    ASSERT_OK_AND_ASSIGN(auto inner_b,
+                         DictionaryArray::FromArrays(
+                             dictionary(int8(), utf8()), ArrayFromJSON(int8(), "[1]"),
+                             ArrayFromJSON(utf8(), R"(["b", "a"])")));
+    ASSERT_OK_AND_ASSIGN(
+        auto list_a, ListArray::FromArrays(*ArrayFromJSON(int32(), "[0, 1]"), *inner_a));
+    ASSERT_OK_AND_ASSIGN(
+        auto list_b, ListArray::FromArrays(*ArrayFromJSON(int32(), "[0, 1]"), *inner_b));
+    ASSERT_OK_AND_ASSIGN(
+        auto nest_c0,
+        DictionaryArray::FromArrays(outer_ty, ArrayFromJSON(int8(), "[0]"), list_a));
+    ASSERT_OK_AND_ASSIGN(
+        auto nest_c1,
+        DictionaryArray::FromArrays(outer_ty, ArrayFromJSON(int8(), "[0]"), list_b));
+
+    auto nested_schema = schema({field("n0", outer_ty), field("n1", outer_ty)});
+    ASSERT_OK_AND_ASSIGN(auto nested_struct,
+                         StructArray::Make({nest_c0, nest_c1}, nested_schema->fields()));
+    ASSERT_OK_AND_ASSIGN(auto nested_batch, RecordBatch::FromStructArray(nested_struct));
+
+    write_options_.deduplicate_dictionaries = true;
+    RecordBatchVector out_nested;
+    ASSERT_OK(RoundTripTable({nested_batch}, &out_nested));
+    CheckStatsConsistent();
+    CheckBatches({nested_batch}, out_nested);
+    EXPECT_EQ(write_stats_.num_dictionary_batches, 4);
+
+    // Separate ArrayData instances sharing the same underlying dictionary buffers
+    auto raw_dict = ArrayFromJSON(utf8(), R"(["p", "q", "r"])");
+    auto shared_buf_dict =
+        ArrayData::Make(raw_dict->type(), raw_dict->length(), raw_dict->data()->buffers,
+                        raw_dict->data()->child_data, raw_dict->data()->dictionary,
+                        raw_dict->data()->GetNullCount(), raw_dict->offset());
+    auto buf_dict_ty = dictionary(int8(), utf8());
+    auto buf_schema = schema({field("b0", buf_dict_ty), field("b1", buf_dict_ty)});
+    ASSERT_OK_AND_ASSIGN(
+        auto ba0, DictionaryArray::FromArrays(buf_dict_ty,
+                                              ArrayFromJSON(int8(), "[0, 2]"), raw_dict));
+    auto ba1 = MakeArray(ArrayData::Make(buf_dict_ty, 2, ba0->data()->buffers, {},
+                                         shared_buf_dict, /*null_count=*/0));
+    ASSERT_OK_AND_ASSIGN(auto buf_batch, RecordBatch::FromStructArray(*StructArray::Make(
+                                             {ba0, ba1}, buf_schema->fields())));
+    RecordBatchVector out_buf;
+    ASSERT_OK(RoundTripTable({buf_batch}, &out_buf));
+    CheckStatsConsistent();
+    CheckBatches({buf_batch}, out_buf);
+    EXPECT_EQ(write_stats_.num_dictionary_batches, 1);
+
+    // Matching nested dictionaries deduplicate both inner and outer
+    ASSERT_OK_AND_ASSIGN(auto match_struct,
+                         StructArray::Make({nest_c0, nest_c0}, nested_schema->fields()));
+    ASSERT_OK_AND_ASSIGN(auto match_batch, RecordBatch::FromStructArray(match_struct));
+    RecordBatchVector out_match;
+    ASSERT_OK(RoundTripTable({match_batch}, &out_match));
+    CheckStatsConsistent();
+    CheckBatches({match_batch}, out_match);
+    EXPECT_EQ(write_stats_.num_dictionary_batches, 2);
+
+    // Empty table with 0 rows
+    auto empty_schema = schema({field("a", dictionary(int32(), utf8())),
+                                field("b", dictionary(int32(), utf8()))});
+    ASSERT_OK_AND_ASSIGN(auto empty_table, Table::MakeEmpty(empty_schema));
+    WriterHelper empty_helper;
+    ASSERT_OK(empty_helper.Init(empty_schema, write_options_));
+    ASSERT_OK(empty_helper.writer_->WriteTable(*empty_table));
+    WriteStats empty_stats;
+    ASSERT_OK(empty_helper.Finish(&empty_stats));
+    EXPECT_EQ(empty_stats.num_record_batches, 0);
+
+    // unify_dictionaries + deduplicate_dictionaries in File format
+    if (WriterHelper::kIsFileFormat) {
+      auto dict_ty = dictionary(int32(), utf8());
+      auto c0_0 = ArrayFromJSON(dict_ty, R"(["x", "y"])");
+      auto c0_1 = ArrayFromJSON(dict_ty, R"(["y", "z"])");
+      ASSERT_OK_AND_ASSIGN(
+          auto c1_all,
+          DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int32(), "[0, 1, 2, 0]"),
+                                      ArrayFromJSON(utf8(), R"(["x", "y", "z"])")));
+      ASSERT_OK_AND_ASSIGN(auto chunked0, ChunkedArray::Make({c0_0, c0_1}, dict_ty));
+      auto chunked1 = std::make_shared<ChunkedArray>(c1_all);
+      auto u_schema = schema({field("c0", dict_ty), field("c1", dict_ty)});
+      auto u_table = Table::Make(u_schema, {chunked0, chunked1});
+
+      write_options_.unify_dictionaries = true;
+      ASSERT_OK_AND_ASSIGN(auto in_u, TableBatchReader(*u_table).ToRecordBatches());
+      RecordBatchVector out_u;
+      ASSERT_OK(RoundTripTable(in_u, &out_u));
+      CheckStatsConsistent();
+      CheckBatchesLogical(in_u, out_u);
+      EXPECT_EQ(write_stats_.num_dictionary_batches, 1);
+      write_options_.unify_dictionaries = false;
+    } else {
+      // Stream format: inconsistent column keeps its own dict_id while constant cols
+      // share
+      auto dict_ty = dictionary(int32(), utf8());
+      auto shared = ArrayFromJSON(utf8(), R"(["x", "y"])");
+      auto repl = ArrayFromJSON(utf8(), R"(["z"])");
+      auto b0 = RecordBatch::Make(
+          schema({field("vary", dict_ty), field("c0", dict_ty), field("c1", dict_ty)}), 1,
+          {*DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int32(), "[0]"), shared),
+           *DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int32(), "[0]"), shared),
+           *DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int32(), "[1]"), shared)});
+      auto b1 = RecordBatch::Make(
+          b0->schema(), 1,
+          {*DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int32(), "[0]"), repl),
+           *DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int32(), "[1]"), shared),
+           *DictionaryArray::FromArrays(dict_ty, ArrayFromJSON(int32(), "[0]"), shared)});
+      RecordBatchVector out_stream;
+      ASSERT_OK(RoundTripTable({b0, b1}, &out_stream));
+      CheckStatsConsistent();
+      CheckBatches({b0, b1}, out_stream);
+      // 1 shared id for (c0, c1) + 1 initial + 1 replacement for vary = 3
+      EXPECT_EQ(write_stats_.num_dictionary_batches, 3);
+      EXPECT_EQ(read_stats_.num_replaced_dictionaries, 1);
+    }
+  }
+
   Status RoundTrip(const RecordBatchVector& in_batches, RecordBatchVector* out_batches) {
     WriterHelper writer_helper;
     RETURN_NOT_OK(writer_helper.Init(in_batches[0]->schema(), write_options_));
@@ -2902,6 +3100,14 @@ TYPED_TEST(TestDictionaryReplacement, DeltaDictNestedOuter) {
 
 TYPED_TEST(TestDictionaryReplacement, DeltaDictNestedInner) {
   this->TestDeltaDictNestedInner();
+}
+
+TYPED_TEST(TestDictionaryReplacement, DeduplicateDictionaries) {
+  this->TestDeduplicateDictionaries();
+}
+
+TYPED_TEST(TestDictionaryReplacement, DeduplicateDictionariesEdgeCases) {
+  this->TestDeduplicateDictionariesEdgeCases();
 }
 
 // ----------------------------------------------------------------------
