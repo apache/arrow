@@ -430,7 +430,7 @@ class DirectoryPartitioning(KeyValuePartitioning):
     def discover(
         field_names: list[str] | None = None,
         infer_dictionary: bool = False,
-        max_partition_dictionary_size: int = 0,
+        max_partition_dictionary_size: int | None = 0,
         schema: Schema | None = None,
         segment_encoding: Literal["uri", "none"] = "uri",
     ) -> PartitioningFactory: ...
@@ -452,7 +452,7 @@ class HivePartitioning(KeyValuePartitioning):
     @staticmethod
     def discover(
         infer_dictionary: bool = False,
-        max_partition_dictionary_size: int = 0,
+        max_partition_dictionary_size: int | None = 0,
         null_fallback: str = "__HIVE_DEFAULT_PARTITION__",
         schema: Schema | None = None,
         segment_encoding: Literal["uri", "none"] = "uri",

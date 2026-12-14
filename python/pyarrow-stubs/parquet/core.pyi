@@ -38,6 +38,7 @@ from pyarrow._parquet import (
     Statistics,
     _BloomFilterOptions,
     _ContentDefinedChunkingOptions,
+    _WriterEncoding,
 )
 from pyarrow._stubs_typing import FilterTuple, KeyValueMetadataInput, Sink, Source
 from pyarrow.dataset import (
@@ -187,7 +188,7 @@ class ParquetWriter:
         use_deprecated_int96_timestamps: bool | None = None,
         compression_level: int | dict[str, int] | None = None,
         use_byte_stream_split: bool | Iterable[str] = False,
-        column_encoding: str | dict[str, str] | None = None,
+        column_encoding: _WriterEncoding | dict[str, _WriterEncoding] | None = None,
         writer_engine_version: str | None = None,
         data_page_version: Literal["1.0", "2.0"] = "2.0",
         use_compliant_nested_type: bool = True,
@@ -308,14 +309,14 @@ def write_table(
     compression: str | dict[str, str] | None = "snappy",
     write_statistics: bool | Iterable[str] = True,
     use_deprecated_int96_timestamps: bool | None = None,
-    coerce_timestamps: str | None = None,
+    coerce_timestamps: Literal["ms", "us"] | None = None,
     allow_truncated_timestamps: bool = False,
     data_page_size: int | None = None,
     flavor: str | None = None,
     filesystem: _SupportedFileSystem | str | None = None,
     compression_level: int | dict[str, int] | None = None,
     use_byte_stream_split: bool | Iterable[str] = False,
-    column_encoding: str | dict[str, str] | None = None,
+    column_encoding: _WriterEncoding | dict[str, _WriterEncoding] | None = None,
     data_page_version: Literal["1.0", "2.0"] = "2.0",
     use_compliant_nested_type: bool = True,
     encryption_properties: FileEncryptionProperties | None = None,

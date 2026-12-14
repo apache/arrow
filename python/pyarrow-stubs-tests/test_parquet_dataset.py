@@ -64,6 +64,11 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
         _pq.ParquetWriter(
             path, table.schema, use_dictionary=False, column_encoding="PLAIN_DICTIONARY"  # type: ignore[arg-type]  # noqa: E501
         )
+        pq.write_table(
+            table, path, use_dictionary=False,
+            column_encoding="plain",  # type: ignore[arg-type]
+        )
+        pq.write_table(table, path, coerce_timestamps="ns")  # type: ignore[arg-type]
         bloom: dict[str, bool] = {"a": True}
         pq.write_table(
             table, path, compression={"a": "lz4_raw", "b": "Gzip"},
@@ -174,6 +179,7 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
         scan_opts.decryption_config  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
         scan_opts.decryption_properties = None  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
         pq_factory_opts.partitioning = None  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
+        ds.ParquetReadOptions().coerce_int96_timestamp_unit = None
         ds.ParquetReadOptions().dictionary_columns = ["a"]  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
         ds.ParquetFileWriteOptions(compression="snappy")  # type: ignore[call-arg]  # ty: ignore[unknown-argument]  # noqa: E501
         ds.ParquetDatasetFactory(str(path), local, ds.IpcFileFormat())  # type: ignore[arg-type]  # noqa: E501
@@ -185,7 +191,7 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
         ds.FileSystemDatasetFactory(local, {str(path)}, fmt)  # type: ignore[arg-type]
         factory.inspect(fragments="all")  # type: ignore[arg-type]
         factory.inspect(fragments=[])  # type: ignore[arg-type]
-        part = ds.HivePartitioning.discover()
+        part = ds.HivePartitioning.discover(max_partition_dictionary_size=None)
         ds.write_dataset(dset, tmp_path, partitioning=part)  # type: ignore[arg-type]
         ds.write_dataset(dset, tmp_path, use_threads=None)  # type: ignore[arg-type]
 
@@ -230,7 +236,9 @@ def test_partitioning() -> None:
     options = ds.FileSystemFactoryOptions(partitioning=partitioning)
     factory = options.partitioning_factory
     check(assert_type(factory, ds.PartitioningFactory | None), type(None))
-    options.partitioning_factory = ds.HivePartitioning.discover()
+    options.partitioning_factory = ds.DirectoryPartitioning.discover(
+        ["year"], max_partition_dictionary_size=None
+    )
     check(assert_type(options.partitioning, ds.Partitioning | None), type(None))
     if TYPE_CHECKING:
         ds.partitioning(flavor="invalid")  # type: ignore[call-overload]
