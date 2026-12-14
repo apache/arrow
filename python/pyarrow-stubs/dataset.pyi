@@ -160,13 +160,9 @@ def parquet_dataset(
     partitioning: Partitioning | PartitioningFactory | str | list[str] | None = None,
     partition_base_dir: str | None = None,
 ) -> FileSystemDataset: ...
+@overload
 def dataset(
-    source: StrPath
-    | Sequence[Dataset]
-    | Sequence[StrPath]
-    | list[FileInfo]
-    | tuple[FileInfo, ...]
-    | _InMemorySource,
+    source: StrPath | Sequence[StrPath] | list[FileInfo] | tuple[FileInfo, ...],
     schema: Schema | None = None,
     format: FileFormat | _DatasetFormat | None = None,
     filesystem: _SupportedFileSystem | str | None = None,
@@ -174,7 +170,15 @@ def dataset(
     partition_base_dir: str | None = None,
     exclude_invalid_files: bool | None = None,
     ignore_prefixes: list[str] | None = None,
-) -> FileSystemDataset | UnionDataset | InMemoryDataset: ...
+) -> FileSystemDataset: ...
+@overload
+def dataset(
+    source: Sequence[Dataset], schema: Schema | None = None
+) -> UnionDataset: ...
+@overload
+def dataset(
+    source: _InMemorySource, schema: Schema | None = None
+) -> InMemoryDataset: ...
 def write_dataset(
     data: _InMemorySource
     | Dataset

@@ -152,6 +152,9 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     factory = ds.FileSystemDatasetFactory(local, infos, fmt)
     check(assert_type(factory.inspect(), pa.Schema), pa.Schema)
     dset = ds.dataset(infos, format=fmt)
+    check(assert_type(dset.files, list[str]), list)
+    check(assert_type(ds.dataset([dset]).children, list[ds.Dataset]), list)
+    check(assert_type(ds.dataset(table), ds.InMemoryDataset), ds.InMemoryDataset)
     check(assert_type(dset.schema, pa.Schema), pa.Schema)
     check(assert_type(dset.to_table(), pa.Table), pa.Table)
     check(assert_type(dset.head(1, columns=projection), pa.Table), pa.Table)
@@ -173,7 +176,8 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
         ds.ParquetDatasetFactory(str(path), local, ds.IpcFileFormat())  # type: ignore[arg-type]  # noqa: E501
         ds.ParquetDatasetFactory(str(path), uri, fmt)  # type: ignore[arg-type]
         _ds.RecordBatchIterator[pa.RecordBatch]  # type: ignore[misc]  # ty: ignore[not-subscriptable]  # noqa: E501
-        ds.dataset(iter([table]), schema=table.schema)  # type: ignore[arg-type]
+        ds.dataset(iter([table]), schema=table.schema)  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
+        ds.dataset(table, format="parquet")  # type: ignore[call-overload]
         ds.FileSystemDataset.from_paths([str(path)])  # type: ignore[call-arg]  # ty: ignore[missing-argument]  # noqa: E501
         ds.FileSystemDatasetFactory(local, {str(path)}, fmt)  # type: ignore[arg-type]
         factory.inspect(fragments="all")  # type: ignore[arg-type]
@@ -246,3 +250,7 @@ def test_encryption() -> None:
         store = _pe.FileSystemKeyMaterialStore()
         assert_type(store.get_key_id_set(), list[bytes])
         store.get_key_material(b"k")
+
+        class _BytesKmsClient(pe.KmsClient):
+            def wrap_key(self, key_bytes: bytes, master_key_identifier: str) -> bytes:
+                return key_bytes
