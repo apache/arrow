@@ -46,7 +46,6 @@ from pyarrow.dataset import (
 from pyarrow.fs import _SupportedFileSystem
 from pyarrow.lib import (
     Buffer,
-    ChunkedArray,
     DataType,
     LargeListType,
     ListType,
@@ -139,7 +138,7 @@ class ParquetFile:
         thrift_string_size_limit: int | None = None,
         thrift_container_size_limit: int | None = None,
         schema_depth_limit: int | None = None,
-        filesystem: _SupportedFileSystem | None = None,
+        filesystem: _SupportedFileSystem | str | None = None,
         page_checksum_verification: bool = False,
         arrow_extensions_enabled: bool = True,
         memory_pool: MemoryPool | None = None,
@@ -202,7 +201,7 @@ class ParquetWriter:
         self,
         where: str | Path | IO[Any] | NativeFile,
         schema: Schema,
-        filesystem: _SupportedFileSystem | None = None,
+        filesystem: _SupportedFileSystem | str | None = None,
         flavor: str | None = None,
         version: Literal["1.0", "2.4", "2.6"] = ...,
         use_dictionary: bool | list[str] = True,
@@ -249,9 +248,10 @@ class ParquetDataset:
         self,
         path_or_paths: SingleOrList[str]
         | SingleOrList[Path]
-        | SingleOrList[NativeFile]
-        | SingleOrList[IO[Any]],
-        filesystem: _SupportedFileSystem | None = None,
+        | NativeFile
+        | IO[Any]
+        | Buffer,
+        filesystem: _SupportedFileSystem | str | None = None,
         schema: Schema | None = None,
         *,
         filters: _Filters | None = None,
@@ -296,11 +296,7 @@ class ParquetDataset:
     def partitioning(self) -> Partitioning | None: ...
 
 def read_table(
-    source: SingleOrList[str]
-    | SingleOrList[Path]
-    | SingleOrList[NativeFile]
-    | SingleOrList[IO[Any]]
-    | Buffer,
+    source: SingleOrList[str] | SingleOrList[Path] | NativeFile | IO[Any] | Buffer,
     *,
     columns: _Columns | None = None,
     use_threads: bool = True,
@@ -326,7 +322,7 @@ def read_table(
     memory_pool: MemoryPool | None = None,
 ) -> Table: ...
 def read_pandas(
-    source: str | Path | NativeFile | IO[Any] | Buffer,
+    source: SingleOrList[str] | SingleOrList[Path] | NativeFile | IO[Any] | Buffer,
     columns: list[str] | None = None,
     **kwargs: Any,
 ) -> Table: ...
@@ -365,10 +361,10 @@ def write_table(
     **kwargs: Any,
 ) -> None: ...
 def write_to_dataset(
-    table: Table | ChunkedArray,
+    table: Table | RecordBatch,
     root_path: str | Path,
     partition_cols: list[str] | None = None,
-    filesystem: _SupportedFileSystem | None = None,
+    filesystem: _SupportedFileSystem | str | None = None,
     schema: Schema | None = None,
     partitioning: Partitioning | list[str] | None = None,
     basename_template: str | None = None,
@@ -380,9 +376,9 @@ def write_to_dataset(
 ) -> None: ...
 def write_metadata(
     schema: Schema,
-    where: str | NativeFile,
+    where: str | Path | NativeFile,
     metadata_collector: list[FileMetaData] | None = None,
-    filesystem: _SupportedFileSystem | None = None,
+    filesystem: _SupportedFileSystem | str | None = None,
     **kwargs: Any,
 ) -> None: ...
 def read_metadata(

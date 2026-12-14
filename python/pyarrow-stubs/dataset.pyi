@@ -68,8 +68,9 @@ from pyarrow._dataset_parquet_encryption import (
     ParquetDecryptionConfig,
     ParquetEncryptionConfig,
 )
+from pyarrow._stubs_typing import SupportsArrowStream
 from pyarrow.compute import Expression, field, scalar
-from pyarrow.lib import Array, RecordBatch, RecordBatchReader, Schema, Table
+from pyarrow.lib import Array, RecordBatch, Schema
 
 from .fs import FileInfo, _SupportedFileSystem
 
@@ -175,14 +176,11 @@ def dataset(
     ignore_prefixes: list[str] | None = None,
 ) -> FileSystemDataset | UnionDataset | InMemoryDataset | Dataset: ...
 def write_dataset(
-    data: Any
+    data: _InMemorySource
     | Dataset
-    | Table
-    | RecordBatch
-    | RecordBatchReader
-    | list[Table]
+    | Scanner
     | Iterable[RecordBatch]
-    | Scanner,
+    | SupportsArrowStream,
     base_dir: StrPath,
     *,
     basename_template: str | None = None,

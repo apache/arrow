@@ -50,8 +50,10 @@ parquet_encryption_enabled: bool
 class ParquetFileFormat(FileFormat):
     def __init__(
         self,
-        read_options: ParquetReadOptions | None = None,
-        default_fragment_scan_options: ParquetFragmentScanOptions | None = None,
+        read_options: ParquetReadOptions | dict[str, Any] | None = None,
+        default_fragment_scan_options: ParquetFragmentScanOptions
+        | dict[str, Any]
+        | None = None,
         *,
         pre_buffer: bool = True,
         coerce_int96_timestamp_unit: str | None = None,

@@ -33,8 +33,9 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     pytest.importorskip("pyarrow._dataset")
     table = pa.table({"a": [1, 2, 3], "b": ["x", "y", "z"]})
     path = tmp_path / "data.parquet"
+    uri = tmp_path.as_uri()
     with pq.ParquetWriter(
-        path, table.schema, compression=None, use_dictionary=["b"],
+        path.name, table.schema, filesystem=uri, compression=None, use_dictionary=["b"],
         sorting_columns=[pq.SortingColumn(0)]
     ) as writer:
         check(assert_type(writer.schema, pa.Schema), pa.Schema)
@@ -51,12 +52,18 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
             use_byte_stream_split=["a"],
         )
         pq.write_table(table, path, compression="bz2")  # type: ignore[arg-type]
+        pq.write_metadata(table.schema, tmp_path / "_metadata")
         instance = pa.large_list(pa.int64())
         pq.read_table(path, list_type=instance)  # type: ignore[arg-type]
+        pq.read_table([pa.OSFile(str(path))])  # type: ignore[arg-type]
+        pq.read_table([path.open("rb")])  # type: ignore[arg-type]
         pq.read_table(path, filters=("a", "==", 1))  # type: ignore[arg-type]
         pq.ParquetDataset(path, filters=("a", "==", 1))  # type: ignore[arg-type]
+        pq.ParquetDataset(pa.py_buffer(b""))
+        pq.ParquetDataset([pa.OSFile(str(path))])  # type: ignore[arg-type]
+        pq.ParquetDataset([path.open("rb")])  # type: ignore[arg-type]
 
-    pf = pq.ParquetFile(path, list_type=pa.ListType)
+    pf = pq.ParquetFile(path.name, filesystem=uri, list_type=pa.ListType)
     check(assert_type(pf.metadata, pq.FileMetaData), pq.FileMetaData)
     check(assert_type(pf.common_metadata, pq.FileMetaData | None), type(None))
     check(assert_type(pf.reader.column_paths[0], list[str]), list)
@@ -86,10 +93,11 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     filters = [("a", "==", 1)]
     filtered = pq.read_table(path, columns=projection, filters=filters)
     check(assert_type(filtered, pa.Table), pa.Table)
+    check(assert_type(pq.read_pandas([path]), pa.Table), pa.Table)
     if TYPE_CHECKING:
         pq.read_pandas(path, columns=("a",))  # type: ignore[arg-type]
     filtered_dataset = pq.ParquetDataset(
-        path, filters=[[("a", "==", 1)], [("b", "in", {"y", "z"})]]
+        path.name, filesystem=uri, filters=[[("a", "==", 1)], [("b", "in", {"y", "z"})]]
     )
     check(
         assert_type(filtered_dataset.partitioning, ds.Partitioning | None), type(None)
@@ -98,6 +106,7 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     expression = pq.filters_to_expression(ds.field("a") > 1)
     check(assert_type(expression, ds.Expression), ds.Expression)
 
+    ds.ParquetFileFormat({"dictionary_columns": ["b"]}, {"pre_buffer": False})
     fmt = ds.ParquetFileFormat(cache_options=pa.CacheOptions(), decryption_config=None)
     buffer = pa.py_buffer(path.read_bytes())
     check(assert_type(fmt.inspect(buffer), pa.Schema), pa.Schema)
@@ -138,13 +147,17 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
         check(assert_type(group, ds.RowGroupInfo), ds.RowGroupInfo)
         check(assert_type(group.metadata, pq.RowGroupMetaData), pq.RowGroupMetaData)
 
+    batches = table.to_batches()
+    ds.Scanner.from_batches(batches, schema=table.schema)
+    check(assert_type(ds.Scanner.from_batches(table), ds.Scanner), ds.Scanner)
     written: list[ds.WrittenFile] = []
     ds.write_dataset(
         table, tmp_path / "ds", format="parquet", file_visitor=written.append
     )
-    batch = table.to_batches()[0]
-    pq.write_to_dataset(batch, tmp_path / "pq", file_visitor=written.append)
+    pq.write_to_dataset(batches[0], tmp_path / "pq", file_visitor=written.append)
     if TYPE_CHECKING:
+        ds.Scanner.from_batches(1)  # type: ignore[arg-type]
+        ds.write_dataset(1, tmp_path)  # type: ignore[arg-type]
         pq.write_to_dataset(table.column(0), tmp_path)  # type: ignore[arg-type]
     for written_file in written:
         check(assert_type(written_file, ds.WrittenFile), ds.WrittenFile)

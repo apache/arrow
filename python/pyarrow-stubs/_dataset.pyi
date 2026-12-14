@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import (
     IO,
     Any,
@@ -32,7 +32,7 @@ from _typeshed import StrPath
 from . import _json, _parquet, csv, lib
 from ._acero import ExecNodeOptions
 from ._fs import FileInfo, FileSelector, FileSystem
-from ._stubs_typing import Indices, JoinType, Order
+from ._stubs_typing import Indices, JoinType, Order, SupportsArrowStream
 from .compute import Expression
 from .fs import _SupportedFileSystem
 from .ipc import IpcWriteOptions, RecordBatchReader
@@ -547,7 +547,7 @@ class Scanner(lib._Weakrefable):
     ) -> Scanner: ...
     @staticmethod
     def from_batches(
-        source: Iterator[lib.RecordBatch] | RecordBatchReader | Any,
+        source: Iterable[lib.RecordBatch] | RecordBatchReader | SupportsArrowStream,
         *,
         schema: lib.Schema | None = None,
         columns: _Columns | None = None,
