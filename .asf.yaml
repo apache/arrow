@@ -33,9 +33,17 @@ github:
     squash: true
     squash_commit_message: PR_TITLE_AND_DESC
 
-  protected_branches:
-    # protect main against force push
-    main: {}
+  rulesets:
+    - name: "Default Branch Protection"
+      type: branch
+      branches:
+        includes:
+          - "~DEFAULT_BRANCH"
+        excludes: []
+      bypass_teams:
+        - root
+      restrict_deletion: true
+      restrict_force_push: true
 
   collaborators:
     - alinaliBQ
@@ -45,9 +53,10 @@ github:
     - HyukjinKwon
     - Reranko05
     - rustyconover
+    - taepper
 
   # Automatic Copilot reviews are disabled because they consume the
-  # pull request author's Copilot quota with no way to disable them. 
+  # pull request author's Copilot quota with no way to disable them.
   # Anyone can still request a copilot review manually. See GH-52357.
   copilot_code_review:
     enabled: false
@@ -71,6 +80,7 @@ github:
         - pearu
         - Reranko05
         - rustyconover
+        - taepper
 
 notifications:
   commits:      commits@arrow.apache.org

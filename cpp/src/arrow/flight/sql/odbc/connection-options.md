@@ -58,7 +58,7 @@ useWideChar   = true
 | `useEncryption` | Setting to determine if an SSL-encrypted connection should be used. | `true` |
 | `disableCertificateVerification` | Setting to determine if the driver should verify the host certificate against the trust store. | `false` |
 | `trustedCerts` | The full path of the .pem file containing certificates for the purpose of verifying the server. | `NONE` |
-| `useSystemTrustStore` | Setting to determine whether to use a CA certificate from the system's trust store or from a specified .pem file. | `true` on Windows, `false` on macOS & Linux |
+| `useSystemTrustStore` | Setting to determine whether to use a CA certificate from the system's trust store or from a specified .pem file. When `true`, `trustedCerts` is ignored. | `true` on Windows. On Linux, `true` when loaded from a DSN and `false` in a connection string. `false` on macOS. |
 | `stringColumnLength` | Maximum length of a string column. Some apps may require a lower length. | `NONE` |
 | `useWideChar` | Setting to determine if wide characters should be used. Important for Unicode applications. | `true` on Windows, `false` on macOS & Linux |
 | `chunkBufferCapacity` | Capacity of a chunk buffer. Larger values will improve throughput at the cost of increased memory usage. | 5 |

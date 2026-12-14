@@ -131,7 +131,8 @@ cdef class FlightCallOptions(_Weakrefable):
                 raise TypeError(f"expected IpcReadOptions, got {type(read_options)}")
             self.options.read_options = read_options.c_options
         if headers is not None:
-            self.options.headers = headers
+            self.options.headers = [(tobytes(key), tobytes(value))
+                                    for key, value in headers]
 
     @staticmethod
     cdef CFlightCallOptions* unwrap(obj):

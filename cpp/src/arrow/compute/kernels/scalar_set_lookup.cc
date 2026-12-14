@@ -15,11 +15,18 @@
 // specific language governing permissions and limitations
 // under the License.
 
+#include <cmath>
+#include <mutex>
+
 #include "arrow/array/array_base.h"
+#include "arrow/array/array_binary.h"
+#include "arrow/array/concatenate.h"
 #include "arrow/compute/api_scalar.h"
+#include "arrow/compute/api_vector.h"
 #include "arrow/compute/cast.h"
 #include "arrow/compute/kernels/common_internal.h"
 #include "arrow/compute/kernels/util_internal.h"
+#include "arrow/compute/range_evaluation_internal.h"
 #include "arrow/compute/registry_internal.h"
 #include "arrow/type.h"
 #include "arrow/util/bit_util.h"
@@ -36,9 +43,216 @@ using internal::HashTraits;
 namespace compute::internal {
 namespace {
 
-// This base class enables non-templated access to the value set type
-struct SetLookupStateBase : public KernelState {
+/// Value sets up to this length are sorted for RangeEvaluator::EvaluateOverRange.
+/// Larger value sets are skipped (not sorted or pruned).
+///
+/// The sort is paid once, before it is known whether it rules anything out, so it
+/// has to stay cheap next to what a range can save, which is reading a row group.
+/// At this length it costs about as much as reading one row group of a million
+/// integers; at ten times the length, about as much as reading ten.
+constexpr int64_t kIsInMaxSortedValueSet = 1 << 17;
+
+/// Variable-width value sets above this payload size are also skipped (not sorted
+/// or pruned).
+constexpr int64_t kIsInMaxSortedValueSetBytes = 8 << 20;
+
+bool ExceedsSortedValueSetByteBudget(const Datum& value_set) {
+  if (!is_base_binary_like(value_set.type()->id())) return false;
+  auto bytes = [](const Array& a) -> int64_t {
+    return is_binary_like(a.type_id())
+               ? checked_cast<const BinaryArray&>(a).total_values_length()
+               : checked_cast<const LargeBinaryArray&>(a).total_values_length();
+  };
+  if (value_set.is_array()) {
+    return bytes(*value_set.make_array()) > kIsInMaxSortedValueSetBytes;
+  }
+  int64_t total = 0;
+  for (const auto& chunk : value_set.chunked_array()->chunks()) {
+    if ((total += bytes(*chunk)) > kIsInMaxSortedValueSetBytes) return true;
+  }
+  return false;
+}
+
+/// Whether a (valid) scalar of a floating point type is NaN.
+bool IsNaNScalar(const Scalar& value) {
+  switch (value.type->id()) {
+    case Type::FLOAT:
+      return std::isnan(checked_cast<const FloatScalar&>(value).value);
+    case Type::DOUBLE:
+      return std::isnan(checked_cast<const DoubleScalar&>(value).value);
+    default:
+      return false;
+  }
+}
+
+/// Whether value sets of this type are sorted by `sort_indices` and searched by
+/// `search_sorted` in the order of the comparison kernels.
+bool IsSearchableValueSetType(const DataType& type) {
+  const auto id = type.id();
+  return is_integer(id) || id == Type::FLOAT || id == Type::DOUBLE || is_temporal(id) ||
+         id == Type::DURATION || is_base_binary_like(id);
+}
+
+/// Common state for the is_in and index_in kernels.
+///
+/// For `is_in` it also tells what the call evaluates to when the argument is known
+/// to lie in a range (RangeEvaluator), which lets expression simplification prune
+/// filters against statistics: if no value of the value set lies in the range, the
+/// call evaluates to false, or to null for the rows which the null matching behavior
+/// makes null.
+struct SetLookupStateBase : public KernelState, public RangeEvaluator {
   std::shared_ptr<DataType> value_set_type;
+
+  SetLookupOptions::NullMatchingBehavior null_matching_behavior;
+
+  /// Whether the value set contains a null (regardless of null matching behavior).
+  bool value_set_has_null = false;
+
+  /// Keep the value set (as matched against the argument) for EvaluateOverRange().
+  ///
+  /// Called once by the `is_in` kernel init, before the state is shared. Nothing
+  /// is computed until the first call of EvaluateOverRange(), so that only
+  /// expressions which are simplified against guarantees pay for it.
+  void SetSearchableValueSet(Datum value_set, MemoryPool* pool) {
+    searchable_value_set_ = std::move(value_set);
+    searchable_value_set_pool_ = pool;
+  }
+
+  Result<RangeEvaluation> EvaluateOverRange(const ArgumentRange& range) const override {
+    if (!range.lower && !range.upper) return RangeEvaluation::kUnknown;
+    for (const auto* bound : {&range.lower, &range.upper}) {
+      if (*bound == nullptr) continue;
+      // If the value set could not be cast to the argument type when the call was
+      // bound, the kernel casts the argument instead and the argument's order (which
+      // the range refers to) need not be the value set's order.
+      if (!(*bound)->type->Equals(*value_set_type)) return RangeEvaluation::kUnknown;
+      // A range cannot be bounded by null or NaN, but be defensive.
+      if (!(*bound)->is_valid || IsNaNScalar(**bound)) return RangeEvaluation::kUnknown;
+    }
+
+    // A null in a MATCH value set matches nulls in a nullable range regardless of
+    // non-null values.
+    if (null_matching_behavior == SetLookupOptions::MATCH && value_set_has_null &&
+        range.nullable) {
+      return RangeEvaluation::kUnknown;
+    }
+
+    // Only now materialize the (lazily sorted) value set.
+    const std::shared_ptr<Array>& sorted = GetSortedValueSet();
+    if (!sorted) return RangeEvaluation::kUnknown;
+
+    // Indices into `sorted` delimiting the values in the range: O(log N) per bound.
+    // A failed search only costs the simplification.
+    ExecContext exec_context(searchable_value_set_pool_);
+    auto search = [&](const std::shared_ptr<Scalar>& bound,
+                      SearchSortedOptions::Side side) -> std::optional<int64_t> {
+      auto index = SearchSorted(sorted, bound, SearchSortedOptions(side), &exec_context);
+      if (!index.ok() || !index->scalar()->is_valid) return std::nullopt;
+      return static_cast<int64_t>(index->scalar_as<UInt64Scalar>().value);
+    };
+    int64_t begin = 0;
+    int64_t end = sorted->length();
+    if (sorted->length() > 0 && range.lower) {
+      // The first value not less than (or, for an exclusive bound, greater than) it
+      auto index =
+          search(range.lower, range.lower_inclusive ? SearchSortedOptions::Left
+                                                    : SearchSortedOptions::Right);
+      if (!index) return RangeEvaluation::kUnknown;
+      begin = *index;
+    }
+    if (sorted->length() > 0 && range.upper) {
+      auto index = search(range.upper, range.upper_inclusive ? SearchSortedOptions::Right
+                                                             : SearchSortedOptions::Left);
+      if (!index) return RangeEvaluation::kUnknown;
+      end = *index;
+    }
+
+    if (begin < end) return RangeEvaluation::kUnknown;
+
+    // No (non-null) member of the value set can occur in the data.
+    switch (null_matching_behavior) {
+      case SetLookupOptions::MATCH:
+        DCHECK(!(range.nullable && value_set_has_null));
+        return RangeEvaluation::kFalse;
+      case SetLookupOptions::SKIP:
+        // Nulls in the data produce false.
+        return RangeEvaluation::kFalse;
+      case SetLookupOptions::INCONCLUSIVE:
+        // Any non-match produces null if the value set contains a null, as do
+        // nulls in the data.
+        if (value_set_has_null) return RangeEvaluation::kNull;
+        [[fallthrough]];
+      case SetLookupOptions::EMIT_NULL:
+        // Nulls in the data produce null.
+        return range.nullable ? RangeEvaluation::kFalseUnlessNull
+                              : RangeEvaluation::kFalse;
+    }
+    return RangeEvaluation::kUnknown;
+  }
+
+ private:
+  /// The value set sorted for searching with `search_sorted` (ascending, nulls removed).
+  ///
+  /// This is only available for `is_in` when the value set has a type for which
+  /// IsSearchableValueSetType() holds, stays within size budgets, and contains no NaN.
+  /// It is computed at most once; concurrent calls are safe.
+  const std::shared_ptr<Array>& GetSortedValueSet() const {
+    std::call_once(sorted_value_set_once_, [this] {
+      if (searchable_value_set_.is_arraylike()) {
+        // Best effort: a failure only disables the simplification of `is_in`
+        // against guarantees.
+        ExecContext exec_context(searchable_value_set_pool_);
+        sorted_value_set_ =
+            SortValueSet(searchable_value_set_, value_set_type, &exec_context)
+                .ValueOr(nullptr);
+        searchable_value_set_ = Datum();
+      }
+    });
+    return sorted_value_set_;
+  }
+
+  /// \return `value_set` cast to `target_type` and sorted with nulls removed, or
+  ///   nullptr if empty-chunked or containing NaN
+  static Result<std::shared_ptr<Array>> SortValueSet(
+      Datum value_set, const std::shared_ptr<DataType>& target_type, ExecContext* ctx) {
+    if (!value_set.type()->Equals(*target_type)) {
+      ARROW_ASSIGN_OR_RAISE(value_set,
+                            Cast(value_set, CastOptions::Safe(target_type), ctx));
+    }
+    std::shared_ptr<Array> values;
+    if (value_set.is_array()) {
+      values = value_set.make_array();
+    } else {
+      const auto& chunks = value_set.chunked_array()->chunks();
+      if (chunks.empty()) return nullptr;
+      if (chunks.size() == 1) {
+        values = chunks[0];
+      } else {
+        ARROW_ASSIGN_OR_RAISE(values, Concatenate(chunks, ctx->memory_pool()));
+      }
+    }
+    ARROW_ASSIGN_OR_RAISE(
+        auto indices,
+        SortIndices(*values, ArraySortOptions(SortOrder::Ascending, NullPlacement::AtEnd),
+                    ctx));
+    ARROW_ASSIGN_OR_RAISE(Datum taken,
+                          Take(values, indices, TakeOptions::NoBoundsCheck(), ctx));
+    auto sorted = taken.make_array();
+    sorted = sorted->Slice(0, sorted->length() - sorted->null_count());
+    // NaN sorts after every other value and before nulls. Statistics based
+    // guarantees cannot bound NaN, so such a value set is not searchable.
+    if (sorted->length() > 0) {
+      ARROW_ASSIGN_OR_RAISE(auto last, sorted->GetScalar(sorted->length() - 1));
+      if (IsNaNScalar(*last)) return nullptr;
+    }
+    return sorted;
+  }
+
+  mutable std::once_flag sorted_value_set_once_;
+  // Released once sorted_value_set_ is computed.
+  mutable Datum searchable_value_set_;
+  MemoryPool* searchable_value_set_pool_ = default_memory_pool();
+  mutable std::shared_ptr<Array> sorted_value_set_;
 };
 
 template <typename Type>
@@ -69,6 +283,7 @@ struct SetLookupState : public SetLookupStateBase {
     } else {
       return Status::Invalid("value_set should be an array or chunked array");
     }
+    value_set_has_null = lookup_table->GetNull() >= 0;
     if (this->null_matching_behavior != SetLookupOptions::SKIP &&
         lookup_table->GetNull() >= 0) {
       null_index = memo_index_to_value_index[lookup_table->GetNull()];
@@ -121,7 +336,6 @@ struct SetLookupState : public SetLookupStateBase {
   // be mapped back to indices in the value_set.
   std::vector<int32_t> memo_index_to_value_index;
   int32_t null_index = -1;
-  SetLookupOptions::NullMatchingBehavior null_matching_behavior;
 };
 
 template <>
@@ -130,14 +344,11 @@ struct SetLookupState<NullType> : public SetLookupStateBase {
 
   Status Init(SetLookupOptions& options) {
     null_matching_behavior = options.GetNullMatchingBehavior();
-    value_set_has_null = (options.value_set.length() > 0) &&
-                         this->null_matching_behavior != SetLookupOptions::SKIP;
+    // The kernels consult null_matching_behavior before using this.
+    value_set_has_null = options.value_set.length() > 0;
     value_set_type = null();
     return Status::OK();
   }
-
-  bool value_set_has_null;
-  SetLookupOptions::NullMatchingBehavior null_matching_behavior;
 };
 
 // TODO: Put this concept somewhere reusable
@@ -171,10 +382,15 @@ struct InitStateVisitor {
   TypeHolder arg_type;
   std::unique_ptr<KernelState> result;
 
-  InitStateVisitor(KernelContext* ctx, const KernelInitArgs& args)
+  // Whether to keep the value set in the state so that the kernel can be evaluated
+  // over a range, see SetLookupStateBase::EvaluateOverRange (is_in only).
+  bool keep_value_set;
+
+  InitStateVisitor(KernelContext* ctx, const KernelInitArgs& args, bool keep_value_set)
       : ctx(ctx),
         options(*checked_cast<const SetLookupOptions*>(args.options)),
-        arg_type(args.inputs[0]) {}
+        arg_type(args.inputs[0]),
+        keep_value_set(keep_value_set) {}
 
   template <typename Type>
   Status Init() {
@@ -232,7 +448,9 @@ struct InitStateVisitor {
 
     if (!options.value_set.is_arraylike()) {
       return Status::Invalid("Set lookup value set must be Array or ChunkedArray");
-    } else if (!options.value_set.type()->Equals(*arg_type)) {
+    }
+    Datum original_value_set = options.value_set;
+    if (!options.value_set.type()->Equals(*arg_type)) {
       auto cast_result =
           Cast(options.value_set, CastOptions::Safe(arg_type.GetSharedPtr()),
                ctx->exec_context());
@@ -254,18 +472,40 @@ struct InitStateVisitor {
     }
 
     RETURN_NOT_OK(VisitTypeInline(*options.value_set.type(), this));
+
+    if (keep_value_set && options.value_set.type()->Equals(*arg_type) &&
+        IsSearchableValueSetType(*options.value_set.type()) &&
+        options.value_set.length() <= kIsInMaxSortedValueSet &&
+        !ExceedsSortedValueSetByteBudget(options.value_set)) {
+      // Retain the original (uncasted) value set so scans that never use range pruning
+      // do not keep a casted copy alive; GetSortedValueSet() casts lazily if needed.
+      checked_cast<SetLookupStateBase*>(result.get())
+          ->SetSearchableValueSet(std::move(original_value_set),
+                                  ctx->exec_context()->memory_pool());
+    }
     return std::move(result);
   }
 };
 
 Result<std::unique_ptr<KernelState>> InitSetLookup(KernelContext* ctx,
-                                                   const KernelInitArgs& args) {
+                                                   const KernelInitArgs& args,
+                                                   bool keep_value_set) {
   if (args.options == nullptr) {
     return Status::Invalid(
         "Attempted to call a set lookup function without SetLookupOptions");
   }
 
-  return InitStateVisitor{ctx, args}.GetResult();
+  return InitStateVisitor{ctx, args, keep_value_set}.GetResult();
+}
+
+Result<std::unique_ptr<KernelState>> InitIsIn(KernelContext* ctx,
+                                              const KernelInitArgs& args) {
+  return InitSetLookup(ctx, args, /*keep_value_set=*/true);
+}
+
+Result<std::unique_ptr<KernelState>> InitIndexIn(KernelContext* ctx,
+                                                 const KernelInitArgs& args) {
+  return InitSetLookup(ctx, args, /*keep_value_set=*/false);
 }
 
 struct IndexInVisitor {
@@ -648,7 +888,7 @@ void RegisterScalarSetLookup(FunctionRegistry* registry) {
   // IsIn writes its boolean output into preallocated memory
   {
     ScalarKernel isin_base;
-    isin_base.init = InitSetLookup;
+    isin_base.init = InitIsIn;
     isin_base.exec = ExecIsIn;
     isin_base.null_handling = NullHandling::COMPUTED_PREALLOCATE;
     auto is_in = std::make_shared<SetLookupFunction>("is_in", Arity::Unary(), is_in_doc);
@@ -665,7 +905,7 @@ void RegisterScalarSetLookup(FunctionRegistry* registry) {
   // IndexIn writes its int32 output into preallocated memory
   {
     ScalarKernel index_in_base;
-    index_in_base.init = InitSetLookup;
+    index_in_base.init = InitIndexIn;
     index_in_base.exec = ExecIndexIn;
     index_in_base.null_handling = NullHandling::COMPUTED_PREALLOCATE;
     auto index_in =

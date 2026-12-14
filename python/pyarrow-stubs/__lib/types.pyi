@@ -23,11 +23,13 @@ import numpy as np
 import pandas as pd
 from numpy.typing import DTypeLike
 from pyarrow._stubs_typing import (
+    ArrayOrChunkedArray,
     BinaryType,
     BinaryViewType,
     BoolType,
     Date32Type,
     Date64Type,
+    DayTimeIntervalType,
     Float16Type,
     Float32Type,
     Float64Type,
@@ -36,9 +38,11 @@ from pyarrow._stubs_typing import (
     Int32Type,
     Int64Type,
     IntegerType,
+    KeyValueMetadataInput,
     LargeBinaryType,
     LargeStringType,
     MonthDayNanoIntervalType,
+    MonthIntervalType,
     NullType,
     StringType,
     StringViewType,
@@ -50,7 +54,6 @@ from pyarrow._stubs_typing import (
     UInt64Type,
 )
 from pyarrow.lib import (
-    Array,
     Buffer,
     ChunkedArray,
     ExtensionArray,
@@ -241,7 +244,7 @@ class BaseExtensionType(DataType):
     @property
     def storage_type(self) -> DataType: ...
     def wrap_array(
-        self, storage: Array | ChunkedArray
+        self, storage: ArrayOrChunkedArray
     ) -> ExtensionArray | ChunkedArray: ...
 
 class ExtensionType(BaseExtensionType):
@@ -280,15 +283,7 @@ def register_extension_type(ext_type: BaseExtensionType) -> None: ...
 def unregister_extension_type(type_name: str) -> None: ...
 
 _FieldName: TypeAlias = str | bytes
-_StrOrBytes: TypeAlias = str | bytes
-_MetadataMapping: TypeAlias = (
-    Mapping[bytes, bytes]
-    | Mapping[str, str]
-    | Mapping[bytes, str]
-    | Mapping[str, bytes]
-)
-_MetadataIterable: TypeAlias = Iterable[tuple[_StrOrBytes, _StrOrBytes]]
-_KeyValueMetadataInput: TypeAlias = _MetadataMapping | _MetadataIterable
+_KeyValueMetadataInput: TypeAlias = KeyValueMetadataInput
 _DataTypeAlias: TypeAlias = Literal[
     "null",
     "bool",
@@ -344,6 +339,8 @@ _DataTypeAlias: TypeAlias = Literal[
     "duration[ms]",
     "duration[us]",
     "duration[ns]",
+    "month_interval",
+    "day_time_interval",
     "month_day_nano_interval",
 ]
 _DataTypeAliasInput: TypeAlias = _DataTypeAlias | str
@@ -407,7 +404,10 @@ _FieldTuple: TypeAlias = (
     ]
 )
 _StructFieldsInput: TypeAlias = (
-    Iterable[Field | _FieldTuple] | Mapping[_FieldName, _DataTypeLike]
+    Iterable[Field | _FieldTuple]
+    | Mapping[str, _DataTypeLike]
+    | Mapping[bytes, _DataTypeLike]
+    | Mapping[_FieldName, _DataTypeLike]
 )
 _SchemaFieldsInput: TypeAlias = _StructFieldsInput
 
@@ -493,6 +493,8 @@ def timestamp(
 def time32(unit: _Time32Unit | str) -> Time32Type: ...
 def time64(unit: _Time64Unit | str) -> Time64Type: ...
 def duration(unit: TimeUnit | str) -> DurationType: ...
+def month_interval() -> MonthIntervalType: ...
+def day_time_interval() -> DayTimeIntervalType: ...
 def month_day_nano_interval() -> MonthDayNanoIntervalType: ...
 def date32() -> Date32Type: ...
 def date64() -> Date64Type: ...
@@ -626,6 +628,8 @@ __all__ = [
     "time32",
     "time64",
     "duration",
+    "month_interval",
+    "day_time_interval",
     "month_day_nano_interval",
     "date32",
     "date64",

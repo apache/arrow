@@ -42,7 +42,8 @@ case $(uname) in
     url="https://github.com/ccache/ccache/releases/download/v${version}/ccache-${version}-windows-${arch}.zip"
     pushd /tmp/ccache
     curl --fail --location --remote-name "${url}"
-    unzip -j "ccache-${version}-windows-${arch}.zip"
+    "$(cygpath --sysdir)/tar.exe" -xf "ccache-${version}-windows-${arch}.zip" \
+      --strip-components=1
     chmod +x ccache.exe
     mv ccache.exe "${prefix}/bin/"
     popd

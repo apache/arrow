@@ -2538,6 +2538,16 @@ def test_array_from_pylist_offset_overflow():
         pa.timestamp('us')
     ),
     (
+        [pa.Month([10])],
+        [pa.scalar(pa.Month([10]))],
+        pa.month_interval()
+    ),
+    (
+        [pa.DayTime([1, -100])],
+        [pa.scalar(pa.DayTime([1, -100]))],
+        pa.day_time_interval()
+    ),
+    (
         [pa.MonthDayNano([1, -1, -10100])],
         [pa.scalar(pa.MonthDayNano([1, -1, -10100]))],
         pa.month_day_nano_interval()

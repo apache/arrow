@@ -24,10 +24,13 @@ from typing_extensions import CapsuleType
 import pyarrow as pa
 from pyarrow._stubs_typing import (
     BoolType,
+    DayTimeIntervalType,
     Int16Type,
     Int32Type,
     Int64Type,
     IntegerType,
+    MonthDayNanoIntervalType,
+    MonthIntervalType,
     StringType,
 )
 
@@ -61,6 +64,8 @@ def test_temporal_types() -> None:
     check(assert_type(pa.time32("s").unit, Literal["s", "ms"]), str)
     check(assert_type(pa.time64("ns").unit, Literal["us", "ns"]), str)
     check(assert_type(pa.duration("us"), pa.DurationType), pa.DurationType)
+    check(assert_type(pa.month_interval(), MonthIntervalType), pa.DataType)
+    check(assert_type(pa.day_time_interval(), DayTimeIntervalType), pa.DataType)
 
 
 def test_decimal_types() -> None:
@@ -136,6 +141,13 @@ def test_schema() -> None:
     check(assert_type(schema.field("a"), pa.Field), pa.Field)
     check(assert_type(schema[0], pa.Field), pa.Field)
 
+    # Mappings with only str or only bytes keys are accepted.
+    str_fields: dict[str, pa.DataType] = {"a": pa.int32()}
+    bytes_fields: dict[bytes, pa.DataType] = {b"a": pa.int32()}
+    for fields in (str_fields, bytes_fields):
+        check(assert_type(pa.schema(fields), pa.Schema), pa.Schema)
+        check(assert_type(pa.struct(fields), pa.StructType), pa.StructType)
+
 
 def test_key_value_metadata() -> None:
     # The runtime yields generators instead of Mapping views (duplicated keys)
@@ -162,6 +174,16 @@ def test_type_predicates_narrow() -> None:
             pa.Decimal32Type | pa.Decimal64Type | pa.Decimal128Type | pa.Decimal256Type,
         ),
         pa.Decimal64Type,
+    )
+
+    interval = _erase(pa.month_interval())
+    assert pa.types.is_interval(interval)
+    check(
+        assert_type(
+            interval,
+            MonthIntervalType | DayTimeIntervalType | MonthDayNanoIntervalType,
+        ),
+        pa.DataType,
     )
 
     # Decimal types subclass FixedSizeBinaryType, but don't match it, so

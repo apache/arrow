@@ -1770,7 +1770,7 @@ class SetLookupOptions(_SetLookupOptions):
 
     Parameters
     ----------
-    value_set : Array
+    value_set : Array or ChunkedArray
         Set of values to look for in the input.
     skip_nulls : bool, default False
         If False, nulls in the input are matched in the value_set just
@@ -2751,8 +2751,8 @@ cdef class Expression(_Weakrefable):
 
         Returns
         -------
-        Buffer
-            A buffer containing the serialized Protobuf plan.
+        memoryview
+            A memoryview buffer containing the serialized Protobuf plan.
         """
         return _pas().serialize_expressions([self], ["expression"], schema, allow_arrow_extensions=allow_arrow_extensions)
 
@@ -3489,6 +3489,8 @@ def _register_user_defined_function(register_func, func, function_name, function
 
     if func_registry is None:
         c_func_registry = NULL
+    elif not isinstance(func_registry, FunctionRegistry):
+        raise TypeError("func_registry must be a FunctionRegistry")
     else:
         c_func_registry = (<FunctionRegistry>func_registry).registry
 
@@ -3523,6 +3525,8 @@ def call_tabular_function(function_name, args=None, func_registry=None):
     c_func_name = tobytes(function_name)
     if func_registry is None:
         c_func_registry = NULL
+    elif not isinstance(func_registry, FunctionRegistry):
+        raise TypeError("func_registry must be a FunctionRegistry")
     else:
         c_func_registry = (<FunctionRegistry>func_registry).registry
     if args is None:

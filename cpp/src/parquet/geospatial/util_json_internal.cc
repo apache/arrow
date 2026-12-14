@@ -17,8 +17,10 @@
 
 #include "parquet/geospatial/util_json_internal.h"
 
+#include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 
 #include "arrow/extension_type.h"
 #include "arrow/result.h"
@@ -31,6 +33,10 @@
 namespace parquet {
 
 namespace {
+
+using ::arrow::internal::GetJsonAs;
+using ::arrow::internal::GetJsonAsVariant;
+using ::arrow::internal::ResolveSimdjsonResult;
 
 // An upper bound on the expected nesting depth of a geospatial JSON metadata object
 constexpr int kMaxJsonDepth = 20;
@@ -58,7 +64,7 @@ constexpr std::string_view kUnknownCrs = "srid:0";
     return std::string(kUnknownCrs);
   }
 
-  auto crs_string_result = ::arrow::internal::GetJsonAs<std::string_view>(json_crs);
+  auto crs_string_result = GetJsonAs<std::string_view>(json_crs);
 
   if (crs_string_result.ok()) {
     auto crs_string = *crs_string_result;
@@ -74,9 +80,7 @@ constexpr std::string_view kUnknownCrs = "srid:0";
     return std::string(crs_string);
   }
 
-  ARROW_ASSIGN_OR_RAISE(
-      auto crs_object,
-      ::arrow::internal::GetJsonAs<simdjson::ondemand::object>(json_crs));
+  ARROW_ASSIGN_OR_RAISE(auto crs_object, GetJsonAs<simdjson::ondemand::object>(json_crs));
 
   // Attempt to detect common PROJJSON representations of longitude/latitude and return
   // an empty crs to maximize compatibility with readers that do not implement CRS
@@ -89,41 +93,38 @@ constexpr std::string_view kUnknownCrs = "srid:0";
     auto identifier = *std::move(identifier_result);
 
     std::optional<std::string_view> authority_string;
-    std::optional<simdjson::ondemand::value> code;
+    std::optional<std::variant<int64_t, std::string>> code_value;
 
     for (auto field_result : identifier) {
-      ARROW_ASSIGN_OR_RAISE(auto field,
-                            ::arrow::internal::ResolveSimdjsonResult(
-                                field_result, "Failed to iterate JSON object"));
+      ARROW_ASSIGN_OR_RAISE(
+          auto field,
+          ResolveSimdjsonResult(field_result, "Failed to iterate JSON object"));
 
-      ARROW_ASSIGN_OR_RAISE(auto key,
-                            ::arrow::internal::ResolveSimdjsonResult(
-                                field.unescaped_key(), "Failed to get JSON object key"));
+      ARROW_ASSIGN_OR_RAISE(
+          auto key,
+          ResolveSimdjsonResult(field.unescaped_key(), "Failed to get JSON object key"));
 
       if (key == "authority") {
-        ARROW_ASSIGN_OR_RAISE(
-            auto authority,
-            ::arrow::internal::GetJsonAs<std::string_view>(field.value()));
-        authority_string = authority;
+        ARROW_ASSIGN_OR_RAISE(authority_string.emplace(),
+                              GetJsonAs<std::string_view>(field.value()));
       } else if (key == "code") {
-        code = field.value();
+        // Extract the code value now, as the simdjson::ondemand::field can
+        // become invalid after iterating other fields.
+        ARROW_ASSIGN_OR_RAISE(code_value.emplace(),
+                              (GetJsonAsVariant<int64_t, std::string>(field.value())));
       }
     }
 
-    if (authority_string && code) {
-      auto code_string_result = ::arrow::internal::GetJsonAs<std::string_view>(*code);
-
-      if (code_string_result.ok()) {
-        auto code_string = *code_string_result;
-
-        if ((*authority_string == "OGC" && code_string == "CRS84") ||
-            (*authority_string == "EPSG" && code_string == "4326")) {
+    if (authority_string && code_value) {
+      const auto* code_string = std::get_if<std::string>(&*code_value);
+      if (code_string) {
+        if ((*authority_string == "OGC" && *code_string == "CRS84") ||
+            (*authority_string == "EPSG" && *code_string == "4326")) {
           return "";
         }
       } else if (*authority_string == "EPSG") {
-        auto code_int_result = ::arrow::internal::GetJsonAs<int64_t>(*code);
-
-        if (code_int_result.ok() && *code_int_result == 4326) {
+        const auto* code_int = std::get_if<int64_t>(&*code_value);
+        if (code_int && *code_int == 4326) {
           return "";
         }
       }
@@ -132,13 +133,12 @@ constexpr std::string_view kUnknownCrs = "srid:0";
 
   // If we could not detect a longitude/latitude CRS, just write the string to the
   // LogicalType crs (being sure to unescape a JSON string into a regular string)
-  RETURN_NOT_OK(::arrow::internal::ResolveSimdjsonResult(crs_object.reset(),
-                                                         "Failed to reset 'crs' object")
-                    .status());
+  RETURN_NOT_OK(
+      ResolveSimdjsonResult(crs_object.reset(), "Failed to reset 'crs' object").status());
 
-  ARROW_ASSIGN_OR_RAISE(auto raw_crs,
-                        ::arrow::internal::ResolveSimdjsonResult(
-                            crs_object.raw_json(), "Failed to get raw 'crs' JSON"));
+  ARROW_ASSIGN_OR_RAISE(
+      auto raw_crs,
+      ResolveSimdjsonResult(crs_object.raw_json(), "Failed to get raw 'crs' JSON"));
 
   return ::arrow::internal::MinifyJson(raw_crs);
 }
@@ -224,12 +224,11 @@ LogicalTypeFromGeoArrowMetadata(std::string_view serialized_data) {
   RETURN_NOT_OK(::arrow::internal::ValidateJsonDocument(parser, json, kMaxJsonDepth));
 
   // Reparse because validation consumes the On-Demand document.
-  ARROW_ASSIGN_OR_RAISE(auto document, ::arrow::internal::ResolveSimdjsonResult(
-                                           parser.iterate(json), "Failed to parse JSON"));
-
   ARROW_ASSIGN_OR_RAISE(
-      auto object, ::arrow::internal::ResolveSimdjsonResult(document.get_object(),
-                                                            "Failed to get JSON object"));
+      auto document, ResolveSimdjsonResult(parser.iterate(json), "Failed to parse JSON"));
+
+  ARROW_ASSIGN_OR_RAISE(auto object, ResolveSimdjsonResult(document.get_object(),
+                                                           "Failed to get JSON object"));
 
   ARROW_ASSIGN_OR_RAISE(std::string crs, GeospatialGeoArrowCrsToParquetCrs(object));
 
@@ -239,11 +238,10 @@ LogicalTypeFromGeoArrowMetadata(std::string_view serialized_data) {
     return LogicalType::Geometry(crs);
   }
 
-  ARROW_ASSIGN_OR_RAISE(auto edges, ::arrow::internal::ResolveSimdjsonResult(
-                                        edges_field, "Failed to get 'edges' field"));
+  ARROW_ASSIGN_OR_RAISE(
+      auto edges, ResolveSimdjsonResult(edges_field, "Failed to get 'edges' field"));
 
-  ARROW_ASSIGN_OR_RAISE(auto edges_string,
-                        ::arrow::internal::GetJsonAs<std::string_view>(edges));
+  ARROW_ASSIGN_OR_RAISE(auto edges_string, GetJsonAs<std::string_view>(edges));
 
   if (edges_string == "planar") {
     return LogicalType::Geometry(crs);
