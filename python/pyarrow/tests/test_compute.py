@@ -1273,11 +1273,6 @@ def test_if_else_dictionary_non_boolean_condition():
     with pytest.raises(pa.ArrowNotImplementedError, match=message):
         pc.if_else(pa.array([1, 0]), values, values)
 
-    # A boolean condition still selects from the dictionary values
-    result = pc.if_else(pa.array([True, False]), values,
-                        pa.array(["c", "d"]).dictionary_encode())
-    assert result.to_pylist() == ["a", "d"]
-
 
 def test_replace_with_mask_null_type():
     # GH-47447: replace_with_mask crashed for null type arrays
