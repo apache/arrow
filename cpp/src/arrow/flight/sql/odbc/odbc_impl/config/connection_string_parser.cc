@@ -53,7 +53,7 @@ void ConnectionStringParser::ParseConnectionString(const char* str, size_t len,
     else
       ++attr_begin;
 
-    size_t attr_eq_pos = connect_str.rfind('=');
+    size_t attr_eq_pos = connect_str.find('=', attr_begin);
 
     if (attr_eq_pos == std::string::npos) attr_eq_pos = 0;
 
@@ -68,7 +68,7 @@ void ConnectionStringParser::ParseConnectionString(const char* str, size_t len,
       std::string value(value_begin, value_end);
       boost::algorithm::trim(value);
 
-      if (value[0] == '{' && value[value.size() - 1] == '}') {
+      if (!value.empty() && value[0] == '{' && value[value.size() - 1] == '}') {
         value = value.substr(1, value.size() - 2);
       }
 
