@@ -33,11 +33,15 @@ pyarrow\._dataset\.FileSystemDataset\.from_paths
 pyarrow\.__lib\.[a-z]+\.[A-Za-z_]+\.__init__
 pyarrow\._compute\.(Expression|Function|FunctionRegistry|Kernel|UdfContext)\.__init__
 pyarrow\._csv\.(ConvertOptions|CSVStreamingReader|ParseOptions|ReadOptions|WriteOptions)\.__init__
-pyarrow\._dataset(?:_orc|_parquet|_parquet_encryption)?\.[A-Za-z0-9_]+\.__init__
+pyarrow\._dataset\.(CsvFileWriteOptions|Dataset|DatasetFactory|FileFormat|FileWriteOptions|Fragment|FragmentScanOptions|IpcFileFormat|IpcFileWriteOptions|KeyValuePartitioning|Partitioning|PartitioningFactory|RecordBatchIterator|Scanner|TaggedRecordBatchIterator)\.__init__
+pyarrow\._dataset_orc\.OrcFileFormat\.__init__
+pyarrow\._dataset_parquet\.ParquetFragmentScanOptions\.__init__
+pyarrow\._dataset_parquet_encryption\.(ParquetDecryptionConfig|ParquetEncryptionConfig)\.__init__
 pyarrow\._feather\.FeatherReader\.__init__
 pyarrow\._fs\.(FileSystem|LocalFileSystem)\.__init__
 pyarrow\._gcsfs\.GcsFileSystem\.__init__
 pyarrow\._json\.JSONStreamingReader\.__init__
 pyarrow\._orc\.ORCReader\.__init__
-pyarrow\._parquet(?:_encryption)?\.[A-Za-z0-9_]+\.__init__
+pyarrow\._parquet\.(ColumnChunkMetaData|ColumnSchema|FileMetaData|GeoStatistics|ParquetLogicalType|ParquetReader|ParquetSchema|ParquetWriter|RowGroupMetaData|Statistics)\.__init__
+pyarrow\._parquet_encryption\.(DecryptionConfiguration|KmsClient|KmsConnectionConfig)\.__init__
 pyarrow\._s3fs\.S3FileSystem\.__init__

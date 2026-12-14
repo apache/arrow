@@ -38,7 +38,6 @@ from pyarrow._parquet import (
     Statistics,
     _BloomFilterOptions,
     _ContentDefinedChunkingOptions,
-    _WriterCompression,
 )
 from pyarrow._stubs_typing import FilterTuple, KeyValueMetadataInput, Sink, Source
 from pyarrow.dataset import (
@@ -183,9 +182,7 @@ class ParquetWriter:
         flavor: str | None = None,
         version: Literal["1.0", "2.4", "2.6"] = "2.6",
         use_dictionary: bool | Iterable[str] = True,
-        compression: _WriterCompression | dict[str, _WriterCompression] | None = (
-            "snappy"
-        ),
+        compression: str | dict[str, str] | None = "snappy",
         write_statistics: bool | Iterable[str] = True,
         use_deprecated_int96_timestamps: bool | None = None,
         compression_level: int | dict[str, int] | None = None,
@@ -308,7 +305,7 @@ def write_table(
     row_group_size: int | None = None,
     version: Literal["1.0", "2.4", "2.6"] = "2.6",
     use_dictionary: bool | Iterable[str] = True,
-    compression: _WriterCompression | dict[str, _WriterCompression] | None = "snappy",
+    compression: str | dict[str, str] | None = "snappy",
     write_statistics: bool | Iterable[str] = True,
     use_deprecated_int96_timestamps: bool | None = None,
     coerce_timestamps: str | None = None,

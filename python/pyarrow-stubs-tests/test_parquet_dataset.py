@@ -52,7 +52,7 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
         writer.write_table(table)
 
     raw_writer = _pq.ParquetWriter(
-        tmp_path / "raw.parquet", table.schema, False, {"a": "lz4_raw", "b": "none"},
+        tmp_path / "raw.parquet", table.schema, False, {"a": "Lz4_raw", "b": "none"},
         "2.6", ("a",), None, False, None, None, 1024, False, None, False,
         {"a": "PLAIN"}, "V2", sorting_columns=[pq.SortingColumn(0)],
     )
@@ -61,17 +61,14 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
     read_back = pq.read_table(path, list_type=pa.LargeListType)
     check(assert_type(read_back, pa.Table), pa.Table)
     if TYPE_CHECKING:
-        _pq.ParquetWriter(path, table.schema, compression="UNCOMPRESSED")  # type: ignore[arg-type]  # noqa: E501
         _pq.ParquetWriter(
             path, table.schema, use_dictionary=False, column_encoding="PLAIN_DICTIONARY"  # type: ignore[arg-type]  # noqa: E501
         )
         bloom: dict[str, bool] = {"a": True}
         pq.write_table(
-            table, path, compression={"a": "lz4_raw", "b": "GZIP"},
+            table, path, compression={"a": "lz4_raw", "b": "Gzip"},
             use_byte_stream_split=["a"], bloom_filter_options=bloom,
         )
-        pq.write_table(table, path, compression="bz2")  # type: ignore[arg-type]
-        pq.write_table(table, path, compression="lzo")  # type: ignore[arg-type]
         pq.write_metadata(table.schema, tmp_path / "_metadata")
         pq.write_metadata(table.schema, io.BytesIO())
         pq.read_metadata(pa.py_buffer(b""))

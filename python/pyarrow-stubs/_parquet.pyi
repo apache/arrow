@@ -120,22 +120,6 @@ _Compression: TypeAlias = Literal[
     "ZSTD",
     "UNKNOWN",
 ]
-_WriterCompression: TypeAlias = Literal[
-    "none",
-    "snappy",
-    "gzip",
-    "brotli",
-    "lz4",
-    "lz4_raw",
-    "zstd",
-    "NONE",
-    "SNAPPY",
-    "GZIP",
-    "BROTLI",
-    "LZ4",
-    "LZ4_RAW",
-    "ZSTD",
-]
 
 class _BloomFilterColumnOptions(TypedDict, total=False):
     ndv: int
@@ -477,7 +461,7 @@ class ParquetWriter(_Weakrefable):
         where: Sink,
         schema: Schema,
         use_dictionary: bool | Iterable[str] | None = None,
-        compression: _WriterCompression | dict[str, _WriterCompression] | None = None,
+        compression: str | dict[str, str] | None = None,
         version: Literal["1.0", "2.4", "2.6"] | None = None,
         write_statistics: bool | Iterable[str] | None = None,
         memory_pool: MemoryPool | None = None,
