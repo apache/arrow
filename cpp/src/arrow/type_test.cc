@@ -2554,9 +2554,6 @@ TEST(TypesTest, TestMembership) {
   for (auto type : TemporalTypes()) {
     all_types.push_back(type);
   }
-  for (auto type : IntervalTypes()) {
-    all_types.push_back(type);
-  }
   for (auto type : PrimitiveTypes()) {
     all_types.push_back(type);
   }
@@ -2586,5 +2583,9 @@ TEST(TypesTest, TestMembership) {
 }
 
 #undef TEST_PREDICATE
+
+TEST(TypesTest, PrimitiveTypesIncludeIntervals) {
+  EXPECT_THAT(PrimitiveTypes(), ::testing::IsSupersetOf(IntervalTypes()));
+}
 
 }  // namespace arrow

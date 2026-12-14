@@ -3406,6 +3406,7 @@ void InitStaticData() {
   Extend(g_numeric_types, &g_primitive_types);
   Extend(g_base_binary_types, &g_primitive_types);
   Extend(g_binary_view_types, &g_primitive_types);
+  Extend(g_interval_types, &g_primitive_types);
 }
 
 }  // namespace
