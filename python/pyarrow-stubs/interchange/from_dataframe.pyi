@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from typing import Any, Protocol, TypeAlias
+from typing import Any, TypeAlias
 
 from pyarrow.lib import Array, Buffer, DataType, DictionaryArray, RecordBatch, Table
 
@@ -26,11 +26,7 @@ from pyarrow.interchange.column import (
     DtypeKind,
 )
 
-class DataFrameObject(Protocol):
-    def __dataframe__(
-        self, nan_as_null: bool = False, allow_copy: bool = True
-    ) -> Any: ...
-
+DataFrameObject: TypeAlias = Any
 ColumnObject: TypeAlias = Any
 BufferObject: TypeAlias = Any
 
