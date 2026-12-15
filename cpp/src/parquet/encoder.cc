@@ -30,7 +30,9 @@
 #include <utility>
 #include <vector>
 
-#include <xsimd/xsimd.hpp>
+#if defined(ARROW_HAVE_NEON) || defined(ARROW_HAVE_SSE4_2)
+#  include <xsimd/xsimd.hpp>
+#endif
 
 #include "arrow/array.h"
 #include "arrow/stl_allocator.h"
