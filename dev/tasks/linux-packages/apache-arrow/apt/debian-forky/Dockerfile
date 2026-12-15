@@ -32,9 +32,8 @@ RUN \
     -e 's/main$/main contrib non-free/g' \
     /etc/apt/sources.list.d/debian.sources
 
-# Set from LINUX_PACKAGES_ROLLING_IMAGE_REVISION in .env. Changing it
-# invalidates the cached apt layer below.
-ARG ROLLING_IMAGE_REVISION
+ARG REVISION=2026-12-15
+RUN echo "REVISION=${REVISION}"
 ARG DEBUG
 RUN \
   quiet=$([ "${DEBUG}" = "yes" ] || echo "-qq") && \
