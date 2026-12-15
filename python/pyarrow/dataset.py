@@ -399,8 +399,7 @@ def _ensure_multiple_sources(paths, filesystem=None):
                         'character device, or Windows NUL / CON / ...)'
                     )
         else:
-            # Avoid eager metadata lookups on remote filesystems; FileInfo with
-            # unknown type/size matches MakeFromPaths behavior.
+            # Keep paths as FileInfo with unknown metadata, as MakeFromPaths does.
             path_infos = [FileInfo(p) for p in path_entries]
 
         path_infos_iter = iter(path_infos)
