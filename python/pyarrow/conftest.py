@@ -243,6 +243,13 @@ def pytest_ignore_collect(collection_path, config):
         if 'pyarrow/cuda' in str(collection_path):
             return not _cuda_is_available()
 
+        if 'pyarrow/numba' in str(collection_path):
+            try:
+                import pyarrow.numba  # noqa
+                return False
+            except ImportError:
+                return True
+
         if 'pyarrow/fs' in str(collection_path):
             try:
                 from pyarrow.fs import S3FileSystem  # noqa
