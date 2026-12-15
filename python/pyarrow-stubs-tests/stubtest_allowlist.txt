@@ -26,6 +26,9 @@
 pyarrow\._stubs_typing
 pyarrow\.__lib\.[a-z]+\.__all__
 
+# Test modules have no stubs, except pyarrow.tests.util, which the tests import.
+pyarrow\.tests\.(?!util\b).+
+
 # from_paths defaults schema, format and filesystem to None but rejects all three defaults.
 pyarrow\._dataset\.FileSystemDataset\.from_paths
 
@@ -45,3 +48,12 @@ pyarrow\._orc\.ORCReader\.__init__
 pyarrow\._parquet\.(ColumnChunkMetaData|ColumnSchema|FileMetaData|GeoStatistics|ParquetLogicalType|ParquetReader|ParquetSchema|ParquetWriter|RowGroupMetaData|Statistics)\.__init__
 pyarrow\._parquet_encryption\.(DecryptionConfiguration|KmsClient|KmsConnectionConfig)\.__init__
 pyarrow\._s3fs\.S3FileSystem\.__init__
+pyarrow\..*\.(__reduce_cython__|__setstate_cython__|__test__|__pyx_capi__)
+pyarrow\.lib\.(Month|DayTime|MonthDayNano)\.(n_fields|n_sequence_fields|n_unnamed_fields|__match_args__|__replace__)
+pyarrow\.lib\.(Transcoder|table_to_blocks|benchmark_PandasObjectIsNull)
+pyarrow\.tests\.util\.ProxyHandler\.delete_dir_contents
+pyarrow\.(benchmark|conftest|jvm|vendored)(\..+)?
+
+# Python adds reflected operator slots for __add__ etc., but they raise
+# TypeError at runtime.
+pyarrow\.(__lib\.(array\.Array|scalar\.Scalar)|_compute\.Expression)\.__r[a-z]+__
