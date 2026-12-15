@@ -1092,40 +1092,121 @@ endif()
 #
 # Type stubs with docstring injection
 #
-# TODO(GH-32609): Reintroduce type stubs into PyArrow wheels.
-# GH-49831: Temporarily do not install pyarrow-stubs into wheels.
-# Stubs live in pyarrow-stubs/ during development but are installed
-# alongside the package so type checkers can find them (PEP 561).
-# The stubs are currently incomplete, and some type checkers consume .pyi files
-# even without the py.typed marker. Re-enable this when the stubs are complete.
+# Stubs live in pyarrow-stubs/ during development (with pyarrow.lib split
+# across pyarrow-stubs/__lib/) and are installed alongside the package so
+# type checkers can find them (PEP 561). At build time, __lib/*.pyi and
+# lib.pyi are merged into a single lib.pyi to match the single pyarrow.lib
+# extension module.
+# TODO(GH-32609): py.typed is still omitted from wheels (see pyproject.toml)
+# until the stubs are complete (GH-49831).
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/pyarrow-stubs/"
+        DESTINATION "."
+        FILES_MATCHING
+        PATTERN "*.pyi"
+        REGEX "/__lib(/|$)" EXCLUDE
+        REGEX "/pyarrow-stubs/lib\\.pyi$" EXCLUDE)
+
+set(_pyarrow_merged_lib_stub "${CMAKE_CURRENT_BINARY_DIR}/pyarrow-stubs/lib.pyi")
+set(_pyarrow_merge_lib_stub_script "${CMAKE_CURRENT_BINARY_DIR}/merge_lib_stub.cmake")
+file(WRITE "${_pyarrow_merge_lib_stub_script}"
+     [=[
+file(GLOB _stub_files "${STUBS_DIR}/__lib/*.pyi")
+list(FILTER _stub_files EXCLUDE REGEX "/__init__\\.pyi$")
+list(SORT _stub_files)
+list(APPEND _stub_files "${STUBS_DIR}/lib.pyi")
+
+set(_merged "")
+foreach(_file IN LISTS _stub_files)
+  file(READ "${_file}" _content)
+  string(REPLACE "\r\n" "\n" _content "${_content}")
+  string(REGEX REPLACE "(^|\n)from pyarrow\\.lib import \\([^)]*\\)" "\\1" _content "${_content}")
+  string(REGEX REPLACE "(^|\n)from pyarrow\\.lib import [^\n]*" "\\1" _content "${_content}")
+  string(REGEX REPLACE "(^|\n)from pyarrow\\.__lib\\.[^\n]*" "\\1" _content "${_content}")
+  string(REGEX REPLACE "(^|\n)__all__ = \\[[^]]*\\]" "\\1" _content "${_content}")
+  string(APPEND _merged "${_content}\n")
+endforeach()
+file(WRITE "${OUTPUT_FILE}" "${_merged}")
+]=])
+file(GLOB
+     _pyarrow_lib_stub_sources
+     CONFIGURE_DEPENDS
+     "${CMAKE_CURRENT_SOURCE_DIR}/pyarrow-stubs/lib.pyi"
+     "${CMAKE_CURRENT_SOURCE_DIR}/pyarrow-stubs/__lib/*.pyi")
+add_custom_command(OUTPUT "${_pyarrow_merged_lib_stub}"
+                   COMMAND "${CMAKE_COMMAND}"
+                           "-DSTUBS_DIR=${CMAKE_CURRENT_SOURCE_DIR}/pyarrow-stubs"
+                           "-DOUTPUT_FILE=${_pyarrow_merged_lib_stub}" -P
+                           "${_pyarrow_merge_lib_stub_script}"
+                   DEPENDS ${_pyarrow_lib_stub_sources}
+                           "${_pyarrow_merge_lib_stub_script}"
+                   COMMENT "Generating merged lib.pyi type stub")
+add_custom_target(pyarrow_lib_stub ALL DEPENDS "${_pyarrow_merged_lib_stub}")
+install(FILES "${_pyarrow_merged_lib_stub}" DESTINATION ".")
+
 if(PYARROW_REQUIRE_STUB_DOCSTRINGS)
-  message(FATAL_ERROR "PYARROW_REQUIRE_STUB_DOCSTRINGS cannot be used while "
-                      "pyarrow-stubs are omitted from wheels (GH-49831).")
+  set(_pyarrow_add_stub_docstrings_script
+      "${CMAKE_CURRENT_BINARY_DIR}/add_stub_docstrings.cmake")
+  file(WRITE "${_pyarrow_add_stub_docstrings_script}"
+       [=[
+set(_stubs_dir "${INSTALL_PREFIX}/pyarrow")
+if(NOT EXISTS "${_stubs_dir}")
+  set(_stubs_dir "${INSTALL_PREFIX}")
 endif()
-# set(PYARROW_STUBS_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/pyarrow-stubs")
-# if(EXISTS "${PYARROW_STUBS_SOURCE_DIR}")
-#   install(DIRECTORY "${PYARROW_STUBS_SOURCE_DIR}/"
-#           DESTINATION "."
-#           FILES_MATCHING
-#           PATTERN "*.pyi")
-#
-#   if(PYARROW_REQUIRE_STUB_DOCSTRINGS)
-#     install(CODE "
-#       execute_process(
-#         COMMAND \"${Python3_EXECUTABLE}\"
-#                 \"${CMAKE_CURRENT_SOURCE_DIR}/scripts/update_stub_docstrings.py\"
-#                 \"${CMAKE_INSTALL_PREFIX}\"
-#                 \"${CMAKE_CURRENT_SOURCE_DIR}\"
-#         RESULT_VARIABLE _pyarrow_stub_docstrings_result
-#       )
-#       if(NOT _pyarrow_stub_docstrings_result EQUAL 0)
-#         message(FATAL_ERROR \"Stub docstring injection failed (exit code: \${_pyarrow_stub_docstrings_result})\")
-#       endif()
-#     ")
-#   endif()
-# else()
-#   if(PYARROW_REQUIRE_STUB_DOCSTRINGS)
-#     message(FATAL_ERROR "PyArrow stub source directory not found at ${PYARROW_STUBS_SOURCE_DIR}; "
-#                         "cannot build wheel without .pyi files.")
-#   endif()
-# endif()
+get_filename_component(_stubs_dir_name "${_stubs_dir}" NAME)
+if(NOT _stubs_dir_name STREQUAL "pyarrow")
+  message(FATAL_ERROR "The stubs must be in a pyarrow directory: ${_stubs_dir}")
+endif()
+
+# Assemble an importable pyarrow package from the .py sources and installed
+# extension modules so docstring-adder can import the built runtime.
+set(_import_root "${BINARY_DIR}/_stub_docstrings_import")
+file(REMOVE_RECURSE "${_import_root}")
+file(COPY "${SOURCE_DIR}/pyarrow/"
+     DESTINATION "${_import_root}/pyarrow"
+     FILES_MATCHING
+     PATTERN "*.py"
+     PATTERN "tests" EXCLUDE
+     PATTERN "src" EXCLUDE
+     PATTERN "includes" EXCLUDE)
+file(COPY "${_stubs_dir}/"
+     DESTINATION "${_import_root}/pyarrow"
+     PATTERN "*.pyi" EXCLUDE
+     PATTERN "include" EXCLUDE)
+
+execute_process(
+  COMMAND "${PYTHON_EXECUTABLE}" -c
+          "import ast, pathlib, sys, add_docstrings
+sys.path.insert(0, sys.argv[1])
+import pyarrow.lib
+print(f'Adding docstrings to the stubs in {sys.argv[2]} from {pyarrow.lib.__file__}')
+try:
+    add_docstrings._main(['--packages', sys.argv[2]])
+except SystemExit as e:
+    if e.code:
+        raise
+tree = ast.parse((pathlib.Path(sys.argv[2]) / 'lib.pyi').read_text(encoding='utf-8'))
+if not any(isinstance(n, ast.ClassDef) and n.name == 'Array' and ast.get_docstring(n) for n in tree.body):
+    raise RuntimeError('docstring-adder did not add docstrings to lib.pyi')"
+          "${_import_root}"
+          "${_stubs_dir}"
+  RESULT_VARIABLE _res)
+file(REMOVE_RECURSE "${_import_root}")
+if(NOT _res EQUAL 0)
+  message(FATAL_ERROR "Stub docstring injection failed (exit code: ${_res})")
+endif()
+]=])
+  install(CODE "
+    execute_process(
+      COMMAND \"${CMAKE_COMMAND}\"
+              \"-DINSTALL_PREFIX=\${CMAKE_INSTALL_PREFIX}\"
+              \"-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}\"
+              \"-DBINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}\"
+              \"-DPYTHON_EXECUTABLE=${Python3_EXECUTABLE}\"
+              -P \"${_pyarrow_add_stub_docstrings_script}\"
+      RESULT_VARIABLE _pyarrow_stub_docstrings_result
+    )
+    if(NOT _pyarrow_stub_docstrings_result EQUAL 0)
+      message(FATAL_ERROR \"Stub docstring injection failed (exit code: \${_pyarrow_stub_docstrings_result})\")
+    endif()
+  ")
+endif()
