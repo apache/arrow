@@ -2756,8 +2756,8 @@ TEST_F(TestConvertArrowSchema, ParquetFiniteVector) {
         ::arrow::schema({::arrow::field("v", ::arrow::fixed_size_list(c.value_type, 2))});
     ASSERT_OK(ToParquetSchema(arrow_schema.get(), *int_decimal_writer_props,
                               *vector_props(), &result_schema_));
-    ASSERT_NO_FATAL_FAILURE(CheckFlatSchema(
-        {MakeFiniteVectorNode("v", Repetition::OPTIONAL, c.element, 2)}));
+    ASSERT_NO_FATAL_FAILURE(
+        CheckFlatSchema({MakeFiniteVectorNode("v", Repetition::OPTIONAL, c.element, 2)}));
   }
 }
 

@@ -644,10 +644,14 @@ class ListReader : public ColumnReaderImpl {
     std::shared_ptr<ResizableBuffer> validity_buffer;
     ::parquet::internal::ValidityBitmapInputOutput validity_io;
     validity_io.values_read_upper_bound = length_upper_bound;
-    // A fixed-size list always needs a validity bitmap, even when its field is
-    // not nullable: slots under a null ancestor (e.g. a null struct) carry no
-    // child values and must be told apart from invalid empty lists.
-    if (field_->nullable() || field_->type()->id() == ::arrow::Type::FIXED_SIZE_LIST) {
+    // A non-nullable fixed-size list still needs a validity bitmap when it
+    // sits under a nullable ancestor (level_info_.def_level >
+    // level_info_.repeated_ancestor_def_level + 1): slots masked by a null
+    // ancestor carry no child values and must be told apart from invalid
+    // empty lists.
+    if (field_->nullable() ||
+        (field_->type()->id() == ::arrow::Type::FIXED_SIZE_LIST &&
+         level_info_.def_level > level_info_.repeated_ancestor_def_level + 1)) {
       ARROW_ASSIGN_OR_RAISE(validity_buffer,
                             AllocateResizableBuffer(
                                 bit_util::BytesForBits(length_upper_bound), ctx_->pool));
@@ -738,9 +742,6 @@ class PARQUET_NO_EXPORT ListViewReader : public ListReader<IndexType> {
 // representation is not valid when non-null (e.g. dictionary with an empty
 // dictionary, null, union, run-end encoded).
 void ClearPaddingNulls(const Field& field, ArrayData* data) {
-  if (field.nullable()) {
-    return;
-  }
   const DataType* storage = data->type.get();
   while (storage->id() == ::arrow::Type::EXTENSION) {
     storage = checked_cast<const ExtensionType&>(*storage).storage_type().get();
@@ -750,8 +751,10 @@ void ClearPaddingNulls(const Field& field, ArrayData* data) {
       ::arrow::is_union(storage->id())) {
     return;
   }
-  data->buffers[0] = nullptr;
-  data->null_count = 0;
+  if (!field.nullable()) {
+    data->buffers[0] = nullptr;
+    data->null_count = 0;
+  }
   for (int i = 0; i < storage->num_fields(); ++i) {
     ClearPaddingNulls(*storage->field(i), data->child_data[i].get());
   }

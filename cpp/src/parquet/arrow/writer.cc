@@ -227,6 +227,9 @@ Status CheckFiniteVectorElements(const Array& values, const ColumnDescriptor& de
     return Status::Invalid("FINITE_VECTOR column '", descr.path()->ToDotString(),
                            "' contains a null element");
   }
+  if (storage->length() == 0) {
+    return Status::OK();
+  }
   bool finite = true;
   switch (storage->type_id()) {
     case ::arrow::Type::HALF_FLOAT: {

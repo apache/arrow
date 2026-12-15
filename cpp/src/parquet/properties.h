@@ -1517,7 +1517,8 @@ class PARQUET_EXPORT ArrowWriterProperties {
     /// \brief EXPERIMENTAL: Write eligible FixedSizeList columns with the FINITE_VECTOR
     /// logical type.
     ///
-    /// A FixedSizeList is eligible when its element type maps to a Parquet
+    /// A FixedSizeList is eligible when its list size is greater than zero, its
+    /// values are not dictionary-encoded, and its element type maps to a Parquet
     /// BOOLEAN, INT32, INT64, FLOAT, DOUBLE, FLOAT16 or DECIMAL primitive.
     /// Elements are written as required; writing fails if a non-null list
     /// contains a null or non-finite (NaN or infinite) element. Ineligible

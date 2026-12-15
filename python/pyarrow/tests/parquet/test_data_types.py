@@ -877,21 +877,28 @@ def test_finite_vector_parquet_testing_fixtures(parquet_test_datadir, filename):
 
     expected_schema = pa.schema([
         pa.field("vector_float", req_vec(pa.float32(), 5), nullable=False),
+        pa.field("vector_double", req_vec(pa.float64(), 3), nullable=False),
         pa.field("vector_flba", req_vec(pa.float16(), 2), nullable=False),
         pa.field("vector_i64", req_vec(pa.int64(), 2), nullable=False),
         pa.field("vector_i32", req_vec(pa.int32(), 1), nullable=False),
         pa.field("vector_short", req_vec(pa.int16(), 1), nullable=False),
         pa.field("vector_unsigned_long", req_vec(pa.uint64(), 1), nullable=False),
         pa.field("vector_int_decimal", req_vec(pa.decimal128(9, 2), 1), nullable=False),
-        pa.field("vector_flba_decimal", req_vec(pa.decimal128(9, 2), 1), nullable=False),
+        pa.field("vector_flba_decimal", req_vec(
+            pa.decimal128(9, 2), 1), nullable=False),
         pa.field("vector_decimal64", req_vec(pa.decimal128(18, 2), 1), nullable=False),
         pa.field("vector_boolean", req_vec(pa.bool_(), 2), nullable=False),
         pa.field(
             "vector_nested",
             pa.struct([pa.field("vec", req_vec(pa.int32(), 2), nullable=False)]),
-            nullable=False,
+            nullable=True,
         ),
         pa.field("vector_nullable", req_vec(pa.int32(), 2), nullable=True),
+        pa.field(
+            "vector_list",
+            pa.list_(pa.field("element", req_vec(pa.int32(), 2), nullable=True)),
+            nullable=False,
+        ),
     ])
     assert table.schema == expected_schema
     assert table.num_rows == 6
@@ -899,6 +906,11 @@ def test_finite_vector_parquet_testing_fixtures(parquet_test_datadir, filename):
     float_rows = table["vector_float"].to_pylist()
     for i, row in enumerate(float_rows):
         assert row == [i + 0.5, -0.0, 2.0 ** -149, -0.25, 100.0]
+        assert math.copysign(1.0, row[1]) == -1.0
+
+    double_rows = table["vector_double"].to_pylist()
+    for i, row in enumerate(double_rows):
+        assert row == [i + 0.25, -0.0, 2.0 ** -1074]
         assert math.copysign(1.0, row[1]) == -1.0
 
     if np is not None:
@@ -917,5 +929,15 @@ def test_finite_vector_parquet_testing_fixtures(parquet_test_datadir, filename):
         [decimal.Decimal("1234567890123456.78")]
     ] * 6
     assert table["vector_boolean"].to_pylist() == [[True, False]] * 6
-    assert table["vector_nested"].to_pylist() == [{"vec": [7, 8]}] * 6
+    assert table["vector_nested"].to_pylist() == [
+        {"vec": [7, 8]}, None, {"vec": [7, 8]}, {"vec": [7, 8]}, None, {"vec": [7, 8]}
+    ]
     assert table["vector_nullable"].to_pylist() == [None, None] + [[7, 8]] * 4
+    assert table["vector_list"].to_pylist() == [
+        [],
+        [None],
+        [[1, 2]],
+        [[3, 4], [5, 6]],
+        [None, [7, 8]],
+        [[9, 10], None, [11, 12]],
+    ]

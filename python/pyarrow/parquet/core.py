@@ -1003,12 +1003,13 @@ min_compression_savings : float, default 0.01
     the allowed range raises ``ValueError``.
 use_finite_vector_logical_type : bool, default False
     EXPERIMENTAL: Write FixedSizeList columns with the Parquet FINITE_VECTOR logical
-    type when their element type maps to a Parquet BOOLEAN, INT32, INT64,
-    FLOAT, DOUBLE, FLOAT16 or DECIMAL primitive. FINITE_VECTOR elements are written
-    as required, and writing fails if a non-null list contains a null or
-    non-finite (NaN or infinite) element. Other FixedSizeList columns are
-    written as ordinary LISTs. The FINITE_VECTOR logical type was added to the
-    Parquet format after version 2.14.0 and is not part of a format release
+    type when their list size is greater than zero, their values are not
+    dictionary-encoded, and their element type maps to a Parquet BOOLEAN, INT32,
+    INT64, FLOAT, DOUBLE, FLOAT16 or DECIMAL primitive. FINITE_VECTOR elements
+    are written as required, and writing fails if a non-null list contains a
+    null or non-finite (NaN or infinite) element. Other FixedSizeList columns
+    are written as ordinary LISTs. The FINITE_VECTOR logical type was added to
+    the Parquet format after version 2.14.0 and is not part of a format release
     yet. Files containing it cannot be opened by PyArrow releases older than
     this one and may not be readable by other Parquet readers, so leave this
     disabled for data that needs to stay portable.

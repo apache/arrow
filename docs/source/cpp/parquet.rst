@@ -531,7 +531,8 @@ physical type.
 
 * \(8) EXPERIMENTAL. On the write side, a FixedSizeList is only mapped to a
   Parquet FINITE_VECTOR if ``enable_finite_vector_logical_type`` is set in
-  ``ArrowWriterProperties`` and its element type maps to a Parquet BOOLEAN,
+  ``ArrowWriterProperties``, its list size is greater than zero, its values
+  are not dictionary-encoded, and its element type maps to a Parquet BOOLEAN,
   INT32, INT64, FLOAT, DOUBLE, FLOAT16 or DECIMAL primitive. Writing fails if
   a non-null list contains a null or non-finite element.
 
