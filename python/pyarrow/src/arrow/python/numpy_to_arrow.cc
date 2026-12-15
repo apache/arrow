@@ -64,6 +64,7 @@ namespace arrow {
 
 using internal::checked_cast;
 using internal::CopyBitmap;
+using internal::CountSetBits;
 using internal::GenerateBitsUnrolled;
 
 namespace py {
@@ -94,19 +95,17 @@ inline int64_t ValuesToBitmap(PyArrayObject* arr, uint8_t* bitmap) {
   typedef internal::npy_traits<TYPE> traits;
   typedef typename traits::value_type T;
 
-  int64_t null_count = 0;
-
   Ndarray1DIndexer<T> values(arr);
   const int64_t n = values.size();
-  for (int64_t i = 0; i < n; ++i) null_count += traits::isnull(values[i]);
-  if (null_count == 0) {
-    bit_util::SetBitsTo(bitmap, 0, n, true);
-    return 0;
+  if (values.is_strided()) {
+    int64_t k = 0;
+    GenerateBitsUnrolled(bitmap, 0, n, [&] { return !traits::isnull(values[k++]); });
+  } else {
+    // Contiguous data: a raw pointer lets the compiler vectorize this loop
+    const T* data = values.data();
+    GenerateBitsUnrolled(bitmap, 0, n, [&data] { return !traits::isnull(*data++); });
   }
-  // Set the validity bitmap for each valid element
-  int64_t k = 0;
-  GenerateBitsUnrolled(bitmap, 0, n, [&] { return !traits::isnull(values[k++]); });
-
+  const int64_t null_count = n - CountSetBits(bitmap, 0, n);
   return null_count;
 }
 
@@ -159,19 +158,18 @@ class NumPyNullsConverter {
 
 // Returns null count
 int64_t MaskToBitmap(PyArrayObject* mask, int64_t length, uint8_t* bitmap) {
-  int64_t null_count = 0;
-
   if (!PyArray_Check(mask)) return -1;
 
   Ndarray1DIndexer<uint8_t> mask_values(mask);
-  for (int64_t i = 0; i < length; ++i) null_count += mask_values[i] != 0;
-  if (null_count == 0) {
-    bit_util::SetBitsTo(bitmap, 0, length, true);
-    return 0;
+  if (mask_values.is_strided()) {
+    int64_t k = 0;
+    GenerateBitsUnrolled(bitmap, 0, length, [&] { return mask_values[k++] == 0; });
+  } else {
+    // Contiguous data: a raw pointer lets the compiler vectorize this loop
+    const uint8_t* data = mask_values.data();
+    GenerateBitsUnrolled(bitmap, 0, length, [&data] { return *data++ == 0; });
   }
-  // Set the validity bitmap for each valid element
-  int64_t k = 0;
-  GenerateBitsUnrolled(bitmap, 0, length, [&] { return mask_values[k++] == 0; });
+  const int64_t null_count = length - CountSetBits(bitmap, 0, length);
   return null_count;
 }
 
