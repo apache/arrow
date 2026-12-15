@@ -15,8 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import Iterable, Sequence
-from typing import Any, Literal
+from collections.abc import Iterable
 
 from pyarrow.lib import (
     Array,
@@ -58,42 +57,43 @@ class Filter(_Weakrefable):
 
 class TreeExprBuilder(_Weakrefable):
     def make_literal(
-        self, value: float | str | bytes | bool, dtype: DataType | str | None
+        self, value: float | str | bytes | bool, dtype: DataType | str
     ) -> Node: ...
-    def make_expression(
-        self, root_node: Node | None, return_field: Field
-    ) -> Expression: ...
+    def make_expression(self, root_node: Node, return_field: Field) -> Expression: ...
     def make_function(
-        self, name: str, children: Sequence[Node | None], return_type: DataType
+        self, name: str, children: Iterable[Node], return_type: DataType
     ) -> Node: ...
-    def make_field(self, field: Field | None) -> Node: ...
+    def make_field(self, field: Field) -> Node: ...
     def make_if(
         self,
         condition: Node,
-        this_node: Node | None,
-        else_node: Node | None,
-        return_type: DataType | None,
+        this_node: Node,
+        else_node: Node,
+        return_type: DataType,
     ) -> Node: ...
-    def make_and(self, children: Sequence[Node | None]) -> Node: ...
-    def make_or(self, children: Sequence[Node | None]) -> Node: ...
+    def make_and(self, children: Iterable[Node]) -> Node: ...
+    def make_or(self, children: Iterable[Node]) -> Node: ...
     def make_in_expression(
-        self, node: Node | None, values: Iterable[Any], dtype: DataType
+        self,
+        node: Node,
+        values: Iterable[int] | Iterable[str] | Iterable[bytes],
+        dtype: DataType | str,
     ) -> Node: ...
-    def make_condition(self, condition: Node | None) -> Condition: ...
+    def make_condition(self, condition: Node) -> Condition: ...
 
 class Configuration(_Weakrefable):
     def __init__(self, optimize: bool = True, dump_ir: bool = False) -> None: ...
 
 def make_projector(
     schema: Schema,
-    children: Sequence[Expression | None],
-    pool: MemoryPool | None = None,
-    selection_mode: Literal["NONE", "UINT16", "UINT32", "UINT64"] = "NONE",
+    children: Iterable[Expression],
+    pool: MemoryPool,
+    selection_mode: str = "NONE",
     configuration: Configuration | None = None,
 ) -> Projector: ...
 def make_filter(
     schema: Schema,
-    condition: Condition | None,
+    condition: Condition,
     configuration: Configuration | None = None,
 ) -> Filter: ...
 
