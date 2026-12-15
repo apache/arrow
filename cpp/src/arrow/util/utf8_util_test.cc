@@ -452,7 +452,7 @@ TEST(UTF8DecodeReverse, Basics) {
     const uint8_t* end = begin + s.length();
     const uint8_t* i = end - 1;
     uint32_t codepoint;
-    EXPECT_TRUE(UTF8DecodeReverse(&i, &codepoint));
+    EXPECT_TRUE(UTF8DecodeReverse(begin, &i, &codepoint));
     EXPECT_EQ(i, begin - 1);
   };
 
@@ -464,13 +464,17 @@ TEST(UTF8DecodeReverse, Basics) {
   CheckOk("\xC0\x80");
   CheckOk("\xE0\x80\x80");
   CheckOk("\xF0\x80\x80\x80");
+  // real characters that start exactly at the beginning of string
+  CheckOk("\xC3\xA9");          // é
+  CheckOk("\xE2\x82\xAC");      // €
+  CheckOk("\xF0\x9F\x98\x80");  // 😀
 
   auto CheckInvalid = [](const std::string& s) -> void {
     const uint8_t* begin = reinterpret_cast<const uint8_t*>(s.c_str());
     const uint8_t* end = begin + s.length();
     const uint8_t* i = end - 1;
     uint32_t codepoint;
-    EXPECT_FALSE(UTF8DecodeReverse(&i, &codepoint));
+    EXPECT_FALSE(UTF8DecodeReverse(begin, &i, &codepoint));
   };
 
   // too many continuation code units
@@ -482,6 +486,13 @@ TEST(UTF8DecodeReverse, Basics) {
   CheckInvalid("\xC0");
   CheckInvalid("\xE0\x80");
   CheckInvalid("\xF0\x80\x80");
+  //  only continuation code units no lead byte
+  CheckInvalid("\x80");
+  CheckInvalid("\x80\x80");
+  CheckInvalid("\x80\x80\x80");
+  CheckInvalid("\x80\x80\x80\x80");
+  CheckInvalid("a\x80\x80");
+  CheckInvalid("a\x80\x80\x80");
 }
 
 TEST(UTF8FindIf, Basics) {

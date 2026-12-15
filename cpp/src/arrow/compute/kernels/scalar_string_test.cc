@@ -2042,6 +2042,23 @@ TYPED_TEST(TestStringKernels, SplitWhitespaceUTF8Reverse) {
                    &options_max);
 }
 
+TYPED_TEST(TestStringKernels, ReverseDecodeLeadingContinuationByte) {
+  // invalid input must not make the decoder read before the string
+  auto input = this->MakeArray({"\x80"});
+  TrimOptions trim_options{"a"};
+  SplitOptions split_options{-1, /*reverse=*/true};
+  EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid, testing::HasSubstr("Invalid UTF8 sequence"),
+                                  CallFunction("utf8_rtrim_whitespace", {input}));
+  EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid, testing::HasSubstr("Invalid UTF8 sequence"),
+                                  CallFunction("utf8_rtrim", {input}, &trim_options));
+  ASSERT_OK(CallFunction("utf8_split_whitespace", {input}, &split_options));
+
+  SliceOptions slice_options{-1, -2, -1};
+  EXPECT_RAISES_WITH_MESSAGE_THAT(
+      Invalid, testing::HasSubstr("Invalid UTF8 sequence"),
+      CallFunction("utf8_slice_codeunits", {input}, &slice_options));
+}
+
 TYPED_TEST(TestStringKernels, SplitWhitespaceUTF8LeadingTrailing) {
   SplitOptions options;
   SplitOptions options_max{1};
