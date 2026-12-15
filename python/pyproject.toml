@@ -147,7 +147,6 @@ reportMissingModuleSource = false
 [tool.ty.analysis]
 # Optional dependencies without type hints. Treat them as Any.
 replace-imports-with-any = [
-    "cuda",
     "numba.**",
     "sparse",
 ]
@@ -169,6 +168,7 @@ include = [
 # Some array and scalar classes override methods with a different signature at
 # runtime. Expression.__eq__ and __ne__ return an Expression rather than a bool.
 # HadoopFileSystem.from_uri returns HadoopFileSystem instead of (FileSystem, str).
+# FlightStreamWriter.write_batch doesn't accept custom_metadata.
 incompatible-method-override = "ignore"
 
 [[tool.ty.overrides]]

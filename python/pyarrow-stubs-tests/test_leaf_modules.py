@@ -27,15 +27,31 @@ import pyarrow.util as pa_util
 from _check import assert_type, check
 
 
-def test_interchange() -> None:
-    table = pa.table({"a": [1, 2, 3], "b": ["x", "y", "z"]})
-    df_obj = table.__dataframe__()
-    roundtripped = interchange.from_dataframe(df_obj)
-    check(assert_type(roundtripped, pa.Table), pa.Table)
+def test_cuda() -> None:
+    # The cuda calls need a GPU, so these checks are static only.
+    if TYPE_CHECKING:
+        import pyarrow.cuda as cuda
 
+        class _DeviceArray:
+            @property
+            def __cuda_array_interface__(self) -> dict[str, Any]:
+                return {}
 
-def test_util() -> None:
-    check(assert_type(pa_util.guid(), str), str)
+        def _use(
+            ctx: cuda.Context, cbuf: cuda.CudaBuffer, writer: cuda.BufferWriter
+        ) -> None:
+            assert_type(ctx.buffer_from_data(memoryview(b"data")), cuda.CudaBuffer)
+            assert_type(ctx.foreign_buffer(0, 0, base=object()), cuda.CudaBuffer)
+            assert_type(cbuf.copy_from_host(bytearray(b"data")), int)
+            writer.writeat(0, b"data")
+            assert_type(writer.seek(0), int)
+            assert_type(ctx.buffer_from_object(cbuf), cuda.CudaBuffer)
+            assert_type(ctx.buffer_from_object(_DeviceArray()), cuda.CudaBuffer)
+
+            ctx.buffer_from_data([1, 2, 3])  # type: ignore[arg-type]
+            cbuf.copy_from_host([1, 2, 3])  # type: ignore[arg-type]
+            writer.writeat(0, [1, 2, 3])  # type: ignore[arg-type]
+            ctx.buffer_from_object([1, 2, 3])  # type: ignore[arg-type]
 
 
 def test_flight() -> None:
@@ -101,11 +117,6 @@ def test_flight() -> None:
         )
         flight.GeneratorStream(schema, [(pa.record_batch([[1]], names=["a"]), b"meta")])
 
-
-def test_flight_invalid_usage() -> None:
-    if TYPE_CHECKING:
-        import pyarrow.flight as flight
-
         flight.CertKeyPair(cert=None, key=b"key")  # type: ignore[arg-type]
         flight.FlightError("message", extra_info=None)  # type: ignore[arg-type]
         flight.Action("type", None)  # type: ignore[arg-type]
@@ -113,31 +124,11 @@ def test_flight_invalid_usage() -> None:
         flight.RecordBatchStream(None)  # type: ignore[arg-type]
 
 
-def test_cuda() -> None:
-    # The cuda calls need a GPU, so these checks are static only.
-    if TYPE_CHECKING:
-        import pyarrow.cuda as cuda
-
-        class _DeviceArray:
-            @property
-            def __cuda_array_interface__(self) -> dict[str, Any]:
-                return {}
-
-        def _use(
-            ctx: cuda.Context, cbuf: cuda.CudaBuffer, writer: cuda.BufferWriter
-        ) -> None:
-            assert_type(ctx.buffer_from_data(memoryview(b"data")), cuda.CudaBuffer)
-            assert_type(ctx.foreign_buffer(0, 0, base=object()), cuda.CudaBuffer)
-            assert_type(cbuf.copy_from_host(bytearray(b"data")), int)
-            writer.writeat(0, b"data")
-            assert_type(writer.seek(0), int)
-            assert_type(ctx.buffer_from_object(cbuf), cuda.CudaBuffer)
-            assert_type(ctx.buffer_from_object(_DeviceArray()), cuda.CudaBuffer)
-
-            ctx.buffer_from_data([1, 2, 3])  # type: ignore[arg-type]
-            cbuf.copy_from_host([1, 2, 3])  # type: ignore[arg-type]
-            writer.writeat(0, [1, 2, 3])  # type: ignore[arg-type]
-            ctx.buffer_from_object([1, 2, 3])  # type: ignore[arg-type]
+def test_interchange() -> None:
+    table = pa.table({"a": [1, 2, 3], "b": ["x", "y", "z"]})
+    df_obj = table.__dataframe__()
+    roundtripped = interchange.from_dataframe(df_obj)
+    check(assert_type(roundtripped, pa.Table), pa.Table)
 
 
 def test_pandas_compat() -> None:
@@ -199,3 +190,10 @@ def test_substrait() -> None:
             schema,
         )
         substrait.BoundExpressions.from_substrait("plan")  # type: ignore[arg-type]
+
+
+def test_util() -> None:
+    check(assert_type(pa_util.product(iter([2, 3])), int), int)
+    span = pa_util.get_contiguous_span([2, 3], [24, 8], 8)
+    check(assert_type(span, tuple[int, int]), tuple)
+    check(assert_type(pa_util.guid(), str), str)
