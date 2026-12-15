@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <type_traits>
@@ -913,11 +914,14 @@ class TypedStatisticsImpl : public TypedStatistics<DType> {
 
   void Copy(const T& src, T* dst, ResizableBuffer*) { *dst = src; }
 
-  // Returns a buffer that Copy(src, dst, ...) fills without allocating: `buffer`
-  // unless src needs a larger one.
-  std::shared_ptr<ResizableBuffer> BufferFor(
-      const T&, const T&, const std::shared_ptr<ResizableBuffer>& buffer) {
-    return buffer;
+  // Returns a new buffer for Copy(src, dst, ...) when `buffer` cannot take the copy:
+  // it is too small, or `src` or `other` points into it, so that copying into it would
+  // overwrite bytes that are still to be copied. Returns null when `buffer` can take
+  // the copy, or when there is nothing to copy. Copying into a new buffer keeps the
+  // current bound intact until both bounds are copied.
+  std::shared_ptr<ResizableBuffer> NewBufferFor(const T&, const T&,
+                                                const ResizableBuffer&, const T&) {
+    return nullptr;
   }
 
   void SetDistinctCount(int64_t n) {
@@ -943,9 +947,10 @@ class TypedStatisticsImpl : public TypedStatistics<DType> {
     this->has_null_count_ = true;
   }
 
-  // Copying a bound can throw when an allocation fails. That leaves the bounds
-  // unchanged, and callers update the counts only after this returns, so a failed
-  // update leaves the statistics unchanged.
+  // Copying a bound can need a larger buffer, and allocating one can throw. This
+  // allocates every buffer it needs before changing either bound, and callers update
+  // the counts only after it returns, so a failed update leaves the statistics
+  // unchanged.
   void SetMinMaxPair(std::pair<T, T> min_max) {
     if (comparator_ == nullptr) return;
     // CleanStatistic can return a nullopt in case of erroneous values, e.g. NaN
@@ -954,23 +959,19 @@ class TypedStatisticsImpl : public TypedStatistics<DType> {
 
     auto min = maybe_min_max.value().first;
     auto max = maybe_min_max.value().second;
-
-    if (!has_min_max_) {
-      Copy(min, &min_, min_buffer_.get());
-      Copy(max, &max_, max_buffer_.get());
-      // Only publish the bounds once both are copied
-      has_min_max_ = true;
-    } else {
-      const T& new_min = comparator_->Compare(min_, min) ? min_ : min;
-      const T& new_max = comparator_->Compare(max_, max) ? max : max_;
-      // Allocate for both bounds before copying either
-      auto min_buffer = BufferFor(new_min, min_, min_buffer_);
-      auto max_buffer = BufferFor(new_max, max_, max_buffer_);
-      Copy(new_min, &min_, min_buffer.get());
-      Copy(new_max, &max_, max_buffer.get());
-      min_buffer_ = std::move(min_buffer);
-      max_buffer_ = std::move(max_buffer);
+    if (has_min_max_) {
+      if (comparator_->Compare(min_, min)) min = min_;
+      if (!comparator_->Compare(max_, max)) max = max_;
     }
+    std::shared_ptr<ResizableBuffer> min_buffer =
+        NewBufferFor(min, min_, *min_buffer_, max);
+    std::shared_ptr<ResizableBuffer> max_buffer =
+        NewBufferFor(max, max_, *max_buffer_, min);
+    Copy(min, &min_, min_buffer ? min_buffer.get() : min_buffer_.get());
+    Copy(max, &max_, max_buffer ? max_buffer.get() : max_buffer_.get());
+    if (min_buffer) min_buffer_ = std::move(min_buffer);
+    if (max_buffer) max_buffer_ = std::move(max_buffer);
+    has_min_max_ = true;
     statistics_.is_min_value_exact = true;
     statistics_.is_max_value_exact = true;
   }
@@ -1009,21 +1010,35 @@ inline void TypedStatisticsImpl<ByteArrayType>::Copy(const ByteArray& src, ByteA
   *dst = ByteArray(src.len, buffer->data());
 }
 
+bool PointsInto(const uint8_t* ptr, const ResizableBuffer& buffer) {
+  const auto begin = reinterpret_cast<uintptr_t>(buffer.data());
+  const auto address = reinterpret_cast<uintptr_t>(ptr);
+  return address >= begin && address - begin < static_cast<uintptr_t>(buffer.capacity());
+}
+
 // Statistics decoded from an encoding point at it and have empty buffers, so even a
 // fixed-length bound may need one
 template <>
-inline std::shared_ptr<ResizableBuffer> TypedStatisticsImpl<FLBAType>::BufferFor(
-    const FLBA& src, const FLBA& dst, const std::shared_ptr<ResizableBuffer>& buffer) {
+inline std::shared_ptr<ResizableBuffer> TypedStatisticsImpl<FLBAType>::NewBufferFor(
+    const FLBA& src, const FLBA& dst, const ResizableBuffer& buffer, const FLBA& other) {
+  if (dst.ptr == src.ptr) return nullptr;
   const int64_t length = descr_->type_length();
-  if (dst.ptr == src.ptr || buffer->capacity() >= length) return buffer;
+  if (buffer.capacity() >= length && !PointsInto(src.ptr, buffer) &&
+      !PointsInto(other.ptr, buffer)) {
+    return nullptr;
+  }
   return AllocateBuffer(pool_, length);
 }
 
 template <>
-inline std::shared_ptr<ResizableBuffer> TypedStatisticsImpl<ByteArrayType>::BufferFor(
-    const ByteArray& src, const ByteArray& dst,
-    const std::shared_ptr<ResizableBuffer>& buffer) {
-  if (dst.ptr == src.ptr || buffer->capacity() >= src.len) return buffer;
+inline std::shared_ptr<ResizableBuffer> TypedStatisticsImpl<ByteArrayType>::NewBufferFor(
+    const ByteArray& src, const ByteArray& dst, const ResizableBuffer& buffer,
+    const ByteArray& other) {
+  if (dst.ptr == src.ptr) return nullptr;
+  if (buffer.capacity() >= src.len && !PointsInto(src.ptr, buffer) &&
+      !PointsInto(other.ptr, buffer)) {
+    return nullptr;
+  }
   return AllocateBuffer(pool_, src.len);
 }
 
