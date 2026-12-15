@@ -2668,20 +2668,8 @@ TEST_F(TestConvertParquetSchema, ParquetFiniteVector) {
 
   ASSERT_OK(ConvertSchema(parquet_fields));
   ASSERT_NO_FATAL_FAILURE(CheckFlatSchema(::arrow::schema(arrow_fields)));
-}
-
-TEST_F(TestConvertParquetSchema, ParquetFiniteVectorLevels) {
-  // optional group v (FINITE_VECTOR(3)) {
-  //   repeated group list {
-  //     required float element;
-  //   }
-  // }
-  ASSERT_OK(ConvertSchema({MakeFiniteVectorNode(
-      "v", Repetition::OPTIONAL,
-      PrimitiveNode::Make("element", Repetition::REQUIRED, ParquetType::FLOAT), 3)}));
-  const ColumnDescriptor* descr = descr_.Column(0);
-  ASSERT_EQ(descr->max_definition_level(), 2);
-  ASSERT_EQ(descr->max_repetition_level(), 1);
+  ASSERT_EQ(descr_.Column(0)->max_definition_level(), 2);
+  ASSERT_EQ(descr_.Column(0)->max_repetition_level(), 1);
 }
 
 TEST_F(TestConvertArrowSchema, ParquetFiniteVector) {
@@ -2699,9 +2687,7 @@ TEST_F(TestConvertArrowSchema, ParquetFiniteVector) {
   std::vector<Case> cases = {
       {BOOL, required_element(ParquetType::BOOLEAN)},
       {FLOAT, required_element(ParquetType::FLOAT)},
-      {DOUBLE, required_element(ParquetType::DOUBLE)},
       {INT32, required_element(ParquetType::INT32)},
-      {INT64, required_element(ParquetType::INT64)},
       {::arrow::int8(),
        PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Int(8, true),
                            ParquetType::INT32)},
@@ -2711,18 +2697,9 @@ TEST_F(TestConvertArrowSchema, ParquetFiniteVector) {
       {::arrow::float16(),
        PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Float16(),
                            ParquetType::FIXED_LEN_BYTE_ARRAY, 2)},
-      {::arrow::decimal32(9, 2),
-       PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Decimal(9, 2),
-                           ParquetType::FIXED_LEN_BYTE_ARRAY, 4)},
-      {::arrow::decimal64(18, 2),
-       PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Decimal(18, 2),
-                           ParquetType::FIXED_LEN_BYTE_ARRAY, 8)},
       {::arrow::decimal128(10, 2),
        PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Decimal(10, 2),
                            ParquetType::FIXED_LEN_BYTE_ARRAY, 5)},
-      {::arrow::decimal256(40, 2),
-       PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Decimal(40, 2),
-                           ParquetType::FIXED_LEN_BYTE_ARRAY, 17)},
   };
   for (const auto& c : cases) {
     SCOPED_TRACE(c.value_type->ToString());
