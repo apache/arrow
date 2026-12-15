@@ -1,14 +1,19 @@
 [
     {
-        "name": "27.0 (dev)",
+        "name": "28.0 (dev)",
         "version": "dev/",
         "url": "https://arrow.apache.org/docs/dev/"
     },
     {
-        "name": "26.0 (stable)",
+        "name": "27.0 (stable)",
         "version": "",
         "url": "https://arrow.apache.org/docs/",
         "preferred": true
+    },
+    {
+        "name": "26.0",
+        "version": "26.0/",
+        "url": "https://arrow.apache.org/docs/26.0/"
     },
     {
         "name": "25.0",
