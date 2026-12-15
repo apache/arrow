@@ -1847,6 +1847,7 @@ std::unique_ptr<Encoder> MakeEncoder(Type::type type_num, Encoding::type encodin
     }
   } else if (encoding == Encoding::ALP) {
     const auto& alp_options = options.Get<AlpOptions>(encoding);
+    alp_options.Validate();
     switch (type_num) {
       case Type::FLOAT:
         return std::make_unique<AlpEncoder<FloatType>>(descr, pool, alp_options);

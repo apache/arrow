@@ -248,6 +248,8 @@ struct PARQUET_EXPORT AlpOptions {
   /// Values per encoded vector. Must be a power of two in [8, 32768].
   int32_t vector_size{kDefaultVectorSize};
 
+  bool operator==(const AlpOptions&) const = default;
+
   /// Throws ParquetException if a configuration value is invalid.
   void Validate() const;
 };

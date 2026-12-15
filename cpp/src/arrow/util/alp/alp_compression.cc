@@ -34,22 +34,11 @@
 #include "arrow/util/logging.h"
 #include "arrow/util/ubsan.h"
 
-#if defined(__GNUC__) && !defined(__clang__)
-#  define ARROW_ALP_UNROLL_AND_ASSUME_INDEPENDENT \
-    _Pragma("GCC unroll kLoopUnrollCount") _Pragma("GCC ivdep")
-#else
-#  define ARROW_ALP_UNROLL_AND_ASSUME_INDEPENDENT
-#endif
-
 namespace arrow::util::alp {
 
 // Internal helper classes
 
 namespace {
-
-#if defined(__GNUC__) && !defined(__clang__)
-constexpr int64_t kLoopUnrollCount = 4;
-#endif
 
 // Helper for encoding and decoding individual values.
 template <AlpFloatingType T>
@@ -522,34 +511,6 @@ void AlpCompression<T>::BitUnpackIntegers(std::span<const uint8_t> packed_intege
 
 template <AlpFloatingType T>
 template <typename TargetType>
-  requires AlpDecodeTarget<T, TargetType>
-void AlpCompression<T>::PatchExceptions(
-    std::span<const T> exceptions,
-    std::span<const AlpFormatConstants::PositionType> exception_positions,
-    const bool positions_strictly_increasing, std::span<TargetType> outputs) {
-  ARROW_DCHECK_EQ(exceptions.size(), exception_positions.size());
-  const size_t num_exceptions = exception_positions.size();
-  const auto patch_exception = [&](size_t i) {
-    const auto position = exception_positions[i];
-    ARROW_DCHECK_LT(position, outputs.size());
-    outputs[position] = static_cast<T>(exceptions[i]);
-  };
-  if (positions_strictly_increasing) {
-    // The encoder emits strictly increasing positions. Use the vectorized
-    // fast path for that common case.
-    ARROW_ALP_UNROLL_AND_ASSUME_INDEPENDENT
-    for (size_t i = 0; i < num_exceptions; ++i) {
-      patch_exception(i);
-    }
-  } else {
-    for (size_t i = 0; i < num_exceptions; ++i) {
-      patch_exception(i);
-    }
-  }
-}
-
-template <AlpFloatingType T>
-template <typename TargetType>
 void AlpCompression<T>::Decompress(const AlpEncodedVectorView<T>& encoded_view,
                                    std::span<TargetType> outputs,
                                    std::span<EncodedUnsigned> integer_scratch) {
@@ -581,11 +542,13 @@ void AlpCompression<T>::Decompress(const AlpEncodedVectorView<T>& encoded_view,
     output[i] = AlpInlines<T>::DecodeValue(signed_value, multipliers);
   }
 
-  PatchExceptions<TargetType>(
-      {encoded_view.exceptions().data(), encoded_view.exceptions().size()},
-      {encoded_view.exception_positions().data(),
-       encoded_view.exception_positions().size()},
-      encoded_view.exception_positions_strictly_increasing(), output);
+  const auto& positions = encoded_view.exception_positions();
+  const auto& exceptions = encoded_view.exceptions();
+  ARROW_DCHECK_EQ(positions.size(), exceptions.size());
+  for (size_t i = 0; i < positions.size(); ++i) {
+    ARROW_DCHECK_LT(positions[i], output.size());
+    output[positions[i]] = exceptions[i];
+  }
 }
 
 // Template instantiations
@@ -604,5 +567,3 @@ template class AlpCompression<float>;
 template class AlpCompression<double>;
 
 }  // namespace arrow::util::alp
-
-#undef ARROW_ALP_UNROLL_AND_ASSUME_INDEPENDENT

@@ -102,31 +102,19 @@ Status ValidateVectorInfo(const AlpInfo& alp_info, const AlpForInfo<T>& for_info
   return Status::OK();
 }
 
-// Exception positions index the output and must be inside the vector. The wire
-// format does not require positions to be sorted or unique.
-Result<bool> ValidateExceptionPositions(
+// The wire format does not require positions to be sorted or unique.
+Status ValidateExceptionPositions(
     std::span<const AlpFormatConstants::PositionType> exception_positions,
     int32_t num_elements) {
-  if (exception_positions.empty()) {
-    return true;
-  }
-  // Keep the bounds and ordering checks in a branch-free loop.
-  auto max_pos = exception_positions.front();
-  uint8_t strictly_increasing = 1;
-  for (size_t i = 1; i < exception_positions.size(); ++i) {
-    const auto position = exception_positions[i];
+  AlpFormatConstants::PositionType max_pos = 0;
+  for (const auto position : exception_positions) {
     max_pos = std::max(max_pos, position);
-    strictly_increasing &= static_cast<uint8_t>(position > exception_positions[i - 1]);
   }
-  if (ARROW_PREDICT_FALSE(max_pos >= num_elements)) {
-    for (const auto position : exception_positions) {
-      if (position >= num_elements) {
-        return Status::Invalid("ALP exception position ", position,
-                               " is outside a vector of ", num_elements, " elements");
-      }
-    }
+  if (ARROW_PREDICT_FALSE(!exception_positions.empty() && max_pos >= num_elements)) {
+    return Status::Invalid("ALP exception position ", max_pos, " is outside a vector of ",
+                           num_elements, " elements");
   }
-  return strictly_increasing != 0;
+  return Status::OK();
 }
 
 template <typename T>
@@ -385,8 +373,7 @@ Status AlpEncodedVectorView<T>::Reset(std::span<const uint8_t> input_buffer,
       input_buffer.subspan(static_cast<size_t>(input_offset), exception_position_size),
       std::span<AlpFormatConstants::PositionType>(exception_positions_));
   input_offset += exception_position_size;
-  ARROW_ASSIGN_OR_RAISE(exception_positions_strictly_increasing_,
-                        ValidateExceptionPositions(exception_positions_, num_elements));
+  RETURN_NOT_OK(ValidateExceptionPositions(exception_positions_, num_elements));
 
   exceptions_.resize(alp_info.num_exceptions());
   LoadLittleEndianArray(
@@ -405,7 +392,6 @@ void AlpEncodedVectorView<T>::Clear() {
   packed_values_ = {};
   exception_positions_.clear();
   exceptions_.clear();
-  exception_positions_strictly_increasing_ = true;
 }
 
 template class AlpEncodedVectorView<float>;

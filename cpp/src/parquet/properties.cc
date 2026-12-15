@@ -125,7 +125,8 @@ void WriterProperties::Builder::CopyColumnSpecificProperties(
       this->enable_bloom_filter(col_path, col_props.bloom_filter_options().value());
     }
 
-    if (!col_props.encoding_options().options.empty()) {
+    if (col_props.encoding_options().options !=
+        default_column_properties_.encoding_options().options) {
       this->encoding_options(col_path, col_props.encoding_options());
     }
   }

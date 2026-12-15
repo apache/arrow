@@ -33,6 +33,7 @@
 #include "arrow/util/bit_util.h"
 #include "arrow/util/endian.h"
 #include "arrow/util/logging.h"
+#include "arrow/util/macros.h"
 #include "arrow/util/ubsan.h"
 
 namespace arrow::util::alp {
@@ -179,7 +180,8 @@ Result<int64_t> EncodePage(std::span<const T> inputs, const AlpEncodingPreset& p
             std::numeric_limits<AlpFormatConstants::OffsetType>::max())) {
       return Status::Invalid("ALP encoded data exceeds the uint32 offset range");
     }
-    if (stored_size > static_cast<int64_t>(body.size()) - current_offset) {
+    if (ARROW_PREDICT_FALSE(stored_size >
+                            static_cast<int64_t>(body.size()) - current_offset)) {
       return Status::Invalid("ALP output buffer too small: ", body.size(), " < ",
                              current_offset + stored_size);
     }
