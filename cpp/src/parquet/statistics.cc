@@ -799,6 +799,13 @@ class TypedStatisticsImpl : public TypedStatistics<DType> {
   }
 
   void Merge(const TypedStatistics<DType>& other) override {
+    // Copy the bounds first, so that a failed allocation leaves the counts unchanged.
+    // Do not clear min/max here if the other side does not provide
+    // min/max which may happen when other is an empty stats or all
+    // its values are null and/or NaN.
+    if (other.HasMinMax()) {
+      SetMinMax(other.min(), other.max());
+    }
     this->num_values_ += other.num_values();
     // null_count is always valid when merging page statistics into
     // column chunk statistics.
@@ -816,12 +823,6 @@ class TypedStatisticsImpl : public TypedStatistics<DType> {
       // Otherwise clear has_distinct_count_ as distinct count cannot be merged.
       this->has_distinct_count_ = false;
     }
-    // Do not clear min/max here if the other side does not provide
-    // min/max which may happen when other is an empty stats or all
-    // its values are null and/or NaN.
-    if (other.HasMinMax()) {
-      SetMinMax(other.min(), other.max());
-    }
   }
 
   void Update(const T* values, int64_t num_values, int64_t null_count) override;
@@ -830,17 +831,13 @@ class TypedStatisticsImpl : public TypedStatistics<DType> {
                     int64_t null_count) override;
 
   void Update(const ::arrow::Array& values, bool update_counts) override {
+    if (values.null_count() != values.length() && comparator_ != nullptr) {
+      SetMinMaxPair(comparator_->GetMinMax(values));
+    }
     if (update_counts) {
       IncrementNullCount(values.null_count());
       IncrementNumValues(values.length() - values.null_count());
     }
-
-    if (values.null_count() == values.length()) {
-      return;
-    }
-
-    if (comparator_ == nullptr) return;
-    SetMinMaxPair(comparator_->GetMinMax(values));
   }
 
   const T& min() const override { return min_; }
@@ -916,6 +913,13 @@ class TypedStatisticsImpl : public TypedStatistics<DType> {
 
   void Copy(const T& src, T* dst, ResizableBuffer*) { *dst = src; }
 
+  // Returns a buffer that Copy(src, dst, ...) fills without allocating: `buffer`
+  // unless src needs a larger one.
+  std::shared_ptr<ResizableBuffer> BufferFor(
+      const T&, const T&, const std::shared_ptr<ResizableBuffer>& buffer) {
+    return buffer;
+  }
+
   void SetDistinctCount(int64_t n) {
     // distinct count can only be "set", and cannot be incremented.
     statistics_.distinct_count = n;
@@ -939,6 +943,9 @@ class TypedStatisticsImpl : public TypedStatistics<DType> {
     this->has_null_count_ = true;
   }
 
+  // Copying a bound can throw when an allocation fails. That leaves the bounds
+  // unchanged, and callers update the counts only after this returns, so a failed
+  // update leaves the statistics unchanged.
   void SetMinMaxPair(std::pair<T, T> min_max) {
     if (comparator_ == nullptr) return;
     // CleanStatistic can return a nullopt in case of erroneous values, e.g. NaN
@@ -949,12 +956,20 @@ class TypedStatisticsImpl : public TypedStatistics<DType> {
     auto max = maybe_min_max.value().second;
 
     if (!has_min_max_) {
-      has_min_max_ = true;
       Copy(min, &min_, min_buffer_.get());
       Copy(max, &max_, max_buffer_.get());
+      // Only publish the bounds once both are copied
+      has_min_max_ = true;
     } else {
-      Copy(comparator_->Compare(min_, min) ? min_ : min, &min_, min_buffer_.get());
-      Copy(comparator_->Compare(max_, max) ? max : max_, &max_, max_buffer_.get());
+      const T& new_min = comparator_->Compare(min_, min) ? min_ : min;
+      const T& new_max = comparator_->Compare(max_, max) ? max : max_;
+      // Allocate for both bounds before copying either
+      auto min_buffer = BufferFor(new_min, min_, min_buffer_);
+      auto max_buffer = BufferFor(new_max, max_, max_buffer_);
+      Copy(new_min, &min_, min_buffer.get());
+      Copy(new_max, &max_, max_buffer.get());
+      min_buffer_ = std::move(min_buffer);
+      max_buffer_ = std::move(max_buffer);
     }
     statistics_.is_min_value_exact = true;
     statistics_.is_max_value_exact = true;
@@ -994,17 +1009,35 @@ inline void TypedStatisticsImpl<ByteArrayType>::Copy(const ByteArray& src, ByteA
   *dst = ByteArray(src.len, buffer->data());
 }
 
+// Statistics decoded from an encoding point at it and have empty buffers, so even a
+// fixed-length bound may need one
+template <>
+inline std::shared_ptr<ResizableBuffer> TypedStatisticsImpl<FLBAType>::BufferFor(
+    const FLBA& src, const FLBA& dst, const std::shared_ptr<ResizableBuffer>& buffer) {
+  const int64_t length = descr_->type_length();
+  if (dst.ptr == src.ptr || buffer->capacity() >= length) return buffer;
+  return AllocateBuffer(pool_, length);
+}
+
+template <>
+inline std::shared_ptr<ResizableBuffer> TypedStatisticsImpl<ByteArrayType>::BufferFor(
+    const ByteArray& src, const ByteArray& dst,
+    const std::shared_ptr<ResizableBuffer>& buffer) {
+  if (dst.ptr == src.ptr || buffer->capacity() >= src.len) return buffer;
+  return AllocateBuffer(pool_, src.len);
+}
+
 template <typename DType>
 void TypedStatisticsImpl<DType>::Update(const T* values, int64_t num_values,
                                         int64_t null_count) {
   DCHECK_GE(num_values, 0);
   DCHECK_GE(null_count, 0);
 
+  if (num_values > 0 && comparator_ != nullptr) {
+    SetMinMaxPair(comparator_->GetMinMax(values, num_values));
+  }
   IncrementNullCount(null_count);
   IncrementNumValues(num_values);
-
-  if (num_values == 0 || comparator_ == nullptr) return;
-  SetMinMaxPair(comparator_->GetMinMax(values, num_values));
 }
 
 template <typename DType>
@@ -1015,12 +1048,12 @@ void TypedStatisticsImpl<DType>::UpdateSpaced(const T* values, const uint8_t* va
   DCHECK_GE(num_values, 0);
   DCHECK_GE(null_count, 0);
 
+  if (num_values > 0 && comparator_ != nullptr) {
+    SetMinMaxPair(comparator_->GetMinMaxSpaced(values, num_spaced_values, valid_bits,
+                                               valid_bits_offset));
+  }
   IncrementNullCount(null_count);
   IncrementNumValues(num_values);
-
-  if (num_values == 0 || comparator_ == nullptr) return;
-  SetMinMaxPair(comparator_->GetMinMaxSpaced(values, num_spaced_values, valid_bits,
-                                             valid_bits_offset));
 }
 
 template <typename DType>

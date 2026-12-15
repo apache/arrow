@@ -24,6 +24,9 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "arrow/array.h"
@@ -368,6 +371,184 @@ TEST(Comparison, UnknownSortOrder) {
 
   ASSERT_THROW(Comparator::Make(&descr), ParquetException);
 }
+
+// ----------------------------------------------------------------------
+// Statistics after a failed allocation
+
+namespace {
+
+// A memory pool that can fail a chosen allocation
+class FailingMemoryPool : public ::arrow::ProxyMemoryPool {
+ public:
+  FailingMemoryPool() : ProxyMemoryPool(default_memory_pool()) {}
+
+  // Fail the allocation or reallocation that follows the next `allocations`
+  // ones; -1 disables the failure.
+  void FailAfter(int64_t allocations) { remaining_ = allocations; }
+
+  using ProxyMemoryPool::Allocate;
+  using ProxyMemoryPool::Reallocate;
+
+  ::arrow::Status Allocate(int64_t size, int64_t alignment, uint8_t** out) override {
+    if (ShouldFail()) return ::arrow::Status::OutOfMemory("injected allocation failure");
+    return ProxyMemoryPool::Allocate(size, alignment, out);
+  }
+
+  ::arrow::Status Reallocate(int64_t old_size, int64_t new_size, int64_t alignment,
+                             uint8_t** ptr) override {
+    if (ShouldFail()) return ::arrow::Status::OutOfMemory("injected allocation failure");
+    return ProxyMemoryPool::Reallocate(old_size, new_size, alignment, ptr);
+  }
+
+ private:
+  bool ShouldFail() { return remaining_ >= 0 && remaining_-- == 0; }
+
+  int64_t remaining_ = -1;
+};
+
+// What the statistics expose: their encoding and their number of values
+auto Snapshot(Statistics* stats) {
+  const EncodedStatistics s = stats->Encode();
+  return std::make_tuple(s.has_min, s.min(), s.has_max, s.max(), s.is_min_value_exact,
+                         s.is_max_value_exact, s.has_null_count, s.null_count,
+                         s.has_distinct_count, s.distinct_count, stats->num_values());
+}
+
+// Calls `update(stats)` with the pool failing after `allocations` allocations, which
+// must leave the statistics unchanged. Calling it again with a working pool must then
+// give the statistics that `update(expected)` gives.
+template <typename Stats, typename Update>
+void CheckFailedUpdate(FailingMemoryPool* pool, int allocations, Stats* stats,
+                       Stats* expected, Update&& update) {
+  const auto before = Snapshot(stats);
+  pool->FailAfter(allocations);
+  ASSERT_THROW(update(stats), ParquetStatusException);
+  pool->FailAfter(-1);
+  ASSERT_EQ(before, Snapshot(stats));
+
+  ASSERT_NO_THROW(update(stats));
+  update(expected);
+  ASSERT_EQ(Snapshot(expected), Snapshot(stats));
+}
+
+}  // namespace
+
+// Copying a BYTE_ARRAY bound allocates. The parameter selects whether the allocation
+// for the minimum (0) or for the maximum (1) fails.
+class ByteArrayStatisticsAllocationFailure : public ::testing::TestWithParam<int> {
+ protected:
+  NodePtr node_ = PrimitiveNode::Make("value", Repetition::OPTIONAL, Type::BYTE_ARRAY);
+  ColumnDescriptor descr_{node_, 1, 0};
+  FailingMemoryPool pool_;
+  // The first pair gives the statistics their first bounds. The second pair is
+  // longer than the 64 bytes that a pool buffer first reserves, so both bounds need
+  // larger buffers.
+  const std::vector<std::pair<std::string, std::string>> bounds_ = {
+      {"b", "c"}, {std::string(200, 'a'), std::string(200, 'd')}};
+};
+
+TEST_P(ByteArrayStatisticsAllocationFailure, Update) {
+  auto stats = MakeStatistics<ByteArrayType>(&descr_, &pool_);
+  auto expected = MakeStatistics<ByteArrayType>(&descr_);
+  for (const auto& [min, max] : bounds_) {
+    const ByteArray values[] = {ByteArray(min), ByteArray(max)};
+    ASSERT_NO_FATAL_FAILURE(CheckFailedUpdate(&pool_, GetParam(), stats.get(),
+                                              expected.get(),
+                                              [&](auto* s) { s->Update(values, 2, 1); }));
+  }
+}
+
+TEST_P(ByteArrayStatisticsAllocationFailure, UpdateSpaced) {
+  auto stats = MakeStatistics<ByteArrayType>(&descr_, &pool_);
+  auto expected = MakeStatistics<ByteArrayType>(&descr_);
+  const uint8_t valid_bits = 0b101;
+  for (const auto& [min, max] : bounds_) {
+    const ByteArray values[] = {ByteArray(min), ByteArray(), ByteArray(max)};
+    ASSERT_NO_FATAL_FAILURE(CheckFailedUpdate(
+        &pool_, GetParam(), stats.get(), expected.get(),
+        [&](auto* s) { s->UpdateSpaced(values, &valid_bits, 0, 3, 2, 1); }));
+  }
+}
+
+TEST_P(ByteArrayStatisticsAllocationFailure, UpdateArray) {
+  auto stats = MakeStatistics<ByteArrayType>(&descr_, &pool_);
+  auto expected = MakeStatistics<ByteArrayType>(&descr_);
+  for (const auto& [min, max] : bounds_) {
+    auto values = ::arrow::ArrayFromJSON(::arrow::utf8(),
+                                         R"([")" + min + R"(", null, ")" + max + R"("])");
+    ASSERT_OK(values->ValidateFull());
+    ASSERT_NO_FATAL_FAILURE(
+        CheckFailedUpdate(&pool_, GetParam(), stats.get(), expected.get(),
+                          [&](auto* s) { s->Update(*values, /*update_counts=*/true); }));
+  }
+}
+
+TEST_P(ByteArrayStatisticsAllocationFailure, Merge) {
+  // Merging a source without a null count clears the null and distinct counts that
+  // the target knows
+  auto make_target = [&](MemoryPool* pool) {
+    return std::static_pointer_cast<TypedStatistics<ByteArrayType>>(Statistics::Make(
+        &descr_, /*encoded_min=*/"", /*encoded_max=*/"", /*num_values=*/0,
+        /*null_count=*/0, /*distinct_count=*/1, /*has_min_max=*/false,
+        /*has_null_count=*/true, /*has_distinct_count=*/true, pool));
+  };
+  auto stats = make_target(&pool_);
+  auto expected = make_target(default_memory_pool());
+  for (const auto& [min, max] : bounds_) {
+    auto source = std::static_pointer_cast<TypedStatistics<ByteArrayType>>(
+        Statistics::Make(&descr_, min, max, /*num_values=*/2, /*null_count=*/0,
+                         /*distinct_count=*/0, /*has_min_max=*/true,
+                         /*has_null_count=*/false, /*has_distinct_count=*/false));
+    ASSERT_NO_FATAL_FAILURE(CheckFailedUpdate(&pool_, GetParam(), stats.get(),
+                                              expected.get(),
+                                              [&](auto* s) { s->Merge(*source); }));
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(Statistics, ByteArrayStatisticsAllocationFailure,
+                         ::testing::Values(0, 1));
+
+// Copying a FIXED_LEN_BYTE_ARRAY bound allocates when its buffer is empty. The
+// parameter selects whether the allocation for the minimum (0) or for the maximum (1)
+// fails.
+class FixedLenStatisticsAllocationFailure : public ::testing::TestWithParam<int> {
+ protected:
+  NodePtr node_ = PrimitiveNode::Make("value", Repetition::OPTIONAL,
+                                      Type::FIXED_LEN_BYTE_ARRAY, ConvertedType::NONE, 4);
+  ColumnDescriptor descr_{node_, 1, 0};
+  FailingMemoryPool pool_;
+  std::array<uint8_t, 4> min_bytes_{1, 1, 1, 1};
+  std::array<uint8_t, 4> max_bytes_{3, 3, 3, 3};
+  FLBA min_{min_bytes_.data()};
+  FLBA max_{max_bytes_.data()};
+};
+
+TEST_P(FixedLenStatisticsAllocationFailure, FirstBounds) {
+  auto stats = MakeStatistics<FLBAType>(&descr_, &pool_);
+  auto expected = MakeStatistics<FLBAType>(&descr_);
+  ASSERT_NO_FATAL_FAILURE(CheckFailedUpdate(&pool_, GetParam(), stats.get(),
+                                            expected.get(),
+                                            [&](auto* s) { s->SetMinMax(min_, max_); }));
+}
+
+TEST_P(FixedLenStatisticsAllocationFailure, DecodedBounds) {
+  // Decoded statistics point at their encoding and have not allocated yet
+  const std::string encoded(4, '\2');
+  auto make_stats = [&](MemoryPool* pool) {
+    return std::static_pointer_cast<TypedStatistics<FLBAType>>(Statistics::Make(
+        &descr_, encoded, encoded, /*num_values=*/1, /*null_count=*/0,
+        /*distinct_count=*/0, /*has_min_max=*/true, /*has_null_count=*/true,
+        /*has_distinct_count=*/false, pool));
+  };
+  auto stats = make_stats(&pool_);
+  auto expected = make_stats(default_memory_pool());
+  ASSERT_NO_FATAL_FAILURE(CheckFailedUpdate(&pool_, GetParam(), stats.get(),
+                                            expected.get(),
+                                            [&](auto* s) { s->SetMinMax(min_, max_); }));
+}
+
+INSTANTIATE_TEST_SUITE_P(Statistics, FixedLenStatisticsAllocationFailure,
+                         ::testing::Values(0, 1));
 
 // ----------------------------------------------------------------------
 
