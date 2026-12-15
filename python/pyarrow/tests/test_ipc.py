@@ -750,6 +750,24 @@ def test_deduplicate_dictionaries(format_fixture):
     assert roundtrip.equals(table)
     assert reader.stats.num_dictionary_batches == 2
 
+    alias_dict = pa.Array.from_buffers(
+        pa.utf8(), len(shared_dict), shared_dict.buffers()
+    )
+    t_alias = pa.table({
+        "a": pa.DictionaryArray.from_arrays(
+            pa.array([0, 1], pa.int8()), shared_dict),
+        "b": pa.DictionaryArray.from_arrays(
+            pa.array([1, 0], pa.int8()), alias_dict),
+    })
+    sink_alias = pa.BufferOutputStream()
+    with format_fixture._get_writer(sink_alias, t_alias.schema) as writer:
+        writer.write_table(t_alias)
+        assert writer.stats.num_dictionary_batches == 1
+    open_fn = pa.ipc.open_file if format_fixture.is_file else pa.ipc.open_stream
+    with open_fn(sink_alias.getvalue()) as reader:
+        assert reader.read_all().equals(t_alias)
+        assert reader.stats.num_dictionary_batches == 1
+
     t_copy = pa.table({
         "a": pa.DictionaryArray.from_arrays(
             pa.array([0, 1], pa.int8()), shared_dict),
@@ -759,11 +777,10 @@ def test_deduplicate_dictionaries(format_fixture):
     sink_copy = pa.BufferOutputStream()
     with format_fixture._get_writer(sink_copy, t_copy.schema) as writer:
         writer.write_table(t_copy)
-        assert writer.stats.num_dictionary_batches == 1
-    open_fn = pa.ipc.open_file if format_fixture.is_file else pa.ipc.open_stream
+        assert writer.stats.num_dictionary_batches == 2
     with open_fn(sink_copy.getvalue()) as reader:
         assert reader.read_all().equals(t_copy)
-        assert reader.stats.num_dictionary_batches == 1
+        assert reader.stats.num_dictionary_batches == 2
 
     distinct_values = pa.array([f"ALT_{i}" for i in range(50)])
     t_diff = pa.table({
@@ -799,19 +816,21 @@ def test_deduplicate_dictionaries(format_fixture):
         shared_u = pa.array(["x", "y", "z"])
         c1_arr = pa.DictionaryArray.from_arrays(
             pa.array([0, 1, 2, 0], pa.int8()), shared_u)
-        t_unified = pa.table({"c0": c0_chunks, "c1": c1_arr})
+        c2_arr = pa.DictionaryArray.from_arrays(
+            pa.array([2, 1, 0, 1], pa.int8()), shared_u)
+        t_unified = pa.table({"c0": c0_chunks, "c1": c1_arr, "c2": c2_arr})
         format_fixture.options = pa.ipc.IpcWriteOptions(
             unify_dictionaries=True, deduplicate_dictionaries=True
         )
         sink_unified = pa.BufferOutputStream()
         with format_fixture._get_writer(sink_unified, t_unified.schema) as writer:
             writer.write_table(t_unified)
-            assert writer.stats.num_dictionary_batches == 1
+            assert writer.stats.num_dictionary_batches == 2
         with pa.ipc.open_file(sink_unified.getvalue()) as reader:
             rt_u = reader.read_all()
             assert rt_u.combine_chunks().equals(
                 t_unified.unify_dictionaries().combine_chunks())
-            assert reader.stats.num_dictionary_batches == 1
+            assert reader.stats.num_dictionary_batches == 2
 
 
 def test_envvar_set_legacy_ipc_format():

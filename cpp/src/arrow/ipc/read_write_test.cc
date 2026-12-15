@@ -2772,8 +2772,20 @@ class TestDictionaryReplacement : public ::testing::Test {
       EXPECT_EQ(stream_reader->stats().num_dictionary_batches, 2);
     }
 
-    // Equal values in distinct CPU buffers deduplicate; differing values stay distinct
-    auto distinct_values = ArrayFromJSON(utf8(), R"(["CAD", "CHF", "JPY"])");
+    // Distinct CPU buffer wrappers over the same memory deduplicate;
+    // separate allocations stay distinct (no element-by-element scan).
+    std::vector<std::shared_ptr<Buffer>> alias_bufs;
+    alias_bufs.reserve(shared_dict->data()->buffers.size());
+    for (const auto& buf : shared_dict->data()->buffers) {
+      alias_bufs.push_back(buf ? std::make_shared<Buffer>(buf->address(), buf->size(),
+                                                          buf->memory_manager(), buf)
+                               : nullptr);
+    }
+    auto alias_dict = MakeArray(
+        ArrayData::Make(shared_dict->type(), shared_dict->length(), std::move(alias_bufs),
+                        shared_dict->data()->child_data, nullptr,
+                        shared_dict->null_count(), shared_dict->offset()));
+
     auto copy_schema = schema({field("c0", dictionary(int8(), utf8())),
                                field("c1", dictionary(int8(), utf8())),
                                field("c2", dictionary(int8(), utf8()))});
@@ -2784,34 +2796,18 @@ class TestDictionaryReplacement : public ::testing::Test {
     ASSERT_OK_AND_ASSIGN(
         auto copy_arr1,
         DictionaryArray::FromArrays(dictionary(int8(), utf8()),
-                                    ArrayFromJSON(int8(), "[1, 0]"), distinct_copy));
+                                    ArrayFromJSON(int8(), "[1, 0]"), alias_dict));
     ASSERT_OK_AND_ASSIGN(
         auto copy_arr2,
         DictionaryArray::FromArrays(dictionary(int8(), utf8()),
-                                    ArrayFromJSON(int8(), "[2, 0]"), distinct_values));
-    ASSERT_OK_AND_ASSIGN(auto copy_batch,
-                         RecordBatch::FromStructArray(*StructArray::Make(
-                             {copy_arr0, copy_arr1, copy_arr2}, copy_schema->fields())));
+                                    ArrayFromJSON(int8(), "[2, 0]"), distinct_copy));
+    auto copy_batch =
+        RecordBatch::Make(copy_schema, 2, {copy_arr0, copy_arr1, copy_arr2});
     RecordBatchVector out_copy;
     ASSERT_OK(RoundTripTable({copy_batch}, &out_copy));
     CheckStatsConsistent();
     CheckBatches({copy_batch}, out_copy);
     EXPECT_EQ(write_stats_.num_dictionary_batches, 2);
-
-    auto nan_ty = dictionary(int8(), float64());
-    ASSERT_OK_AND_ASSIGN(auto nan_arr0, DictionaryArray::FromArrays(
-                                            nan_ty, ArrayFromJSON(int8(), "[0, 1]"),
-                                            ArrayFromJSON(float64(), "[1.0, NaN]")));
-    ASSERT_OK_AND_ASSIGN(auto nan_arr1, DictionaryArray::FromArrays(
-                                            nan_ty, ArrayFromJSON(int8(), "[1, 0]"),
-                                            ArrayFromJSON(float64(), "[1.0, NaN]")));
-    auto nan_batch = RecordBatch::Make(schema({field("n0", nan_ty), field("n1", nan_ty)}),
-                                       2, {nan_arr0, nan_arr1});
-    RecordBatchVector out_nan;
-    ASSERT_OK(RoundTripTable({nan_batch}, &out_nan));
-    CheckStatsConsistent();
-    CheckBatchesLogical({nan_batch}, out_nan);
-    EXPECT_EQ(write_stats_.num_dictionary_batches, 1);
   }
 
   void TestDeduplicateDictionariesEdgeCases() {
@@ -3001,7 +2997,7 @@ class TestDictionaryReplacement : public ::testing::Test {
       ASSERT_OK_AND_ASSIGN(auto u_writer, MakeFileWriter(sink, u_schema, write_options_));
       ASSERT_OK(u_writer->WriteTable(*u_table));
       ASSERT_OK(u_writer->Close());
-      EXPECT_EQ(u_writer->stats().num_dictionary_batches, 1);
+      EXPECT_EQ(u_writer->stats().num_dictionary_batches, 2);
 
       ASSERT_OK_AND_ASSIGN(auto u_buf, sink->Finish());
       auto u_reader_src = std::make_shared<io::BufferReader>(u_buf);
@@ -3052,6 +3048,12 @@ class TestDictionaryReplacement : public ::testing::Test {
                                       ::testing::HasSubstr("conflicting dictionaries"),
                                       div_writer->WriteRecordBatch(*div_b1));
       ASSERT_OK(div_writer->Close());
+
+      RecordBatchVector out_div;
+      ASSERT_OK(RoundTripTable({div_b0, div_b1}, &out_div));
+      CheckStatsConsistent();
+      CheckBatches({div_b0, div_b1}, out_div);
+      EXPECT_EQ(write_stats_.num_dictionary_batches, 3);
     }
   }
 
