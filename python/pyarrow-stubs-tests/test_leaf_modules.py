@@ -164,3 +164,38 @@ def test_pandas_compat() -> None:
     if TYPE_CHECKING:
         pandas_compat.get_logical_type_from_numpy([1, 2, 3])  # type: ignore[arg-type]
         pandas_compat.get_extension_dtype_info([1, 2, 3])  # type: ignore[arg-type]
+
+
+def test_substrait() -> None:
+    pytest.importorskip("pyarrow.substrait")
+    import pyarrow.compute as pc
+    import pyarrow.substrait as substrait
+
+    schema = pa.schema([("a", pa.int64())])
+    substrait_schema = substrait.serialize_schema(schema)
+    check(assert_type(substrait_schema.schema, memoryview), memoryview)
+    check(assert_type(substrait_schema.expression, memoryview), memoryview)
+    from_namedstruct = substrait.deserialize_schema(substrait_schema.schema)
+    check(assert_type(from_namedstruct, pa.Schema), pa.Schema)
+    from_schema = substrait.deserialize_schema(substrait_schema)
+    check(assert_type(from_schema, pa.Schema), pa.Schema)
+    serialized = substrait.serialize_expressions((pc.field("a"),), ("a",), schema)
+    check(assert_type(serialized, memoryview), memoryview)
+
+    bound = substrait.BoundExpressions.from_substrait(serialized)
+    check(assert_type(bound, substrait.BoundExpressions), substrait.BoundExpressions)
+    deserialized = substrait.deserialize_expressions(serialized)
+    check(
+        assert_type(deserialized, substrait.BoundExpressions),
+        substrait.BoundExpressions,
+    )
+
+    if TYPE_CHECKING:
+        assert_type(substrait.run_query(b""), pa.RecordBatchReader)
+        assert_type(substrait.run_query(memoryview(b"")), pa.RecordBatchReader)
+        substrait.serialize_expressions(
+            (expr for expr in [pc.field("a")]),  # type: ignore[arg-type]
+            ["a"],
+            schema,
+        )
+        substrait.BoundExpressions.from_substrait("plan")  # type: ignore[arg-type]

@@ -182,6 +182,10 @@ ArrayConstructorInput: TypeAlias = (
 class SupportsArrowSchema(Protocol):
     def __arrow_c_schema__(self) -> Any: ...
 
+# Substrait protobuf message, e.g. from the substrait package
+class SubstraitMessage(Protocol):
+    def SerializeToString(self) -> bytes: ...
+
 # Data types without a class of their own at runtime: their factories, e.g.
 # pyarrow.int32(), return plain DataType instances. These classes only exist
 # for type checking, where they distinguish the results of the factories and

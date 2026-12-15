@@ -15,35 +15,37 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any
 
 from pyarrow._compute import Expression
+from pyarrow._stubs_typing import SubstraitMessage
 from pyarrow.lib import Buffer, RecordBatchReader, Schema, Table, _Weakrefable
 
 def run_query(
-    plan: Buffer | int,
+    plan: Buffer | bytes | memoryview,
     *,
     table_provider: Callable[[list[str], Schema], Table] | None = None,
     use_threads: bool = True,
 ) -> RecordBatchReader: ...
-def _parse_json_plan(plan: bytes) -> Buffer: ...
 
 class SubstraitSchema:
-    schema: bytes
-    expression: bytes
-    def __init__(self, schema: bytes, expression: bytes) -> None: ...
+    schema: memoryview
+    expression: memoryview
+    def __init__(self, schema: memoryview, expression: memoryview) -> None: ...
     def to_pysubstrait(self) -> Any: ...
 
 def serialize_schema(schema: Schema) -> SubstraitSchema: ...
-def deserialize_schema(buf: Buffer | bytes | SubstraitSchema) -> Schema: ...
+def deserialize_schema(
+    buf: Buffer | bytes | memoryview | SubstraitSchema,
+) -> Schema: ...
 def serialize_expressions(
-    exprs: list[Expression],
-    names: list[str],
+    exprs: Collection[Expression],
+    names: Collection[str],
     schema: Schema,
     *,
     allow_arrow_extensions: bool = False,
-) -> Buffer: ...
+) -> memoryview: ...
 
 class BoundExpressions(_Weakrefable):
     @property
@@ -51,7 +53,9 @@ class BoundExpressions(_Weakrefable):
     @property
     def expressions(self) -> dict[str, Expression]: ...
     @classmethod
-    def from_substrait(cls, message: Buffer | bytes | Any) -> BoundExpressions: ...
+    def from_substrait(
+        cls, message: Buffer | bytes | memoryview | SubstraitMessage
+    ) -> BoundExpressions: ...
 
-def deserialize_expressions(buf: Buffer | bytes) -> BoundExpressions: ...
+def deserialize_expressions(buf: Buffer | bytes | memoryview) -> BoundExpressions: ...
 def get_supported_functions() -> list[str]: ...
