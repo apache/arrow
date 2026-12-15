@@ -27,11 +27,13 @@ known mismatches are listed in pyarrow-stubs-tests/stubtest_allowlist.txt.
 Pass --generate-allowlist to print the entries for the current mismatches.
 """
 
+import ast
 import contextlib
 import importlib
 import os
 import sys
 import tempfile
+import types
 from pathlib import Path
 
 from mypy import stubtest
@@ -43,15 +45,31 @@ STUBS_DIR = PYTHON_DIR / "pyarrow-stubs"
 ALLOWLIST = PYTHON_DIR / "pyarrow-stubs-tests" / "stubtest_allowlist.txt"
 
 
+def _stub_all(stub):
+    """Return the names in the __all__ of a stub file."""
+    for node in ast.parse(stub.read_text()).body:
+        if (isinstance(node, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == "__all__"
+                        for t in node.targets)):
+            return ast.literal_eval(node.value)
+    return []
+
+
 def main(argv):
     # The stubs of pyarrow.lib are split into the stub-only pyarrow.__lib
-    # package, one module per .pxi file. Alias those modules to pyarrow.lib,
-    # otherwise stubtest can't import them and skips everything they define.
+    # package, one module per .pxi file. stubtest can't import those modules,
+    # so create each one with the pyarrow.lib objects that its stub defines.
+    # With all of pyarrow.lib in each module, every name that a stub module
+    # doesn't define would be reported as missing from it.
     for stub in (STUBS_DIR / "__lib").glob("*.pyi"):
         name = "pyarrow.__lib"
         if stub.stem != "__init__":
             name += f".{stub.stem}"
-        sys.modules[name] = pyarrow.lib
+        module = types.ModuleType(name)
+        for attr in _stub_all(stub):
+            if hasattr(pyarrow.lib, attr):
+                setattr(module, attr, getattr(pyarrow.lib, attr))
+        sys.modules[name] = module
 
     # mypy doesn't look for "-stubs" packages in its search path, so give it
     # the stubs under the name of the package. Run it from the directory with
@@ -88,7 +106,7 @@ def main(argv):
             allowlists += ["--allowlist", str(cuda_allowlist)]
         options = stubtest.parse_options([
             "pyarrow",
-            "--ignore-missing-stub",
+            # "--ignore-missing-stub",
             # Every Cython extension type is a disjoint base (PEP 800).
             "--ignore-disjoint-bases",
             *allowlists,
