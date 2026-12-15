@@ -154,9 +154,6 @@ jobs:
       max-parallel: 20
       matrix:
         include:
-          - architecture: AMD64
-            macos-version: "15-intel"
-            large-memory-tests: "OFF"
           - architecture: ARM64
             macos-version: "26"
             large-memory-tests: "ON"
@@ -223,20 +220,6 @@ jobs:
       - name: Build
         shell: bash
         run: |
-          if [ "${{ matrix.macos-version }}" = "15-intel" ]; then
-            # This is a workaround.
-            #
-            # Homebrew uses /usr/local as prefix. So packages
-            # installed by Homebrew also use /usr/local/include. We
-            # want to include headers for packages installed by
-            # Homebrew as system headers to ignore warnings in them.
-            # But "-isystem /usr/local/include" isn't used by CMake
-            # because /usr/local/include is marked as the default
-            # include path. So we disable -Werror to avoid build error
-            # by warnings from packages installed by Homebrew.
-            export BUILD_WARNING_LEVEL=PRODUCTION
-          fi
-
           python -m pip install wheel
           ci/scripts/cpp_build.sh $(pwd) $(pwd)/build
           ci/scripts/python_build.sh $(pwd) $(pwd)/build
