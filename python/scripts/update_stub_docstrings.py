@@ -135,6 +135,35 @@ def _is_clone_signature(stmt):
     )
 
 
+def _strip_docstrings(tree):
+    """Return an AST dump with docstrings and ellipsis-only bodies stripped."""
+    def strip_suite(body):
+        if body and _is_str_stmt(body[0]):
+            body = body[1:]
+        result = []
+        i = 0
+        while i < len(body):
+            stmt = body[i]
+            if isinstance(stmt, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                stmt.body = strip_suite(stmt.body)
+                if len(stmt.body) == 1 and _is_ellipsis(stmt.body[0]):
+                    stmt.body = []
+                result.append(stmt)
+            else:
+                result.append(stmt)
+                if (
+                    _is_clone_signature(stmt)
+                    and i + 1 < len(body)
+                    and _is_str_stmt(body[i + 1])
+                ):
+                    i += 1
+            i += 1
+        return result
+
+    tree.body = strip_suite(tree.body)
+    return ast.dump(tree)
+
+
 def _add_docstrings_to_source(source, runtime_module, *, include_module_doc=True):
     """Insert runtime docstrings into stub `source` without reformatting it."""
     tree = ast.parse(source)
@@ -217,7 +246,11 @@ def _add_docstrings_to_source(source, runtime_module, *, include_module_doc=True
         lines[start:end] = replacement
 
     updated = "".join(lines)
-    ast.parse(updated)
+    updated_tree = ast.parse(updated)
+    if _strip_docstrings(tree) != _strip_docstrings(updated_tree):
+        raise RuntimeError(
+            f"Docstring injection altered stub AST for {runtime_module.__name__}"
+        )
     return updated, added
 
 

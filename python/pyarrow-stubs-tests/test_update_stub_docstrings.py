@@ -23,6 +23,8 @@ import types
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 PYTHON_DIR = Path(__file__).resolve().parents[1]
 SCRIPT_PATH = PYTHON_DIR / "scripts" / "update_stub_docstrings.py"
 
@@ -182,6 +184,35 @@ def test_docstring_insertion() -> None:
     out2, added2 = mod._add_docstrings_to_source(out, runtime)
     assert added2 == 0
     assert out2 == out
+
+
+@pytest.mark.parametrize(
+    "mutated",
+    [
+        "def f(x: str) -> int:\n    '''doc'''\nclass C:\n    a: int\nx = 1\n",
+        "def f(x: int) -> int: ...\nclass C:\n    '''doc'''\nx = 1\n",
+        "def f(x: int) -> int: ...\nclass C:\n    a: int\nx = 1\n'''stray'''\n",
+    ],
+)
+def test_strip_docstrings_detects_ast_changes(mutated: str) -> None:
+    mod = _load_script()
+    original = "def f(x: int) -> int: ...\nclass C:\n    a: int\nx = 1\n"
+    assert mod._strip_docstrings(ast.parse(original)) != mod._strip_docstrings(
+        ast.parse(mutated)
+    )
+
+
+def test_add_docstrings_rejects_corrupted_ast(monkeypatch: pytest.MonkeyPatch) -> None:
+    mod = _load_script()
+    runtime = types.ModuleType("demo")
+
+    def f() -> None:
+        """Doc."""
+
+    setattr(runtime, "f", f)
+    monkeypatch.setattr(mod, "_format_docstring", lambda doc, indent: f"{indent}x = 1")
+    with pytest.raises(RuntimeError, match="altered stub AST"):
+        mod._add_docstrings_to_source("def f() -> None: ...\n", runtime)
 
 
 def test_add_docstrings_to_pyarrow_stubs(tmp_path: Path) -> None:
