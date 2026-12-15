@@ -2507,35 +2507,128 @@ TEST(Expression, SimplifyIsInLargeValueSet) {
 TEST(Expression, SimplifyIsInLargeValueSetLimits) {
   auto i32 = field_ref("i32");
   auto i64 = field_ref("i64");
+  auto f64 = field_ref("f64");
   auto str = field_ref("str");
 
-  // Value sets longer than kIsInMaxSortedValueSet are skipped without sorting.
+  // Value sets longer than kIsInMaxSortedValueSet fall back to min/max bounds without
+  // sorting or concatenating chunks: guarantees outside [min, max] prune while
+  // guarantees inside a gap or touching the inclusive bounds do not.
   {
-    ASSERT_OK_AND_ASSIGN(auto huge_set, MakeArrayFromScalar(Int32Scalar(1), 140000));
+    Int32Builder b1, b2;
+    ASSERT_OK(b1.Reserve(70000));
+    ASSERT_OK(b2.Reserve(70000));
+    for (int32_t v = 1; v <= 70000; ++v) b1.UnsafeAppend(v);
+    for (int32_t v = 100001; v <= 170000; ++v) b2.UnsafeAppend(v);
+    ASSERT_OK_AND_ASSIGN(auto c1, b1.Finish());
+    ASSERT_OK_AND_ASSIGN(auto c2, b2.Finish());
+    ASSERT_OK(c1->ValidateFull());
+    ASSERT_OK(c2->ValidateFull());
+    auto chunks = std::make_shared<ChunkedArray>(ArrayVector{c1, c2}, int32());
+    auto huge = call("is_in", {i32}, SetLookupOptions{chunks});
+
     ProxyMemoryPool pool(default_memory_pool());
     ExecContext ctx(&pool);
-    ASSERT_OK_AND_ASSIGN(
-        auto bound,
-        call("is_in", {i32}, SetLookupOptions{huge_set}).Bind(*kBoringSchema, &ctx));
+    ASSERT_OK_AND_ASSIGN(auto bound, huge.Bind(*kBoringSchema, &ctx));
     auto alloc = pool.total_bytes_allocated();
-    EXPECT_THAT(SimplifyWithGuarantee(bound, greater(i32, literal(10))),
+    EXPECT_THAT(SimplifyWithGuarantee(bound, greater(i32, literal(170000))),
+                ResultWith(literal(false)));
+    EXPECT_LT(pool.total_bytes_allocated() - alloc,
+              chunks->length() * int32()->byte_width());
+    EXPECT_THAT(SimplifyWithGuarantee(bound, less(i32, literal(1))),
+                ResultWith(literal(false)));
+    EXPECT_THAT(SimplifyWithGuarantee(bound, greater_equal(i32, literal(170000))),
                 ResultWith(bound));
-    EXPECT_EQ(pool.total_bytes_allocated(), alloc);
+    EXPECT_THAT(SimplifyWithGuarantee(bound, less_equal(i32, literal(1))),
+                ResultWith(bound));
+    EXPECT_THAT(SimplifyWithGuarantee(bound, and_(greater(i32, literal(70000)),
+                                                  less(i32, literal(100001)))),
+                ResultWith(bound));
   }
 
-  // Variable-width sets exceeding the exact-sort byte budget are skipped without sorting.
+  // Float sets above kIsInMaxSortedValueSet containing NaN are left unchanged, while
+  // all-null float sets still prune under null-matching rules.
+  {
+    DoubleBuilder b;
+    ASSERT_OK(b.Reserve(140001));
+    b.UnsafeAppend(std::numeric_limits<double>::quiet_NaN());
+    for (int i = 1; i <= 140000; ++i) b.UnsafeAppend(static_cast<double>(i));
+    ASSERT_OK_AND_ASSIGN(auto huge_nan, b.Finish());
+    ASSERT_OK(huge_nan->ValidateFull());
+    Simplify{call("is_in", {f64}, SetLookupOptions{huge_nan})}
+        .WithGuarantee(less(f64, literal(0.5)))
+        .ExpectUnchanged();
+
+    ASSERT_OK_AND_ASSIGN(auto all_null_f64, MakeArrayOfNull(float64(), 140000));
+    Simplify{call("is_in", {f64}, SetLookupOptions{all_null_f64, SetLookupOptions::SKIP})}
+        .WithGuarantee(or_(greater(f64, literal(0.0)), is_null(f64)))
+        .Expect(false);
+  }
+
+  // Variable-width sets exceeding the exact-sort byte budget fall back to min/max.
   {
     StringBuilder b;
-    for (int i = 0; i < 1000; ++i) ASSERT_OK(b.Append("a" + std::string(10000, 'a')));
+    for (int i = 0; i < 500; ++i) ASSERT_OK(b.Append("a" + std::string(10000, 'a')));
+    for (int i = 0; i < 500; ++i) ASSERT_OK(b.Append("z" + std::string(10000, 'z')));
     ASSERT_OK_AND_ASSIGN(auto big_strings, b.Finish());
+    ASSERT_OK(big_strings->ValidateFull());
     ProxyMemoryPool str_pool(default_memory_pool());
     ExecContext str_ctx(&str_pool);
     ASSERT_OK_AND_ASSIGN(auto bound, call("is_in", {str}, SetLookupOptions{big_strings})
                                          .Bind(*kBoringSchema, &str_ctx));
     auto alloc = str_pool.total_bytes_allocated();
-    EXPECT_THAT(SimplifyWithGuarantee(bound, greater(str, literal("z"))),
+    EXPECT_THAT(SimplifyWithGuarantee(bound, greater(str, literal("z~"))),
+                ResultWith(literal(false)));
+    EXPECT_LT(str_pool.total_bytes_allocated() - alloc, 1 << 20);
+    EXPECT_THAT(SimplifyWithGuarantee(bound, less(str, literal("a"))),
+                ResultWith(literal(false)));
+    EXPECT_THAT(SimplifyWithGuarantee(
+                    bound, and_(greater(str, literal("b")), less(str, literal("y")))),
                 ResultWith(bound));
-    EXPECT_EQ(str_pool.total_bytes_allocated(), alloc);
+  }
+
+  // Duration sets above kIsInMaxSortedValueSet still prune via min/max bounds.
+  {
+    auto dur_type = duration(TimeUnit::SECOND);
+    auto dur = field_ref("dur");
+    auto dur_lit = [&](int64_t v) {
+      return literal(std::make_shared<DurationScalar>(v, dur_type));
+    };
+    ASSERT_OK_AND_ASSIGN(auto d1,
+                         MakeArrayFromScalar(DurationScalar(1, dur_type), 70000));
+    ASSERT_OK_AND_ASSIGN(auto d2,
+                         MakeArrayFromScalar(DurationScalar(100, dur_type), 70000));
+    auto dur_chunks = std::make_shared<ChunkedArray>(ArrayVector{d1, d2}, dur_type);
+    ASSERT_OK_AND_ASSIGN(auto bound, call("is_in", {dur}, SetLookupOptions{dur_chunks})
+                                         .Bind(*schema({field("dur", dur_type)})));
+    EXPECT_THAT(SimplifyWithGuarantee(bound, greater(dur, dur_lit(100))),
+                ResultWith(literal(false)));
+    EXPECT_THAT(SimplifyWithGuarantee(
+                    bound, and_(greater(dur, dur_lit(1)), less(dur, dur_lit(100)))),
+                ResultWith(bound));
+  }
+
+  // All-null sets above kIsInMaxSortedValueSet still follow null-matching rules.
+  {
+    ASSERT_OK_AND_ASSIGN(auto all_nulls, MakeArrayOfNull(int32(), 140000));
+    auto non_null = greater(i32, literal(0));
+    auto nullable = or_(non_null, is_null(i32));
+    Simplify{call("is_in", {i32}, SetLookupOptions{all_nulls, SetLookupOptions::SKIP})}
+        .WithGuarantee(nullable)
+        .Expect(false);
+    Simplify{call("is_in", {i32}, SetLookupOptions{all_nulls, SetLookupOptions::MATCH})}
+        .WithGuarantee(non_null)
+        .Expect(false);
+    Simplify{call("is_in", {i32}, SetLookupOptions{all_nulls, SetLookupOptions::MATCH})}
+        .WithGuarantee(nullable)
+        .ExpectUnchanged();
+    Simplify{
+        call("is_in", {i32}, SetLookupOptions{all_nulls, SetLookupOptions::EMIT_NULL})}
+        .WithGuarantee(nullable)
+        .Expect(not_(true_unless_null(i32)));
+    Simplify{
+        call("is_in", {i32}, SetLookupOptions{all_nulls, SetLookupOptions::INCONCLUSIVE})}
+        .WithGuarantee(nullable)
+        .Expect(null_literal(boolean()));
   }
 
   // Casted value sets are not retained across Bind(), and cast lazily on pruning.
@@ -2552,12 +2645,13 @@ TEST(Expression, SimplifyIsInLargeValueSetLimits) {
                 ResultWith(literal(false)));
   }
 
-  // MATCH with a null in the set and a nullable range does not sort or allocate.
+  // MATCH with a null in the set and a nullable range does not sort, bound, or allocate.
   {
     ProxyMemoryPool null_pool(default_memory_pool());
     ExecContext null_ctx(&null_pool);
-    auto set_with_null =
-        ArrayFromJSON(int32(), concat_json(make_range_json(1, 60), "[null]"));
+    ASSERT_OK_AND_ASSIGN(auto values, MakeArrayFromScalar(Int32Scalar(1), 140000));
+    auto set_with_null = std::make_shared<ChunkedArray>(
+        ArrayVector{values, ArrayFromJSON(int32(), "[null]")}, int32());
     ASSERT_OK_AND_ASSIGN(
         auto bound,
         call("is_in", {i32}, SetLookupOptions{set_with_null, SetLookupOptions::MATCH})

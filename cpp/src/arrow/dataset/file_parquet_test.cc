@@ -901,6 +901,13 @@ TEST_P(TestParquetFileFormatScan, PredicatePushdownRowGroupFragmentsLargeIsIn) {
   std::iota(beyond.begin(), beyond.end(), 1000);
   expect_row_groups(is_in(make_set(beyond)), {});
 
+  // Value sets above the exact-sort cap fall back to min/max bounds: row groups
+  // outside [20, 59] are pruned while those in the gap [30, 49] are still read.
+  std::vector<int64_t> huge_values(140000);
+  std::fill(huge_values.begin(), huge_values.begin() + 70000, 20);
+  std::fill(huge_values.begin() + 70000, huge_values.end(), 59);
+  expect_row_groups(is_in(make_set(huge_values)), {2, 3, 4, 5});
+
   // Values cast from a narrower type are handled too.
   ASSERT_OK_AND_ASSIGN(auto int32_set, compute::Cast(*make_set(values), int32()));
   expect_row_groups(is_in(int32_set), matching);
