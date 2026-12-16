@@ -909,11 +909,14 @@ bool CanUseMinMax(const DataType& physical, const DataType& logical) {
     int precision = logical.id() == Type::DOUBLE ? 53 : 24;
     return physical.bit_width() - is_signed_integer(physical.id()) <= precision;
   }
-  if (is_string(physical.id())) {
-    return is_string(logical.id()) || logical.id() == Type::LARGE_BINARY ||
+  if (is_string_or_string_view(physical.id())) {
+    return is_string_or_string_view(logical.id()) ||
+           (is_string(physical.id()) && logical.id() == Type::LARGE_BINARY) ||
            (physical.id() == Type::STRING && logical.id() == Type::BINARY);
   }
-  if (is_binary(physical.id()) && is_binary(logical.id())) return true;
+  if (is_binary_or_binary_view(physical.id()) && is_binary_or_binary_view(logical.id())) {
+    return true;
+  }
   if (physical.id() == Type::FIXED_SIZE_BINARY && logical.id() == Type::LARGE_BINARY) {
     return true;
   }
