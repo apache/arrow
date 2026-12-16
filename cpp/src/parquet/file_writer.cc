@@ -240,8 +240,12 @@ class RowGroupSerializer : public RowGroupWriter::Contents {
       // Ensures all columns have been written
       metadata_->set_num_rows(num_rows_);
       metadata_->Finish(total_bytes_written_, row_group_ordinal_);
+      finished_ = true;
     }
   }
+
+  // Whether Close() was called and failed
+  bool close_failed() const { return closed_ && !finished_; }
 
  private:
   std::shared_ptr<ArrowOutputStream> sink_;
@@ -250,6 +254,7 @@ class RowGroupSerializer : public RowGroupWriter::Contents {
   int64_t total_bytes_written_;
   int64_t total_compressed_bytes_written_;
   bool closed_;
+  bool finished_ = false;
   int16_t row_group_ordinal_;
   int next_column_index_;
   mutable int64_t num_rows_;
@@ -366,6 +371,7 @@ class FileSerializer : public ParquetFileWriter::Contents {
         row_group_writer_->Close();
       }
       row_group_writer_.reset();
+      row_group_serializer_ = nullptr;
 
       // Per the Parquet spec, Bloom filter data can be stored either:
       // 1) After all row groups (before page indexes), or
@@ -398,9 +404,12 @@ class FileSerializer : public ParquetFileWriter::Contents {
   }
 
   RowGroupWriter* AppendRowGroup(bool buffered_row_group) {
-    if (row_group_writer_) {
-      num_rows_ += row_group_writer_->num_rows();
-      row_group_writer_->Close();
+    // A row group that failed to close or to be appended can stay in the file metadata,
+    // incomplete, and point to where the data of a later row group would go
+    if (row_group_failed_ ||
+        (row_group_writer_ && row_group_serializer_->close_failed())) {
+      throw ParquetException(
+          "Cannot append a row group after closing or appending the previous one failed");
     }
     int16_t row_group_ordinal = -1;  // row group ordinal not set
     if (file_encryptor_ != nullptr) {
@@ -413,6 +422,17 @@ class FileSerializer : public ParquetFileWriter::Contents {
             "Cannot write more than 32767 row groups in an encrypted file");
       }
     }
+    const int64_t num_rows = row_group_writer_ ? row_group_writer_->num_rows() : 0;
+    // Cleared once the next row group writer is created
+    row_group_failed_ = true;
+    if (row_group_writer_) {
+      // Release the writer before its metadata builder is replaced below, even if
+      // closing it fails, and count its rows only if it closes
+      auto row_group_writer = std::move(row_group_writer_);
+      row_group_serializer_ = nullptr;
+      row_group_writer->Close();
+      num_rows_ += num_rows;
+    }
     num_row_groups_++;
     auto rg_metadata = metadata_->AppendRowGroup();
     if (page_index_builder_) {
@@ -421,11 +441,14 @@ class FileSerializer : public ParquetFileWriter::Contents {
     if (bloom_filter_builder_) {
       bloom_filter_builder_->AppendRowGroup();
     }
-    std::unique_ptr<RowGroupWriter::Contents> contents(new RowGroupSerializer(
+    auto contents = std::make_unique<RowGroupSerializer>(
         sink_, rg_metadata, row_group_ordinal, properties_.get(), buffered_row_group,
         file_encryptor_.get(), page_index_builder_.get(), bloom_filter_builder_.get(),
-        content_defined_chunkers_));
+        content_defined_chunkers_);
+    RowGroupSerializer* row_group_serializer = contents.get();
     row_group_writer_ = std::make_unique<RowGroupWriter>(std::move(contents));
+    row_group_serializer_ = row_group_serializer;
+    row_group_failed_ = false;
     return row_group_writer_.get();
   }
 
@@ -538,6 +561,9 @@ class FileSerializer : public ParquetFileWriter::Contents {
   std::unique_ptr<FileMetaDataBuilder> metadata_;
   // Only one of the row group writers is active at a time
   std::unique_ptr<RowGroupWriter> row_group_writer_;
+  // The contents of row_group_writer_
+  RowGroupSerializer* row_group_serializer_ = nullptr;
+  bool row_group_failed_ = false;
   std::unique_ptr<PageIndexBuilder> page_index_builder_;
   std::unique_ptr<InternalFileEncryptor> file_encryptor_;
   std::unique_ptr<BloomFilterBuilder> bloom_filter_builder_;

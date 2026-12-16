@@ -1715,7 +1715,6 @@ class ColumnChunkMetaDataBuilder::ColumnChunkMetaDataBuilderImpl {
     // The `file_offset` field is deprecated and should be set to 0.
     // See https://github.com/apache/parquet-format/pull/440 for detail.
     column_chunk_->__set_file_offset(0);
-    column_chunk_->__isset.meta_data = true;
     column_chunk_->meta_data.__set_num_values(num_values);
     if (index_page_offset >= 0) {
       column_chunk_->meta_data.__set_index_page_offset(index_page_offset);
@@ -1769,6 +1768,7 @@ class ColumnChunkMetaDataBuilder::ColumnChunkMetaDataBuilderImpl {
       ToThriftKeyValueMetadata(*key_value_metadata_, &column_chunk_->meta_data);
     }
 
+    bool has_meta_data = true;
     const auto& encrypt_md =
         properties_->column_encryption_properties(column_->path()->ToDotString());
     // column is encrypted
@@ -1811,15 +1811,17 @@ class ColumnChunkMetaDataBuilder::ColumnChunkMetaDataBuilderImpl {
         column_chunk_->__set_encrypted_column_metadata(std::move(encrypted_metadata));
 
         if (encrypted_footer) {
-          column_chunk_->__isset.meta_data = false;
+          has_meta_data = false;
         } else {
           // Keep redacted metadata version for old readers
-          column_chunk_->__isset.meta_data = true;
           column_chunk_->meta_data.__isset.statistics = false;
           column_chunk_->meta_data.__isset.encoding_stats = false;
         }
       }
     }
+    // Set last, so that a failure above leaves no unredacted metadata of an encrypted
+    // column in a plaintext footer
+    column_chunk_->__isset.meta_data = has_meta_data;
   }
 
   void WriteTo(::arrow::io::OutputStream* sink) {
@@ -1944,9 +1946,10 @@ class RowGroupMetaDataBuilder::RowGroupMetaDataBuilderImpl {
     }
     auto column = schema_->Column(next_column_);
     auto column_builder = ColumnChunkMetaDataBuilder::Make(
-        properties_, column, &row_group_->columns[next_column_++]);
+        properties_, column, &row_group_->columns[next_column_]);
     auto column_builder_ptr = column_builder.get();
     column_builders_.push_back(std::move(column_builder));
+    ++next_column_;
     return column_builder_ptr;
   }
 
@@ -1955,7 +1958,7 @@ class RowGroupMetaDataBuilder::RowGroupMetaDataBuilderImpl {
   void Finish(int64_t total_bytes_written, int16_t row_group_ordinal) {
     if (!(next_column_ == schema_->num_columns())) {
       std::stringstream ss;
-      ss << "Only " << next_column_ - 1 << " out of " << schema_->num_columns()
+      ss << "Only " << next_column_ << " out of " << schema_->num_columns()
          << " columns are initialized";
       throw ParquetException(ss.str());
     }

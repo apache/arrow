@@ -458,6 +458,93 @@ TEST(TestBufferedRowGroupWriter, MultiPage) {
 #endif
 }
 
+TEST(TestBufferedRowGroupWriter, FailedAppendCountsRowsOnce) {
+  // GH-56244: a failure while appending the next row group counts the rows of the
+  // previous row group only if closing it succeeded, and no row group can be appended
+  // after it
+  schema::NodeVector fields;
+  fields.push_back(
+      PrimitiveNode::Make("col", parquet::Repetition::REQUIRED, parquet::Type::INT32));
+  auto schema = std::static_pointer_cast<GroupNode>(
+      GroupNode::Make("schema", Repetition::REQUIRED, fields));
+  FailingMemoryPool pool;
+  // Dictionary encoding uses a memo table, whose allocation failures GH-56242 covers
+  auto writer_props =
+      WriterProperties::Builder().memory_pool(&pool)->disable_dictionary()->build();
+  constexpr int kNumRows = 10;
+  const std::vector<int32_t> values(kNumRows, 42);
+
+  for (int64_t allocations = 0;; ++allocations) {
+    SCOPED_TRACE("allocations = " + std::to_string(allocations));
+    auto file_writer =
+        ParquetFileWriter::Open(CreateOutputStream(), schema, writer_props);
+    auto rg_writer = file_writer->AppendBufferedRowGroup();
+    static_cast<Int32Writer*>(rg_writer->column(0))
+        ->WriteBatch(kNumRows, nullptr, nullptr, values.data());
+    pool.FailAfter(allocations);
+    ::arrow::Status status;
+    try {
+      file_writer->AppendBufferedRowGroup();
+    } catch (const ParquetStatusException& e) {
+      status = e.status();
+    }
+    if (!pool.failed()) {
+      ASSERT_TRUE(status.ok()) << status.ToString();
+      ASSERT_EQ(kNumRows, file_writer->num_rows());
+      // The earlier iterations failed an allocation in AppendBufferedRowGroup()
+      ASSERT_GT(allocations, 0);
+      break;
+    }
+    ASSERT_TRUE(status.IsOutOfMemory()) << status.ToString();
+    // The next row group is added only after closing the first one succeeds, which is
+    // also when the rows of the first one are counted
+    const int64_t expected_num_rows = file_writer->num_row_groups() == 2 ? kNumRows : 0;
+    ASSERT_EQ(expected_num_rows, file_writer->num_rows());
+    ASSERT_THROW(file_writer->AppendBufferedRowGroup(), ParquetException);
+    ASSERT_EQ(expected_num_rows, file_writer->num_rows());
+  }
+}
+
+TEST(TestBufferedRowGroupWriter, FailedCloseStopsAppends) {
+  // GH-56244: a row group whose Close() failed can have column chunk metadata for data
+  // that was never written, so no row group can be appended after it
+  schema::NodeVector fields;
+  fields.push_back(
+      PrimitiveNode::Make("col", parquet::Repetition::REQUIRED, parquet::Type::INT32));
+  auto schema = std::static_pointer_cast<GroupNode>(
+      GroupNode::Make("schema", Repetition::REQUIRED, fields));
+  FailingMemoryPool pool;
+  // Dictionary encoding uses a memo table, whose allocation failures GH-56242 covers
+  auto writer_props =
+      WriterProperties::Builder().memory_pool(&pool)->disable_dictionary()->build();
+  constexpr int kNumRows = 10;
+  const std::vector<int32_t> values(kNumRows, 42);
+
+  for (int64_t allocations = 0;; ++allocations) {
+    SCOPED_TRACE("allocations = " + std::to_string(allocations));
+    auto file_writer =
+        ParquetFileWriter::Open(CreateOutputStream(), schema, writer_props);
+    auto rg_writer = file_writer->AppendBufferedRowGroup();
+    static_cast<Int32Writer*>(rg_writer->column(0))
+        ->WriteBatch(kNumRows, nullptr, nullptr, values.data());
+    pool.FailAfter(allocations);
+    ::arrow::Status status;
+    try {
+      rg_writer->Close();
+    } catch (const ParquetStatusException& e) {
+      status = e.status();
+    }
+    if (!pool.failed()) {
+      ASSERT_TRUE(status.ok()) << status.ToString();
+      // The earlier iterations failed an allocation in Close()
+      ASSERT_GT(allocations, 0);
+      break;
+    }
+    ASSERT_TRUE(status.IsOutOfMemory()) << status.ToString();
+    ASSERT_THROW(file_writer->AppendBufferedRowGroup(), ParquetException);
+  }
+}
+
 TEST(ParquetRoundtrip, AllNulls) {
   auto primitive_node =
       PrimitiveNode::Make("nulls", Repetition::OPTIONAL, nullptr, Type::INT32);

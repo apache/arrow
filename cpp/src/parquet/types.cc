@@ -1025,11 +1025,11 @@ class LogicalType::Impl::String final : public LogicalType::Impl::SimpleCompatib
 // LogicalType::Impl::* object and installs that implementation in the logical type
 // it returns.
 
-#define GENERATE_MAKE(a___)                                      \
-  std::shared_ptr<const LogicalType> a___##LogicalType::Make() { \
-    auto* logical_type = new a___##LogicalType();                \
-    logical_type->impl_.reset(new LogicalType::Impl::a___());    \
-    return std::shared_ptr<const LogicalType>(logical_type);     \
+#define GENERATE_MAKE(a___)                                                          \
+  std::shared_ptr<const LogicalType> a___##LogicalType::Make() {                     \
+    auto logical_type = std::shared_ptr<a___##LogicalType>(new a___##LogicalType()); \
+    logical_type->impl_.reset(new LogicalType::Impl::a___());                        \
+    return logical_type;                                                             \
   }
 
 GENERATE_MAKE(String)
@@ -1215,9 +1215,9 @@ std::shared_ptr<const LogicalType> DecimalLogicalType::Make(int32_t precision,
         "Scale must be a non-negative integer that does not exceed precision for "
         "Decimal logical type");
   }
-  auto* logical_type = new DecimalLogicalType();
+  auto logical_type = std::shared_ptr<DecimalLogicalType>(new DecimalLogicalType());
   logical_type->impl_.reset(new LogicalType::Impl::Decimal(precision, scale));
-  return std::shared_ptr<const LogicalType>(logical_type);
+  return logical_type;
 }
 
 int32_t DecimalLogicalType::precision() const {
@@ -1371,9 +1371,9 @@ std::shared_ptr<const LogicalType> TimeLogicalType::Make(
   if (time_unit == LogicalType::TimeUnit::MILLIS ||
       time_unit == LogicalType::TimeUnit::MICROS ||
       time_unit == LogicalType::TimeUnit::NANOS) {
-    auto* logical_type = new TimeLogicalType();
+    auto logical_type = std::shared_ptr<TimeLogicalType>(new TimeLogicalType());
     logical_type->impl_.reset(new LogicalType::Impl::Time(is_adjusted_to_utc, time_unit));
-    return std::shared_ptr<const LogicalType>(logical_type);
+    return logical_type;
   } else {
     throw ParquetException(
         "TimeUnit must be one of MILLIS, MICROS, or NANOS for Time logical type");
@@ -1533,10 +1533,10 @@ std::shared_ptr<const LogicalType> TimestampLogicalType::Make(
   if (time_unit == LogicalType::TimeUnit::MILLIS ||
       time_unit == LogicalType::TimeUnit::MICROS ||
       time_unit == LogicalType::TimeUnit::NANOS) {
-    auto* logical_type = new TimestampLogicalType();
+    auto logical_type = std::shared_ptr<TimestampLogicalType>(new TimestampLogicalType());
     logical_type->impl_.reset(new LogicalType::Impl::Timestamp(
         is_adjusted_to_utc, time_unit, is_from_converted_type, force_set_converted_type));
-    return std::shared_ptr<const LogicalType>(logical_type);
+    return logical_type;
   } else {
     throw ParquetException(
         "TimeUnit must be one of MILLIS, MICROS, or NANOS for Timestamp logical type");
@@ -1709,9 +1709,9 @@ bool LogicalType::Impl::Int::Equals(const LogicalType& other) const {
 
 std::shared_ptr<const LogicalType> IntLogicalType::Make(int bit_width, bool is_signed) {
   if (bit_width == 8 || bit_width == 16 || bit_width == 32 || bit_width == 64) {
-    auto* logical_type = new IntLogicalType();
+    auto logical_type = std::shared_ptr<IntLogicalType>(new IntLogicalType());
     logical_type->impl_.reset(new LogicalType::Impl::Int(bit_width, is_signed));
-    return std::shared_ptr<const LogicalType>(logical_type);
+    return logical_type;
   } else {
     throw ParquetException(
         "Bit width must be exactly 8, 16, 32, or 64 for Int logical type");

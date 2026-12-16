@@ -18,6 +18,7 @@
 #pragma once
 
 #include <exception>
+#include <new>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -54,6 +55,9 @@
   }                                                    \
   catch (const ::parquet::ParquetException& e) {       \
     return ::arrow::Status::IOError(e.what());         \
+  }                                                    \
+  catch (const std::bad_alloc& e) {                    \
+    return ::arrow::Status::OutOfMemory(e.what());     \
   }
 
 // clang-format off

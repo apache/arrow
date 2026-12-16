@@ -346,8 +346,10 @@ class FileWriterImpl : public FileWriter {
 
   Status NewRowGroup() override {
     RETURN_NOT_OK(CheckClosed());
-    if (row_group_writer_ != nullptr) {
-      PARQUET_CATCH_NOT_OK(row_group_writer_->Close());
+    // The row group can't be written to once closing it starts, and
+    // AppendRowGroup() invalidates its writer even if it throws
+    if (auto row_group_writer = std::exchange(row_group_writer_, nullptr)) {
+      PARQUET_CATCH_NOT_OK(row_group_writer->Close());
     }
     PARQUET_CATCH_NOT_OK(row_group_writer_ = writer_->AppendRowGroup());
     return Status::OK();
@@ -382,6 +384,9 @@ class FileWriterImpl : public FileWriter {
   Status WriteColumnChunk(const std::shared_ptr<ChunkedArray>& data, int64_t offset,
                           int64_t size) override {
     RETURN_NOT_OK(CheckClosed());
+    if (row_group_writer_ == nullptr) {
+      return Status::Invalid("No row group to write the column chunk to");
+    }
     if (arrow_properties_->engine_version() == ArrowWriterProperties::V2 ||
         arrow_properties_->engine_version() == ArrowWriterProperties::V1) {
       if (row_group_writer_->buffered()) {
@@ -441,8 +446,10 @@ class FileWriterImpl : public FileWriter {
 
   Status NewBufferedRowGroup() override {
     RETURN_NOT_OK(CheckClosed());
-    if (row_group_writer_ != nullptr) {
-      PARQUET_CATCH_NOT_OK(row_group_writer_->Close());
+    // The row group can't be written to once closing it starts, and
+    // AppendBufferedRowGroup() invalidates its writer even if it throws
+    if (auto row_group_writer = std::exchange(row_group_writer_, nullptr)) {
+      PARQUET_CATCH_NOT_OK(row_group_writer->Close());
     }
     PARQUET_CATCH_NOT_OK(row_group_writer_ = writer_->AppendBufferedRowGroup());
     return Status::OK();
@@ -554,8 +561,9 @@ Status FileWriter::Make(::arrow::MemoryPool* pool,
                         std::shared_ptr<::arrow::Schema> schema,
                         std::shared_ptr<ArrowWriterProperties> arrow_properties,
                         std::unique_ptr<FileWriter>* out) {
-  std::unique_ptr<FileWriterImpl> impl(new FileWriterImpl(
-      std::move(schema), pool, std::move(writer), std::move(arrow_properties)));
+  std::unique_ptr<FileWriterImpl> impl;
+  PARQUET_CATCH_NOT_OK(impl.reset(new FileWriterImpl(
+      std::move(schema), pool, std::move(writer), std::move(arrow_properties))));
   RETURN_NOT_OK(impl->Init());
   *out = std::move(impl);
   return Status::OK();

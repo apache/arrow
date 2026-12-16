@@ -26,6 +26,7 @@
 #include "arrow/io/file.h"
 #include "arrow/io/memory.h"
 #include "parquet/exception.h"
+#include "parquet/test_util.h"
 
 namespace parquet {
 namespace test {
@@ -309,6 +310,43 @@ TEST_F(TestStreamWriter, EndRowGroup) {
   EXPECT_NO_THROW(writer_ << EndRowGroup);
   EXPECT_NO_THROW(writer_ << EndRowGroup);
   EXPECT_NO_THROW(writer_ << EndRowGroup);
+}
+
+TEST(TestStreamWriterAllocationFailure, EndRowGroup) {
+  // GH-56244: writing after EndRowGroup() fails throws instead of using the closed row
+  // group
+  schema::NodeVector fields;
+  fields.push_back(schema::PrimitiveNode::Make("int32_field", Repetition::REQUIRED,
+                                               Type::INT32, ConvertedType::INT_32));
+  auto schema = std::static_pointer_cast<schema::GroupNode>(
+      schema::GroupNode::Make("schema", Repetition::REQUIRED, fields));
+  FailingMemoryPool pool;
+  // Dictionary encoding uses a memo table, whose allocation failures GH-56242 covers
+  auto properties =
+      WriterProperties::Builder().memory_pool(&pool)->disable_dictionary()->build();
+
+  for (int64_t allocations = 0;; ++allocations) {
+    SCOPED_TRACE("allocations = " + std::to_string(allocations));
+    StreamWriter writer{
+        ParquetFileWriter::Open(CreateOutputStream(), schema, properties)};
+    writer << int32_t{1} << EndRow;
+    pool.FailAfter(allocations);
+    ::arrow::Status status;
+    try {
+      writer << EndRowGroup;
+    } catch (const ParquetStatusException& e) {
+      status = e.status();
+    }
+    if (!pool.failed()) {
+      ASSERT_TRUE(status.ok()) << status.ToString();
+      // The earlier iterations failed an allocation in EndRowGroup()
+      ASSERT_GT(allocations, 0);
+      break;
+    }
+    ASSERT_TRUE(status.IsOutOfMemory()) << status.ToString();
+    ASSERT_THROW(writer << int32_t{2}, ParquetException);
+    ASSERT_NO_THROW(writer << EndRowGroup);
+  }
 }
 
 TEST_F(TestStreamWriter, SkipColumns) {

@@ -223,14 +223,14 @@ std::shared_ptr<ColumnPath> ColumnPath::extend(const std::string& node_name) con
 }
 
 std::string ColumnPath::ToDotString() const {
-  std::stringstream ss;
+  std::string dot_string;
   for (auto it = path_.cbegin(); it != path_.cend(); ++it) {
     if (it != path_.cbegin()) {
-      ss << ".";
+      dot_string += '.';
     }
-    ss << *it;
+    dot_string += *it;
   }
-  return ss.str();
+  return dot_string;
 }
 
 const std::vector<std::string>& ColumnPath::ToDotVector() const { return path_; }

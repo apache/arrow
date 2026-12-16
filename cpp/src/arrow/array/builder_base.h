@@ -343,7 +343,8 @@ inline Result<std::unique_ptr<ArrayBuilder>> MakeBuilderExactIndex(
 /// with a preexisting dictionary
 /// \param[in] pool the MemoryPool to use for allocations
 /// \param[in] type the dictionary type to create the builder for
-/// \param[in] dictionary the initial dictionary, if any. May be nullptr
+/// \param[in] dictionary the initial dictionary, if any. May be nullptr. Its type
+/// must be the value type of `type`, and it must not contain nulls.
 /// \param[out] out the created ArrayBuilder
 ARROW_EXPORT
 Status MakeDictionaryBuilder(MemoryPool* pool, const std::shared_ptr<DataType>& type,
