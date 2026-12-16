@@ -863,6 +863,19 @@ TEST(Expression, BindWithImplicitCasts) {
         cmp(field_ref("binary"), literal(std::make_shared<LargeBinaryScalar>("foo"))),
         cmp(field_ref("binary"), literal(std::make_shared<BinaryScalar>("foo"))));
 
+    // Null large string / large binary literals are narrowed like non-null ones
+    ExpectBindsTo(cmp(field_ref("str"), literal(MakeNullScalar(large_utf8()))),
+                  cmp(field_ref("str"), literal(MakeNullScalar(utf8()))));
+    ExpectBindsTo(cmp(field_ref("binary"), literal(MakeNullScalar(large_binary()))),
+                  cmp(field_ref("binary"), literal(MakeNullScalar(binary()))));
+    EXPECT_THAT(
+        cmp(field_ref("i32"), literal(MakeNullScalar(large_utf8()))).Bind(*kBoringSchema),
+        Raises(StatusCode::NotImplemented, HasSubstr("no kernel matching input types")));
+    EXPECT_THAT(
+        cmp(field_ref("i32"), literal(MakeNullScalar(large_binary())))
+            .Bind(*kBoringSchema),
+        Raises(StatusCode::NotImplemented, HasSubstr("no kernel matching input types")));
+
     // We will not implicitly cast a literal from signed to unsigned or vice versa
     ExpectBindsTo(cmp(field_ref("i8"), literal(uint8_t(4))),
                   cmp(cast(field_ref("i8"), int16()), literal(int16_t(4))));
