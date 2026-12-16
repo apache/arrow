@@ -916,7 +916,7 @@ class TypedStatisticsImpl : public TypedStatistics<DType> {
 
   // Returns a new buffer for Copy(src, dst, ...) when `buffer` cannot take the copy:
   // it is too small, or `src` or `other` points into it, so that copying into it would
-  // overwrite bytes that are still to be copied. Returns null when `buffer` can take
+  // overwrite bytes that are yet to be copied. Returns null when `buffer` can take
   // the copy, or when there is nothing to copy. Copying into a new buffer keeps the
   // current bound intact until both bounds are copied.
   std::shared_ptr<ResizableBuffer> NewBufferFor(const T&, const T&,
@@ -992,7 +992,7 @@ bool TypedStatisticsImpl<DType>::MinMaxEqual(
 }
 
 // Whether `src` is `dst` itself, so that copying it changes nothing. Byte arrays at the
-// same address can still differ in length.
+// same address can differ in length.
 bool IsSameBound(const FLBA& src, const FLBA& dst) { return src.ptr == dst.ptr; }
 
 bool IsSameBound(const ByteArray& src, const ByteArray& dst) {
