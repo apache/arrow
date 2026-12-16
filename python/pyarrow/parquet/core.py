@@ -110,6 +110,16 @@ arrow_extensions_enabled : bool, default True
     the canonical `arrow.uuid` extension type)."""
 
 
+_read_docstring_common_without_filesystem = _read_docstring_common.replace(
+    """filesystem : FileSystem, default None
+    If nothing passed, will be inferred based on path.
+    Path will try to be found in the local on-disk filesystem otherwise
+    it will be parsed as an URI to determine the filesystem.
+""",
+    ""
+)
+
+
 _read_docstring_dataset = """\
 partitioning : pyarrow.dataset.Partitioning or str or list of str or None, \
 default "hive"
@@ -1323,6 +1333,10 @@ Parameters
 ----------
 path_or_paths : str or List[str]
     A directory name, single file name, or list of file names.
+filesystem : FileSystem, default None
+    If nothing passed, will be inferred based on path.
+    Path will try to be found in the local on-disk filesystem otherwise
+    it will be parsed as an URI to determine the filesystem.
 schema : pyarrow.parquet.Schema
     Optionally provide the Schema for the Dataset, in which case it will
     not be inferred from the source.
@@ -1340,18 +1354,18 @@ ignore_prefixes : list, optional
     This is matched to the basename of a path.
     By default this is ['.', '_'].
     Note that discovery happens only if a directory is passed as source.
-{_read_docstring_common}
+{_read_docstring_common_without_filesystem}
 
 Examples
 --------
 {_parquet_dataset_example}
 """
 
-    def __init__(self, path_or_paths, filesystem=None, schema=None, *, filters=None,
+    def __init__(self, path_or_paths, filesystem=None, schema=None, *,
+                 filters=None, partitioning="hive", ignore_prefixes=None,
                  read_dictionary=None, binary_type=None, list_type=None,
-                 memory_map=False, buffer_size=None, partitioning="hive",
-                 ignore_prefixes=None,
-                 pre_buffer=True, coerce_int96_timestamp_unit=None,
+                 memory_map=False, buffer_size=None, pre_buffer=True,
+                 coerce_int96_timestamp_unit=None,
                  decryption_properties=None, thrift_string_size_limit=None,
                  thrift_container_size_limit=None, schema_depth_limit=None,
                  page_checksum_verification=False,
@@ -1814,14 +1828,14 @@ Read data from a single Parquet file:
 
 
 def read_table(source, *, columns=None, use_threads=True,
-               schema=None, use_pandas_metadata=False, read_dictionary=None,
-               binary_type=None, list_type=None, memory_map=False, buffer_size=0,
-               partitioning="hive", filesystem=None, filters=None,
-               ignore_prefixes=None, pre_buffer=True,
+               schema=None, use_pandas_metadata=False, partitioning="hive",
+               filters=None, ignore_prefixes=None, read_dictionary=None,
+               binary_type=None, list_type=None, memory_map=False,
+               buffer_size=0, pre_buffer=True,
                coerce_int96_timestamp_unit=None,
                decryption_properties=None, thrift_string_size_limit=None,
                thrift_container_size_limit=None, schema_depth_limit=None,
-               page_checksum_verification=False,
+               filesystem=None, page_checksum_verification=False,
                arrow_extensions_enabled=True):
 
     try:
