@@ -16,7 +16,7 @@
 # under the License.
 
 import enum
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from typing import Any, ClassVar, NamedTuple, Self, TypeAlias
 
 from pyarrow._stubs_typing import SupportsPyBuffer
@@ -33,6 +33,7 @@ from pyarrow.lib import (
     Scalar,
     Schema,
     Table,
+    TimestampScalar,
     _CRecordBatchWriter,
     _ReadPandasMixin,
     _Weakrefable,
@@ -79,7 +80,7 @@ class FlightWriteSizeExceededError(ArrowInvalid):
     def __init__(self, message: str, limit: int, actual: int) -> None: ...
 
 class Action(_Weakrefable):
-    def __init__(self, action_type: bytes | str, buf: _BufferLike) -> None: ...
+    def __init__(self, action_type: str | bytes, buf: _BufferLike) -> None: ...
     @property
     def type(self) -> str: ...
     @property
@@ -177,8 +178,8 @@ class FlightEndpoint(_Weakrefable):
         self,
         ticket: Ticket | str | bytes,
         locations: Iterable[str | bytes | Location],
-        expiration_time: Scalar | None = ...,
-        app_metadata: bytes | str = ...,
+        expiration_time: Scalar | None = None,
+        app_metadata: str | bytes = "",
     ) -> None: ...
     @property
     def ticket(self) -> Ticket: ...
@@ -186,7 +187,7 @@ class FlightEndpoint(_Weakrefable):
     def locations(self) -> list[Location]: ...
     def serialize(self) -> bytes: ...
     @property
-    def expiration_time(self) -> Scalar: ...
+    def expiration_time(self) -> TimestampScalar | None: ...
     @property
     def app_metadata(self) -> bytes: ...
     @classmethod
@@ -208,10 +209,10 @@ class FlightInfo(_Weakrefable):
         schema: Schema | None,
         descriptor: FlightDescriptor,
         endpoints: list[FlightEndpoint],
-        total_records: int | None = ...,
-        total_bytes: int | None = ...,
+        total_records: int | None = None,
+        total_bytes: int | None = None,
         ordered: bool = False,
-        app_metadata: bytes | str = "",
+        app_metadata: str | bytes = "",
     ) -> None: ...
     @property
     def schema(self) -> Schema | None: ...
@@ -288,12 +289,12 @@ class AsyncioFlightClient:
 class FlightClient(_Weakrefable):
     def __init__(
         self,
-        location: str | tuple[str, int] | Location,
+        location: str | bytes | tuple[str | bytes, int] | Location,
         *,
-        tls_root_certs: bytes | str | None = None,
-        cert_chain: bytes | str | None = None,
-        private_key: bytes | str | None = None,
-        override_hostname: bytes | str | None = None,
+        tls_root_certs: str | bytes | None = None,
+        cert_chain: str | bytes | None = None,
+        private_key: str | bytes | None = None,
+        override_hostname: str | bytes | None = None,
         middleware: Iterable[ClientMiddlewareFactory] | None = None,
         write_size_limit_bytes: int | None = None,
         disable_server_verification: bool | None = None,
@@ -311,18 +312,18 @@ class FlightClient(_Weakrefable):
         username: str | bytes,
         password: str | bytes,
         options: FlightCallOptions | None = None,
-    ) -> tuple[str, str]: ...
+    ) -> tuple[bytes, bytes]: ...
     def list_actions(
         self, options: FlightCallOptions | None = None
-    ) -> list[Action]: ...
+    ) -> list[ActionType]: ...
     def do_action(
         self,
-        action: bytes | str | Action | tuple[bytes | str],
+        action: str | bytes | Action | tuple[str | bytes, _BufferLike],
         options: FlightCallOptions | None = None,
     ) -> Iterator[Result]: ...
     def list_flights(
         self,
-        criteria: str | bytes | None = None,
+        criteria: bytes | None = None,
         options: FlightCallOptions | None = None,
     ) -> Iterator[FlightInfo]: ...
     def get_flight_info(
@@ -339,7 +340,7 @@ class FlightClient(_Weakrefable):
         descriptor: FlightDescriptor,
         schema: Schema,
         options: FlightCallOptions | None = None,
-    ) -> tuple[FlightStreamWriter, FlightStreamReader]: ...
+    ) -> tuple[FlightStreamWriter, FlightMetadataReader]: ...
     def do_exchange(
         self, descriptor: FlightDescriptor, options: FlightCallOptions | None = None
     ) -> tuple[FlightStreamWriter, FlightStreamReader]: ...
@@ -411,7 +412,9 @@ class ClientMiddlewareFactory(_Weakrefable):
     def start_call(self, info: CallInfo) -> ClientMiddleware | None: ...
 
 class ClientMiddleware(_Weakrefable):
-    def sending_headers(self) -> dict[str, list[str] | list[bytes]]: ...
+    def sending_headers(
+        self,
+    ) -> Mapping[str | bytes, str | bytes | Iterable[str | bytes]] | None: ...
     def received_headers(self, headers: dict[str, list[str] | list[bytes]]) -> None: ...
     def call_completed(self, exception: Exception | None) -> None: ...
 
@@ -423,7 +426,9 @@ class ServerMiddlewareFactory(_Weakrefable):
 class TracingServerMiddlewareFactory(ServerMiddlewareFactory): ...
 
 class ServerMiddleware(_Weakrefable):
-    def sending_headers(self) -> dict[str, list[str] | list[bytes]]: ...
+    def sending_headers(
+        self,
+    ) -> Mapping[str | bytes, str | bytes | Iterable[str | bytes]] | None: ...
     def call_completed(self, exception: Exception | None) -> None: ...
 
 class TracingServerMiddleware(ServerMiddleware):
@@ -433,26 +438,26 @@ class TracingServerMiddleware(ServerMiddleware):
 class FlightServerBase(_Weakrefable):
     def __init__(
         self,
-        location: bytes | str | tuple[str, int] | Location | None = None,
+        location: str | bytes | tuple[str | bytes, int] | Location | None = None,
         auth_handler: ServerAuthHandler | None = None,
         tls_certificates: list[CertKeyPair]
         | list[tuple[str | bytes, str | bytes]]
         | None = None,
-        verify_client: bool = ...,
-        root_certificates: bytes | str | None = None,
+        verify_client: bool | None = None,
+        root_certificates: str | bytes | None = None,
         middleware: dict[str, ServerMiddlewareFactory] | None = None,
     ) -> None: ...
     @property
     def port(self) -> int: ...
     def list_flights(
-        self, context: ServerCallContext, criteria: bytes | str
-    ) -> Iterator[FlightInfo]: ...
+        self, context: ServerCallContext, criteria: bytes
+    ) -> Iterable[FlightInfo]: ...
     def get_flight_info(
         self, context: ServerCallContext, descriptor: FlightDescriptor
     ) -> FlightInfo: ...
     def get_schema(
         self, context: ServerCallContext, descriptor: FlightDescriptor
-    ) -> Schema: ...
+    ) -> SchemaResult: ...
     def do_put(
         self,
         context: ServerCallContext,
@@ -475,7 +480,7 @@ class FlightServerBase(_Weakrefable):
     ) -> Iterable[ActionType | tuple[str | bytes, str | bytes]]: ...
     def do_action(
         self, context: ServerCallContext, action: Action
-    ) -> Iterable[Result | _BufferLike]: ...
+    ) -> Iterable[Result | _BufferLike] | None: ...
     def serve(self) -> None: ...
     def shutdown(self) -> None: ...
     def wait(self) -> None: ...
@@ -485,12 +490,12 @@ class FlightServerBase(_Weakrefable):
     ) -> None: ...
 
 def connect(
-    location: str | tuple[str, int] | Location,
+    location: str | bytes | tuple[str | bytes, int] | Location,
     *,
-    tls_root_certs: bytes | str | None = None,
-    cert_chain: bytes | str | None = None,
-    private_key: bytes | str | None = None,
-    override_hostname: bytes | str | None = None,
+    tls_root_certs: str | bytes | None = None,
+    cert_chain: str | bytes | None = None,
+    private_key: str | bytes | None = None,
+    override_hostname: str | bytes | None = None,
     middleware: Iterable[ClientMiddlewareFactory] | None = None,
     write_size_limit_bytes: int | None = None,
     disable_server_verification: bool | None = None,

@@ -129,7 +129,7 @@ def read_message(
     source: CudaBuffer | BufferReader, pool: MemoryPool | None = None
 ) -> Message: ...
 def read_record_batch(
-    buffer: Buffer,
+    buffer: CudaBuffer,
     schema: Schema,
     *,
     dictionary_memo: DictionaryMemo | None = None,

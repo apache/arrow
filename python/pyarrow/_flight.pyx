@@ -1573,16 +1573,16 @@ cdef class FlightClient(_Weakrefable):
 
         Parameters
         ----------
-        username : string
+        username : str or bytes
             Username to authenticate with
-        password : string
+        password : str or bytes
             Password to authenticate with
         options  : FlightCallOptions
             Options for this call
 
         Returns
         -------
-        tuple : Tuple[str, str]
+        tuple : Tuple[bytes, bytes]
             A tuple representing the FlightCallOptions authorization
             header entry of a bearer token.
         """

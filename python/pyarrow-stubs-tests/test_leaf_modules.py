@@ -28,7 +28,8 @@ from _check import assert_type, check
 
 
 def test_cuda() -> None:
-    # The cuda calls need a GPU, so these checks are static only.
+    # The cuda calls need a CUDA-enabled build and a GPU, so these checks are
+    # static only.
     if TYPE_CHECKING:
         import pyarrow.cuda as cuda
 
@@ -38,7 +39,10 @@ def test_cuda() -> None:
                 return {}
 
         def _use(
-            ctx: cuda.Context, cbuf: cuda.CudaBuffer, writer: cuda.BufferWriter
+            ctx: cuda.Context,
+            cbuf: cuda.CudaBuffer,
+            writer: cuda.BufferWriter,
+            schema: pa.Schema,
         ) -> None:
             assert_type(ctx.buffer_from_data(memoryview(b"data")), cuda.CudaBuffer)
             assert_type(ctx.foreign_buffer(0, 0, base=object()), cuda.CudaBuffer)
@@ -47,11 +51,13 @@ def test_cuda() -> None:
             assert_type(writer.seek(0), int)
             assert_type(ctx.buffer_from_object(cbuf), cuda.CudaBuffer)
             assert_type(ctx.buffer_from_object(_DeviceArray()), cuda.CudaBuffer)
+            assert_type(cuda.read_record_batch(cbuf, schema), pa.RecordBatch)
 
             ctx.buffer_from_data([1, 2, 3])  # type: ignore[arg-type]
             cbuf.copy_from_host([1, 2, 3])  # type: ignore[arg-type]
             writer.writeat(0, [1, 2, 3])  # type: ignore[arg-type]
             ctx.buffer_from_object([1, 2, 3])  # type: ignore[arg-type]
+            cuda.read_record_batch(pa.py_buffer(b""), schema)  # type: ignore[arg-type]
 
 
 def test_flight() -> None:
@@ -60,7 +66,6 @@ def test_flight() -> None:
 
     options = flight.FlightCallOptions(headers=((k, v) for k, v in [("k", b"v")]))
     check(assert_type(options.headers, list[tuple[bytes, bytes]]), list)
-
     error = flight.FlightError("message", extra_info="info")
     check(assert_type(error.extra_info, bytes), bytes)
 
@@ -69,45 +74,60 @@ def test_flight() -> None:
           flight.Action)
     action_type = flight.ActionType("type", "description")
     check(assert_type(action_type.make_action(b"body"), flight.Action), flight.Action)
-
     result = flight.Result(bytearray(b"body"))
     check(assert_type(flight.Result.deserialize(result.serialize()), flight.Result),
           flight.Result)
-
     auth = flight.BasicAuth("user", "password")
     check(assert_type(auth.serialize(), bytes), bytes)
 
     descriptor = flight.FlightDescriptor.for_command("command")
     check(assert_type(flight.FlightDescriptor.deserialize(descriptor.serialize()),
                       flight.FlightDescriptor), flight.FlightDescriptor)
-
     ticket = flight.Ticket("ticket")
     check(assert_type(ticket.ticket, bytes), bytes)
     check(assert_type(flight.Ticket.deserialize(ticket.serialize()), flight.Ticket),
           flight.Ticket)
-
     location = flight.Location("grpc://localhost:1234")
     check(assert_type(location.uri, bytes), bytes)
 
     endpoint = flight.FlightEndpoint(ticket, iter(["grpc://localhost:1234"]))
+    check(assert_type(endpoint.expiration_time, pa.TimestampScalar | None), type(None))
     check(assert_type(endpoint.app_metadata, bytes), bytes)
     check(assert_type(flight.FlightEndpoint.deserialize(endpoint.serialize()),
                       flight.FlightEndpoint), flight.FlightEndpoint)
+    timed_endpoint = flight.FlightEndpoint(
+        ticket, [], expiration_time=pa.scalar(0, pa.timestamp("ns"))
+    )
+    check(assert_type(timed_endpoint.expiration_time, pa.TimestampScalar | None),
+          pa.TimestampScalar)
 
     schema = pa.schema([("a", pa.int64())])
     schema_result = flight.SchemaResult(schema)
     check(assert_type(flight.SchemaResult.deserialize(schema_result.serialize()),
                       flight.SchemaResult), flight.SchemaResult)
-
     info = flight.FlightInfo(schema, descriptor, [endpoint])
     check(assert_type(info.app_metadata, bytes), bytes)
     check(assert_type(flight.FlightInfo.deserialize(info.serialize()),
                       flight.FlightInfo), flight.FlightInfo)
 
+    with flight.FlightClient(b"grpc://localhost:1234") as client:
+        check(assert_type(client, flight.FlightClient), flight.FlightClient)
+    with flight.FlightClient((b"localhost", 1234)) as client:
+        check(assert_type(client, flight.FlightClient), flight.FlightClient)
+    with flight.connect(b"grpc://localhost:1234") as client:
+        check(assert_type(client, flight.FlightClient), flight.FlightClient)
+    with flight.connect((b"localhost", 1234)) as client:
+        check(assert_type(client, flight.FlightClient), flight.FlightClient)
+
     if TYPE_CHECKING:
+        # --- Valid usage ---
+        # These calls need a running server, so the checks are static only.
         def _write(writer: flight.FlightStreamWriter) -> None:
             writer.write_metadata(memoryview(b"metadata"))
 
+        flight.GeneratorStream(schema, [(pa.record_batch([[1]], names=["a"]), b"meta")])
+
+        # b"cert" isn't a real certificate, so this call can't run.
         flight.connect(
             "grpc://localhost:1234",
             tls_root_certs=b"cert",
@@ -115,8 +135,8 @@ def test_flight() -> None:
             middleware=(),
             generic_options=((k, v) for k, v in [("key", 1)]),
         )
-        flight.GeneratorStream(schema, [(pa.record_batch([[1]], names=["a"]), b"meta")])
 
+        # --- Invalid usage ---
         flight.CertKeyPair(cert=None, key=b"key")  # type: ignore[arg-type]
         flight.FlightError("message", extra_info=None)  # type: ignore[arg-type]
         flight.Action("type", None)  # type: ignore[arg-type]
@@ -196,4 +216,6 @@ def test_util() -> None:
     check(assert_type(pa_util.product(iter([2, 3])), int), int)
     span = pa_util.get_contiguous_span([2, 3], [24, 8], 8)
     check(assert_type(span, tuple[int, int]), tuple)
+    span_without_strides = pa_util.get_contiguous_span([2, 3], None, 8)
+    check(assert_type(span_without_strides, tuple[int, int]), tuple)
     check(assert_type(pa_util.guid(), str), str)
