@@ -89,7 +89,7 @@ jobs:
           # Add the installation directory to the MATLAB Search Path by
           # setting the MATLABPATH environment variable.
           MATLABPATH: matlab/install/arrow_matlab
-        uses: matlab-actions/run-tests@b6a4715302cdd59e8556d9f84ef101edca696f13 # v3.5.0
+        uses: matlab-actions/run-tests@8ab5568e6cc4a7b38dfedb9b9cbbcbeeb75889d0 # v3.5.1
         with:
           select-by-folder: matlab/test
           strict: true
@@ -143,7 +143,7 @@ jobs:
           # Add the installation directory to the MATLAB Search Path by
           # setting the MATLABPATH environment variable.
           MATLABPATH: matlab/install/arrow_matlab
-        uses: matlab-actions/run-tests@b6a4715302cdd59e8556d9f84ef101edca696f13 # v3.5.0
+        uses: matlab-actions/run-tests@8ab5568e6cc4a7b38dfedb9b9cbbcbeeb75889d0 # v3.5.1
         with:
           select-by-folder: matlab/test
           strict: true
@@ -198,7 +198,7 @@ jobs:
           # Add the installation directory to the MATLAB Search Path by
           # setting the MATLABPATH environment variable.
           MATLABPATH: matlab/install/arrow_matlab
-        uses: matlab-actions/run-tests@b6a4715302cdd59e8556d9f84ef101edca696f13 # v3.5.0
+        uses: matlab-actions/run-tests@8ab5568e6cc4a7b38dfedb9b9cbbcbeeb75889d0 # v3.5.1
         with:
           select-by-folder: matlab/test
           strict: true
