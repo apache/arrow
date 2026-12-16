@@ -32,8 +32,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-SKIP_STUBS = frozenset({"_stubs_typing.pyi"})
-
 
 def _get_docstring(parent, name):
     """Return (runtime_obj, cleaned_docstring) for `name` on `parent`."""
@@ -43,9 +41,11 @@ def _get_docstring(parent, name):
         lookup = name
 
     try:
-        obj = inspect.unwrap(inspect.getattr_static(parent, lookup))
-    except Exception:
+        obj = inspect.getattr_static(parent, lookup)
+    except AttributeError:
         return None, None
+    if isinstance(obj, (staticmethod, classmethod)):
+        obj = obj.__func__
 
     doc = getattr(obj, "__doc__", None)
     if not isinstance(doc, str):
@@ -63,7 +63,16 @@ def _get_docstring(parent, name):
     # `embedsignature.format=clinic`.
     doc_lines = cleaned.splitlines()
     parent_name = getattr(parent, "__name__", None)
-    prefixes = (f"{name}(",) + ((f"{parent_name}.{name}(",) if parent_name else ())
+    qualname = getattr(obj, "__qualname__", None)
+    prefixes = tuple(
+        f"{prefix}("
+        for prefix in (
+            name,
+            f"{parent_name}.{name}" if parent_name else None,
+            qualname,
+        )
+        if prefix
+    )
     if (
         doc_lines
         and doc_lines[0].startswith(prefixes)
@@ -76,11 +85,10 @@ def _get_docstring(parent, name):
 
 def _format_docstring(doc, indent):
     """Format a cleaned docstring as an indented triple-quoted string literal."""
-    escaped = "".join(
-        c if c in ("\n", "\t") or (c.isprintable() and c != "\\")
-        else c.encode("unicode_escape").decode("ascii")
-        for c in doc
-    )
+    if not all(c in ("\n", "\t") or c.isprintable() for c in doc):
+        return f"{indent}{doc!r}"
+
+    escaped = doc.replace("\\", "\\\\")
     if '"""' not in escaped:
         quote = '"""'
     elif "'''" not in escaped:
@@ -287,7 +295,7 @@ def add_docstrings_to_stubs(stubs_dir):
     total = 0
     lib_docs = 0
     for stub_file in sorted(stubs_dir.rglob("*.pyi")):
-        if stub_file.name in SKIP_STUBS:
+        if stub_file.name == "_stubs_typing.pyi":
             continue
 
         rel = stub_file.relative_to(stubs_dir)
@@ -311,11 +319,8 @@ def add_docstrings_to_stubs(stubs_dir):
         if module_name == "pyarrow.lib":
             lib_docs += count
 
-    if lib_docs == 0 or total == 0:
-        raise RuntimeError(
-            f"Docstring injection produced too few docstrings "
-            f"(pyarrow.lib={lib_docs}, total={total})"
-        )
+    if lib_docs == 0:
+        raise RuntimeError("Docstring injection produced no docstrings for pyarrow.lib")
     return total
 
 

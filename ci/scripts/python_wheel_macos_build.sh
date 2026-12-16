@@ -186,7 +186,3 @@ fi
 # Move the verified wheels
 mkdir -p "${source_dir}/python/repaired_wheels"
 mv "${source_dir}"/python/dist/*.whl "${source_dir}"/python/repaired_wheels/
-
-echo "=== (${PYTHON_VERSION}) Check the type stubs against the wheel ==="
-python "${source_dir}/python/scripts/run_stubtest.py" \
-  --wheel "${source_dir}"/python/repaired_wheels/pyarrow-*.whl

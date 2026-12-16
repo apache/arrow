@@ -83,11 +83,6 @@ metadata.version.provider = "scikit_build_core.metadata.setuptools_scm"
 sdist.include = ["pyarrow/_generated_version.py", "cmake_modules/", "pyarrow-stubs/"]
 wheel.packages = ["pyarrow"]
 wheel.install-dir = "pyarrow"
-# TODO(GH-32609): Remove this when stubfiles are complete
-# Withhold the PEP 561 marker until the type stubs are complete, so type
-# checkers don't rely on the incomplete stubs and break downstream users
-# (GH-49831). py.typed is kept in-tree for CI type-checking.
-wheel.exclude = ["pyarrow/py.typed"]
 
 [tool.scikit-build.sdist.force-include]
 "../LICENSE.txt" = "LICENSE.txt"
@@ -108,9 +103,8 @@ git_describe_command = 'git describe --dirty --tags --long --match "apache-arrow
 fallback_version = '28.0.0a0'
 
 [tool.mypy]
-# With an editable install, mypy finds pyarrow-stubs on the path added by the
-# install. With a non-editable install (`pip install .` or a wheel), the stubs
-# aren't installed yet, so specify pyarrow-stubs along with the files you check.
+# Check the in-tree stubs directly so edits to pyarrow-stubs/ are checked
+# without reinstalling.
 files = ["pyarrow-stubs", "pyarrow-stubs-tests"]
 # The type annotation tests use `# type: ignore[...]` to assert that some
 # usage is rejected, so an ignore that is no longer needed is an error there.
