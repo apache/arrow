@@ -104,6 +104,30 @@ PyObject* WrapResult(Result<T> result, PyWrapper&& py_wrapper) {
   return internal::convert_status(st);
 }
 
+namespace internal {
+
+/// \brief Whether the current thread may acquire the GIL.
+///
+/// Returns false if the Python interpreter is not initialized, or if it is
+/// being finalized and the calling thread has no Python thread state (e.g. an
+/// Arrow thread pool worker). In the latter case, PyGILState_Ensure() would be
+/// hung forever (Python 3.13+) or terminated with pthread_exit() (earlier
+/// versions, which aborts the process when unwinding through C++ frames),
+/// see GH-50482.
+/// Callers should then avoid calling into Python, and leak Python resources
+/// instead of releasing them, as the process is shutting down anyway.
+ARROW_PYTHON_EXPORT bool CanAcquireGIL();
+
+/// \brief Wait until Arrow's global CPU and I/O thread pools are idle.
+///
+/// Tasks running on these pools may hold references to Python objects that
+/// they release when they finish, which requires acquiring the GIL. This
+/// must therefore be called before interpreter finalization starts (e.g. from
+/// an atexit handler), and without holding the GIL.
+ARROW_PYTHON_EXPORT void WaitForGlobalThreadPoolsIdle();
+
+}  // namespace internal
+
 // A RAII-style helper that ensures the GIL is acquired inside a lexical block.
 class ARROW_PYTHON_EXPORT PyAcquireGIL {
  public:
@@ -150,6 +174,9 @@ class ARROW_PYTHON_EXPORT PyReleaseGIL {
 // The GIL is acquired, and the current thread's error status is preserved.
 template <typename Function>
 auto SafeCallIntoPython(Function&& func) -> decltype(func()) {
+  if (!internal::CanAcquireGIL()) {
+    return Status::Invalid("Cannot call into Python: the interpreter is finalizing");
+  }
   PyAcquireGIL lock;
   PyObject* exc_type;
   PyObject* exc_value;
@@ -166,6 +193,9 @@ auto SafeCallIntoPython(Function&& func) -> decltype(func()) {
 
 template <typename Function>
 auto SafeCallIntoPythonVoid(Function&& func) -> decltype(func()) {
+  if (!internal::CanAcquireGIL()) {
+    return;
+  }
   PyAcquireGIL lock;
   PyObject* exc_type;
   PyObject* exc_value;
@@ -232,8 +262,9 @@ class ARROW_PYTHON_EXPORT OwnedRefNoGIL : public OwnedRef {
   explicit OwnedRefNoGIL(PyObject* obj) : OwnedRef(obj) {}
 
   ~OwnedRefNoGIL() {
-    // GH-38626: destructor may be called after the Python interpreter is finalized.
-    if (Py_IsInitialized() && obj() != NULLPTR) {
+    // GH-38626, GH-50482: destructor may be called while or after the Python
+    // interpreter is finalized, in which case the reference is leaked.
+    if (obj() != NULLPTR && internal::CanAcquireGIL()) {
       PyAcquireGIL lock;
       reset();
     }

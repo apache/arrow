@@ -22,12 +22,16 @@
 #include <sstream>
 #include <string>
 
+#include "arrow/io/interfaces.h"
 #include "arrow/memory_pool.h"
 #include "arrow/status.h"
 #include "arrow/util/checked_cast.h"
+#include "arrow/util/config.h"
 #include "arrow/util/logging.h"
+#include "arrow/util/thread_pool.h"
 
 #include "arrow/python/helpers.h"
+#include "arrow/python/vendored/pythoncapi_compat.h"
 
 namespace arrow {
 
@@ -236,12 +240,53 @@ Result<std::shared_ptr<Buffer>> PyBuffer::FromPyObject(PyObject* obj) {
 }
 
 PyBuffer::~PyBuffer() {
-  // GH-38626: destructor may be called after the Python interpreter is finalized.
-  if (Py_IsInitialized() && data_ != nullptr) {
+  // GH-38626, GH-50482: destructor may be called while or after the Python
+  // interpreter is finalized, in which case the Python buffer is leaked.
+  if (data_ != nullptr && internal::CanAcquireGIL()) {
     PyAcquireGIL lock;
     PyBuffer_Release(&py_buf_);
   }
 }
+
+namespace internal {
+
+bool CanAcquireGIL() {
+  if (!Py_IsInitialized()) {
+    return false;
+  }
+  if (!Py_IsFinalizing()) {
+    return true;
+  }
+  // During finalization, threads which are not known to Python (such as Arrow
+  // thread pool workers) are hung or terminated when they try to acquire the
+  // GIL. Threads with a Python thread state, including the finalizing thread,
+  // keep their usual behavior.
+  // Note that Py_IsFinalizing() only becomes true after atexit handlers have
+  // run, so WaitForGlobalThreadPoolsIdle() can let in-flight tasks call into
+  // Python and release their Python resources before this check fails.
+  return PyGILState_GetThisThreadState() != nullptr;
+}
+
+void WaitForGlobalThreadPoolsIdle() {
+#ifdef ARROW_ENABLE_THREADING
+  auto* cpu_pool = ::arrow::internal::GetCpuThreadPool();
+  // The default I/O context uses the global I/O thread pool
+  auto* io_pool = dynamic_cast<::arrow::internal::ThreadPool*>(
+      ::arrow::io::default_io_context().executor());
+  if (io_pool == nullptr) {
+    cpu_pool->WaitForIdle();
+    return;
+  }
+  // Tasks running on one pool may submit tasks to the other, so wait until
+  // both are idle together.
+  do {
+    cpu_pool->WaitForIdle();
+    io_pool->WaitForIdle();
+  } while (cpu_pool->GetNumTasks() > 0);
+#endif
+}
+
+}  // namespace internal
 
 }  // namespace py
 }  // namespace arrow
