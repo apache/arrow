@@ -474,6 +474,10 @@ def take(data, indices, *, boundscheck=True, memory_pool=None):
     indices. If an index is null then the corresponding value in the output
     will be null.
 
+    When the output is chunked (ChunkedArray or Table values, or ChunkedArray
+    indices), a chunk that would exceed the capacity of one array of its type,
+    such as more than 2 GiB of string data, is split into several chunks.
+
     Parameters
     ----------
     data : Array, ChunkedArray, RecordBatch, or Table
