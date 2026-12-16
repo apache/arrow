@@ -267,26 +267,24 @@ Status ResolveOneFieldRef(
   return Status::OK();
 }
 
-// Converts a field ref into a position-independent ref (containing only a sequence of
-// names) based on the dataset schema. Returns `false` if no conversion was needed.
-Result<FieldRef> MaybeConvertFieldRef(FieldRef ref, const Schema& dataset_schema) {
-  if (ARROW_PREDICT_TRUE(ref.IsNameSequence())) {
-    return ref;
-  }
+FieldRef NamesFromPath(const FieldPath& path, const Schema& schema) {
+  if (path.indices().size() == 1) return FieldRef(schema.field(path[0])->name());
 
-  ARROW_ASSIGN_OR_RAISE(auto path, ref.FindOne(dataset_schema));
   std::vector<FieldRef> named_refs;
   named_refs.reserve(path.indices().size());
-
-  const FieldVector* child_fields = &dataset_schema.fields();
+  const FieldVector* child_fields = &schema.fields();
   for (auto index : path) {
     const auto& child_field = *(*child_fields)[index];
     named_refs.emplace_back(child_field.name());
     child_fields = &child_field.type()->fields();
   }
+  return FieldRef(std::move(named_refs));
+}
 
-  return named_refs.size() == 1 ? std::move(named_refs[0])
-                                : FieldRef(std::move(named_refs));
+Result<FieldRef> MaybeConvertFieldRef(FieldRef ref, const Schema& dataset_schema) {
+  if (ARROW_PREDICT_TRUE(ref.IsNameSequence())) return ref;
+  ARROW_ASSIGN_OR_RAISE(auto path, ref.FindOne(dataset_schema));
+  return NamesFromPath(path, dataset_schema);
 }
 
 // Compute the column projection based on the scan options
@@ -593,73 +591,6 @@ struct SlicingGenerator {
   };
   std::shared_ptr<State> state;
 };
-
-namespace {
-
-bool HasUnambiguousNames(const FieldPath& path, const Schema& schema) {
-  const DataType* parent = nullptr;
-  for (int index : path.indices()) {
-    const auto& field = parent ? parent->field(index) : schema.field(index);
-    if (!parent) {
-      if (schema.GetFieldIndex(field->name()) != index) return false;
-    } else if (parent->id() == Type::STRUCT) {
-      const auto& type = checked_cast<const StructType&>(*parent);
-      if (type.GetFieldIndex(field->name()) != index) return false;
-    } else {
-      const auto& fields = parent->fields();
-      if (std::count_if(fields.begin(), fields.end(), [&](const auto& sibling) {
-            return sibling->name() == field->name();
-          }) != 1) {
-        return false;
-      }
-    }
-    parent = field->type().get();
-  }
-  return true;
-}
-
-struct StatisticsParameter {
-  const compute::Expression::Parameter* parameter;
-  bool was_named;
-};
-
-// Canonicalize references before consulting a cache shared by scans with different
-// schemas. Keep the parameter's logical type and bound indices unchanged.
-Result<compute::Expression> StatisticsFieldRefs(
-    compute::Expression predicate, const Schema& schema,
-    std::vector<StatisticsParameter>* parameters) {
-  return compute::ModifyExpression(
-      std::move(predicate),
-      [&](compute::Expression expr) {
-        const auto* parameter = expr.parameter();
-        if (!parameter) return expr;
-        if (parameter->ref.IsNameSequence()) {
-          parameters->push_back({parameter, true});
-          return expr;
-        }
-        auto matches = parameter->ref.FindAll(schema);
-        if (matches.size() != 1 || !HasUnambiguousNames(matches.front(), schema)) {
-          return expr;
-        }
-        const auto& path = matches.front();
-        std::vector<FieldRef> names;
-        const FieldVector* fields = &schema.fields();
-        for (int index : path.indices()) {
-          const auto& field = (*fields)[index];
-          names.emplace_back(field->name());
-          fields = &field->type()->fields();
-        }
-        FieldRef ref(std::move(names));
-        auto named = *parameter;
-        named.ref = std::move(ref);
-        expr = compute::Expression(std::move(named));
-        parameters->push_back({expr.parameter(), false});
-        return expr;
-      },
-      [](compute::Expression expr, compute::Expression*) { return expr; });
-}
-
-}  // namespace
 
 Result<RecordBatchGenerator> ParquetFileFormat::ScanBatchesAsync(
     const std::shared_ptr<ScanOptions>& options,
@@ -1027,6 +958,60 @@ bool CanUseMinMax(const DataType& physical, const DataType& logical) {
           (physical.id() == Type::TIME32 && logical.id() == Type::TIME64));
 }
 
+bool HasUnambiguousNames(const FieldPath& path, const Schema& schema) {
+  const DataType* parent = nullptr;
+  for (int index : path.indices()) {
+    const auto& field = parent ? parent->field(index) : schema.field(index);
+    if (!parent) {
+      if (schema.GetFieldIndex(field->name()) != index) return false;
+    } else if (parent->id() == Type::STRUCT) {
+      const auto& type = checked_cast<const StructType&>(*parent);
+      if (type.GetFieldIndex(field->name()) != index) return false;
+    } else {
+      const auto& fields = parent->fields();
+      if (std::count_if(fields.begin(), fields.end(), [&](const auto& sibling) {
+            return sibling->name() == field->name();
+          }) != 1) {
+        return false;
+      }
+    }
+    parent = field->type().get();
+  }
+  return true;
+}
+
+struct StatisticsParameter {
+  const compute::Expression::Parameter* parameter;
+  bool was_named;
+};
+
+// Canonicalize references before consulting a cache shared by scans with different
+// schemas. Keep the parameter's logical type and bound indices unchanged.
+Result<compute::Expression> StatisticsFieldRefs(
+    compute::Expression predicate, const Schema& schema,
+    std::vector<StatisticsParameter>* parameters) {
+  return compute::ModifyExpression(
+      std::move(predicate),
+      [&](compute::Expression expr) {
+        const auto* parameter = expr.parameter();
+        if (!parameter) return expr;
+        const bool was_named = parameter->ref.IsNameSequence();
+        if (!was_named) {
+          auto matches = parameter->ref.FindAll(schema);
+          if (matches.size() != 1 || !HasUnambiguousNames(matches.front(), schema)) {
+            return expr;
+          }
+          auto named = *parameter;
+          named.ref = NamesFromPath(matches.front(), schema);
+          expr = compute::Expression(std::move(named));
+          parameter = expr.parameter();
+        }
+        parameters->push_back({parameter, was_named});
+        return expr;
+      },
+      [](compute::Expression expr, compute::Expression*) { return expr; });
+}
+
 }  // namespace
 
 Result<std::vector<int>> ParquetFileFragment::FilterRowGroups(
@@ -1061,8 +1046,9 @@ Result<std::vector<compute::Expression>> ParquetFileFragment::TestRowGroups(
 
   std::vector<StatisticsParameter> parameters;
   const auto& schema = dataset_schema ? *dataset_schema : *physical_schema_;
-  ARROW_ASSIGN_OR_RAISE(predicate, StatisticsFieldRefs(std::move(predicate), schema,
-                                                       &parameters));
+  ARROW_ASSIGN_OR_RAISE(
+      predicate, StatisticsFieldRefs(std::move(predicate), schema, &parameters));
+
   static const auto kTrue = compute::literal(true);
   std::unordered_set<int> seen_columns;
   std::vector<int> columns;
@@ -1071,10 +1057,10 @@ Result<std::vector<compute::Expression>> ParquetFileFragment::TestRowGroups(
   for (const auto& [parameter, was_named] : parameters) {
     const auto& ref = parameter->ref;
     auto matches = ref.FindAll(*physical_schema_);
-    if (was_named) {
-      RETURN_NOT_OK(ref.CheckNonMultiple(matches, *physical_schema_));
+    if (matches.size() != 1) {
+      if (was_named) RETURN_NOT_OK(ref.CheckNonMultiple(matches, *physical_schema_));
+      continue;
     }
-    if (matches.size() != 1) continue;
     const auto& match = matches.front();
     if (ref.IsNested() && !HasUnambiguousNames(match, *physical_schema_)) continue;
     const SchemaField* schema_field = &manifest_->schema_fields[match[0]];
@@ -1169,11 +1155,9 @@ Result<std::optional<int64_t>> ParquetFileFragment::TryCountRows(
   if (ExpressionHasFieldRefs(predicate)) {
     ARROW_ASSIGN_OR_RAISE(auto expressions,
                           TestRowGroups(std::move(predicate), dataset_schema));
-    if (expressions.empty()) return int64_t{0};
-    DCHECK_EQ(expressions.size(), row_groups_->size());
     static const auto kTrue = compute::literal(true);
     int64_t rows = 0;
-    for (size_t i = 0; i < row_groups_->size(); i++) {
+    for (size_t i = 0; i < expressions.size(); i++) {
       // If the row group is entirely excluded, exclude it from the row count
       if (!expressions[i].IsSatisfiable()) continue;
       // Unless the row group is entirely included, bail out of fast path

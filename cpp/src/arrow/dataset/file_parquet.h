@@ -184,9 +184,7 @@ class ARROW_DS_EXPORT ParquetFileFragment : public FileFragment {
 
   /// \brief Return fragment which selects a filtered subset of this fragment's RowGroups.
   Result<std::shared_ptr<Fragment>> Subset(compute::Expression predicate);
-  /// Resolve field references using the schema against which predicate was bound.
-  /// A null schema uses the physical schema. The schema is borrowed for this
-  /// synchronous call; the fragment does not retain the pointer.
+  /// The schema follows the same rules as in SplitByRowGroup.
   Result<std::shared_ptr<Fragment>> Subset(compute::Expression predicate,
                                            const Schema* dataset_schema);
   Result<std::shared_ptr<Fragment>> Subset(std::vector<int> row_group_ids);
@@ -216,7 +214,7 @@ class ARROW_DS_EXPORT ParquetFileFragment : public FileFragment {
 
   /// Return a filtered subset of row group indices.
   Result<std::vector<int>> FilterRowGroups(compute::Expression predicate,
-                                           const Schema* dataset_schema = nullptr);
+                                           const Schema* dataset_schema);
   /// Simplify the predicate against the statistics of each row group.
   Result<std::vector<compute::Expression>> TestRowGroups(compute::Expression predicate,
                                                          const Schema* dataset_schema);
