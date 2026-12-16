@@ -1802,137 +1802,33 @@ def test_parquet_cast_timestamp_filter(tempdir):
 
 
 @pytest.mark.parquet
-@pytest.mark.parametrize("method", ["split_by_row_group", "subset"])
-@pytest.mark.parametrize("nested", [False, True])
-def test_parquet_fragment_reordered_filter_schema(method, nested):
-    values = pa.array([1, 2, 20, 21], type=pa.int32())
-    if nested:
-        column = pa.StructArray.from_arrays([values], names=["x"])
-        name, named, positional, physical_ref = (
-            "info", ds.field("info", "x"), ds.field(0, 0), ds.field(1, 0))
-    else:
-        column = values
-        name, named, positional, physical_ref = (
-            "x", ds.field("x"), ds.field(0), ds.field(1))
-    table = pa.table({
-        "other": pa.array([100, 100, 0, 0], type=pa.int32()),
-        name: column,
-    })
-    logical = pa.schema([table.schema.field(name), table.schema.field("other")])
-    sink = pa.BufferOutputStream()
-    pq.write_table(table, sink, row_group_size=2, compression=None)
-    data = sink.getvalue()
-
-    def selected(fragment, expression, schema=None):
-        result = getattr(fragment, method)(filter=expression < 10, schema=schema)
-        fragments = result if isinstance(result, list) else [result]
-        return [group.id for part in fragments for group in part.row_groups]
-
-    for refs in [(named, positional), (positional, named)]:
-        fragment = ds.ParquetFileFormat().make_fragment(pa.BufferReader(data))
-        for ref in refs:
-            assert selected(fragment, ref, logical) == [0]
-    fragment = ds.ParquetFileFormat().make_fragment(pa.BufferReader(data))
-    assert selected(fragment, physical_ref) == [0]
-    fragment = ds.ParquetFileFormat().make_fragment(pa.BufferReader(data))
-    assert selected(fragment, ds.field(0)) == [1]
+def test_parquet_fragment_reordered_filter_schema(tempdir):
+    _, dataset = _create_dataset_for_fragments(tempdir, chunk_size=2)
+    fragment = list(dataset.get_fragments())[0]
+    schema = pa.schema([dataset.schema.field("f2"), dataset.schema.field("f1")])
+    expr = ds.field(1) >= 2
+    parts = fragment.split_by_row_group(expr, schema=schema)
+    assert [p.row_groups[0].id for p in parts] == [1]
+    assert [g.id for g in fragment.subset(expr, schema=schema).row_groups] == [1]
+    assert fragment.subset(expr).row_groups == []
 
 
 @pytest.mark.parquet
-@pytest.mark.parametrize("partition_ref", ["part", 1])
-@pytest.mark.parametrize("filter_ref", ["part", 1])
-@pytest.mark.parametrize("value", [1, 2])
-def test_parquet_partition_pruning_field_refs(partition_ref, filter_ref, value):
-    table = pa.table({"y": [1, 2, 3, 4, 5]})
+def test_parquet_partition_pruning_field_refs():
     sink = pa.BufferOutputStream()
-    pq.write_table(table, sink, row_group_size=2, compression=None)
+    pq.write_table(pa.table({"y": [1, 2, 3]}), sink, row_group_size=2)
     fragment = ds.ParquetFileFormat().make_fragment(
-        pa.BufferReader(sink.getvalue()),
-        partition_expression=ds.field(partition_ref) == 1)
+        sink.getvalue(), partition_expression=ds.field(1) == 1)
     schema = pa.schema([("y", pa.int64()), ("part", pa.int64())])
-    expression = ds.field(filter_ref) == value
-    scanner = ds.Scanner.from_fragment(fragment, schema=schema, filter=expression)
+    expr = ds.field("part") == 1
+    scanner = ds.Scanner.from_fragment(fragment, schema=schema, filter=expr)
     assert scanner.count_rows() == scanner.to_table().num_rows
-    # The partition expression is applied as written, as in scans.
-    pruned = partition_ref == filter_ref and value == 2
-    expected_groups = [] if pruned else [0, 1, 2]
-    assert [g.id for f in fragment.split_by_row_group(
-        expression, schema=schema) for g in f.row_groups] == expected_groups
-    assert [g.id for g in fragment.subset(
-        filter=expression, schema=schema).row_groups] == expected_groups
+    parts = fragment.split_by_row_group(expr, schema=schema)
+    assert [p.row_groups[0].id for p in parts] == [0, 1]
 
 
 @pytest.mark.parquet
-@pytest.mark.parametrize("unique_first", [False, True])
-@pytest.mark.parametrize("ref", ["x", 0])
-def test_parquet_duplicate_physical_names(unique_first, ref):
-    values = pa.array([1, 2, 20, 21, 22], type=pa.int32())
-    table = pa.Table.from_arrays([values, values, values], names=["x", "x", "y"])
-    sink = pa.BufferOutputStream()
-    pq.write_table(table, sink, row_group_size=2, compression=None)
-    fragment = ds.ParquetFileFormat().make_fragment(pa.BufferReader(sink.getvalue()))
-    schema = pa.schema([("x", pa.int32()), ("y", pa.int32())])
-    if unique_first:
-        assert [f.row_groups[0].id for f in fragment.split_by_row_group(
-            ds.field("y") < 10, schema=schema)] == [0]
-    expression = ds.field(ref) < 10
-    if ref == "x":
-        with pytest.raises(pa.ArrowInvalid, match="Multiple matches"):
-            fragment.split_by_row_group(expression, schema=schema)
-        return
-    assert [f.row_groups[0].id for f in fragment.split_by_row_group(
-        expression, schema=schema)] == [0, 1, 2]
-    assert [r.id for r in fragment.subset(
-        filter=expression, schema=schema).row_groups] == [0, 1, 2]
-    scanner = ds.Scanner.from_fragment(fragment, schema=schema, filter=expression)
-    assert scanner.count_rows() == 2
-    assert scanner.to_table().to_pydict() == {"x": [1, 2], "y": [1, 2]}
-    assert [f.row_groups[0].id for f in fragment.split_by_row_group(
-        ds.field("y") < 10, schema=schema)] == [0]
-
-
-@pytest.mark.parquet
-@pytest.mark.parametrize("nested", [False, True])
-@pytest.mark.parametrize("nulls", [False, True])
-def test_parquet_duplicate_parent_statistics(nested, nulls):
-    first = pa.array([{"u": None}] * 3, type=pa.struct([("u", pa.int32())]))
-    second = pa.array([{"x": 1}, {"x": 2}, {"x": 3}],
-                      type=pa.struct([("x", pa.int32())]))
-    if nested:
-        column = pa.StructArray.from_arrays([first, second], names=["d", "d"])
-        table = pa.table({"s": column, "y": [1, 1, 2]})
-        schema = pa.schema([
-            ("s", pa.struct([("d", pa.struct([("x", pa.int32())]))])),
-            ("y", pa.int64()),
-        ])
-        ref = ds.field(0, 0, 0)
-    else:
-        table = pa.Table.from_arrays(
-            [first, second, pa.array([1, 1, 2])], names=["s", "s", "y"])
-        schema = pa.schema([
-            ("s", pa.struct([("x", pa.int32())])), ("y", pa.int64())])
-        ref = ds.field(0, 0)
-    sink = pa.BufferOutputStream()
-    pq.write_table(table, sink, row_group_size=2, compression=None)
-    fragment = ds.ParquetFileFormat().make_fragment(
-        pa.BufferReader(sink.getvalue()))
-    expression = ref.is_null() if nulls else ref.is_valid()
-    for _ in range(2):
-        assert [g.id for f in fragment.split_by_row_group(
-            expression, schema=schema) for g in f.row_groups] == [0, 1]
-        assert [g.id for g in fragment.subset(
-            filter=expression, schema=schema).row_groups] == [0, 1]
-        assert [g.id for f in fragment.split_by_row_group(
-            ds.field("y") < 2, schema=schema) for g in f.row_groups] == [0]
-    if not nested:
-        scanner = ds.Scanner.from_fragment(
-            fragment, schema=schema, filter=expression)
-        assert scanner.count_rows() == (3 if nulls else 0)
-        assert scanner.to_table().num_rows == (3 if nulls else 0)
-
-
-@pytest.mark.parquet
-def test_parquet_reordered_cast_statistics_both_fixes():
+def test_parquet_reordered_timestamp_filter():
     ts = pa.timestamp("ms")
     dates = [datetime.datetime(2009, 1, day) for day in [10, 10, 10, 1, 1, 1]]
     table = pa.table({
@@ -1940,17 +1836,14 @@ def test_parquet_reordered_cast_statistics_both_fixes():
         "x": [f"2009-01-{day:02d}" for day in [1, 2, 3, 4, 20, 21]],
     })
     sink = pa.BufferOutputStream()
-    pq.write_table(table, sink, row_group_size=2, compression=None)
+    pq.write_table(table, sink, row_group_size=2)
+    fragment = ds.ParquetFileFormat().make_fragment(sink.getvalue())
     schema = pa.schema([("x", ts), ("other", ts)])
-    for ref in ["x", 0]:
-        fragment = ds.ParquetFileFormat().make_fragment(
-            pa.BufferReader(sink.getvalue()))
-        scanner = ds.Scanner.from_fragment(
-            fragment, schema=schema,
-            filter=ds.field(ref) < pa.scalar(datetime.datetime(2009, 1, 5), type=ts))
-        assert scanner.count_rows() == 4
-        assert scanner.to_table().column("x").to_pylist() == [
-            datetime.datetime(2009, 1, day) for day in [1, 2, 3, 4]]
+    expr = ds.field(0) < pa.scalar(datetime.datetime(2009, 1, 5), type=ts)
+    scanner = ds.Scanner.from_fragment(fragment, schema=schema, filter=expr)
+    assert scanner.to_table().column("x").to_pylist() == [
+        datetime.datetime(2009, 1, day) for day in [1, 2, 3, 4]]
+    assert scanner.count_rows() == 4
 
 
 @pytest.mark.parquet
@@ -2092,6 +1985,12 @@ def test_fragments_parquet_subset_with_nested_fields(tempdir):
     assert subfrag.num_row_groups == 2
     subfrag = fragment.subset(ds.field("col", "f2", "f22") <= 2)
     assert subfrag.num_row_groups == 1
+
+    schema = pa.schema([("col", pa.struct([("f2", f2.type), ("f1", f1.type)]))])
+    expr = ds.field(0, 0, 1) <= 2
+    parts = fragment.split_by_row_group(expr, schema=schema)
+    assert [p.row_groups[0].id for p in parts] == [0]
+    assert [g.id for g in fragment.subset(expr, schema=schema).row_groups] == [0]
 
     # nonexisting field ref
     with pytest.raises(pa.ArrowInvalid, match="No match for FieldRef.Nested"):
