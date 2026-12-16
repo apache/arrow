@@ -19,6 +19,7 @@
 # cython: nonecheck = True
 # distutils: language = c++
 
+import atexit
 import datetime
 import decimal as _pydecimal
 try:
@@ -89,6 +90,24 @@ def set_cpu_count(int count):
     if count < 1:
         raise ValueError("CPU count must be strictly positive")
     check_status(SetCpuThreadPoolCapacity(count))
+
+
+def _wait_for_thread_pools_idle():
+    """
+    Wait for Arrow's global CPU and I/O thread pools to become idle.
+
+    Tasks still running on these pools may hold references to Python objects
+    (e.g. Python file objects or buffers) which they need to release with the
+    GIL. Once the interpreter starts finalizing, threads trying to acquire the
+    GIL are hung or terminated, which deadlocks or aborts the process at exit
+    (GH-50482). This is therefore registered as an atexit handler, as those
+    run before finalization starts.
+    """
+    with nogil:
+        libarrow_python.WaitForGlobalThreadPoolsIdle()
+
+
+atexit.register(_wait_for_thread_pools_idle)
 
 
 def is_opentelemetry_enabled() -> bool:

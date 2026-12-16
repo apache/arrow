@@ -21,6 +21,7 @@ import os
 import pathlib
 import posixpath
 import random
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -6340,3 +6341,72 @@ def test_scanner_from_substrait(dataset):
         filter=ps.BoundExpressions.from_substrait(filtering)
     ).to_table()
     assert result.to_pydict() == {'str': ['4', '4']}
+
+
+def _check_clean_exit(code, *args):
+    # Run in a subprocess, as the failures happen at interpreter exit
+    # (and would otherwise hang the test suite).
+    proc = subprocess.run([sys.executable, "-c", code, *map(str, args)],
+                          capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout == "ok\n"
+
+
+@pytest.mark.parquet
+@pytest.mark.processes
+@pytest.mark.threading
+def test_exit_after_partial_scan_through_python_filesystem(tempdir):
+    # GH-50482: a scan through Python-backed files is still running in the
+    # background at interpreter exit, which used to hang (Python 3.13+) or
+    # abort (earlier versions) the process.
+    for i in range(20):
+        pq.write_table(pa.table({"x": range(1000)}),
+                       tempdir / f"part{i}.parquet", row_group_size=100)
+    code = """if 1:
+        import sys
+        import pyarrow as pa
+        import pyarrow.dataset as ds
+        import pyarrow.fs as fs
+        from pyarrow.tests.util import ProxyHandler
+
+        class PythonFileHandler(ProxyHandler):
+            def open_input_file(self, path):
+                return pa.PythonFile(open(path, "rb"), mode="r")
+
+        filesystem = fs.PyFileSystem(PythonFileHandler(fs.LocalFileSystem()))
+        dataset = ds.dataset(sys.argv[1], filesystem=filesystem,
+                             format="parquet")
+        reader = dataset.scanner().to_reader()
+        reader.read_next_batch()
+        print("ok")
+        """
+    _check_clean_exit(code, tempdir)
+
+
+@pytest.mark.parquet
+@pytest.mark.processes
+@pytest.mark.threading
+@pytest.mark.parametrize("source", ["file", "bytesio", "bytes"])
+def test_exit_after_read_table_from_python_source(tempdir, source):
+    # GH-50482: the dataset scan behind read_table() may release Python-backed
+    # resources on a worker thread after returning, which used to hang or
+    # abort the process if that happened during interpreter finalization.
+    path = tempdir / "data.parquet"
+    pq.write_table(pa.table({"a": [f"k{n}" for n in range(10000)]}), path)
+    code = """if 1:
+        import io
+        import sys
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        path, source = sys.argv[1:]
+        with open(path, "rb") as f:
+            if source == "file":
+                pq.read_table(f)
+            elif source == "bytesio":
+                pq.read_table(io.BytesIO(f.read()))
+            else:
+                pq.read_table(pa.BufferReader(f.read()))
+        print("ok")
+        """
+    _check_clean_exit(code, path, source)

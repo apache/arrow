@@ -222,6 +222,8 @@ cdef extern from "arrow/python/api.h" namespace "arrow::py::internal" nogil:
     CResult[c_string] TzinfoToString(PyObject* pytzinfo)
     CResult[PyObject*] StringToTzinfo(c_string, c_bool)
 
+    void WaitForGlobalThreadPoolsIdle()
+
 
 cdef extern from "arrow/python/numpy_init.h" namespace "arrow::py":
     int arrow_init_numpy() except -1

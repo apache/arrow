@@ -53,8 +53,9 @@ NumPyBuffer::NumPyBuffer(PyObject* ao) : Buffer(nullptr, 0) {
 }
 
 NumPyBuffer::~NumPyBuffer() {
-  // GH-38626: destructor may be called after the Python interpreter is finalized.
-  if (Py_IsInitialized()) {
+  // GH-38626, GH-50482: destructor may be called while or after the Python
+  // interpreter is finalized, in which case the array is leaked.
+  if (arr_ != nullptr && internal::CanAcquireGIL()) {
     PyAcquireGIL lock;
     Py_XDECREF(arr_);
   }
