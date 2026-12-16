@@ -611,6 +611,25 @@ TEST_F(FixedLenStatisticsAllocationFailure, DecodedBounds) {
                               [&](auto* s) { s->SetMinMax(Value(2), Value(2)); }));
 }
 
+// After Reset(), a new bound can point into the buffer of a former one, which copying
+// the other new bound must not overwrite before reading it
+TEST(FixedLenStatistics, NewBoundPointingIntoFormerBound) {
+  NodePtr node = PrimitiveNode::Make("value", Repetition::OPTIONAL,
+                                     Type::FIXED_LEN_BYTE_ARRAY, ConvertedType::NONE, 4);
+  ColumnDescriptor descr(node, 1, 0);
+  auto stats = MakeStatistics<FLBAType>(&descr);
+  const std::string zeros(4, '\0');
+  const std::string ones(4, '\1');
+  const std::string threes(4, '\3');
+  stats->SetMinMax(FLBAFromString(ones), FLBAFromString(threes));
+  const FLBA former_min = stats->min();
+  stats->Reset();
+  // The new maximum is the former minimum, in the buffer of the minimum
+  stats->SetMinMax(FLBAFromString(zeros), former_min);
+  ASSERT_EQ(stats->EncodeMin(), zeros);
+  ASSERT_EQ(stats->EncodeMax(), ones);
+}
+
 // An array that the statistics reject is not counted
 TEST(FixedLenStatistics, UpdateWithArrayOfWrongWidth) {
   NodePtr node = PrimitiveNode::Make("value", Repetition::OPTIONAL,
