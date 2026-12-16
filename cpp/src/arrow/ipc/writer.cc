@@ -21,7 +21,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <functional>
 #include <iomanip>
 #include <limits>
 #include <memory>
@@ -190,40 +189,6 @@ size_t HashArrayBuffers(const ArrayData& data) {
   return h;
 }
 
-size_t CountDictFields(const DataType& type, size_t limit) {
-  const DataType* resolved = &type;
-  if (resolved->id() == Type::EXTENSION) {
-    resolved = checked_cast<const ExtensionType&>(*resolved).storage_type().get();
-  }
-  size_t count = 0;
-  const DataType* container = resolved;
-  if (resolved->id() == Type::DICTIONARY) {
-    count = 1;
-    if (count >= limit) {
-      return count;
-    }
-    container = checked_cast<const DictionaryType&>(*resolved).value_type().get();
-  }
-  for (int i = 0; i < container->num_fields(); ++i) {
-    count += CountDictFields(*container->field(i)->type(), limit - count);
-    if (count >= limit) {
-      return count;
-    }
-  }
-  return count;
-}
-
-bool HasMultipleDictFields(const Schema& schema) {
-  size_t count = 0;
-  for (int col = 0; col < schema.num_fields(); ++col) {
-    count += CountDictFields(*schema.field(col)->type(), 2 - count);
-    if (count >= 2) {
-      return true;
-    }
-  }
-  return false;
-}
-
 struct DedupDictField {
   std::vector<int> path;
   std::shared_ptr<DataType> value_type;
@@ -349,18 +314,6 @@ struct DedupMapperBuilder {
     return subtree_consistent;
   }
 
-  void InspectBatch(const RecordBatch& batch) {
-    for (size_t i = 0; i < top_nodes.size();) {
-      const auto [col, node_idx] = top_nodes[i];
-      if (!InspectNode(node_idx, *batch.column_data(col))) {
-        top_nodes[i] = top_nodes.back();
-        top_nodes.pop_back();
-      } else {
-        ++i;
-      }
-    }
-  }
-
   Result<DictionaryFieldMapper> Finish() {
     DictionaryFieldMapper mapper;
     std::vector<int64_t> assigned_ids(fields.size(), -1);
@@ -380,11 +333,9 @@ struct DedupMapperBuilder {
       }
 
       std::vector<int64_t> child_ids;
-      if (!entry.nested_children.empty()) {
-        child_ids.reserve(entry.nested_children.size());
-        for (size_t child_idx : entry.nested_children) {
-          child_ids.push_back(assigned_ids[child_idx]);
-        }
+      child_ids.reserve(entry.nested_children.size());
+      for (size_t child_idx : entry.nested_children) {
+        child_ids.push_back(assigned_ids[child_idx]);
       }
 
       size_t bucket_key = HashArrayBuffers(*entry.dictionary);
@@ -444,28 +395,33 @@ Result<DictionaryFieldMapper> BuildDeduplicatedMapper(const RecordBatch& batch) 
   if (!builder.Init(*batch.schema())) {
     return DictionaryFieldMapper(*batch.schema());
   }
-  builder.InspectBatch(batch);
-  if (builder.consistent_fields < 2) {
-    return DictionaryFieldMapper(*batch.schema());
+  for (const auto& [col, node_idx] : builder.top_nodes) {
+    builder.InspectNode(node_idx, *batch.column_data(col));
   }
   return builder.Finish();
 }
 
 Result<DictionaryFieldMapper> BuildDeduplicatedMapper(const RecordBatchVector& batches) {
   const auto& schema = *batches[0]->schema();
-  if (!HasMultipleDictFields(schema)) {
-    return DictionaryFieldMapper(schema);
-  }
   DedupMapperBuilder builder;
   if (!builder.Init(schema)) {
     return DictionaryFieldMapper(schema);
   }
   for (const auto& batch : batches) {
-    if (batch->schema()->Equals(schema, false)) {
-      builder.InspectBatch(*batch);
-      if (builder.consistent_fields < 2 || builder.top_nodes.empty()) {
-        return DictionaryFieldMapper(schema);
+    if (!batch->schema()->Equals(schema, false)) {
+      continue;
+    }
+    for (size_t i = 0; i < builder.top_nodes.size();) {
+      const auto [col, node_idx] = builder.top_nodes[i];
+      if (!builder.InspectNode(node_idx, *batch->column_data(col))) {
+        builder.top_nodes[i] = builder.top_nodes.back();
+        builder.top_nodes.pop_back();
+      } else {
+        ++i;
       }
+    }
+    if (builder.consistent_fields < 2) {
+      return DictionaryFieldMapper(schema);
     }
   }
   return builder.Finish();

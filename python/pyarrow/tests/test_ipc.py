@@ -710,6 +710,30 @@ def test_deduplicate_dictionaries(format_fixture):
     shared_dict = pa.array([f"CCY_{i}" for i in range(50)])
     distinct_copy = pa.array([f"CCY_{i}" for i in range(50)])
     other_dict = pa.array(["AAPL", "MSFT"])
+    open_fn = pa.ipc.open_file if format_fixture.is_file else pa.ipc.open_stream
+
+    def roundtrip_and_check(obj, expected_dict_batches, *, write_batch=False,
+                            compare_unified=False):
+        sink = pa.BufferOutputStream()
+        with format_fixture._get_writer(sink, obj.schema) as writer:
+            if write_batch:
+                writer.write_batch(obj)
+            else:
+                writer.write_table(obj)
+            assert writer.stats.num_dictionary_batches == expected_dict_batches
+        buf = sink.getvalue()
+        with open_fn(buf) as reader:
+            out = reader.read_all()
+            out.validate(full=True)
+            assert reader.stats.num_dictionary_batches == expected_dict_batches
+            if compare_unified:
+                assert out.combine_chunks().equals(
+                    obj.unify_dictionaries().combine_chunks())
+            elif write_batch:
+                assert out.equals(pa.Table.from_batches([obj]))
+            else:
+                assert out.equals(obj)
+        return buf
 
     u0 = pa.DictionaryArray.from_arrays(pa.array([0, 1, None], pa.int32()), shared_dict)
     u1 = pa.DictionaryArray.from_arrays(pa.array([2, 3], pa.int8()), shared_dict)
@@ -725,30 +749,11 @@ def test_deduplicate_dictionaries(format_fixture):
     )
     table = pa.table({"top": top_col, "trades": union_arr})
 
-    sink_raw = pa.BufferOutputStream()
-    with format_fixture._get_writer(sink_raw, table.schema) as writer:
-        writer.write_table(table)
-        raw_stats = writer.stats
-    assert raw_stats.num_dictionary_batches == 4
-    raw_buf = sink_raw.getvalue()
+    raw_buf = roundtrip_and_check(table, 4)
 
     format_fixture.options = pa.ipc.IpcWriteOptions(deduplicate_dictionaries=True)
-    sink_dedup = pa.BufferOutputStream()
-    with format_fixture._get_writer(sink_dedup, table.schema) as writer:
-        writer.write_table(table)
-        dedup_stats = writer.stats
-    assert dedup_stats.num_dictionary_batches == 2
-    dedup_buf = sink_dedup.getvalue()
+    dedup_buf = roundtrip_and_check(table, 2)
     assert dedup_buf.size < raw_buf.size
-
-    if format_fixture.is_file:
-        reader = pa.ipc.open_file(dedup_buf)
-    else:
-        reader = pa.ipc.open_stream(dedup_buf)
-    roundtrip = reader.read_all()
-    roundtrip.validate(full=True)
-    assert roundtrip.equals(table)
-    assert reader.stats.num_dictionary_batches == 2
 
     alias_dict = pa.Array.from_buffers(
         pa.utf8(), len(shared_dict), shared_dict.buffers()
@@ -759,14 +764,7 @@ def test_deduplicate_dictionaries(format_fixture):
         "b": pa.DictionaryArray.from_arrays(
             pa.array([1, 0], pa.int8()), alias_dict),
     })
-    sink_alias = pa.BufferOutputStream()
-    with format_fixture._get_writer(sink_alias, t_alias.schema) as writer:
-        writer.write_table(t_alias)
-        assert writer.stats.num_dictionary_batches == 1
-    open_fn = pa.ipc.open_file if format_fixture.is_file else pa.ipc.open_stream
-    with open_fn(sink_alias.getvalue()) as reader:
-        assert reader.read_all().equals(t_alias)
-        assert reader.stats.num_dictionary_batches == 1
+    roundtrip_and_check(t_alias, 1)
 
     t_copy = pa.table({
         "a": pa.DictionaryArray.from_arrays(
@@ -774,13 +772,7 @@ def test_deduplicate_dictionaries(format_fixture):
         "b": pa.DictionaryArray.from_arrays(
             pa.array([1, 0], pa.int8()), distinct_copy),
     })
-    sink_copy = pa.BufferOutputStream()
-    with format_fixture._get_writer(sink_copy, t_copy.schema) as writer:
-        writer.write_table(t_copy)
-        assert writer.stats.num_dictionary_batches == 2
-    with open_fn(sink_copy.getvalue()) as reader:
-        assert reader.read_all().equals(t_copy)
-        assert reader.stats.num_dictionary_batches == 2
+    roundtrip_and_check(t_copy, 2)
 
     distinct_values = pa.array([f"ALT_{i}" for i in range(50)])
     t_diff = pa.table({
@@ -789,23 +781,10 @@ def test_deduplicate_dictionaries(format_fixture):
         "b": pa.DictionaryArray.from_arrays(
             pa.array([1, 0], pa.int8()), distinct_values),
     })
-    sink_diff = pa.BufferOutputStream()
-    with format_fixture._get_writer(sink_diff, t_diff.schema) as writer:
-        writer.write_table(t_diff)
-        assert writer.stats.num_dictionary_batches == 2
-    with open_fn(sink_diff.getvalue()) as reader:
-        assert reader.read_all().equals(t_diff)
-        assert reader.stats.num_dictionary_batches == 2
+    roundtrip_and_check(t_diff, 2)
 
     if format_fixture.is_file:
-        batch = table.to_batches()[0]
-        sink_batch = pa.BufferOutputStream()
-        with format_fixture._get_writer(sink_batch, batch.schema) as writer:
-            writer.write_batch(batch)
-            assert writer.stats.num_dictionary_batches == 2
-        with pa.ipc.open_file(sink_batch.getvalue()) as reader:
-            assert reader.read_all().equals(table)
-            assert reader.stats.num_dictionary_batches == 2
+        roundtrip_and_check(table.to_batches()[0], 2, write_batch=True)
 
         c0_chunks = pa.chunked_array([
             pa.DictionaryArray.from_arrays(
@@ -822,15 +801,7 @@ def test_deduplicate_dictionaries(format_fixture):
         format_fixture.options = pa.ipc.IpcWriteOptions(
             unify_dictionaries=True, deduplicate_dictionaries=True
         )
-        sink_unified = pa.BufferOutputStream()
-        with format_fixture._get_writer(sink_unified, t_unified.schema) as writer:
-            writer.write_table(t_unified)
-            assert writer.stats.num_dictionary_batches == 2
-        with pa.ipc.open_file(sink_unified.getvalue()) as reader:
-            rt_u = reader.read_all()
-            assert rt_u.combine_chunks().equals(
-                t_unified.unify_dictionaries().combine_chunks())
-            assert reader.stats.num_dictionary_batches == 2
+        roundtrip_and_check(t_unified, 2, compare_unified=True)
 
 
 def test_envvar_set_legacy_ipc_format():
