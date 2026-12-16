@@ -1994,16 +1994,17 @@ TEST(Expression, SimplifyWithGuarantee) {
 }
 
 TEST(Expression, SimplifyWithValidityGuarantee) {
-  auto nan_is_null = is_null(field_ref("f64"), /*nan_is_null=*/true);
-  Simplify{nan_is_null}.WithGuarantee(is_valid(field_ref("f64"))).Expect(nan_is_null);
+  auto f64 = field_ref("f64");
+  Simplify{is_null(f64, /*nan_is_null=*/true)}
+      .WithGuarantee(is_valid(f64))
+      .ExpectUnchanged();
   Simplify{is_null(field_ref("i32"), /*nan_is_null=*/true)}
       .WithGuarantee(is_valid(field_ref("i32")))
-      .Expect(literal(false));
-  Simplify{call("is_null", {field_ref("f64")})}
-      .WithGuarantee(is_valid(field_ref("f64")))
-      .Expect(literal(false));
-  auto random = call("random", {}, RandomOptions::FromSeed(7));
-  Simplify{random}.WithGuarantee(is_valid(field_ref("f64"))).Expect(random);
+      .Expect(false);
+  Simplify{call("is_null", {f64})}.WithGuarantee(is_valid(f64)).Expect(false);
+  Simplify{call("random", {}, RandomOptions::FromSeed(7))}
+      .WithGuarantee(is_valid(f64))
+      .ExpectUnchanged();
 
   Simplify{is_null(field_ref("i32"))}
       .WithGuarantee(is_null(field_ref("i32")))
