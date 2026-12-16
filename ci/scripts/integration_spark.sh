@@ -42,14 +42,13 @@ pushd "${spark_dir}"
   echo "Building Spark ${spark_version}"
 
   # Build Spark only
-  build/mvn -B -DskipTests package
+  build/mvn -B -DskipTests -Phive package
 
   # Run pyarrow related Python tests only
-  # "pyspark.sql.tests.arrow.test_arrow_grouped_map" and
-  # "pyspark.sql.tests.arrow.test_arrow_cogrouped_map" currently fail.
-  # See: https://github.com/apache/arrow/issues/44986
   spark_python_tests=(
     "pyspark.sql.tests.arrow.test_arrow"
+    "pyspark.sql.tests.arrow.test_arrow_cogrouped_map"
+    "pyspark.sql.tests.arrow.test_arrow_grouped_map"
     "pyspark.sql.tests.arrow.test_arrow_map"
     "pyspark.sql.tests.arrow.test_arrow_python_udf")
 

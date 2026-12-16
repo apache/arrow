@@ -145,6 +145,8 @@ def test_type_for_alias():
         ('duration[ms]', pa.duration('ms')),
         ('duration[us]', pa.duration('us')),
         ('duration[ns]', pa.duration('ns')),
+        ('month_interval', pa.month_interval()),
+        ('day_time_interval', pa.day_time_interval()),
         ('month_day_nano_interval', pa.month_day_nano_interval()),
     ]
 

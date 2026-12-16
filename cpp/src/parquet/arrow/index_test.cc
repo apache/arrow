@@ -572,6 +572,12 @@ TEST_F(ParquetBloomFilterRoundTripTest, SimpleRoundTrip) {
            test->template VerifyBloomFilterAcrossRowGroups<::arrow::StringViewType>(
                col, kNumRowGroups, kRowGroupRowCount, kNumBFColumns, /*col_idx=*/1);
          }});
+    test_cases.push_back(
+        {::arrow::fixed_size_binary(1), use_dict,
+         [&](auto* test, auto& col, auto& counts) {
+           test->template VerifyBloomFilterAcrossRowGroups<::arrow::FixedSizeBinaryType>(
+               col, kNumRowGroups, kRowGroupRowCount, kNumBFColumns, /*col_idx=*/1);
+         }});
   }
 
   for (const auto& test_case : test_cases) {
@@ -593,7 +599,7 @@ TEST_F(ParquetBloomFilterRoundTripTest, SimpleRoundTrip) {
     } else {
       // Both write and verify use the same non-dictionary schema
       table = ::arrow::TableFromJSON(schema, json_contents);
-      WriteFile(writer_properties, ::arrow::TableFromJSON(schema, json_contents));
+      WriteFile(writer_properties, table);
     }
 
     ReadBloomFilters(kNumRowGroups);

@@ -78,7 +78,8 @@ jobs:
   check-enabled:
     # Check whether the CI builds in this workflow need to be run
     needs: check-labels
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
     outputs:
       is_enabled: ${{ steps.set_enabled.outputs.is_enabled }}
     steps:
@@ -578,23 +579,39 @@ jobs:
           submodules: recursive
       - name: Install Dependencies
         run: |
-          brew bundle --file=cpp/Brewfile
+          if [ "${{ matrix.architecture }}" = "AMD64" ]; then
+            # Homebrew 7 has no macOS x86_64 bottles, so cpp/Brewfile
+            # would build most formulae (llvm, grpc, ...) from source.
+            # Dependencies are BUNDLED and the runner image already
+            # provides OpenSSL, CMake and Ninja, so only install what
+            # is missing.
+            brew install libiodbc
+            sudo ci/scripts/install_ccache.sh 4.14.4 /usr/local
+          else
+            brew bundle --file=cpp/Brewfile
 
-          # We want to use bundled RE2 for static linking. If
-          # Homebrew's RE2 is installed, its header file may be used.
-          # We uninstall Homebrew's RE2 to ensure using bundled RE2.
-          brew uninstall grpc || : # gRPC depends on RE2
-          brew uninstall grpc@1.54 || : # gRPC 1.54 may be installed too
-          brew uninstall re2
+            # We want to use bundled RE2 for static linking. If
+            # Homebrew's RE2 is installed, its header file may be used.
+            # We uninstall Homebrew's RE2 to ensure using bundled RE2.
+            brew uninstall grpc || : # gRPC depends on RE2
+            brew uninstall grpc@1.54 || : # gRPC 1.54 may be installed too
+            brew uninstall re2
 
-          # We want to use bundled Protobuf for static linking. If
-          # Homebrew's Protobuf is installed, its library file may be
-          # used on test  We uninstall Homebrew's Protobuf to ensure using
-          # bundled Protobuf.
-          brew uninstall protobuf
+            # We want to use bundled Protobuf for static linking. If
+            # Homebrew's Protobuf is installed, its library file may be
+            # used on test  We uninstall Homebrew's Protobuf to ensure using
+            # bundled Protobuf.
+            brew uninstall protobuf
 
-          # We want to use bundled Boost for static linking.
-          brew uninstall boost
+            # We want to use bundled Boost for static linking.
+            brew uninstall boost
+          fi
+
+          # We want to use bundled simdjson. Homebrew's simdjson is
+          # installed as a dependency of node and its headers in
+          # /usr/local/include are picked up instead of the bundled
+          # ones on Intel macOS, which mixes simdjson versions.
+          brew uninstall --ignore-dependencies simdjson || :
       - name: Setup ccache
         run: |
           ci/scripts/ccache_setup.sh
@@ -621,6 +638,12 @@ jobs:
           LIBIODBC_DIR="$(brew --cellar libiodbc)/$(brew list --versions libiodbc | awk '{print $2}')"
           ODBC_INCLUDE_DIR=$LIBIODBC_DIR/include
           export ARROW_CMAKE_ARGS="-DODBC_INCLUDE_DIR=$ODBC_INCLUDE_DIR"
+          if [ "${{ matrix.architecture }}" = "AMD64" ]; then
+            # /usr/local/include is the default include path on Intel and
+            # has OpenSSL 3 headers. Use the openssl@3 keg so headers and
+            # libraries match: OpenSSL 4 removed the ENGINE API.
+            ARROW_CMAKE_ARGS="$ARROW_CMAKE_ARGS -DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3)"
+          fi
           export CXXFLAGS="$CXXFLAGS -I$ODBC_INCLUDE_DIR"
           ci/scripts/cpp_build.sh $(pwd) $(pwd)/build
       - name: Save ccache
@@ -709,7 +732,7 @@ jobs:
           # that works on ARM64 and AMD64.
           pkgutil --expand-full "${pkg_path}" expanded
 
-          # The unversioned name libarrow_flight_sql_odbc.dylib is a symlink 
+          # The unversioned name libarrow_flight_sql_odbc.dylib is a symlink
           # to the versioned dylib that the
           # install name (@rpath/libarrow_flight_sql_odbc.<SOVERSION>.dylib)
           # resolves to. Run lipo on the real file so the symlinks stay intact.
@@ -721,7 +744,7 @@ jobs:
             -output "${dylib_path}"
 
           # Verify every dylib (including the symlinks) is universal before re-packaging.
-          # Check one architecture at a time with `lipo -archs`, 
+          # Check one architecture at a time with `lipo -archs`,
           # as macOS 27 support only one architecture search at a time.
           for lib in "${lib_dir}"/libarrow_flight_sql_odbc*.dylib; do
             dylib_archs="$(lipo -archs "${lib}")"

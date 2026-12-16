@@ -41,8 +41,8 @@ def test_array() -> None:
     check(assert_type(arr.null_count, int), int)
     check(assert_type(len(arr), int), int)
     check(assert_type(arr.to_pylist(), list[Any]), list)
-    # Scalars aren't annotated yet, so indexing returns Any, slice keeps the subclass
-    check(assert_type(arr[0], Any), pa.Int64Scalar)
+    # Indexing returns a Scalar, slice keeps the subclass
+    check(assert_type(arr[0], pa.Scalar), pa.Int64Scalar)
     check(assert_type(arr[1:], pa.Int64Array), pa.Int64Array)
 
     # Methods returning the same kind of array keep the subclass.
@@ -77,6 +77,16 @@ def test_array() -> None:
     bool_mask = cast(pa.BooleanArray, pa.array([True, False, True]))
     check(assert_type(arr.filter(bool_mask), pa.Int64Array), pa.Int64Array)
 
+    chunked = pa.chunked_array([[0, 1, 2]])
+    check(assert_type(arr.take(chunked), pa.ChunkedArray), pa.ChunkedArray)
+    check(assert_type(arr.fill_null(chunked), pa.ChunkedArray), pa.ChunkedArray)
+    # Object-typed fill value can be ChunkedArray.
+    unknown = cast(object, 0)
+    check(assert_type(arr.fill_null(unknown), pa.Int64Array | pa.ChunkedArray),
+          pa.Int64Array)
+    chunked_mask = pa.chunked_array([[True, False, True]])
+    check(assert_type(arr.filter(chunked_mask), pa.ChunkedArray), pa.ChunkedArray)
+
 
 def test_array_constructors() -> None:
     check(assert_type(pa.array([1, 2]), pa.Array), pa.Int64Array)
@@ -89,8 +99,9 @@ def test_array_constructors() -> None:
 
     if TYPE_CHECKING:
         pa.array([1, 2], mask=[True, None])  # type: ignore[list-item]
-        # TODO: when scalars get stubs
-        # pa.array([1, 2], mask=pa.chunked_array([[True, False]]))
+        # Chunked arrays aren't accepted as a mask
+        chunked_mask = pa.chunked_array([[True, False]])
+        pa.array([1, 2], mask=chunked_mask)  # type: ignore[arg-type]
 
 
 def test_array_operators() -> None:
@@ -100,6 +111,7 @@ def test_array_operators() -> None:
     check(assert_type(abs(arr), pa.Array), pa.Int64Array)
     check(assert_type(-arr, pa.Array), pa.Int64Array)
     check(assert_type(arr + 1, pa.Array), pa.Int64Array)
+    check(assert_type(arr + pa.scalar(1), pa.Array), pa.Int64Array)
     check(assert_type(arr + chunked, pa.ChunkedArray), pa.ChunkedArray)
     check(assert_type(arr & 1, pa.Array), pa.Int64Array)
     check(assert_type(arr & chunked, pa.ChunkedArray), pa.ChunkedArray)
@@ -114,7 +126,7 @@ def test_array_numpy() -> None:
     import numpy as np
 
     arr = cast(pa.Int64Array, pa.array([1, 2]))
-    check(assert_type(arr[np.int64(0)], Any), pa.Int64Scalar)
+    check(assert_type(arr[np.int64(0)], pa.Scalar), pa.Int64Scalar)
     check(assert_type(pa.infer_type(np.array([1])), pa.DataType), pa.DataType)
     offsets = np.array([0, 1, 2], dtype="int32")
     check(assert_type(pa.ListArray.from_arrays(offsets, [1, 2]), pa.ListArray),
@@ -272,8 +284,8 @@ def test_chunked_array() -> None:
     check(assert_type(chunked.type, pa.DataType), pa.DataType)
     check(assert_type(chunked.num_chunks, int), int)
     check(assert_type(chunked.chunk(0), pa.Array), pa.Int64Array)
-    # Scalars aren't annotated yet, so indexing returns Any, slice keeps ChunkedArray
-    check(assert_type(chunked[0], Any), pa.Int64Scalar)
+    # Indexing returns a Scalar, slice keeps ChunkedArray
+    check(assert_type(chunked[0], pa.Scalar), pa.Int64Scalar)
     check(assert_type(chunked[1:], pa.ChunkedArray), pa.ChunkedArray)
     check(assert_type(chunked.chunks, list[pa.Array]), list)
     check(assert_type(chunked.combine_chunks(), pa.Array), pa.Int64Array)
@@ -296,7 +308,7 @@ def test_invalid_usage() -> None:
         # Arrays define __eq__ but not __hash__, hence unhashable at runtime
         _: Hashable = arr  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
         arr.sort(null_placement="first")  # type: ignore[arg-type]
-        arr.filter([True], null_selection_behavior="keep")  # type: ignore[arg-type]
+        arr.filter([True], null_selection_behavior="keep")  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
         arr.dictionary_encode("drop")  # type: ignore[arg-type]
         arr.to_pylist(maps_as_pydicts="loose")  # type: ignore[arg-type]
         # Generators aren't accepted, only Sequences

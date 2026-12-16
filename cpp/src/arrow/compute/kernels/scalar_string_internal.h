@@ -381,7 +381,7 @@ struct StringSplitExec {
       if (max_splits > -1) {
         parts.reserve(max_splits + 1);
       }
-      while (max_splits != 0) {
+      while (max_splits != 0 && i > begin) {
         const uint8_t *separator_begin, *separator_end;
         // find with whatever algo the part we will 'cut out'
         if (finder->FindReverse(begin, i, &separator_begin, &separator_end, options)) {
