@@ -65,10 +65,6 @@ pyarrow\._compute\.(RegisterUdf|SUPPORTED_INPUT_ARR_TYPES)
 # Modules that aren't part of the API.
 pyarrow\.(benchmark|conftest|jvm|vendored)(\..+)?
 
-# The runtime override drops the missing_dir_ok default of FileSystemHandler;
-# the stub keeps it, as an override can't remove a default.
-pyarrow\.tests\.util\.ProxyHandler\.delete_dir_contents
-
 # Python adds reflected operator slots for __add__ etc., but they raise
 # TypeError at runtime.
 pyarrow\.(__lib\.(array\.Array|scalar\.Scalar)|_compute\.Expression)\.__r[a-z]+__
