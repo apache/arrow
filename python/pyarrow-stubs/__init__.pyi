@@ -331,7 +331,7 @@ from pyarrow.ipc import (
 
 # pyarrow/__init__.py imports pyarrow.lib._NULL as NULL
 NULL: NullScalar
-__version__: str | None
+__version__: str
 
 def show_versions() -> None: ...
 def show_info() -> None: ...
