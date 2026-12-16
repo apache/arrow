@@ -78,29 +78,18 @@ if [ -f "${ARROW_SOURCE_HOME}/ci/scripts/r_install_system_dependencies.sh" ]; th
 fi
 
 # Install rsync for bundling cpp source and curl to make sure it is installed on all images,
-# cmake is now a listed sys req.
+# cmake is now a listed sys req. patch is needed by r/tools/trim/boost.sh.
+# TODO: Remove patch once we use a Boost release that includes
+# https://github.com/boostorg/locale/pull/273
 if [ "$PACKAGE_MANAGER" = "apk" ]; then
-  "$PACKAGE_MANAGER" add rsync cmake curl
+  "$PACKAGE_MANAGER" add rsync cmake curl patch
 else
-  "$PACKAGE_MANAGER" install -y rsync cmake curl
+  "$PACKAGE_MANAGER" install -y rsync cmake curl patch
 fi
 
-
-# Update clang version to latest available.
-# The rhub/ubuntu-clang image ships clang-15 but CRAN's debian-clang now uses
-# clang 22. Install clang-22 from LLVM's apt repos to match.
-if [ "$R_UPDATE_CLANG" = true ]; then
-  apt-get update -y --allow-releaseinfo-change
-  apt-get install -y gnupg
-  curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor -o /etc/apt/trusted.gpg.d/llvm.gpg
-  echo "deb https://apt.llvm.org/jammy/ llvm-toolchain-jammy-22 main" > /etc/apt/sources.list.d/llvm22.list
-  apt-get update -y --allow-releaseinfo-change
-  apt-get install -y clang-22 lld-22
-  # The rhub image hardcodes clang-15/clang++-15 in R's Makeconf, so installing
-  # clang-22 alone isn't enough: point R at the new compilers.
-  sed -i 's/clang++-15/clang++-22/g; s/clang-15/clang-22/g' "$(R RHOME)/etc/Makeconf"
-  echo "R is now using CC=$(R CMD config CC) CXX=$(R CMD config CXX)"
-  clang-22 --version
+# Newer Debian/Ubuntu require tzdata-legacy for our tests, install it if available.
+if [ "$PACKAGE_MANAGER" = "apt-get" ] && apt-cache show tzdata-legacy > /dev/null 2>&1; then
+  apt-get install -y tzdata-legacy
 fi
 
 # Workaround for html help install failure; see https://github.com/r-lib/devtools/issues/2084#issuecomment-530912786

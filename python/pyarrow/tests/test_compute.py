@@ -137,9 +137,6 @@ def test_exported_option_classes():
                                       param.VAR_KEYWORD)
 
 
-@pytest.mark.filterwarnings(
-    "ignore:pyarrow.CumulativeSumOptions is deprecated as of 14.0"
-)
 def test_option_class_equality(request):
     options = [
         pc.ArraySortOptions(),
@@ -226,12 +223,7 @@ def test_option_class_equality(request):
         buf = option.serialize()
         deserialized = pc.FunctionOptions.deserialize(buf)
         assert option == deserialized
-        # TODO remove the check under the if statement and the filterwarnings
-        # mark when the deprecated class CumulativeSumOptions is removed.
-        if repr(option).startswith("CumulativeSumOptions"):
-            assert repr(deserialized).startswith("CumulativeOptions")
-        else:
-            assert repr(option) == repr(deserialized)
+        assert repr(option) == repr(deserialized)
     for option1, option2 in zip(options, options[1:]):
         assert option1 != option2
 
@@ -249,6 +241,33 @@ def test_function_options_deserialize_rejects_non_buffers(value):
 def test_list_functions():
     assert len(pc.list_functions()) > 10
     assert "add" in pc.list_functions()
+
+
+def test_call_tabular_function_rejects_invalid_registry():
+    # Pass a minimal valid args (an empty list) rather than None, so this test
+    # fails only on registry validation and not on how args is handled.
+    with pytest.raises(TypeError,
+                       match="func_registry must be a FunctionRegistry"):
+        pc.call_tabular_function("", [], 1)
+
+
+@pytest.mark.parametrize("register_function", [
+    pc.register_scalar_function,
+    pc.register_vector_function,
+    pc.register_aggregate_function,
+    pc.register_tabular_function,
+])
+def test_register_function_rejects_invalid_registry(register_function):
+    with pytest.raises(TypeError,
+                       match="func_registry must be a FunctionRegistry"):
+        register_function(
+            func=lambda context: None,
+            function_name="invalid_registry",
+            function_doc={"summary": "", "description": ""},
+            in_types={},
+            out_type=pa.struct([]),
+            func_registry=1,
+        )
 
 
 def _check_get_function(name, expected_func_cls, expected_ker_cls,
@@ -1949,6 +1968,18 @@ def test_arithmetic_multiply():
     assert result.equals(expected)
 
 
+def test_arithmetic_remainder_modulo():
+    left = pa.array([7, -7, 7, -7, None])
+    right = pa.array([3, 3, -3, -3, 3])
+    expected_remainder = [1, -1, 1, -1, None]
+    expected_modulo = [1, 2, -2, -1, None]
+
+    assert pc.remainder(left, right).to_pylist() == expected_remainder
+    assert pc.remainder_checked(left, right).to_pylist() == expected_remainder
+    assert pc.modulo(left, right).to_pylist() == expected_modulo
+    assert pc.modulo_checked(left, right).to_pylist() == expected_modulo
+
+
 @pytest.mark.parametrize("ty", ["round", "round_to_multiple"])
 def test_round_to_integer(ty):
     if ty == "round":
@@ -2644,8 +2675,8 @@ def _check_datetime_components(timestamps, timezone=None):
     year = ts.dt.year.astype("int64")
     month = ts.dt.month.astype("int64")
     day = ts.dt.day.astype("int64")
-    dayofweek = ts.dt.dayofweek.astype("int64")
-    dayofyear = ts.dt.dayofyear.astype("int64")
+    dayofweek = ts.dt.day_of_week.astype("int64")
+    dayofyear = ts.dt.day_of_year.astype("int64")
     quarter = ts.dt.quarter.astype("int64")
     hour = ts.dt.hour.astype("int64")
     minute = ts.dt.minute.astype("int64")
@@ -2968,7 +2999,7 @@ def test_round_temporal(unit):
     if sys.platform == "win32":
         timestamps = timestamps[:3] + timestamps[5:]
 
-    ts = pd.Series([pd.Timestamp(x, unit="ns") for x in timestamps])
+    ts = pd.Series([pd.Timestamp(x).as_unit("ns") for x in timestamps])
     _check_temporal_rounding(ts, values, unit)
 
     timezones = ["Asia/Kolkata", "America/New_York", "Etc/GMT-4", "Etc/GMT+4",
@@ -2977,6 +3008,12 @@ def test_round_temporal(unit):
     for timezone in timezones:
         ts_zoned = ts.dt.tz_localize("UTC").dt.tz_convert(timezone)
         _check_temporal_rounding(ts_zoned, values, unit)
+
+    for fn in (pc.ceil_temporal, pc.floor_temporal, pc.round_temporal):
+        for multiple in (0, -1):
+            with pytest.raises(pa.ArrowInvalid,
+                               match="Rounding multiple must be positive"):
+                fn(pa.array(ts), multiple=multiple, unit=unit)
 
 
 @pytest.mark.parametrize(
@@ -3245,6 +3282,65 @@ def test_select_k_table():
     with pytest.raises(ValueError,
                        match="Invalid sort key column: No match for.*unknown"):
         pc.select_k_unstable(table, k=k, sort_keys=[("unknown", "ascending", "at_end")])
+
+
+def test_top_k_bottom_k():
+    arr = pa.array([1, 2, None, 0])
+    table = pa.table({"a": [1, 2, None], "b": [None, 0, 1]})
+
+    # null_placements defaults to "at_end" for every key
+    assert pc.top_k_unstable(table, k=2, sort_keys=["a"]).to_pylist() == [1, 0]
+    assert pc.bottom_k_unstable(
+        table, k=2, sort_keys=("a", "b")).to_pylist() == [0, 1]
+
+    # field references are accepted as sort keys
+    assert pc.top_k_unstable(
+        table, k=2, sort_keys=[pc.field("a")]).to_pylist() == [1, 0]
+    assert pc.bottom_k_unstable(
+        table, k=2, sort_keys=[pc.field("a"), pc.field("b")]).to_pylist() == [0, 1]
+
+    # null_placements is applied per key
+    tied = pa.table({"a": [1, None, 0, 0], "b": [1, 0, None, 1]})
+    assert pc.top_k_unstable(
+        tied, k=2, sort_keys=["a", "b"],
+        null_placements=["at_end", "at_start"]).to_pylist() == [0, 2]
+    assert pc.bottom_k_unstable(
+        tied, k=2, sort_keys=["a", "b"],
+        null_placements=["at_end", "at_start"]).to_pylist() == [2, 3]
+
+    # null_placements "at_start" is not ignored for array input
+    assert pc.top_k_unstable(arr, k=2, null_placements=[
+                             "at_start"]).to_pylist() == [2, 1]
+    assert pc.bottom_k_unstable(arr, k=2, null_placements=[
+                                "at_start"]).to_pylist() == [2, 3]
+
+    # lists are supported
+    assert pc.top_k_unstable([1, 2, None, 0], k=2).to_pylist() == [1, 0]
+    assert pc.bottom_k_unstable([1, 2, None, 0], k=2).to_pylist() == [3, 0]
+
+    for func in [pc.top_k_unstable, pc.bottom_k_unstable]:
+        sort_keys = ["a"]
+        with pytest.raises(ValueError, match="only supported for table-like"):
+            func(arr, k=2, sort_keys=sort_keys)
+        with pytest.raises(ValueError, match="only supported for table-like"):
+            func([1, 2, None, 0], 2, sort_keys=["a"])
+        with pytest.raises(ValueError, match="only supported for table-like"):
+            func(arr, k=2, sort_keys="a")
+        with pytest.raises(ValueError, match="must have one element"):
+            func(arr, k=2, null_placements=["at_start", "at_end"])
+        with pytest.raises(TypeError, match="must be list-like"):
+            func(arr, k=2, null_placements="at_start")
+        assert sort_keys == ["a"]  # list is not mutated
+        with pytest.raises(TypeError, match="must be list-like"):
+            func(table, k=2, sort_keys="a")
+        with pytest.raises(TypeError, match="must be list-like"):
+            func(table, k=2, sort_keys=b"a")
+        with pytest.raises(TypeError, match="must be list-like"):
+            func(table, k=2, sort_keys=["a"], null_placements="at_end")
+        with pytest.raises(ValueError, match="same length"):
+            func(table, k=2, sort_keys=["a", "b"], null_placements=["at_end"])
+        with pytest.raises(TypeError, match="'int' object is not iterable"):
+            func(arr, k=2, null_placements=1)
 
 
 def test_array_sort_indices():
@@ -3899,6 +3995,124 @@ def test_list_element():
     assert result.equals(expected)
 
 
+@pytest.mark.parametrize("list_type", [
+    pa.list_(pa.int64()), pa.large_list(pa.int64()),
+    pa.list_view(pa.int64()), pa.large_list_view(pa.int64()),
+])
+def test_list_contains(list_type):
+    lists = pa.array([[1, 2, None], [3], [], None], list_type)
+    assert pc.list_contains(lists, 2).to_pylist() == [True, False, False, None]
+    assert pc.list_contains(lists, 2.0).to_pylist() == [True, False, False, None]
+    assert pc.list_contains(lists, 4).to_pylist() == [False, False, False, None]
+    # A null value matches null list values
+    assert pc.list_contains(lists, None).to_pylist() == [True, False, False, None]
+
+
+def test_list_contains_nan():
+    lists = pa.array([[1.5, None], [float("nan")], []])
+    result = pc.list_contains(lists, float("nan"))
+    assert result.to_pylist() == [False, True, False]
+
+
+def test_list_contains_fixed_size_list():
+    lists = pa.array([["a", "b"], ["c", None], None], pa.list_(pa.string(), 2))
+    assert pc.list_contains(lists, "c").to_pylist() == [False, True, None]
+
+
+def test_list_contains_array():
+    lists = pa.array([[1, 2], [3, None], [4], None])
+    values = pa.array([2, None, 5, 1])
+    result = pc.list_contains(lists, values)
+    assert result.to_pylist() == [True, True, False, None]
+
+
+@pytest.mark.parametrize("value_type, values, query_type, queries", [
+    # 2**53 + 1 doesn't cast to float64, so it's only in null lists
+    (pa.int64(), [0, 1, -1, 2**53 + 1], pa.float64(), [0.0, 1.0, 1.5]),
+    (pa.float32(), [0.0, -0.0, 1.5, math.nan], pa.float64(), [0.0, 1.5, math.nan]),
+    (pa.string(), ["", "a", "ab"], pa.large_string(), ["", "a", "b"]),
+    (pa.string_view(), ["", "a", "ab"], pa.string(), ["", "a", "b"]),
+    (pa.binary(1), [b"a", b"b"], pa.binary(2), [b"ab"]),
+    # Dictionary values are null for null indices and for nulls in the dictionary
+    (pa.dictionary(pa.int8(), pa.int64()), [0, 1, None], pa.int64(), [0, 1, 2]),
+    (pa.dictionary(pa.int8(), pa.float16()), [0.0, math.nan, None], pa.float32(),
+     [0.0, 1.0, math.nan]),
+])
+def test_list_contains_matches_decoded(value_type, values, query_type, queries):
+    # Compare list_contains to searching the decoded lists, for each input form
+    def search(lists, query):
+        if lists is None:
+            return None
+        if query is None:
+            return None in lists
+        if query != query:
+            return any(v != v for v in lists if v is not None)
+        return any(v == query for v in lists if v is not None)
+
+    rng = random.Random(42)
+    n = 100
+    sizes = [rng.randint(0, 4) for _ in range(n)]
+    offsets = list(itertools.accumulate(sizes, initial=0))
+    mask = [rng.random() < 0.1 for _ in range(n)]
+    hidden = set()
+    if pa.types.is_dictionary(value_type):
+        indices = [rng.choice([0, 1, 2, None]) for _ in range(offsets[-1])]
+        child = pa.DictionaryArray.from_arrays(
+            pa.array(indices, value_type.index_type),
+            pa.array(values, value_type.value_type))
+    else:
+        child = [rng.choice(values[:3] + [None]) for _ in range(offsets[-1])]
+        for i in itertools.compress(range(n), mask):
+            child[offsets[i]:offsets[i + 1]] = values[-1:] * sizes[i]
+            hidden.update(range(offsets[i], offsets[i + 1]))
+        child = pa.array(child, value_type)
+    lists = pa.ListArray.from_arrays(offsets, child, mask=pa.array(mask))
+    forms = [
+        lists, lists.slice(7, 50), lists.cast(pa.large_list(value_type)),
+        # Views of the same lists in reverse order
+        pa.ListViewArray.from_arrays(offsets[-2::-1], sizes[::-1], child,
+                                     mask=pa.array(mask[::-1])),
+        pa.FixedSizeListArray.from_arrays(
+            child.slice(0, n), 1, mask=pa.array([i in hidden for i in range(n)])),
+    ] + [pa.chunked_array([lists.slice(i, size) for i in range(0, n, size)])
+         for size in (1, 7, n)]
+    query_array = pa.array([rng.choice(queries + [None]) for _ in range(n)],
+                           query_type)
+    for form in forms:
+        decoded = form.to_pylist()
+        for query in queries + [None]:
+            result = pc.list_contains(form, pa.scalar(query, query_type))
+            assert result.to_pylist() == [search(x, query) for x in decoded]
+        expected = [search(x, q) for x, q in zip(decoded, query_array.to_pylist())]
+        q = query_array.slice(0, len(form))
+        assert pc.list_contains(form, q).to_pylist() == expected
+        assert pc.list_contains(form, pa.chunked_array(
+            [q.slice(0, 3), q.slice(3)])).to_pylist() == expected
+        assert pc.list_contains(form, q.dictionary_encode()).to_pylist() == expected
+    for x in lists[:10]:
+        result = pc.list_contains(x, query_array)
+        assert result.to_pylist() == [search(x.as_py(), q)
+                                      for q in query_array.to_pylist()]
+
+
+def test_list_contains_null_list_queries():
+    # Unlike values of null lists, their queries are cast, as for "equal":
+    # 2**53 + 1 isn't a float64
+    ty = pa.list_(pa.float64())
+    queries = pa.array([2**53 + 1], pa.int64())
+    for lists in (pa.scalar(None, ty), pa.array([None], ty)):
+        with pytest.raises(pa.ArrowInvalid):
+            pc.list_contains(lists, queries)
+
+
+def test_list_contains_invalid():
+    lists = pa.array([[1, 2], [3]])
+    with pytest.raises(pa.ArrowNotImplementedError):
+        pc.list_contains(lists, "a")
+    with pytest.raises(pa.ArrowNotImplementedError):
+        pc.list_contains(lists, pa.array(["a", "b"]))
+
+
 def test_count_distinct():
     samples = [datetime.datetime(year=y, month=1, day=1) for y in range(1992, 2092)]
     arr = pa.array(samples, pa.timestamp("ns"))
@@ -4249,6 +4463,9 @@ def test_expression_construction():
     with pytest.raises(TypeError):
         field.isin(1)
 
+    with pytest.raises(TypeError, match="Argument 'other' has incorrect type"):
+        field.equals(None)
+
     with pytest.raises(pa.ArrowInvalid):
         field != object()
 
@@ -4506,3 +4723,44 @@ def test_winsorize():
     result = pc.winsorize(
         arr, options=pc.WinsorizeOptions(lower_limit=0.1, upper_limit=0.8))
     assert result.to_pylist() == [8, 4, 8, 8, 5, 3, 7, 2, 2, 6]
+
+
+def test_interval_between():
+    arr1 = pa.array(
+        [datetime.datetime(2020, 1, 1), None, datetime.datetime(1900, 12, 13)],
+        type=pa.timestamp('s')
+    )
+    arr2 = pa.array(
+        [datetime.datetime(2020, 5, 5), datetime.datetime(2020, 10, 1),
+         datetime.datetime(2020, 1, 1)],
+        type=pa.timestamp('s')
+    )
+    result = pc.month_day_nano_interval_between(arr1, arr2)
+    assert isinstance(result, pa.MonthDayNanoIntervalArray)
+    assert isinstance(result[0], pa.MonthDayNanoIntervalScalar)
+
+    result = pc.month_interval_between(arr1, arr2)
+    assert isinstance(result, pa.MonthIntervalArray)
+    assert isinstance(result[0], pa.MonthIntervalScalar)
+    assert str(result[0]) == "Month(months=4)"
+    assert result.to_pylist() == [pa.Month([4]), None, pa.Month([1429])]
+    assert result[1:].to_pylist() == [None, pa.Month([1429])]
+    assert result[:0].to_pylist() == []
+
+    result = pc.month_interval_between(arr2, arr1)
+    assert result.to_pylist() == [pa.Month([-4]), None, pa.Month([-1429])]
+
+    result = pc.day_time_interval_between(arr1, arr2)
+    assert isinstance(result, pa.DayTimeIntervalArray)
+    assert isinstance(result[0], pa.DayTimeIntervalScalar)
+    assert str(result[0]) == "DayTime(days=125, milliseconds=0)"
+    assert result.to_pylist() == [pa.DayTime([125, 0]),
+                                  None,
+                                  pa.DayTime([43483, 0])]
+    assert result[1:].to_pylist() == [None, pa.DayTime([43483, 0])]
+    assert result[:0].to_pylist() == []
+
+    result = pc.day_time_interval_between(arr2, arr1)
+    assert result.to_pylist() == [pa.DayTime([-125, 0]),
+                                  None,
+                                  pa.DayTime([-43483, 0])]

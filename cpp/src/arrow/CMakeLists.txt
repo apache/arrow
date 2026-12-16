@@ -33,12 +33,6 @@ set(ARROW_SHARED_PRIVATE_LINK_LIBS)
 set(ARROW_SHARED_INSTALL_INTERFACE_LIBS)
 set(ARROW_STATIC_INSTALL_INTERFACE_LIBS)
 
-if(ARROW_GCS)
-  if(google_cloud_cpp_storage_SOURCE STREQUAL "SYSTEM")
-    list(APPEND ARROW_STATIC_INSTALL_INTERFACE_LIBS google-cloud-cpp::storage)
-  endif()
-endif()
-
 if(ARROW_USE_OPENSSL)
   list(APPEND ARROW_STATIC_INSTALL_INTERFACE_LIBS ${ARROW_OPENSSL_LIBS})
 endif()
@@ -102,6 +96,10 @@ if(ARROW_WITH_OPENTELEMETRY)
     list(APPEND ARROW_STATIC_INSTALL_INTERFACE_LIBS ${ARROW_OPENTELEMETRY_LIBS})
   endif()
   list(APPEND ARROW_STATIC_INSTALL_INTERFACE_LIBS CURL::libcurl)
+endif()
+
+if(uriparser_SOURCE STREQUAL "SYSTEM")
+  list(APPEND ARROW_STATIC_INSTALL_INTERFACE_LIBS uriparser::uriparser)
 endif()
 
 if(ARROW_WITH_UTF8PROC)
@@ -509,35 +507,20 @@ set(ARROW_VENDORED_SRCS
     vendored/double-conversion/fixed-dtoa.cc
     vendored/double-conversion/string-to-double.cc
     vendored/double-conversion/strtod.cc
-    vendored/musl/strptime.c
-    vendored/uriparser/UriCommon.c
-    vendored/uriparser/UriCompare.c
-    vendored/uriparser/UriEscape.c
-    vendored/uriparser/UriFile.c
-    vendored/uriparser/UriIp4.c
-    vendored/uriparser/UriIp4Base.c
-    vendored/uriparser/UriMemory.c
-    vendored/uriparser/UriNormalize.c
-    vendored/uriparser/UriNormalizeBase.c
-    vendored/uriparser/UriParse.c
-    vendored/uriparser/UriParseBase.c
-    vendored/uriparser/UriQuery.c
-    vendored/uriparser/UriRecompose.c
-    vendored/uriparser/UriResolve.c
-    vendored/uriparser/UriShorten.c)
+    vendored/musl/strptime.c)
 if(APPLE)
   list(APPEND ARROW_VENDORED_SRCS vendored/datetime/ios.mm)
 endif()
 set_source_files_properties(vendored/datetime.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION
                                                              ON)
 arrow_add_object_library(ARROW_VENDORED ${ARROW_VENDORED_SRCS})
-# Disable DLL exports in vendored uriparser library
-foreach(ARROW_VENDORED_TARGET ${ARROW_VENDORED_TARGETS})
-  target_compile_definitions(${ARROW_VENDORED_TARGET} PRIVATE URI_STATIC_BUILD)
-endforeach()
 
 set(ARROW_UTIL_SRCS
     util/align_util.cc
+    util/alp/alp_metadata.cc
+    util/alp/alp_compression.cc
+    util/alp/alp_sampler.cc
+    util/alp/alp_codec.cc
     util/async_util.cc
     util/atfork_internal.cc
     util/basic_decimal.cc
@@ -635,12 +618,8 @@ endif()
 
 arrow_add_object_library(ARROW_UTIL ${ARROW_UTIL_SRCS})
 
-# Disable DLL exports in vendored uriparser library
 foreach(ARROW_UTIL_TARGET ${ARROW_UTIL_TARGETS})
-  target_compile_definitions(${ARROW_UTIL_TARGET} PRIVATE URI_STATIC_BUILD)
-endforeach()
-foreach(ARROW_UTIL_TARGET ${ARROW_UTIL_TARGETS})
-  target_link_libraries(${ARROW_UTIL_TARGET} PRIVATE ${ARROW_XSIMD})
+  target_link_libraries(${ARROW_UTIL_TARGET} PRIVATE uriparser::uriparser ${ARROW_XSIMD})
 endforeach()
 
 if(ARROW_WITH_SIMDJSON)
@@ -975,13 +954,142 @@ if(ARROW_FILESYSTEM)
       filesystem/util_internal.cc)
 
   if(ARROW_AZURE)
-    list(APPEND ARROW_FILESYSTEM_SRCS filesystem/azurefs.cc)
-    set_source_files_properties(filesystem/azurefs.cc
+    set(ARROW_AZURE_STATIC_INSTALL_INTERFACE_LIBS Arrow::arrow_static)
+    if(ARROW_BUILD_STATIC AND ARROW_AZURE_BUNDLED_STATIC_LIBS)
+      arrow_car(_FIRST_AZURE_LIB ${ARROW_AZURE_BUNDLED_STATIC_LIBS})
+      arrow_cdr(_OTHER_AZURE_LIBS ${ARROW_AZURE_BUNDLED_STATIC_LIBS})
+      arrow_create_merged_static_lib(arrow_azure_bundled_dependencies
+                                     NAME
+                                     arrow_azure_bundled_dependencies
+                                     ROOT
+                                     ${_FIRST_AZURE_LIB}
+                                     TO_MERGE
+                                     ${_OTHER_AZURE_LIBS})
+      get_target_property(arrow_azure_bundled_dependencies_path
+                          arrow_azure_bundled_dependencies IMPORTED_LOCATION)
+      install(FILES ${arrow_azure_bundled_dependencies_path} ${INSTALL_IS_OPTIONAL}
+              DESTINATION ${CMAKE_INSTALL_LIBDIR})
+      string(PREPEND ARROW_AZURE_PC_LIBS_PRIVATE " -larrow_azure_bundled_dependencies")
+      list(PREPEND ARROW_AZURE_STATIC_INSTALL_INTERFACE_LIBS
+           ArrowAzure::arrow_azure_bundled_dependencies)
+    endif()
+    if(Azure_SOURCE STREQUAL "SYSTEM")
+      list(APPEND ARROW_AZURE_STATIC_INSTALL_INTERFACE_LIBS ${AZURE_SDK_LINK_LIBRARIES})
+    elseif(Azure_SOURCE STREQUAL "BUNDLED")
+      if(WIN32)
+        list(APPEND
+             ARROW_AZURE_STATIC_INSTALL_INTERFACE_LIBS
+             bcrypt
+             crypt32
+             webservices
+             winhttp)
+        string(APPEND ARROW_AZURE_PC_LIBS_PRIVATE
+               " -lbcrypt -lcrypt32 -lwebservices -lwinhttp")
+      else()
+        list(APPEND ARROW_AZURE_STATIC_INSTALL_INTERFACE_LIBS CURL::libcurl
+             LibXml2::LibXml2)
+      endif()
+    endif()
+    set(ARROW_AZURE_LIB_SRCS filesystem/azurefs_module.cc filesystem/azurefs.cc)
+    set_source_files_properties(filesystem/azurefs_module.cc filesystem/azurefs.cc
                                 PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+    # If libarrow_azure.a is only built, "pkg-config --cflags --libs
+    # arrow-azure" outputs build flags for static linking not shared
+    # linking. ARROW_AZURE_PC_* except ARROW_AZURE_PC_*_PRIVATE are for the
+    # static linking case.
+    if(NOT ARROW_BUILD_SHARED AND ARROW_BUILD_STATIC)
+      string(APPEND ARROW_AZURE_PC_CFLAGS "${ARROW_AZURE_PC_CFLAGS_PRIVATE}")
+      set(ARROW_AZURE_PC_CFLAGS_PRIVATE "")
+      set(ARROW_AZURE_PC_LIBS "${ARROW_AZURE_PC_LIBS_PRIVATE}")
+      set(ARROW_AZURE_PC_LIBS_PRIVATE "")
+      set(ARROW_AZURE_PC_REQUIRES "${ARROW_AZURE_PC_REQUIRES_PRIVATE}")
+      set(ARROW_AZURE_PC_REQUIRES_PRIVATE "")
+    else()
+      set(ARROW_AZURE_PC_LIBS "")
+      set(ARROW_AZURE_PC_REQUIRES "")
+    endif()
+    add_arrow_lib(arrow_azure
+                  CMAKE_PACKAGE_NAME
+                  ArrowAzure
+                  PKG_CONFIG_NAME
+                  arrow-azure
+                  SOURCES
+                  ${ARROW_AZURE_LIB_SRCS}
+                  SHARED_LINK_LIBS
+                  arrow_shared
+                  SHARED_PRIVATE_LINK_LIBS
+                  ${AZURE_SDK_LINK_LIBRARIES}
+                  SHARED_INSTALL_INTERFACE_LIBS
+                  Arrow::arrow_shared
+                  STATIC_LINK_LIBS
+                  arrow_static
+                  ${AZURE_SDK_LINK_LIBRARIES}
+                  STATIC_INSTALL_INTERFACE_LIBS
+                  ${ARROW_AZURE_STATIC_INSTALL_INTERFACE_LIBS}
+                  SHARED_LINK_FLAGS
+                  ${ARROW_VERSION_SCRIPT_FLAGS}
+                  OUTPUTS
+                  ARROW_AZURE_LIBRARIES)
+    foreach(LIB_TARGET ${ARROW_AZURE_LIBRARIES})
+      target_compile_definitions(${LIB_TARGET} PRIVATE ARROW_AZURE_EXPORTING)
+    endforeach()
+    if(ARROW_BUILD_STATIC AND WIN32)
+      target_compile_definitions(arrow_azure_static PUBLIC ARROW_AZURE_STATIC)
+    endif()
   endif()
   if(ARROW_GCS)
-    list(APPEND ARROW_FILESYSTEM_SRCS filesystem/gcsfs.cc filesystem/gcsfs_internal.cc)
-    set_source_files_properties(filesystem/gcsfs.cc filesystem/gcsfs_internal.cc
+    set(ARROW_GCS_STATIC_INSTALL_INTERFACE_LIBS Arrow::arrow_static)
+    if(ARROW_BUILD_STATIC AND ARROW_GCS_BUNDLED_STATIC_LIBS)
+      arrow_car(_FIRST_GCS_LIB ${ARROW_GCS_BUNDLED_STATIC_LIBS})
+      arrow_cdr(_OTHER_GCS_LIBS ${ARROW_GCS_BUNDLED_STATIC_LIBS})
+      arrow_create_merged_static_lib(arrow_gcs_bundled_dependencies
+                                     NAME
+                                     arrow_gcs_bundled_dependencies
+                                     ROOT
+                                     ${_FIRST_GCS_LIB}
+                                     TO_MERGE
+                                     ${_OTHER_GCS_LIBS})
+      get_target_property(arrow_gcs_bundled_dependencies_path
+                          arrow_gcs_bundled_dependencies IMPORTED_LOCATION)
+      install(FILES ${arrow_gcs_bundled_dependencies_path} ${INSTALL_IS_OPTIONAL}
+              DESTINATION ${CMAKE_INSTALL_LIBDIR})
+      string(PREPEND ARROW_GCS_PC_LIBS_PRIVATE " -larrow_gcs_bundled_dependencies")
+      # Resolve bundled Abseil after SDK
+      list(PREPEND ARROW_GCS_STATIC_INSTALL_INTERFACE_LIBS
+           ArrowGcs::arrow_gcs_bundled_dependencies)
+    endif()
+    if(google_cloud_cpp_storage_SOURCE STREQUAL "SYSTEM")
+      list(APPEND ARROW_GCS_STATIC_INSTALL_INTERFACE_LIBS google-cloud-cpp::storage)
+    elseif(google_cloud_cpp_storage_SOURCE STREQUAL "BUNDLED")
+      list(APPEND ARROW_GCS_STATIC_INSTALL_INTERFACE_LIBS CURL::libcurl)
+      if(WIN32)
+        list(APPEND
+             ARROW_GCS_STATIC_INSTALL_INTERFACE_LIBS
+             ws2_32
+             bcrypt
+             crypt32)
+        string(APPEND ARROW_GCS_PC_LIBS_PRIVATE " -lws2_32 -lbcrypt -lcrypt32")
+      endif()
+      if(absl_SOURCE STREQUAL "SYSTEM")
+        # Bundled google-cloud-cpp with system Abseil needs these for static consumers.
+        list(APPEND
+             ARROW_GCS_STATIC_INSTALL_INTERFACE_LIBS
+             absl::base
+             absl::cord
+             absl::crc32c
+             absl::memory
+             absl::optional
+             absl::span
+             absl::str_format
+             absl::strings
+             absl::time
+             absl::variant)
+      endif()
+    endif()
+    set(ARROW_GCS_LIB_SRCS filesystem/gcsfs_module.cc filesystem/gcsfs.cc
+                           filesystem/gcsfs_internal.cc)
+    set_source_files_properties(filesystem/gcsfs_module.cc filesystem/gcsfs.cc
+                                filesystem/gcsfs_internal.cc
                                 PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
     # Suppress documentation warnings from google-cloud-cpp headers
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|AppleClang")
@@ -997,23 +1105,55 @@ if(ARROW_FILESYSTEM)
                    APPEND
                    PROPERTY COMPILE_OPTIONS "-Wno-error=deprecated-declarations")
     endif()
+    # If libarrow_gcs.a is only built, "pkg-config --cflags --libs
+    # arrow-gcs" outputs build flags for static linking not shared
+    # linking. ARROW_GCS_PC_* except ARROW_GCS_PC_*_PRIVATE are for the
+    # static linking case.
+    if(NOT ARROW_BUILD_SHARED AND ARROW_BUILD_STATIC)
+      string(APPEND ARROW_GCS_PC_CFLAGS "${ARROW_GCS_PC_CFLAGS_PRIVATE}")
+      set(ARROW_GCS_PC_CFLAGS_PRIVATE "")
+      set(ARROW_GCS_PC_LIBS "${ARROW_GCS_PC_LIBS_PRIVATE}")
+      set(ARROW_GCS_PC_LIBS_PRIVATE "")
+      set(ARROW_GCS_PC_REQUIRES "${ARROW_GCS_PC_REQUIRES_PRIVATE}")
+      set(ARROW_GCS_PC_REQUIRES_PRIVATE "")
+    else()
+      set(ARROW_GCS_PC_LIBS "")
+      set(ARROW_GCS_PC_REQUIRES "")
+    endif()
+    add_arrow_lib(arrow_gcs
+                  CMAKE_PACKAGE_NAME
+                  ArrowGcs
+                  PKG_CONFIG_NAME
+                  arrow-gcs
+                  SOURCES
+                  ${ARROW_GCS_LIB_SRCS}
+                  SHARED_LINK_LIBS
+                  arrow_shared
+                  SHARED_PRIVATE_LINK_LIBS
+                  google-cloud-cpp::storage
+                  SHARED_INSTALL_INTERFACE_LIBS
+                  Arrow::arrow_shared
+                  STATIC_LINK_LIBS
+                  arrow_static
+                  google-cloud-cpp::storage
+                  STATIC_INSTALL_INTERFACE_LIBS
+                  ${ARROW_GCS_STATIC_INSTALL_INTERFACE_LIBS}
+                  SHARED_LINK_FLAGS
+                  ${ARROW_VERSION_SCRIPT_FLAGS}
+                  OUTPUTS
+                  ARROW_GCS_LIBRARIES)
+    foreach(LIB_TARGET ${ARROW_GCS_LIBRARIES})
+      target_compile_definitions(${LIB_TARGET} PRIVATE ARROW_GCS_EXPORTING)
+    endforeach()
+    if(ARROW_BUILD_STATIC AND WIN32)
+      target_compile_definitions(arrow_gcs_static PUBLIC ARROW_GCS_STATIC)
+    endif()
   endif()
   if(ARROW_HDFS)
     list(APPEND ARROW_FILESYSTEM_SRCS filesystem/hdfs.cc filesystem/hdfs_internal.cc)
   endif()
 
   arrow_add_object_library(ARROW_FILESYSTEM ${ARROW_FILESYSTEM_SRCS})
-  if(ARROW_AZURE)
-    foreach(ARROW_FILESYSTEM_TARGET ${ARROW_FILESYSTEM_TARGETS})
-      target_link_libraries(${ARROW_FILESYSTEM_TARGET}
-                            PRIVATE ${AZURE_SDK_LINK_LIBRARIES})
-    endforeach()
-  endif()
-  if(ARROW_GCS)
-    foreach(ARROW_FILESYSTEM_TARGET ${ARROW_FILESYSTEM_TARGETS})
-      target_link_libraries(${ARROW_FILESYSTEM_TARGET} PRIVATE google-cloud-cpp::storage)
-    endforeach()
-  endif()
   if(ARROW_HDFS)
     foreach(ARROW_FILESYSTEM_TARGET ${ARROW_FILESYSTEM_TARGETS})
       target_link_libraries(${ARROW_FILESYSTEM_TARGET} PRIVATE arrow::hadoop)
@@ -1357,9 +1497,11 @@ add_arrow_test(array_test
                SOURCES
                array/array_test.cc
                array/array_binary_test.cc
+               array/array_decimal_test.cc
                array/array_dict_test.cc
                array/array_list_test.cc
                array/array_list_view_test.cc
+               array/array_primitive_test.cc
                array/array_run_end_test.cc
                array/array_struct_test.cc
                array/array_union_test.cc

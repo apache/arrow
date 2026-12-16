@@ -620,6 +620,8 @@ cdef class ParquetFileWriteOptions(FileWriteOptions):
             "coerce_timestamps",
             "allow_truncated_timestamps",
             "use_compliant_nested_type",
+            "store_schema",
+            "write_time_adjusted_to_utc",
         }
 
         setters = set()
@@ -661,6 +663,8 @@ cdef class ParquetFileWriteOptions(FileWriteOptions):
             sorting_columns=self._properties["sorting_columns"],
             store_decimal_as_integer=self._properties["store_decimal_as_integer"],
             use_content_defined_chunking=self._properties["use_content_defined_chunking"],
+            bloom_filter_options=self._properties["bloom_filter_options"],
+            min_compression_savings=self._properties["min_compression_savings"],
         )
 
     def _set_arrow_properties(self):
@@ -677,7 +681,9 @@ cdef class ParquetFileWriteOptions(FileWriteOptions):
             writer_engine_version="V2",
             use_compliant_nested_type=(
                 self._properties["use_compliant_nested_type"]
-            )
+            ),
+            store_schema=self._properties["store_schema"],
+            write_time_adjusted_to_utc=self._properties["write_time_adjusted_to_utc"],
         )
 
     def _set_encryption_config(self):
@@ -701,11 +707,13 @@ cdef class ParquetFileWriteOptions(FileWriteOptions):
             compression_level=None,
             use_byte_stream_split=False,
             column_encoding=None,
-            data_page_version="1.0",
+            data_page_version="2.0",
+            min_compression_savings=0.01,
             use_deprecated_int96_timestamps=False,
             coerce_timestamps=None,
             allow_truncated_timestamps=False,
             use_compliant_nested_type=True,
+            store_schema=True,
             encryption_properties=None,
             write_batch_size=None,
             dictionary_pagesize_limit=None,
@@ -715,6 +723,8 @@ cdef class ParquetFileWriteOptions(FileWriteOptions):
             sorting_columns=None,
             store_decimal_as_integer=False,
             use_content_defined_chunking=False,
+            write_time_adjusted_to_utc=False,
+            bloom_filter_options=None,
         )
 
         self._set_properties()
@@ -1010,6 +1020,11 @@ cdef class ParquetFactoryOptions(_Weakrefable):
         ParquetDatasetFactory supports only a single file with all ColumnChunk
         data. If this flag is set construction of a ParquetDatasetFactory will
         raise an error if ColumnChunk data is not resident in a single file.
+    restrict_column_chunk_paths : bool, default True
+        Ensure that ColumnChunk paths don't point to locations outside the
+        dataset base directory.
+        Warning: this option should only be disabled if the data comes from a
+        trusted source.
     """
 
     cdef:
@@ -1018,7 +1033,7 @@ cdef class ParquetFactoryOptions(_Weakrefable):
     __slots__ = ()  # avoid mistakingly creating attributes
 
     def __init__(self, partition_base_dir=None, partitioning=None,
-                 validate_column_chunk_paths=False):
+                 validate_column_chunk_paths=False, restrict_column_chunk_paths=True):
         if isinstance(partitioning, PartitioningFactory):
             self.partitioning_factory = partitioning
         elif isinstance(partitioning, Partitioning):
@@ -1028,6 +1043,7 @@ cdef class ParquetFactoryOptions(_Weakrefable):
             self.partition_base_dir = partition_base_dir
 
         self.options.validate_column_chunk_paths = validate_column_chunk_paths
+        self.options.restrict_column_chunk_paths = restrict_column_chunk_paths
 
     cdef inline CParquetFactoryOptions unwrap(self):
         return self.options
@@ -1077,13 +1093,25 @@ cdef class ParquetFactoryOptions(_Weakrefable):
     @property
     def validate_column_chunk_paths(self):
         """
-        Base directory to strip paths before applying the partitioning.
+        Whether to assert that all ColumnChunk paths are consistent.
         """
         return self.options.validate_column_chunk_paths
 
     @validate_column_chunk_paths.setter
     def validate_column_chunk_paths(self, value):
         self.options.validate_column_chunk_paths = value
+
+    @property
+    def restrict_column_chunk_paths(self):
+        """
+        Whether to ensure that ColumnChunk paths don't point to arbitrary
+        filesystem locations.
+        """
+        return self.options.restrict_column_chunk_paths
+
+    @restrict_column_chunk_paths.setter
+    def restrict_column_chunk_paths(self, value):
+        self.options.restrict_column_chunk_paths = value
 
 
 cdef class ParquetDatasetFactory(DatasetFactory):

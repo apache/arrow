@@ -96,12 +96,16 @@ throws an ``ArrowInvalid`` exception when overflow is detected.
    exp
    expm1
    hypot
+   modulo
+   modulo_checked
    multiply
    multiply_checked
    negate
    negate_checked
    power
    power_checked
+   remainder
+   remainder_checked
    sign
    sqrt
    sqrt_checked
@@ -548,6 +552,7 @@ Sorts and Partitions
    rank
    rank_normal
    rank_quantile
+   search_sorted
    select_k_unstable
    sort_indices
    top_k_unstable
@@ -569,6 +574,7 @@ Structural Transforms
    fill_null
    fill_null_backward
    fill_null_forward
+   list_contains
    list_element
    list_flatten
    list_parent_indices
@@ -599,7 +605,6 @@ Compute Options
    CastOptions
    CountOptions
    CumulativeOptions
-   CumulativeSumOptions
    DayOfWeekOptions
    DictionaryEncodeOptions
    ElementWiseAggregateOptions
@@ -633,6 +638,7 @@ Compute Options
    RunEndEncodeOptions
    ScalarAggregateOptions
    ScatterOptions
+   SearchSortedOptions
    SelectKOptions
    SetLookupOptions
    SkewOptions

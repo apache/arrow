@@ -280,7 +280,7 @@ def filters_to_expression(filters):
 
 _filters_to_expression = _deprecate_api(
     "_filters_to_expression", "filters_to_expression",
-    filters_to_expression, "10.0.0", DeprecationWarning)
+    filters_to_expression, "10.0.0", FutureWarning)
 
 
 # ----------------------------------------------------------------------
@@ -302,6 +302,9 @@ class ParquetFile:
         Will be used in reads for pandas schema metadata if not found in the
         main file's metadata, no other uses at the moment.
     {_read_docstring_common.replace(chr(10), chr(10) + "    ")}
+    memory_pool : pyarrow.MemoryPool, optional
+        Pool to allocate memory from. If not passed, the default memory pool
+        is used.
 
     Examples
     --------
@@ -352,7 +355,8 @@ class ParquetFile:
                  decryption_properties=None, thrift_string_size_limit=None,
                  thrift_container_size_limit=None, schema_depth_limit=None,
                  filesystem=None,
-                 page_checksum_verification=False, arrow_extensions_enabled=True):
+                 page_checksum_verification=False, arrow_extensions_enabled=True,
+                 memory_pool=None):
 
         self._close_source = getattr(source, 'closed', True)
 
@@ -362,7 +366,7 @@ class ParquetFile:
             source = filesystem.open_input_file(source)
             self._close_source = True  # We opened it here, ensure we close it.
 
-        self.reader = ParquetReader()
+        self.reader = ParquetReader(memory_pool=memory_pool)
         self.reader.open(
             source, use_memory_map=memory_map,
             buffer_size=buffer_size, pre_buffer=pre_buffer,
@@ -796,8 +800,8 @@ _parquet_writer_arg_docs = """version : {"1.0", "2.4", "2.6"}, default "2.6"
     maximizes file compatibility.
     UINT32 and some logical types are only available with version '2.4'.
     Nanosecond timestamps are only available with version '2.6'.
-    Other features such as compression algorithms or the new serialized
-    data page format must be enabled separately (see 'compression' and
+    Other features such as compression algorithms or the serialized
+    data page format are configured separately (see 'compression' and
     'data_page_version').
 use_dictionary : bool or list, default True
     Specify if we should use dictionary encoding in general or only for
@@ -866,9 +870,9 @@ column_encoding : string or dict, default None
     Certain encodings are only compatible with certain data types.
     Please refer to the encodings section of `Reading and writing Parquet
     files <https://arrow.apache.org/docs/cpp/parquet.html#encodings>`_.
-data_page_version : {"1.0", "2.0"}, default "1.0"
+data_page_version : {"1.0", "2.0"}, default "2.0"
     The serialized Parquet data page format version to write, defaults to
-    1.0. This does not impact the file schema logical types and Arrow to
+    2.0. This does not impact the file schema logical types and Arrow to
     Parquet type casting behavior; for that use the "version" option.
 use_compliant_nested_type : bool, default True
     Whether to write compliant Parquet nested type (lists) as defined
@@ -1020,6 +1024,13 @@ use_content_defined_chunking : bool or dict, default False
       balance between deduplication ratio and fragmentation. Use norm_level=1 or
       norm_level=2 to reach a higher deduplication ratio at the expense of
       fragmentation.
+min_compression_savings : float, default 0.01
+    Minimum space savings required to keep compression for each V2 data page.
+    Use a value from 0.0 to 1.0. For example, 0.1 requires at least 10% savings.
+    Savings are measured on encoded values, excluding repetition and definition
+    levels. The default is 0.01, so compression must save at least 1%.
+    Using a larger value with V1 data pages or a number outside
+    the allowed range raises ``ValueError``.
 """
 
 _parquet_writer_example_doc = """\
@@ -1106,7 +1117,7 @@ Examples
                  use_byte_stream_split=False,
                  column_encoding=None,
                  writer_engine_version=None,
-                 data_page_version='1.0',
+                 data_page_version='2.0',
                  use_compliant_nested_type=True,
                  encryption_properties=None,
                  write_batch_size=None,
@@ -1118,7 +1129,9 @@ Examples
                  store_decimal_as_integer=False,
                  write_time_adjusted_to_utc=False,
                  max_rows_per_page=None,
+                 bloom_filter_options=None,
                  use_content_defined_chunking=False,
+                 min_compression_savings=0.01,
                  **options):
         if use_deprecated_int96_timestamps is None:
             # Use int96 timestamps for Spark
@@ -1174,7 +1187,9 @@ Examples
             store_decimal_as_integer=store_decimal_as_integer,
             write_time_adjusted_to_utc=write_time_adjusted_to_utc,
             max_rows_per_page=max_rows_per_page,
+            bloom_filter_options=bloom_filter_options,
             use_content_defined_chunking=use_content_defined_chunking,
+            min_compression_savings=min_compression_savings,
             **options)
         self.is_open = True
 
@@ -1500,7 +1515,8 @@ Examples
         """
         return self._dataset.schema
 
-    def read(self, columns=None, use_threads=True, use_pandas_metadata=False):
+    def read(self, columns=None, use_threads=True, use_pandas_metadata=False,
+             memory_pool=None):
         """
         Read (multiple) Parquet files as a single pyarrow.Table.
 
@@ -1514,6 +1530,9 @@ Examples
         use_pandas_metadata : bool, default False
             If True and file has custom pandas schema metadata, ensure that
             index columns are also loaded.
+        memory_pool : pyarrow.MemoryPool, optional
+            Pool to allocate memory from. If not passed, the default memory
+            pool is used.
 
         Returns
         -------
@@ -1568,7 +1587,7 @@ Examples
 
         table = self._dataset.to_table(
             columns=columns, filter=self._filter_expression,
-            use_threads=use_threads
+            use_threads=use_threads, memory_pool=memory_pool
         )
 
         # if the "pandas" metadata entry was retrieved from common_metadata,
@@ -1740,6 +1759,9 @@ ignore_prefixes : list, optional
     By default this is ['.', '_'].
     Note that discovery happens only if a directory is passed as source.
 {_read_docstring_common}
+memory_pool : pyarrow.MemoryPool, optional
+    Pool to allocate memory from. If not passed, the default memory pool
+    is used.
 
 Returns
 -------
@@ -1836,8 +1858,9 @@ def read_table(source, *, columns=None, use_threads=True,
                decryption_properties=None, thrift_string_size_limit=None,
                thrift_container_size_limit=None, schema_depth_limit=None,
                filesystem=None, page_checksum_verification=False,
-               arrow_extensions_enabled=True):
+               arrow_extensions_enabled=True, memory_pool=None):
 
+    read_kwargs = {"memory_pool": memory_pool}
     try:
         dataset = ParquetDataset(
             source,
@@ -1907,10 +1930,14 @@ def read_table(source, *, columns=None, use_threads=True,
             thrift_container_size_limit=thrift_container_size_limit,
             schema_depth_limit=schema_depth_limit,
             page_checksum_verification=page_checksum_verification,
+            memory_pool=memory_pool,
         )
+        # ParquetFile takes the pool when it is opened, not when it is read
+        read_kwargs = {}
 
     return dataset.read(columns=columns, use_threads=use_threads,
-                        use_pandas_metadata=use_pandas_metadata)
+                        use_pandas_metadata=use_pandas_metadata,
+                        **read_kwargs)
 
 
 read_table.__doc__ = _read_table_docstring.format(
@@ -1952,7 +1979,7 @@ def write_table(table, where, row_group_size=None, version='2.6',
                 compression_level=None,
                 use_byte_stream_split=False,
                 column_encoding=None,
-                data_page_version='1.0',
+                data_page_version='2.0',
                 use_compliant_nested_type=True,
                 encryption_properties=None,
                 write_batch_size=None,
@@ -1966,6 +1993,7 @@ def write_table(table, where, row_group_size=None, version='2.6',
                 max_rows_per_page=None,
                 bloom_filter_options=None,
                 use_content_defined_chunking=False,
+                min_compression_savings=0.01,
                 **kwargs):
     # Implementor's note: when adding keywords here / updating defaults, also
     # update it in write_to_dataset and _dataset_parquet.pyx ParquetFileWriteOptions
@@ -2001,6 +2029,7 @@ def write_table(table, where, row_group_size=None, version='2.6',
                 max_rows_per_page=max_rows_per_page,
                 bloom_filter_options=bloom_filter_options,
                 use_content_defined_chunking=use_content_defined_chunking,
+                min_compression_savings=min_compression_savings,
                 **kwargs) as writer:
             writer.write_table(table, row_group_size=row_group_size)
     except Exception:

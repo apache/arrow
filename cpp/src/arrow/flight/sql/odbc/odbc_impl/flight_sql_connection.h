@@ -52,7 +52,13 @@ class FlightSqlConnection : public Connection {
   void PopulateMetadataSettings(const Connection::ConnPropertyMap& conn_property_map);
 
  public:
+  /// \brief Known DSN keys supported by ODBC.
   static const std::vector<std::string_view> ALL_KEYS;
+  /// \brief Keys that have a dedicated field in the Windows DSN configuration dialog.
+  ///
+  /// A subset of ALL_KEYS.
+  /// New key that gets a field in the Windows DSN UI must be added to DSN_DIALOG_KEYS.
+  static const std::vector<std::string_view> DSN_DIALOG_KEYS;
   static constexpr std::string_view DSN = "dsn";
   static constexpr std::string_view DRIVER = "driver";
   static constexpr std::string_view HOST = "host";
