@@ -22,9 +22,9 @@ mypy's stubtest.
 Usage:
     python scripts/run_stubtest.py [stubtest options]
 
-Stubs that aren't written yet are skipped (--ignore-missing-stub), and the
-known mismatches are listed in pyarrow-stubs-tests/stubtest_allowlist.txt.
-Pass --generate-allowlist to print the entries for the current mismatches.
+The known mismatches and the names that aren't stubbed on purpose are listed
+in pyarrow-stubs-tests/stubtest_allowlist.txt. Pass --generate-allowlist to
+print the entries for the current mismatches.
 """
 
 import ast
@@ -106,7 +106,6 @@ def main(argv):
             allowlists += ["--allowlist", str(cuda_allowlist)]
         options = stubtest.parse_options([
             "pyarrow",
-            # "--ignore-missing-stub",
             # Every Cython extension type is a disjoint base (PEP 800).
             "--ignore-disjoint-bases",
             *allowlists,

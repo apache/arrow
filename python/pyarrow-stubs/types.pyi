@@ -17,7 +17,7 @@
 
 import sys
 from enum import IntEnum
-from typing import Any, TypeAlias, TypeGuard
+from typing import TypeAlias, TypeGuard
 
 if sys.version_info >= (3, 13):
     from typing import TypeIs
@@ -73,6 +73,9 @@ from pyarrow.lib import (
     Time32Type,
     Time64Type,
     TimestampType,
+    is_boolean_value as is_boolean_value,
+    is_float_value as is_float_value,
+    is_integer_value as is_integer_value,
 )
 
 _SignedInteger: TypeAlias = Int8Type | Int16Type | Int32Type | Int64Type
@@ -153,9 +156,6 @@ def is_decimal256(t: DataType) -> TypeIs[Decimal256Type]: ...
 def is_dictionary(t: DataType) -> TypeIs[DictionaryType]: ...
 def is_interval(t: DataType) -> TypeIs[_Interval]: ...
 def is_primitive(t: DataType) -> bool: ...
-def is_boolean_value(obj: Any) -> bool: ...
-def is_integer_value(obj: Any) -> bool: ...
-def is_float_value(obj: Any) -> bool: ...
 
 class TypesEnum(IntEnum):
     NA = 0
