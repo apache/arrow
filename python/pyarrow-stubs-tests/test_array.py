@@ -94,6 +94,9 @@ def test_array_constructors() -> None:
     check(assert_type(asarray(pa.chunked_array([[1, 2]])), pa.ChunkedArray),
           pa.ChunkedArray)
     check(assert_type(asarray(_PyArrowArrayProvider()), pa.Array), pa.Int64Array)
+    check(assert_type(pa.arange(0, 3), pa.Int64Array), pa.Int64Array)
+    check(assert_type(pa.arange(0, 6, step=2, memory_pool=pa.default_memory_pool()),
+                      pa.Int64Array), pa.Int64Array)
     check(assert_type(pa.nulls(2, pa.int8()), pa.Array), pa.Int8Array)
     check(assert_type(pa.repeat("a", 2), pa.Array), pa.StringArray)
 

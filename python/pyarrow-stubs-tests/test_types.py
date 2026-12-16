@@ -33,6 +33,12 @@ from pyarrow._stubs_typing import (
     MonthIntervalType,
     StringType,
 )
+from pyarrow.lib import (
+    ensure_metadata,
+    ensure_type,
+    string_to_tzinfo,
+    tzinfo_to_string,
+)
 
 from _check import assert_type, check
 
@@ -155,6 +161,27 @@ def test_key_value_metadata() -> None:
     check(assert_type(metadata.keys(), Iterator[bytes]), Iterator)
     check(assert_type(metadata.values(), Iterator[bytes]), Iterator)
     check(assert_type(metadata.items(), Iterator[tuple[bytes, bytes]]), Iterator)
+
+
+def test_type_helpers() -> None:
+    check(assert_type(ensure_metadata({"a": "b"}), pa.KeyValueMetadata | None),
+          pa.KeyValueMetadata)
+    check(assert_type(ensure_metadata(None, allow_none=True),
+                      pa.KeyValueMetadata | None), type(None))
+
+    utc = datetime.timezone.utc
+    check(assert_type(tzinfo_to_string(utc), str), str)
+    check(assert_type(string_to_tzinfo("UTC"), datetime.tzinfo), datetime.tzinfo)
+    check(assert_type(string_to_tzinfo("UTC", prefer_zoneinfo=False), datetime.tzinfo),
+          datetime.tzinfo)
+
+    check(assert_type(ensure_type("int32"), pa.DataType | None), Int32Type)
+    check(assert_type(ensure_type(None, allow_none=True), pa.DataType | None),
+          type(None))
+
+    check(assert_type(pa.types.is_boolean_value(True), bool), bool)
+    check(assert_type(pa.types.is_integer_value(1), bool), bool)
+    check(assert_type(pa.types.is_float_value(1.0), bool), bool)
 
 
 def test_type_predicates_narrow() -> None:

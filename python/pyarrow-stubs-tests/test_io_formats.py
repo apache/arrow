@@ -28,11 +28,14 @@ import pyarrow.feather as feather
 import pyarrow.fs as fs
 import pyarrow.ipc as ipc
 import pyarrow.json as pa_json
+from pyarrow.lib import DEFAULT_BUFFER_SIZE
 
 from _check import assert_type, check
 
 
 def test_io_buffers_and_streams() -> None:
+    check(assert_type(DEFAULT_BUFFER_SIZE, int), int)
+
     buf = pa.allocate_buffer(8)
     check(assert_type(buf, pa.Buffer), pa.Buffer)
     check(assert_type(buf.size, int), int)
