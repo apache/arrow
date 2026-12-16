@@ -477,8 +477,8 @@ class DictionaryBuilderBase : public ArrayBuilder {
 
   /// \brief Reset and also clear accumulated dictionary values in memo table
   ///
-  /// A FinishDelta() that follows with no Finish() in between returns a complete
-  /// new dictionary, which replaces the dictionaries returned before.
+  /// If FinishDelta() is the first finishing call after ResetFull(), it returns a
+  /// complete new dictionary, which replaces the dictionaries returned before.
   void ResetFull() {
     Reset();
     memo_table_.reset(new internal::DictionaryMemoTable(pool_, value_type_));
