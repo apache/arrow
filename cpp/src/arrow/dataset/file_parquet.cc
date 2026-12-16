@@ -618,15 +618,25 @@ bool HasUnambiguousNames(const FieldPath& path, const Schema& schema) {
   return true;
 }
 
+struct StatisticsParameter {
+  const compute::Expression::Parameter* parameter;
+  bool was_named;
+};
+
 // Canonicalize references before consulting a cache shared by scans with different
 // schemas. Keep the parameter's logical type and bound indices unchanged.
-Result<compute::Expression> StatisticsFieldRefs(compute::Expression predicate,
-                                                const Schema& schema) {
+Result<compute::Expression> StatisticsFieldRefs(
+    compute::Expression predicate, const Schema& schema,
+    std::vector<StatisticsParameter>* parameters) {
   return compute::ModifyExpression(
       std::move(predicate),
-      [&schema](compute::Expression expr) -> Result<compute::Expression> {
+      [&](compute::Expression expr) {
         const auto* parameter = expr.parameter();
-        if (!parameter || parameter->ref.IsNameSequence()) return expr;
+        if (!parameter) return expr;
+        if (parameter->ref.IsNameSequence()) {
+          parameters->push_back({parameter, true});
+          return expr;
+        }
         auto matches = parameter->ref.FindAll(schema);
         if (matches.size() != 1 || !HasUnambiguousNames(matches.front(), schema)) {
           return expr;
@@ -642,7 +652,9 @@ Result<compute::Expression> StatisticsFieldRefs(compute::Expression predicate,
         FieldRef ref(std::move(names));
         auto named = *parameter;
         named.ref = std::move(ref);
-        return compute::Expression(std::move(named));
+        expr = compute::Expression(std::move(named));
+        parameters->push_back({expr.parameter(), false});
+        return expr;
       },
       [](compute::Expression expr, compute::Expression*) { return expr; });
 }
@@ -1015,18 +1027,6 @@ bool CanUseMinMax(const DataType& physical, const DataType& logical) {
           (physical.id() == Type::TIME32 && logical.id() == Type::TIME64));
 }
 
-void CollectFieldParameters(
-    const compute::Expression& expression,
-    std::vector<const compute::Expression::Parameter*>* parameters) {
-  if (const auto* parameter = expression.parameter()) {
-    parameters->push_back(parameter);
-  } else if (const auto* call = expression.call()) {
-    for (const auto& argument : call->arguments) {
-      CollectFieldParameters(argument, parameters);
-    }
-  }
-}
-
 }  // namespace
 
 Result<std::vector<int>> ParquetFileFragment::FilterRowGroups(
@@ -1059,23 +1059,21 @@ Result<std::vector<compute::Expression>> ParquetFileFragment::TestRowGroups(
     return std::vector<compute::Expression>{};
   }
 
-  ARROW_ASSIGN_OR_RAISE(
-      predicate,
-      StatisticsFieldRefs(std::move(predicate),
-                          dataset_schema ? *dataset_schema : *physical_schema_));
-
-  std::vector<const compute::Expression::Parameter*> parameters;
-  CollectFieldParameters(predicate, &parameters);
+  std::vector<StatisticsParameter> parameters;
+  const auto& schema = dataset_schema ? *dataset_schema : *physical_schema_;
+  ARROW_ASSIGN_OR_RAISE(predicate, StatisticsFieldRefs(std::move(predicate), schema,
+                                                       &parameters));
   static const auto kTrue = compute::literal(true);
   std::unordered_set<int> seen_columns;
   std::vector<int> columns;
   columns.reserve(parameters.size());
   std::vector<compute::Expression> null_tests;
-  for (const auto* parameter : parameters) {
+  for (const auto& [parameter, was_named] : parameters) {
     const auto& ref = parameter->ref;
-    // Do not mark ambiguous positional references as having cached statistics.
-    if (!ref.IsNameSequence()) continue;
     auto matches = ref.FindAll(*physical_schema_);
+    if (was_named) {
+      RETURN_NOT_OK(ref.CheckNonMultiple(matches, *physical_schema_));
+    }
     if (matches.size() != 1) continue;
     const auto& match = matches.front();
     if (ref.IsNested() && !HasUnambiguousNames(match, *physical_schema_)) continue;

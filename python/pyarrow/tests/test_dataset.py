@@ -1876,6 +1876,10 @@ def test_parquet_duplicate_physical_names(unique_first, ref):
         assert [f.row_groups[0].id for f in fragment.split_by_row_group(
             ds.field("y") < 10, schema=schema)] == [0]
     expression = ds.field(ref) < 10
+    if ref == "x":
+        with pytest.raises(pa.ArrowInvalid, match="Multiple matches"):
+            fragment.split_by_row_group(expression, schema=schema)
+        return
     assert [f.row_groups[0].id for f in fragment.split_by_row_group(
         expression, schema=schema)] == [0, 1, 2]
     assert [r.id for r in fragment.subset(
