@@ -31,7 +31,7 @@ import weakref
 try:
     import numpy as np
 except ImportError:
-    np = None
+    np = None  # type: ignore[assignment]
 
 import pyarrow as pa
 import pyarrow.tests.strategies as past
@@ -316,18 +316,17 @@ def test_to_pandas_zero_copy():
         series.sum()
 
 
-@pytest.mark.nopandas
-@pytest.mark.pandas
+@pytest.mark.numpy
 def test_asarray():
-    # ensure this is tested both when pandas is present or not (ARROW-6564)
+    # Run with or without pandas (ARROW-6564).
 
     arr = pa.array(range(4))
 
-    # The iterator interface gives back an array of Int64Value's
+    # Iteration gives Scalar objects, preserved by NumPy's object array.
     np_arr = np.asarray([_ for _ in arr])
-    assert np_arr.tolist() == [0, 1, 2, 3]
+    assert [value.as_py() for value in np_arr] == [0, 1, 2, 3]
     assert np_arr.dtype == np.dtype('O')
-    assert isinstance(np_arr[0], pa.lib.Int64Value)
+    assert isinstance(np_arr[0], pa.Int64Scalar)
 
     # Calling with the arrow array gives back an array with 'int64' dtype
     np_arr = np.asarray(arr)
@@ -784,6 +783,9 @@ def test_array_from_buffers():
     with pytest.raises(TypeError):
         pa.Array.from_buffers(pa.int16(), 3, ['', ''], offset=1)
 
+    with pytest.raises(TypeError, match="Argument 'type' has incorrect type"):
+        pa.Array.from_buffers(type=None, length=0, buffers=[])
+
 
 def test_string_binary_from_buffers():
     array = pa.array(["a", None, "b", "c"])
@@ -867,6 +869,10 @@ def test_list_from_buffers(list_type_factory):
         # too many children
         pa.Array.from_buffers(ty, 4, buffers[:ty.num_buffers],
                               children=[child, child])
+
+    with pytest.raises(TypeError, match="Array child must not be None"):
+        pa.Array.from_buffers(
+            type=ty, length=4, buffers=buffers[:ty.num_buffers], children=[None])
 
 
 def test_struct_from_buffers():
@@ -986,6 +992,13 @@ def test_dictionary_from_buffers(offset):
                                         a.indices.buffers(), a.dictionary,
                                         offset=offset)
     assert a[offset:] == b
+
+    with pytest.raises(TypeError, match="Argument 'type' has incorrect type"):
+        pa.DictionaryArray.from_buffers(
+            None, len(a), a.indices.buffers(), a.dictionary)
+    with pytest.raises(TypeError, match="Argument 'dictionary' has incorrect type"):
+        pa.DictionaryArray.from_buffers(
+            a.type, len(a), a.indices.buffers(), None)
 
 
 @pytest.mark.numpy
@@ -2892,6 +2905,36 @@ def test_interval_array_from_relativedelta():
 
 
 def test_interval_array_from_tuple():
+    data_month = [None, (10,)]
+
+    arr = pa.array(data_month, pa.month_interval())
+    assert isinstance(arr, pa.MonthIntervalArray)
+    assert arr.type == pa.month_interval()
+    expected_list = [
+        None,
+        pa.Month([10])]
+    expected = pa.array(expected_list)
+    assert arr.equals(expected)
+    assert arr.to_pylist() == expected_list
+
+    data_daytime = [None, (1, 200)]
+
+    arr = pa.array(data_daytime, pa.day_time_interval())
+    assert isinstance(arr, pa.DayTimeIntervalArray)
+    assert arr.type == pa.day_time_interval()
+    expected_list = [
+        None,
+        pa.DayTime([1, 200])]
+    expected = pa.array(expected_list)
+    assert arr.equals(expected)
+    assert arr.to_pylist() == expected_list
+
+    with pytest.raises(TypeError, match=r"Expected a tuple of \(months,\)"):
+        pa.array([(1, 2)], pa.month_interval())
+    with pytest.raises(TypeError,
+                       match=r"Expected a tuple of \(days, milliseconds\)"):
+        pa.array([(1,)], pa.day_time_interval())
+
     data = [None, (1, 2, -3)]
 
     # From timedelta (explicit type required)
@@ -2904,6 +2947,9 @@ def test_interval_array_from_tuple():
     expected = pa.array(expected_list)
     assert arr.equals(expected)
     assert arr.to_pylist() == expected_list
+
+    for value in [(10,), (1, 200), (1, 2, -3)]:
+        assert pa.array([value]).type == pa.list_(pa.int64())
 
 
 @pytest.mark.pandas
@@ -3188,7 +3234,7 @@ def test_buffers_primitive():
     # Slicing does not affect the buffers but the offset
     a_sliced = a[1:]
     buffers = a_sliced.buffers()
-    a_sliced.offset == 1
+    assert a_sliced.offset == 1
     assert len(buffers) == 2
     null_bitmap = buffers[0].to_pybytes()
     assert 1 <= len(null_bitmap) <= 64  # XXX this is varying
@@ -4275,6 +4321,9 @@ def test_run_end_encoded_from_buffers():
         pa.RunEndEncodedArray.from_buffers(ree_type, length, buffers,
                                            1, offset, children)
 
+    with pytest.raises(TypeError, match="Argument 'type' has incorrect type"):
+        pa.RunEndEncodedArray.from_buffers(type=None, length=0, buffers=[])
+
 
 @pytest.mark.numpy
 def test_run_end_encoded_from_array_with_type():
@@ -4557,6 +4606,7 @@ def test_swapped_byte_order_fails(numpy_native_dtype):
         pa.StructArray.from_arrays([np_arr], names=['a'])
 
 
+@pytest.mark.numpy
 def test_non_cpu_array():
     cuda = pytest.importorskip("pyarrow.cuda", exc_type=ImportError)
     ctx = cuda.Context(0)

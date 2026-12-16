@@ -237,6 +237,16 @@ class TestConvertMetadata:
         )
         _check_pandas_roundtrip(df, preserve_index=True)
 
+    def test_column_index_pyarrow_extension_dtype(self):
+        df = pd.DataFrame(
+            np.random.randn(5, 3),
+            columns=pd.array(["a", "b", "c"], dtype=pd.ArrowDtype(pa.large_string()))
+        )
+        _check_pandas_roundtrip(df, preserve_index=True)
+
+        df.columns = pd.array([1, 2, 3], pd.ArrowDtype(pa.int64()))
+        _check_pandas_roundtrip(df, preserve_index=True)
+
     def test_range_index_shortcut(self):
         # ARROW-1639
         index_name = 'foo'
@@ -769,6 +779,38 @@ class TestConvertMetadata:
             # convert to pandas
             result = new_table.to_pandas()
             tm.assert_frame_equal(result, expected)
+
+    def test_structured_dtype_in_metadata(self):
+        def column(name, field_name, pandas_type, numpy_type):
+            return {
+                "name": name,
+                "field_name": field_name,
+                "pandas_type": pandas_type,
+                "numpy_type": numpy_type,
+                "metadata": None,
+            }
+
+        # Pass structured dtypes under both text form and dict form
+        for dtype in ["O,u8",
+                      "i4,u8",
+                      {"names": ["x", "y"],
+                       "formats": ["i4", "u8"]}]:
+            metadata = {
+                "index_columns": [],
+                "column_indexes": [
+                    column("", "", "object", dtype),
+                    column("", "", "int64", "int64"),
+                ],
+                "columns": [column("[0,0]", "ints", "int64", "int64")],
+            }
+            schema = pa.schema(
+                [("ints", pa.int64())],
+                metadata={b"pandas": json.dumps(metadata).encode()},
+            )
+            table = pa.Table.from_arrays([pa.array([0])], schema=schema)
+            with pytest.raises(ValueError,
+                               match="Malformed pandas metadata"):
+                table.to_pandas()
 
 
 class TestConvertPrimitiveTypes:
@@ -5370,3 +5412,23 @@ def test_pandas_array_likes_with_extension_arrays():
         for box in [pd.array, pd.Index, pd.Series]:
             _check_array_roundtrip(box(arr[0]), expected=pd.Series(
                 arr[1]) if arr[1] is not None else None)
+
+
+def test_multiindex_integer_level_names():
+    # https://github.com/apache/arrow/issues/38983
+    index = pd.MultiIndex.from_tuples(
+        [(10, 20), (30, 40), (50, 60), (70, 80)], names=[1, 2])
+    df = pd.DataFrame({"a": [1, 2, 3, 4], "b": [5, 6, 7, 8]}, index=index)
+
+    # non-str index names are converted to str, with a warning
+    with pytest.warns(UserWarning):
+        table = pa.Table.from_pandas(df)
+
+    assert table.column_names == ["a", "b", "1", "2"]
+    assert table.column(2).to_pylist() == [10, 30, 50, 70]
+    assert table.column(3).to_pylist() == [20, 40, 60, 80]
+
+    expected = df.copy()
+    expected.index.names = ["1", "2"]
+    with pytest.warns(UserWarning):
+        _check_pandas_roundtrip(df, expected=expected, preserve_index=True)

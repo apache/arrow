@@ -547,8 +547,12 @@ def _get_range_index_descriptor(level):
 
 
 def _get_index_level_values(index):
-    n = len(getattr(index, 'levels', [index]))
-    return [index.get_level_values(i) for i in range(n)]
+    if not hasattr(index, 'levels'):
+        return [index.get_level_values(0)]
+    # get_level_values() matches integers against level names first
+    positional = index.set_names(list(range(index.nlevels)))
+    return [positional.get_level_values(i).rename(name)
+            for i, name in enumerate(index.names)]
 
 
 def _resolve_columns_of_interest(df, schema, columns):
@@ -1163,7 +1167,27 @@ def _reconstruct_columns_from_metadata(columns, column_indexes):
     new_levels = []
     encoder = operator.methodcaller('encode', 'UTF-8')
 
+    def validate_dtype(dt, field):
+        if not isinstance(dt, str):
+            raise ValueError(
+                f"Malformed pandas metadata: {field} should be a string")
+        try:
+            dt = np.dtype(dt)
+        except TypeError:
+            # only validate actual numpy dtypes here (other values such as
+            # pandas dtypes will be validated later when used)
+            return
+        if dt.kind == 'V':
+            raise ValueError("Malformed pandas metadata: structured dtype")
+        # Let NumPy further validate the dtype
+        dt.descr
+
     for level, pandas_dtype, numpy_dtype in levels_dtypes:
+        # Validate incoming dtypes for NumPy versions before 2.6.0
+        # (see https://github.com/numpy/numpy/pull/31332)
+        validate_dtype(pandas_dtype, "pandas_type")
+        validate_dtype(numpy_dtype, "numpy_type")
+
         dtype = _pandas_type_to_numpy_type(pandas_dtype)
         # Since our metadata is UTF-8 encoded, Python turns things that were
         # bytes into unicode strings when json.loads-ing them. We need to

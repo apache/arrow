@@ -4193,4 +4193,162 @@ TEST_F(TestProjector, TestRandIntegerWithMinMax) {
   }
 }
 
+// Two schemas that differ only in the nullability of a field must not share a cached
+// projector, and a batch must match the schema the projector was built with. This
+// records the current behavior end to end, through the shared compiled-expression cache.
+TEST_F(TestProjector, TestProjectCacheSchemasDifferingInNullability) {
+  auto nullable_field = field("cache_nullability_f0", int32(), true);
+  auto required_field = field("cache_nullability_f0", int32(), false);
+  auto nullable_schema = arrow::schema({nullable_field});
+  auto required_schema = arrow::schema({required_field});
+  ASSERT_FALSE(nullable_schema->Equals(*required_schema));
+
+  // The same expression on each schema's own field: f0 + 10.
+  auto make_expression = [](const FieldPtr& input) {
+    auto node = TreeExprBuilder::MakeFunction(
+        "add", {TreeExprBuilder::MakeField(input), TreeExprBuilder::MakeLiteral(10)},
+        int32());
+    return TreeExprBuilder::MakeExpression(node, field("res", int32()));
+  };
+  auto configuration = TestConfiguration();
+
+  std::shared_ptr<Projector> nullable_projector;
+  ASSERT_OK(Projector::Make(nullable_schema, {make_expression(nullable_field)},
+                            configuration, &nullable_projector));
+  EXPECT_FALSE(nullable_projector->GetBuiltFromCache());
+
+  // The other schema is a different cache entry, not a hit on the first one.
+  std::shared_ptr<Projector> required_projector;
+  ASSERT_OK(Projector::Make(required_schema, {make_expression(required_field)},
+                            configuration, &required_projector));
+  EXPECT_FALSE(required_projector->GetBuiltFromCache());
+
+  // Building each one again is a hit on its own entry.
+  std::shared_ptr<Projector> nullable_again;
+  ASSERT_OK(Projector::Make(nullable_schema, {make_expression(nullable_field)},
+                            configuration, &nullable_again));
+  EXPECT_TRUE(nullable_again->GetBuiltFromCache());
+  std::shared_ptr<Projector> required_again;
+  ASSERT_OK(Projector::Make(required_schema, {make_expression(required_field)},
+                            configuration, &required_again));
+  EXPECT_TRUE(required_again->GetBuiltFromCache());
+
+  // Each projector evaluates correctly on a batch of its own schema, including a null.
+  auto nullable_batch = arrow::RecordBatch::Make(
+      nullable_schema, 3, {MakeArrowArrayInt32({1, 2, 3}, {true, false, true})});
+  auto required_batch =
+      arrow::RecordBatch::Make(required_schema, 3, {MakeArrowArrayInt32({1, 2, 3})});
+  auto expected_nullable = MakeArrowArrayInt32({11, 0, 13}, {true, false, true});
+  auto expected_required = MakeArrowArrayInt32({11, 12, 13});
+
+  for (const auto& projector : {nullable_projector, nullable_again}) {
+    arrow::ArrayVector outputs;
+    ASSERT_OK(projector->Evaluate(*nullable_batch, pool_, &outputs));
+    EXPECT_ARROW_ARRAY_EQUALS(expected_nullable, outputs.at(0));
+  }
+  for (const auto& projector : {required_projector, required_again}) {
+    arrow::ArrayVector outputs;
+    ASSERT_OK(projector->Evaluate(*required_batch, pool_, &outputs));
+    EXPECT_ARROW_ARRAY_EQUALS(expected_required, outputs.at(0));
+  }
+
+  // A batch of the other schema is rejected, in both directions.
+  arrow::ArrayVector outputs;
+  auto status = nullable_projector->Evaluate(*required_batch, pool_, &outputs);
+  EXPECT_TRUE(status.IsInvalid()) << status.ToString();
+  status = required_projector->Evaluate(*nullable_batch, pool_, &outputs);
+  EXPECT_TRUE(status.IsInvalid()) << status.ToString();
+}
+
+namespace {
+
+// Compiles round(float64, int32) through the Gandiva JIT and evaluates it on the
+// inputs. Unlike the native tests in extended_math_ops_test.cc, this compiles the whole
+// round_float64_int32, including the powl(10, scale) fallback in get_scale_multiplier,
+// which LLVM lowers to exp10. That is what the Darwin triple fix in engine.cc covers.
+// The decimal128 round tests in decimal_test.cc use integer arithmetic instead and
+// never reach exp10.
+void EvaluateRoundFloat64(const std::vector<double>& values,
+                          const std::vector<int32_t>& scales, bool optimize,
+                          std::shared_ptr<arrow::Array>* result) {
+  auto field_value = arrow::field("value", arrow::float64());
+  auto field_scale = arrow::field("scale", arrow::int32());
+  auto schema = arrow::schema({field_value, field_scale});
+  auto field_result = arrow::field("result", arrow::float64());
+
+  auto round_fn = TreeExprBuilder::MakeFunction(
+      "round",
+      {TreeExprBuilder::MakeField(field_value), TreeExprBuilder::MakeField(field_scale)},
+      arrow::float64());
+  auto expr = TreeExprBuilder::MakeExpression(round_fn, field_result);
+  auto configuration = ConfigurationBuilder().build(optimize);
+
+  std::shared_ptr<Projector> projector;
+  auto status = Projector::Make(schema, {expr}, configuration, &projector);
+  ASSERT_TRUE(status.ok()) << status.message();
+
+  std::vector<bool> valid(values.size(), true);
+  auto in_batch = arrow::RecordBatch::Make(
+      schema, static_cast<int>(values.size()),
+      {MakeArrowArrayFloat64(values, valid), MakeArrowArrayInt32(scales, valid)});
+
+  arrow::ArrayVector outputs;
+  status = projector->Evaluate(*in_batch, arrow::default_memory_pool(), &outputs);
+  ASSERT_TRUE(status.ok()) << status.message();
+  ASSERT_EQ(outputs.size(), 1u);
+  *result = outputs.at(0);
+}
+
+// Runs the case with IR optimization off and on, and checks the result each time.
+// Without the Darwin triple fix, compiling round(float64, int32) aborts the process
+// on macOS ("no libcall available for fexp10"), whatever the scale values are.
+void CheckRoundFloat64(const std::vector<double>& values,
+                       const std::vector<int32_t>& scales,
+                       const std::vector<double>& expected_values) {
+  auto expected = MakeArrowArrayFloat64(expected_values,
+                                        std::vector<bool>(expected_values.size(), true));
+  for (bool optimize : {false, true}) {
+    SCOPED_TRACE(optimize ? "optimize=true" : "optimize=false");
+    std::shared_ptr<arrow::Array> result;
+    ASSERT_NO_FATAL_FAILURE(EvaluateRoundFloat64(values, scales, optimize, &result));
+    EXPECT_ARROW_ARRAY_EQUALS(expected, result);
+  }
+}
+
+}  // namespace
+
+TEST_F(TestProjector, TestRoundFloat64ScaleInLookupTable) {
+  // Scales served by the lookup table
+  CheckRoundFloat64({1.26, 2.34}, {1, 1}, {1.3, 2.3});
+}
+
+TEST_F(TestProjector, TestRoundFloat64ScaleAtTableBoundary) {
+  // The first scale outside the lookup table (20); values come back unchanged
+  CheckRoundFloat64({1.26, -1.26}, {20, 20}, {1.26, -1.26});
+}
+
+TEST_F(TestProjector, TestRoundFloat64LargeScale) {
+  // Scales well above the table need no rounding
+  CheckRoundFloat64({1.26, 2.34, -1.26}, {25, 30, 25}, {1.26, 2.34, -1.26});
+}
+
+TEST_F(TestProjector, TestRoundFloat64NegativeScale) {
+  // Negative scales are also outside the table; these inputs round to 0
+  CheckRoundFloat64({1.26, 2.34}, {-2, -1}, {0.0, 0.0});
+}
+
+TEST_F(TestProjector, TestRoundFloat64MixedScalesInOneBatch) {
+  // Table path (1), exp10 path (25, -1) and the table's last entry (19) in one batch
+  CheckRoundFloat64({1.26, 1.26, 2.5, 1.26}, {1, 25, -1, 19}, {1.3, 1.26, 0.0, 1.26});
+}
+
+TEST_F(TestProjector, TestRoundFloat64LargeValuesSkipRounding) {
+  // |x| >= 2^52 / 10^scale is returned unchanged
+  CheckRoundFloat64({1e300, -1e300, 4.5e15}, {1, 1, 1}, {1e300, -1e300, 4.5e15});
+}
+
+TEST_F(TestProjector, TestRoundFloat64ZeroValue) {
+  CheckRoundFloat64({0.0, 0.0, 0.0}, {0, 25, -3}, {0.0, 0.0, 0.0});
+}
+
 }  // namespace gandiva

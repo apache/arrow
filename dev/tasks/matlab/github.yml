@@ -76,8 +76,6 @@ jobs:
             - { architecture: "ARM64", macos-version: "26", architecture-suffix: "arm64"}
     steps:
       {{ macros.github_checkout_arrow()|indent }}
-      - name: Install ninja-build
-        run: brew install ninja
       - name: Install MATLAB
         uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d # v3.1.0
         with:

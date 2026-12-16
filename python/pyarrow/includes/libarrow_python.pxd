@@ -38,9 +38,19 @@ cdef extern from "arrow/python/api.h" namespace "arrow::py":
 
 
 cdef extern from "arrow/python/api.h" namespace "arrow::py::internal":
+    object NewMonthTupleType()
+    object NewDayTimeTupleType()
     object NewMonthDayNanoTupleType()
+    CResult[PyObject*] MonthIntervalArrayToPyList(
+        const CMonthIntervalArray& array)
+    CResult[PyObject*] DayTimeIntervalArrayToPyList(
+        const CDayTimeIntervalArray& array)
     CResult[PyObject*] MonthDayNanoIntervalArrayToPyList(
         const CMonthDayNanoIntervalArray& array)
+    CResult[PyObject*] MonthIntervalScalarToPyObject(
+        const CMonthIntervalScalar& scalar)
+    CResult[PyObject*] DayTimeIntervalScalarToPyObject(
+        const CDayTimeIntervalScalar& scalar)
     CResult[PyObject*] MonthDayNanoIntervalScalarToPyObject(
         const CMonthDayNanoIntervalScalar& scalar)
 
@@ -72,9 +82,6 @@ cdef extern from "arrow/python/api.h" namespace "arrow::py" nogil:
     CResult[shared_ptr[CChunkedArray]] ConvertPySequence(
         object obj, object mask, const PyConversionOptions& options,
         CMemoryPool* pool)
-
-    CResult[shared_ptr[CArray]] Arange(int64_t start, int64_t stop,
-                                       int64_t step, CMemoryPool* pool)
 
     CResult[shared_ptr[CDataType]] NumPyDtypeToArrow(object dtype)
 

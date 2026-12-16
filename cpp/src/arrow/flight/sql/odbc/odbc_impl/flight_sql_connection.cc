@@ -67,6 +67,19 @@ const std::vector<std::string_view> FlightSqlConnection::ALL_KEYS = {
     FlightSqlConnection::USE_WIDE_CHAR,
     FlightSqlConnection::CHUNK_BUFFER_CAPACITY};
 
+const std::vector<std::string_view> FlightSqlConnection::DSN_DIALOG_KEYS = {
+    FlightSqlConnection::DSN,
+    FlightSqlConnection::DRIVER,
+    FlightSqlConnection::HOST,
+    FlightSqlConnection::PORT,
+    FlightSqlConnection::TOKEN,
+    FlightSqlConnection::UID,
+    FlightSqlConnection::PWD,
+    FlightSqlConnection::USE_ENCRYPTION,
+    FlightSqlConnection::TRUSTED_CERTS,
+    FlightSqlConnection::USE_SYSTEM_TRUST_STORE,
+    FlightSqlConnection::DISABLE_CERTIFICATE_VERIFICATION};
+
 namespace {
 
 #if _WIN32 || _WIN64

@@ -32,10 +32,10 @@ users with a fully-featured experience out of the box.
 ### Current binary feature set
 
 | Platform | S3 | GCS | Azure | Configured in |
-|----------|----|----|---------------|
+|----------|----|-----|-------|---------------|
 | macOS (ARM64, x86_64) | ON | ON | ON | `dev/tasks/r/github.packages.yml` |
-| Windows | ON | ON | OFF | `ci/scripts/PKGBUILD` |
-| Linux (x86_64) | ON | ON | ON | `compose.yaml` (`ubuntu-cpp-static`) |
+| Windows (ARM64, x86_64) | ON | ON | OFF | `ci/scripts/r_windows_build.sh` (`ci/scripts/PKGBUILD` for the Rtools40 binary) |
+| Linux (ARM64, x86_64) | ON | ON | ON | `compose.yaml` (`ubuntu-cpp-static`) |
 
 ### Exceptions to our build defaults
 
@@ -134,50 +134,14 @@ Each platform has its own configuration file:
 | Platform | Config file | Key settings |
 |----------|-------------|--------------|
 | macOS | `dev/tasks/r/github.packages.yml` | `LIBARROW_MINIMAL=false`, `ARROW_GCS=ON` |
-| Windows | `ci/scripts/PKGBUILD` | `ARROW_GCS=ON`, `ARROW_S3=ON` |
+| Windows | `ci/scripts/r_windows_build.sh` (`ci/scripts/PKGBUILD` for the Rtools40 binary) | `ARROW_GCS=ON`, `ARROW_S3=ON` |
 | Linux | `compose.yaml` (`ubuntu-cpp-static`) | `LIBARROW_MINIMAL=false`, `ARROW_GCS=ON` |
 
 ## R-universe builds
 
 [R-universe](https://apache.r-universe.dev/arrow) builds the Arrow R package
-for users who want newer versions than CRAN. R-universe behavior varies by
-platform and architecture:
-
-| Platform | Architecture | Build method | Features |
-|----------|--------------|--------------|----------|
-| macOS | ARM64 | Downloads prebuilt binary | Full (S3 + GCS) |
-| macOS | x86_64 | Downloads prebuilt binary | Full (S3 + GCS) |
-| Windows | x86_64 | Downloads prebuilt binary | Full (S3 + GCS) |
-| Windows | ARM64 | Not supported | NA |
-| Linux | x86_64 | Downloads prebuilt binary | Full (S3 + GCS) |
-| Linux | ARM64 | Builds from source | S3 only (no GCS) |
-
-### Why Linux ARM64 builds from source
-
-We only publish prebuilt Linux binaries for x86_64 architecture. The binary
-selection logic in `r/tools/nixlibs.R` (line 263) explicitly checks for this:
-
-```r
-if (identical(os, "darwin") || (identical(os, "linux") && identical(arch, "x86_64"))) {
-```
-When R-universe builds on Linux ARM64 runners, no binary is available, so it
-falls back to building from source using `build_arrow_static.sh`. Since GCS
-defaults to OFF in that script, Linux ARM64 users don't get GCS support.
-
-### Enabling GCS for Linux ARM64
-
-To provide full feature parity for Linux ARM64, we would need to:
-
-1. Add an ARM64 Linux build job to `dev/tasks/r/github.packages.yml`
-2. Update `select_binary()` in `nixlibs.R` to recognize `linux-aarch64`
-3. Add the artifact pattern to `dev/tasks/tasks.yml`
-4. Update the nightly upload workflow
-
-See [GH-36193](https://github.com/apache/arrow/issues/36193) for tracking this work.
-
-Alternatively, changing the GCS default in `build_arrow_static.sh` from `OFF`
-to `$ARROW_DEFAULT_PARAM` would enable GCS for all source builds, including
-Linux ARM64 on R-universe.
+for users who want newer versions than CRAN. The build normally downloads the
+prebuilt libarrow binary, so it has the feature set described above.
 
 ## Checking installed features
 

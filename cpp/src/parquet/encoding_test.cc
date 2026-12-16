@@ -32,6 +32,7 @@
 #include "arrow/array/builder_dict.h"
 #include "arrow/array/concatenate.h"
 #include "arrow/compute/cast.h"
+#include "arrow/memory_pool.h"
 #include "arrow/testing/gtest_util.h"
 #include "arrow/testing/random.h"
 #include "arrow/testing/util.h"
@@ -575,8 +576,16 @@ class TestArrowBuilderDecoding : public ::testing::Test {
       for (auto np : null_probabilities_) {
         InitTestCase(dense_type, np, /*create_dict=*/true);
         auto builder = CreateDictBuilder();
-        auto actual_num_values = decoder_->DecodeArrow(num_values_, null_count_,
-                                                       valid_bits_, 0, builder.get());
+        // Cross an index refill within a call and resume at a non-byte-aligned offset.
+        constexpr int kBatchSize = 4097;
+        int actual_num_values = 0;
+        for (int offset = 0; offset < num_values_; offset += kBatchSize) {
+          const int length = std::min(kBatchSize, num_values_ - offset);
+          const auto slice = binary_dense_->Slice(offset, length);
+          actual_num_values +=
+              decoder_->DecodeArrow(length, static_cast<int>(slice->null_count()),
+                                    valid_bits_, offset, builder.get());
+        }
         CheckDict(actual_num_values, *builder);
       }
     }
@@ -699,6 +708,23 @@ TEST(PlainEncodingAdHoc, ArrowBinaryDirectPut) {
   for (auto seed : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}) {
     CheckSeed(seed);
   }
+}
+
+TEST(PlainEncodingAdHoc, DecodeFLBAToDictionary) {
+  auto descr = ExampleDescr<FLBAType>();
+  auto decoder = MakeTypedDecoder<FLBAType>(Encoding::PLAIN, descr.get());
+  auto data = Buffer::FromString("aaaaaaaabbbbbbbbcccccccc");
+  decoder->SetData(4, data->data(), static_cast<int>(data->size()));
+
+  auto type = ::arrow::fixed_size_binary(descr->type_length());
+  auto expected = ::arrow::DictArrayFromJSON(::arrow::dictionary(::arrow::int32(), type),
+                                             "[0, 1, null, 2]",
+                                             R"(["aaaaaaaa", "bbbbbbbb", "cccccccc"])");
+  EncodingTraits<FLBAType>::DictAccumulator builder(type);
+  ASSERT_EQ(3, decoder->DecodeArrow(4, 1, expected->null_bitmap_data(), 0, &builder));
+  ASSERT_OK_AND_ASSIGN(auto actual, builder.Finish());
+  ASSERT_OK(actual->ValidateFull());
+  ASSERT_ARRAYS_EQUAL(*expected, *actual);
 }
 
 // Check that one can put several Arrow arrays into a given encoder
@@ -1907,6 +1933,94 @@ TYPED_TEST(TestDeltaBitPackEncoding, BasicRoundTrip) {
   }
 }
 
+TYPED_TEST(TestDeltaBitPackEncoding, SingleValueSkipsMiniblockAllocation) {
+  using T = typename TypeParam::c_type;
+
+  // Header: 2^25 values per block, 2^20 miniblocks, 1 value, and first value 0.
+  const std::vector<uint8_t> encoded = {0x80, 0x80, 0x80, 0x10, 0x80,
+                                        0x80, 0x40, 0x01, 0x00};
+  ::arrow::ProxyMemoryPool pool(default_memory_pool());
+  auto decoder = MakeTypedDecoder<TypeParam>(Encoding::DELTA_BINARY_PACKED,
+                                             this->descr_.get(), &pool);
+  T decoded = 1;
+
+  decoder->SetData(1, encoded.data(), static_cast<int>(encoded.size()));
+  ASSERT_EQ(decoder->Decode(&decoded, 1), 1);
+  EXPECT_EQ(decoded, 0);
+  EXPECT_EQ(pool.total_bytes_allocated(), 0);
+}
+
+TYPED_TEST(TestDeltaBitPackEncoding, RejectsMiniblockWidthsLargerThanInput) {
+  using T = typename TypeParam::c_type;
+
+  // Header: 2^25 values per block, 2^20 miniblocks, 2 values, and first value 0,
+  // followed by min delta 0 and no miniblock bit widths.
+  const std::vector<uint8_t> encoded = {0x80, 0x80, 0x80, 0x10, 0x80,
+                                        0x80, 0x40, 0x02, 0x00, 0x00};
+  ::arrow::ProxyMemoryPool pool(default_memory_pool());
+  auto decoder = MakeTypedDecoder<TypeParam>(Encoding::DELTA_BINARY_PACKED,
+                                             this->descr_.get(), &pool);
+  std::vector<T> decoded(2);
+
+  EXPECT_THROW_THAT(
+      [&] {
+        decoder->SetData(2, encoded.data(), static_cast<int>(encoded.size()));
+        decoder->Decode(decoded.data(), static_cast<int>(decoded.size()));
+      },
+      ParquetException,
+      ::testing::Property(
+          &ParquetException::what,
+          ::testing::HasSubstr("the required number of miniblock bit widths "
+                               "(1048576) exceeds the number of bytes remaining "
+                               "in the data (1)")));
+  EXPECT_EQ(pool.total_bytes_allocated(), 0);
+}
+
+TYPED_TEST(TestDeltaBitPackEncoding, RejectsInsufficientBitWidthsAcrossBlocks) {
+  using T = typename TypeParam::c_type;
+
+  // Header: 128 values per block, 1 miniblock, 130 values, and first value 0.
+  const std::vector<uint8_t> encoded = {0x80, 0x01, 0x01, 0x82, 0x01, 0x00, 0x00};
+  ::arrow::ProxyMemoryPool pool(default_memory_pool());
+  auto decoder = MakeTypedDecoder<TypeParam>(Encoding::DELTA_BINARY_PACKED,
+                                             this->descr_.get(), &pool);
+  std::vector<T> decoded(130);
+
+  EXPECT_THROW_THAT(
+      [&] {
+        decoder->SetData(static_cast<int>(decoded.size()), encoded.data(),
+                         static_cast<int>(encoded.size()));
+        decoder->Decode(decoded.data(), static_cast<int>(decoded.size()));
+      },
+      ParquetException,
+      ::testing::Property(
+          &ParquetException::what,
+          ::testing::HasSubstr("the required number of miniblock bit widths (2) "
+                               "exceeds the number of bytes remaining in the "
+                               "data (1)")));
+  EXPECT_EQ(pool.total_bytes_allocated(), 0);
+}
+
+TYPED_TEST(TestDeltaBitPackEncoding, RejectsMissingBitWidthAfterMultiByteMinDelta) {
+  using T = typename TypeParam::c_type;
+
+  // Header: 128 values per block, 1 miniblock, 2 values, and first value 0,
+  // followed by a two-byte min delta and no miniblock bit-width byte.
+  const std::vector<uint8_t> encoded = {0x80, 0x01, 0x01, 0x02, 0x00, 0x80, 0x01};
+  auto decoder =
+      MakeTypedDecoder<TypeParam>(Encoding::DELTA_BINARY_PACKED, this->descr_.get());
+  std::vector<T> decoded(2);
+
+  EXPECT_THROW_THAT(
+      [&] {
+        decoder->SetData(2, encoded.data(), static_cast<int>(encoded.size()));
+        decoder->Decode(decoded.data(), static_cast<int>(decoded.size()));
+      },
+      ParquetException,
+      ::testing::Property(&ParquetException::what,
+                          ::testing::HasSubstr("Decode bit-width EOF")));
+}
+
 TYPED_TEST(TestDeltaBitPackEncoding, NonZeroPaddedMiniblockBitWidth) {
   // GH-14923: depending on the number of encoded values, some of the miniblock
   // bitwidths are actually padding bytes that may take non-conformant values
@@ -2389,6 +2503,34 @@ TEST(DeltaLengthByteArrayEncodingAdHoc, ArrowDirectPut) {
     CheckEncode(array, lengths);
     CheckDecode(encoded, array);
   }
+}
+
+TEST(DeltaLengthByteArrayEncodingAdHoc, ZeroLengthNullPtr) {
+  auto descr = ExampleDescr<ByteArrayType>();
+  auto encoder = MakeTypedEncoder<ByteArrayType>(Encoding::DELTA_LENGTH_BYTE_ARRAY,
+                                                 /*use_dictionary=*/false, descr.get());
+
+  std::vector<ByteArray> mixed = {
+      ByteArray(0, nullptr),
+      ByteArray("abc"),
+      ByteArray(0, nullptr),
+  };
+  encoder->Put(mixed.data(), static_cast<int>(mixed.size()));
+  EXPECT_EQ(3, encoder->ReportUnencodedDataBytes());
+  auto buf = encoder->FlushValues();
+  EXPECT_EQ(DeltaEncode({0, 3, 0})->ToString() + "abc", buf->ToString());
+
+  std::vector<ByteArray> all_zero_null(4, ByteArray(0, nullptr));
+  encoder->Put(all_zero_null.data(), static_cast<int>(all_zero_null.size()));
+  EXPECT_EQ(0, encoder->ReportUnencodedDataBytes());
+  auto zero_buf = encoder->FlushValues();
+  EXPECT_EQ(DeltaEncode({0, 0, 0, 0})->ToString(), zero_buf->ToString());
+
+  const uint8_t valid_bits = 0b00001010;  // indices 1 and 3 valid (both 0-len nullptr)
+  encoder->PutSpaced(all_zero_null.data(), 4, &valid_bits, /*valid_bits_offset=*/0);
+  EXPECT_EQ(0, encoder->ReportUnencodedDataBytes());
+  auto spaced_buf = encoder->FlushValues();
+  EXPECT_EQ(DeltaEncode(std::vector<int32_t>{0, 0})->ToString(), spaced_buf->ToString());
 }
 
 // ----------------------------------------------------------------------
