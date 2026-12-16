@@ -1430,10 +1430,15 @@ Result<Expression> SimplifyIsValidGuarantee(Expression expr,
 
         if (call->function_name == "true_unless_null") return literal(true);
 
-        if (call->function_name == "is_null" &&
-            (!call->options ||
-             !checked_cast<const NullOptions&>(*call->options).nan_is_null ||
-             !is_floating(call->arguments[0].type()->id()))) {
+        if (call->function_name == "is_null") {
+          if (call->options &&
+              checked_cast<const NullOptions&>(*call->options).nan_is_null) {
+            const auto* type = call->arguments[0].type();
+            if (type->id() == Type::DICTIONARY) {
+              type = checked_cast<const DictionaryType&>(*type).value_type().get();
+            }
+            if (is_floating(type->id())) return expr;
+          }
           return literal(false);
         }
 
