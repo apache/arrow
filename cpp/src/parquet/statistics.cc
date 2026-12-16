@@ -991,10 +991,18 @@ bool TypedStatisticsImpl<DType>::MinMaxEqual(
   return min_ == other.min_ && max_ == other.max_;
 }
 
+// Whether `src` is `dst` itself, so that copying it changes nothing. Byte arrays at the
+// same address can still differ in length.
+bool IsSameBound(const FLBA& src, const FLBA& dst) { return src.ptr == dst.ptr; }
+
+bool IsSameBound(const ByteArray& src, const ByteArray& dst) {
+  return src.ptr == dst.ptr && src.len == dst.len;
+}
+
 template <>
 inline void TypedStatisticsImpl<FLBAType>::Copy(const FLBA& src, FLBA* dst,
                                                 ResizableBuffer* buffer) {
-  if (dst->ptr == src.ptr) return;
+  if (IsSameBound(src, *dst)) return;
   uint32_t len = descr_->type_length();
   PARQUET_THROW_NOT_OK(buffer->Resize(len, false));
   std::memcpy(buffer->mutable_data(), src.ptr, len);
@@ -1004,7 +1012,7 @@ inline void TypedStatisticsImpl<FLBAType>::Copy(const FLBA& src, FLBA* dst,
 template <>
 inline void TypedStatisticsImpl<ByteArrayType>::Copy(const ByteArray& src, ByteArray* dst,
                                                      ResizableBuffer* buffer) {
-  if (dst->ptr == src.ptr) return;
+  if (IsSameBound(src, *dst)) return;
   PARQUET_THROW_NOT_OK(buffer->Resize(src.len, false));
   std::memcpy(buffer->mutable_data(), src.ptr, src.len);
   *dst = ByteArray(src.len, buffer->data());
@@ -1021,7 +1029,7 @@ bool PointsInto(const uint8_t* ptr, const ResizableBuffer& buffer) {
 template <>
 inline std::shared_ptr<ResizableBuffer> TypedStatisticsImpl<FLBAType>::NewBufferFor(
     const FLBA& src, const FLBA& dst, const ResizableBuffer& buffer, const FLBA& other) {
-  if (dst.ptr == src.ptr) return nullptr;
+  if (IsSameBound(src, dst)) return nullptr;
   const int64_t length = descr_->type_length();
   if (buffer.capacity() >= length && !PointsInto(src.ptr, buffer) &&
       !PointsInto(other.ptr, buffer)) {
@@ -1034,7 +1042,7 @@ template <>
 inline std::shared_ptr<ResizableBuffer> TypedStatisticsImpl<ByteArrayType>::NewBufferFor(
     const ByteArray& src, const ByteArray& dst, const ResizableBuffer& buffer,
     const ByteArray& other) {
-  if (dst.ptr == src.ptr) return nullptr;
+  if (IsSameBound(src, dst)) return nullptr;
   if (buffer.capacity() >= src.len && !PointsInto(src.ptr, buffer) &&
       !PointsInto(other.ptr, buffer)) {
     return nullptr;
