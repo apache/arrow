@@ -67,7 +67,7 @@ class ARROW_EXPORT AdaptiveIntBuilderBase : public ArrayBuilder {
     ++null_count_;
 
     if (ARROW_PREDICT_FALSE(pending_pos_ >= pending_size_)) {
-      return CommitPendingData();
+      return CommitFullPendingData();
     }
     return Status::OK();
   }
@@ -89,7 +89,7 @@ class ARROW_EXPORT AdaptiveIntBuilderBase : public ArrayBuilder {
     ++length_;
 
     if (ARROW_PREDICT_FALSE(pending_pos_ >= pending_size_)) {
-      return CommitPendingData();
+      return CommitFullPendingData();
     }
     return Status::OK();
   }
@@ -105,12 +105,27 @@ class ARROW_EXPORT AdaptiveIntBuilderBase : public ArrayBuilder {
     ++length_;
 
     if (ARROW_PREDICT_FALSE(pending_pos_ >= pending_size_)) {
-      return CommitPendingData();
+      return CommitFullPendingData();
     }
     return Status::OK();
   }
 
   virtual Status CommitPendingData() = 0;
+
+  // Commits the pending values once the value just added fills the pending arrays.
+  // If that fails, removes that value, so that the failed append adds nothing and
+  // the next one has room.
+  Status CommitFullPendingData() {
+    Status status = CommitPendingData();
+    if (ARROW_PREDICT_FALSE(!status.ok())) {
+      --pending_pos_;
+      --length_;
+      if (pending_valid_[pending_pos_] == 0) {
+        --null_count_;
+      }
+    }
+    return status;
+  }
 
   template <typename new_type, typename old_type>
   typename std::enable_if<sizeof(old_type) >= sizeof(new_type), Status>::type

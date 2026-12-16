@@ -68,11 +68,13 @@ class BaseBinaryBuilder
 
   Status Append(const uint8_t* value, offset_type length) {
     ARROW_RETURN_NOT_OK(Reserve(1));
+    // Reserve the value data before appending the offset, so that a failure
+    // appends nothing
+    ARROW_RETURN_NOT_OK(ReserveData(length));
     UnsafeAppendNextOffset();
     // Safety check for UBSAN.
     if (ARROW_PREDICT_TRUE(length > 0)) {
-      ARROW_RETURN_NOT_OK(ValidateOverflow(length));
-      ARROW_RETURN_NOT_OK(value_data_builder_.Append(value, length));
+      value_data_builder_.UnsafeAppend(value, length);
     }
 
     UnsafeAppendToBitmap(true);
@@ -527,10 +529,13 @@ class ARROW_EXPORT StringHeapBuilder {
     }
     if (num_bytes > current_remaining_bytes_) {
       ARROW_RETURN_NOT_OK(FinishLastBlock());
-      current_remaining_bytes_ = num_bytes > blocksize_ ? num_bytes : blocksize_;
-      ARROW_ASSIGN_OR_RAISE(
-          std::shared_ptr<ResizableBuffer> new_block,
-          AllocateResizableBuffer(current_remaining_bytes_, alignment_, pool_));
+      // The finished block has no room left, and it may have moved. If the
+      // allocation below fails, the next Reserve() must allocate again.
+      current_remaining_bytes_ = 0;
+      const int64_t block_size = num_bytes > blocksize_ ? num_bytes : blocksize_;
+      ARROW_ASSIGN_OR_RAISE(std::shared_ptr<ResizableBuffer> new_block,
+                            AllocateResizableBuffer(block_size, alignment_, pool_));
+      current_remaining_bytes_ = block_size;
       current_offset_ = 0;
       current_out_buffer_ = new_block->mutable_data();
       blocks_.emplace_back(std::move(new_block));
@@ -610,9 +615,11 @@ class ARROW_EXPORT BinaryViewBuilder : public ArrayBuilder {
 
   Status Append(const uint8_t* value, int64_t length) {
     ARROW_RETURN_NOT_OK(Reserve(1));
-    UnsafeAppendToBitmap(true);
+    // Append the value before updating the bitmap, so that a failure appends
+    // nothing
     ARROW_ASSIGN_OR_RAISE(auto v,
                           data_heap_builder_.Append</*Safe=*/true>(value, length));
+    UnsafeAppendToBitmap(true);
     data_builder_.UnsafeAppend(v);
     return Status::OK();
   }
