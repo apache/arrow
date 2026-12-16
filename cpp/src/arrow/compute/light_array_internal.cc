@@ -132,8 +132,10 @@ Result<KeyColumnMetadata> ColumnMetadataFromDataType(
     return KeyColumnMetadata(true, 0);
   }
   if (is_fixed_width(typ->id())) {
-    return KeyColumnMetadata(
+    KeyColumnMetadata metadata(
         true, arrow::internal::checked_cast<const FixedWidthType&>(*typ).bit_width() / 8);
+    metadata.is_double = typ->id() == Type::DOUBLE;
+    return metadata;
   }
   if (is_binary_like(typ->id())) {
     return KeyColumnMetadata(false, sizeof(uint32_t));

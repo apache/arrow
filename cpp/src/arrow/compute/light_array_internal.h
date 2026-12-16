@@ -60,6 +60,7 @@ struct ARROW_COMPUTE_EXPORT KeyColumnMetadata {
                     bool is_null_type_in = false)
       : is_fixed_length(is_fixed_length_in),
         is_null_type(is_null_type_in),
+        is_double(false),
         fixed_length(fixed_length_in) {}
   /// \brief True if the column is not a varying-length binary type
   ///
@@ -68,6 +69,8 @@ struct ARROW_COMPUTE_EXPORT KeyColumnMetadata {
   bool is_fixed_length;
   /// \brief True if this column is the null type(NA).
   bool is_null_type;
+  /// True for double precision floating-point keys.
+  bool is_double;
   /// \brief The number of bytes for each item
   ///
   /// Zero has a special meaning, indicating a bit vector with one bit per value if it
