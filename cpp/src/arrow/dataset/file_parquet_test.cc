@@ -726,8 +726,8 @@ TEST_F(TestParquetFileFormat, PredicatePushdownWithReorderedIntegerFields) {
   auto table =
       TableFromJSON(physical, {"[[100, 1], [100, 2], [100, 3]]", "[[0, 20], [0, 21]]"});
   TableBatchReader reader(*table);
-  auto fragment = checked_pointer_cast<ParquetFileFragment>(
-      MakeFragment(*GetFileSource(&reader)));
+  auto fragment =
+      checked_pointer_cast<ParquetFileFragment>(MakeFragment(*GetFileSource(&reader)));
   SetSchema({physical->field(1), physical->field(0)});
   for (auto ref : {FieldRef(0), FieldRef("x"), FieldRef(0)}) {
     SetFilter(less(field_ref(ref), literal(10)));
@@ -783,11 +783,11 @@ TEST_F(TestParquetFileFormat, DuplicatePhysicalParentNamesSkipStatistics) {
   auto second = field("d", struct_({field("x", int32())}));
   auto y = field("y", int32());
   auto physical = schema({field("s", struct_({first, second})), y});
-  auto table = TableFromJSON(physical, {R"([[[{"u":null},{"x":1}],1]])",
-                                        R"([[[{"u":null},{"x":2}],2]])"});
+  auto table = TableFromJSON(
+      physical, {R"([[[{"u":null},{"x":1}],1]])", R"([[[{"u":null},{"x":2}],2]])"});
   TableBatchReader reader(*table);
-  auto fragment = checked_pointer_cast<ParquetFileFragment>(
-      MakeFragment(*GetFileSource(&reader)));
+  auto fragment =
+      checked_pointer_cast<ParquetFileFragment>(MakeFragment(*GetFileSource(&reader)));
   SetSchema({field("s", struct_({second})), y});
   auto* logical = opts_->dataset_schema.get();
   // Only one s.d.x exists, but d is ambiguous. The bounds for y are independent.
@@ -807,13 +807,13 @@ TEST_F(TestParquetFileFormat, DuplicatePhysicalNames) {
   auto physical = schema({x, x, field("y", int32())});
   auto table = TableFromJSON(physical, {"[[1, 20, 7]]", "[[20, 1, 8]]"});
   TableBatchReader reader(*table);
-  auto fragment = checked_pointer_cast<ParquetFileFragment>(
-      MakeFragment(*GetFileSource(&reader)));
+  auto fragment =
+      checked_pointer_cast<ParquetFileFragment>(MakeFragment(*GetFileSource(&reader)));
   SetSchema({x, physical->field(2)});
   SetFilter(less(field_ref("x"), literal(10)));
-  EXPECT_FINISHES_AND_RAISES_WITH_MESSAGE_THAT(
-      Invalid, testing::HasSubstr("Multiple matches"),
-      fragment->CountRows(opts_->filter, opts_));
+  EXPECT_FINISHES_AND_RAISES_WITH_MESSAGE_THAT(Invalid,
+                                               testing::HasSubstr("Multiple matches"),
+                                               fragment->CountRows(opts_->filter, opts_));
 
   // Use the unfiltered projection to identify which x supplies the matching y.
   SetFilter(literal(true));

@@ -1046,8 +1046,8 @@ Result<std::vector<compute::Expression>> ParquetFileFragment::TestRowGroups(
 
   std::vector<StatisticsParameter> parameters;
   const auto& schema = dataset_schema ? *dataset_schema : *physical_schema_;
-  ARROW_ASSIGN_OR_RAISE(
-      predicate, StatisticsFieldRefs(std::move(predicate), schema, &parameters));
+  ARROW_ASSIGN_OR_RAISE(predicate,
+                        StatisticsFieldRefs(std::move(predicate), schema, &parameters));
 
   static const auto kTrue = compute::literal(true);
   std::unordered_set<int> seen_columns;
