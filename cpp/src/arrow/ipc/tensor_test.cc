@@ -557,12 +557,11 @@ Result<std::shared_ptr<Message>> MakeCSFSparseTensorMessage(
 
   flatbuf::Buffer data(0, 0);
   auto sparse_tensor = flatbuf::CreateSparseTensor(
-      fbb, flatbuf::Type_Int, value_type.Union(), fb_shape, non_zero_length,
-      flatbuf::SparseTensorIndex::SparseTensorIndex_SparseTensorIndexCSF, csf.Union(),
-      &data);
+      fbb, flatbuf::Type::Int, value_type.Union(), fb_shape, non_zero_length,
+      flatbuf::SparseTensorIndex::SparseTensorIndexCSF, csf.Union(), &data);
 
   fbb.Finish(flatbuf::CreateMessage(fbb, internal::kCurrentMetadataVersion,
-                                    flatbuf::MessageHeader::MessageHeader_SparseTensor,
+                                    flatbuf::MessageHeader::SparseTensor,
                                     sparse_tensor.Union(),
                                     /*bodyLength=*/0));
 

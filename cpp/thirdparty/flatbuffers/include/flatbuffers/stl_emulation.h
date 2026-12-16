@@ -26,12 +26,6 @@
 #include <memory>
 #include <limits>
 
-// Move this vendored copy of flatbuffers to a private namespace,
-// but continue to access it through the "flatbuffers" alias.
-namespace arrow_vendored_private::flatbuffers {
-}
-namespace flatbuffers = arrow_vendored_private::flatbuffers;
-
 #ifndef FLATBUFFERS_USE_STD_OPTIONAL
   // Detect C++17 compatible compiler.
   // __cplusplus >= 201703L - a compiler has support of 'static inline' variables.
@@ -53,7 +47,9 @@ namespace flatbuffers = arrow_vendored_private::flatbuffers;
   // See: https://en.cppreference.com/w/cpp/utility/feature_test
   #if defined(__cplusplus) && __cplusplus >= 202002L \
       || (defined(_MSVC_LANG) && _MSVC_LANG >= 202002L)
-    #define FLATBUFFERS_USE_STD_SPAN 1
+    #if __has_include(<span>)
+      #define FLATBUFFERS_USE_STD_SPAN 1
+    #endif
   #endif
 #endif // FLATBUFFERS_USE_STD_SPAN
 
@@ -71,8 +67,7 @@ namespace flatbuffers = arrow_vendored_private::flatbuffers;
 #endif // defined(FLATBUFFERS_USE_STD_SPAN)
 
 // This header provides backwards compatibility for older versions of the STL.
-namespace arrow_vendored_private {
-namespace flatbuffers {
+namespace arrow_vendored_private::flatbuffers {
 
 #if defined(FLATBUFFERS_TEMPLATES_ALIASES)
   template <typename T>
@@ -280,7 +275,7 @@ template<class T, class U>
 FLATBUFFERS_CONSTEXPR_CPP11 bool operator==(const Optional<T>& lhs, const Optional<U>& rhs) FLATBUFFERS_NOEXCEPT {
   return static_cast<bool>(lhs) != static_cast<bool>(rhs)
               ? false
-              : !static_cast<bool>(lhs) ? false : (*lhs == *rhs);
+              : !static_cast<bool>(lhs) ? true : (*lhs == *rhs);
 }
 #endif // FLATBUFFERS_USE_STD_OPTIONAL
 
@@ -328,7 +323,7 @@ namespace internal {
     SpanIterator(pointer ptr) : ptr_(ptr) {}
     reference operator*() const { return *ptr_; }
     pointer operator->() { return ptr_; }
-    SpanIterator& operator++() { ptr_++; return *this; }  
+    SpanIterator& operator++() { ptr_++; return *this; }
     SpanIterator  operator++(int) { auto tmp = *this; ++(*this); return tmp; }
 
     friend bool operator== (const SpanIterator& lhs, const SpanIterator& rhs) { return lhs.ptr_ == rhs.ptr_; }
@@ -517,6 +512,5 @@ flatbuffers::span<const ElementType, dynamic_extent> make_span(const ElementType
 #endif // !defined(FLATBUFFERS_SPAN_MINIMAL)
 
 }  // namespace flatbuffers
-}  // namespace arrow_vendored_private
 
 #endif  // FLATBUFFERS_STL_EMULATION_H_

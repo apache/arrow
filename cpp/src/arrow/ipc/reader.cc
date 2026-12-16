@@ -756,15 +756,14 @@ Status GetCompression(const flatbuf::RecordBatch* batch, Compression::type* out)
   *out = Compression::UNCOMPRESSED;
   const flatbuf::BodyCompression* compression = batch->compression();
   if (compression != nullptr) {
-    if (compression->method() !=
-        flatbuf::BodyCompressionMethod::BodyCompressionMethod_BUFFER) {
+    if (compression->method() != flatbuf::BodyCompressionMethod::BUFFER) {
       // Forward compatibility
       return Status::Invalid("This library only supports BUFFER compression method");
     }
 
-    if (compression->codec() == flatbuf::CompressionType::CompressionType_LZ4_FRAME) {
+    if (compression->codec() == flatbuf::CompressionType::LZ4_FRAME) {
       *out = Compression::LZ4_FRAME;
-    } else if (compression->codec() == flatbuf::CompressionType::CompressionType_ZSTD) {
+    } else if (compression->codec() == flatbuf::CompressionType::ZSTD) {
       *out = Compression::ZSTD;
     } else {
       return Status::Invalid("Unsupported codec in RecordBatch::compression metadata");
@@ -817,7 +816,7 @@ Result<RecordBatchWithMetadata> ReadRecordBatchInternal(
   Compression::type compression;
   RETURN_NOT_OK(GetCompression(batch, &compression));
   if (context.compression == Compression::UNCOMPRESSED &&
-      message->version() == flatbuf::MetadataVersion::MetadataVersion_V4) {
+      message->version() == flatbuf::MetadataVersion::V4) {
     // Possibly obtain codec information from experimental serialization format
     // in 0.17.x
     RETURN_NOT_OK(GetCompressionExperimental(message, &compression));
@@ -923,7 +922,7 @@ Status ReadDictionary(const Buffer& metadata, IpcReadContext context,
 
   RETURN_NOT_OK(GetCompression(batch_meta, &context.compression));
   if (context.compression == Compression::UNCOMPRESSED &&
-      message->version() == flatbuf::MetadataVersion::MetadataVersion_V4) {
+      message->version() == flatbuf::MetadataVersion::V4) {
     // Possibly obtain codec information from experimental serialization format
     // in 0.17.x
     RETURN_NOT_OK(GetCompressionExperimental(message, &context.compression));
@@ -1772,7 +1771,7 @@ class RecordBatchFileReaderImpl : public RecordBatchFileReader {
     Compression::type compression;
     RETURN_NOT_OK(GetCompression(batch, &compression));
     if (context.compression == Compression::UNCOMPRESSED &&
-        message->version() == flatbuf::MetadataVersion::MetadataVersion_V4) {
+        message->version() == flatbuf::MetadataVersion::V4) {
       // Possibly obtain codec information from experimental serialization format
       // in 0.17.x
       RETURN_NOT_OK(GetCompressionExperimental(message, &compression));
@@ -2409,7 +2408,7 @@ Result<std::shared_ptr<SparseIndex>> ReadSparseCSXIndex(
   }
 
   switch (sparse_index->compressedAxis()) {
-    case flatbuf::SparseMatrixCompressedAxis::SparseMatrixCompressedAxis_Row: {
+    case flatbuf::SparseMatrixCompressedAxis::Row: {
       const auto indptr_length = AddWithOverflow<int64_t>({shape[0], 1});
       if (!indptr_length.has_value()) {
         return Status::Invalid("shape is inconsistent to the size of indptr buffer");
@@ -2425,7 +2424,7 @@ Result<std::shared_ptr<SparseIndex>> ReadSparseCSXIndex(
           std::make_shared<Tensor>(indptr_type, indptr_data, indptr_shape),
           std::make_shared<Tensor>(indices_type, indices_data, indices_shape));
     }
-    case flatbuf::SparseMatrixCompressedAxis::SparseMatrixCompressedAxis_Column: {
+    case flatbuf::SparseMatrixCompressedAxis::Column: {
       const auto indptr_length = AddWithOverflow<int64_t>({shape[1], 1});
       if (!indptr_length.has_value()) {
         return Status::Invalid("shape is inconsistent to the size of indptr buffer");
