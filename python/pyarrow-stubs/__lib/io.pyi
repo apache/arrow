@@ -30,6 +30,8 @@ from pyarrow.lib import (
     _Weakrefable,
 )
 
+DEFAULT_BUFFER_SIZE: int
+
 def io_thread_count() -> int: ...
 def set_io_thread_count(count: int) -> None: ...
 
@@ -362,6 +364,7 @@ def output_stream(
 ) -> NativeFile: ...
 
 __all__ = [
+    "DEFAULT_BUFFER_SIZE",
     "io_thread_count",
     "set_io_thread_count",
     "NativeFile",
