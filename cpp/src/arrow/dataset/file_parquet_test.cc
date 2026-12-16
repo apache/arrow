@@ -302,6 +302,23 @@ TEST_F(TestParquetFileFormat, WriteRecordBatchReaderCustomOptions) {
 
 TEST_F(TestParquetFileFormat, CountRows) { TestCountRows(); }
 
+TEST_F(TestParquetFileFormat, CastStatisticsDictionaryNaN) {
+  auto physical = schema({field("x", utf8())});
+  auto table = TableFromJSON(physical, {R"([["NaN"], ["NaN"]])", R"([["1"]])"});
+  TableBatchReader reader(*table);
+  auto fragment = MakeFragment(*GetFileSource(&reader));
+  SetSchema({field("x", dictionary(int32(), float64()))});
+  SetFilter(is_null(field_ref("x"), /*nan_is_null=*/true));
+  ASSERT_FINISHES_OK_AND_ASSIGN(auto fast, fragment->CountRows(opts_->filter, opts_));
+  ScannerBuilder builder(opts_->dataset_schema, fragment, opts_);
+  ASSERT_OK_AND_ASSIGN(auto scanner, builder.Finish());
+  ASSERT_OK_AND_ASSIGN(auto count, scanner->CountRows());
+  ASSERT_OK_AND_ASSIGN(auto actual, scanner->ToTable());
+  EXPECT_EQ(actual->num_rows(), 2);
+  EXPECT_EQ(count, actual->num_rows());
+  if (fast) EXPECT_EQ(*fast, actual->num_rows());
+}
+
 TEST_F(TestParquetFileFormat, FragmentEquals) { TestFragmentEquals(); }
 
 TEST_F(TestParquetFileFormat, PredicatePushdownWithCast) {
