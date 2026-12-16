@@ -2045,14 +2045,19 @@ TYPED_TEST(TestStringKernels, SplitWhitespaceUTF8Reverse) {
 TYPED_TEST(TestStringKernels, ReverseDecodeLeadingContinuationByte) {
   // invalid input must not make the decoder read before the string
   auto input = this->MakeArray({"\x80"});
+  auto input_ws = this->MakeArray({"\x80   "});
   TrimOptions trim_options{"a"};
   SplitOptions split_options{-1, /*reverse=*/true};
   EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid, testing::HasSubstr("Invalid UTF8 sequence"),
                                   CallFunction("utf8_rtrim_whitespace", {input}));
   EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid, testing::HasSubstr("Invalid UTF8 sequence"),
+                                  CallFunction("utf8_rtrim_whitespace", {input_ws}));
+  EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid, testing::HasSubstr("Invalid UTF8 sequence"),
                                   CallFunction("utf8_rtrim", {input}, &trim_options));
+  // split treats undecodable bytes as "no separator found" so it succeeds
+  // ASan verifies that it stays in bounds
   ASSERT_OK(CallFunction("utf8_split_whitespace", {input}, &split_options));
-
+  ASSERT_OK(CallFunction("utf8_split_whitespace", {input_ws}, &split_options));
   SliceOptions slice_options{-1, -2, -1};
   EXPECT_RAISES_WITH_MESSAGE_THAT(
       Invalid, testing::HasSubstr("Invalid UTF8 sequence"),
