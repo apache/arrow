@@ -1084,9 +1084,9 @@ const char* gdv_fn_mask_internal(int64_t context, const char* data, int32_t data
   // own width, and every character is at least one byte, so
   //   out <= sum(max(char_len_i, max_repl_len)) <= data_len + (max_repl_len - 1) * chars
   // which is exactly data_len for the common single-byte replacements.
-  const int64_t alloc = static_cast<int64_t>(data_len) +
-                        static_cast<int64_t>(max_repl_len - 1) *
-                            static_cast<int64_t>(num_chars);
+  const int64_t alloc =
+      static_cast<int64_t>(data_len) +
+      static_cast<int64_t>(max_repl_len - 1) * static_cast<int64_t>(num_chars);
   if (alloc > std::numeric_limits<int32_t>::max()) {
     gdv_fn_context_set_error_msg(context, "Mask output would exceed the maximum size");
     *out_len = 0;

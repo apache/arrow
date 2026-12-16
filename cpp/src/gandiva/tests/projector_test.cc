@@ -3688,15 +3688,15 @@ TEST_F(TestProjector, TestMaskInternal) {
                        const std::string& upper, const std::string& lower,
                        const std::string& digit, const std::string& other,
                        const std::string& out_name) {
-    auto node = TreeExprBuilder::MakeFunction(
-        "mask_internal",
-        {text, TreeExprBuilder::MakeStringLiteral(mode),
-         TreeExprBuilder::MakeLiteral(char_count),
-         TreeExprBuilder::MakeStringLiteral(upper),
-         TreeExprBuilder::MakeStringLiteral(lower),
-         TreeExprBuilder::MakeStringLiteral(digit),
-         TreeExprBuilder::MakeStringLiteral(other)},
-        arrow::utf8());
+    auto node =
+        TreeExprBuilder::MakeFunction("mask_internal",
+                                      {text, TreeExprBuilder::MakeStringLiteral(mode),
+                                       TreeExprBuilder::MakeLiteral(char_count),
+                                       TreeExprBuilder::MakeStringLiteral(upper),
+                                       TreeExprBuilder::MakeStringLiteral(lower),
+                                       TreeExprBuilder::MakeStringLiteral(digit),
+                                       TreeExprBuilder::MakeStringLiteral(other)},
+                                      arrow::utf8());
     return TreeExprBuilder::MakeExpression(node, field(out_name, arrow::utf8()));
   };
 
@@ -3752,7 +3752,8 @@ TEST_F(TestProjector, TestMaskOtherChar) {
   EXPECT_TRUE(status.ok()) << status.message();
 
   int num_records = 3;
-  auto array0 = MakeArrowArrayUtf8({"A的Ç-1", "王小明", "user@dom.com"}, {true, true, true});
+  auto array0 =
+      MakeArrowArrayUtf8({"A的Ç-1", "王小明", "user@dom.com"}, {true, true, true});
   auto array1 = MakeArrowArrayUtf8({"X", "X", "X"}, {true, true, true});
   auto array2 = MakeArrowArrayUtf8({"x", "x", "x"}, {true, true, true});
   auto array3 = MakeArrowArrayUtf8({"n", "n", "n"}, {true, true, true});

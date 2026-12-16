@@ -1561,13 +1561,13 @@ std::string CallMaskInternal(int64_t ctx_ptr, const std::string& data,
                              const std::string& digit = "n",
                              const std::string& other = "-1") {
   int32_t out_len = 0;
-  const char* result = gdv_fn_mask_internal(
-      ctx_ptr, data.data(), static_cast<int32_t>(data.length()), mode.data(),
-      static_cast<int32_t>(mode.length()), char_count, upper.data(),
-      static_cast<int32_t>(upper.length()), lower.data(),
-      static_cast<int32_t>(lower.length()), digit.data(),
-      static_cast<int32_t>(digit.length()), other.data(),
-      static_cast<int32_t>(other.length()), &out_len);
+  const char* result =
+      gdv_fn_mask_internal(ctx_ptr, data.data(), static_cast<int32_t>(data.length()),
+                           mode.data(), static_cast<int32_t>(mode.length()), char_count,
+                           upper.data(), static_cast<int32_t>(upper.length()),
+                           lower.data(), static_cast<int32_t>(lower.length()),
+                           digit.data(), static_cast<int32_t>(digit.length()),
+                           other.data(), static_cast<int32_t>(other.length()), &out_len);
   return result == nullptr ? std::string() : std::string(result, out_len);
 }
 }  // namespace
