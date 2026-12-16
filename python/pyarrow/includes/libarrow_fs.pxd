@@ -318,6 +318,10 @@ cdef extern from "arrow/filesystem/api.h" namespace "arrow::fs" nogil:
 
     CStatus HaveLibHdfs()
 
+cdef extern from "arrow/filesystem/path_util.h" namespace "arrow::fs::internal" nogil:
+    c_bool CIsLikelyUri "arrow::fs::internal::IsLikelyUri"(const c_string& path)
+
+
 # Callbacks for implementing Python filesystems
 # Use typedef to emulate syntax for std::function<void(..)>
 ctypedef void CallbackGetTypeName(object, c_string*)
