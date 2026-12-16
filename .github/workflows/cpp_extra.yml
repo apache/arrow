@@ -637,7 +637,10 @@ jobs:
           export BUILD_WARNING_LEVEL=PRODUCTION
           LIBIODBC_DIR="$(brew --cellar libiodbc)/$(brew list --versions libiodbc | awk '{print $2}')"
           ODBC_INCLUDE_DIR=$LIBIODBC_DIR/include
-          export ARROW_CMAKE_ARGS="-DODBC_INCLUDE_DIR=$ODBC_INCLUDE_DIR"
+          # Link Homebrew's libiodbc rather than the SDK stub, which resolves
+          # to the system iODBC at /usr/lib/libiodbc.2.dylib.
+          ODBC_LIBRARY="$(brew --prefix libiodbc)/lib/libiodbc.dylib"
+          export ARROW_CMAKE_ARGS="-DODBC_INCLUDE_DIR=$ODBC_INCLUDE_DIR -DODBC_LIBRARY=$ODBC_LIBRARY"
           if [ "${{ matrix.architecture }}" = "AMD64" ]; then
             # /usr/local/include is the default include path on Intel and
             # has OpenSSL 3 headers. Use the openssl@3 keg so headers and
