@@ -468,6 +468,24 @@ TEST_F(TestCudaHostBuffer, ViewOnDevice) {
   ASSERT_EQ(buffer->device_type(), DeviceAllocationType::kCUDA_HOST);
 }
 
+TEST_F(TestCudaHostBuffer, ReadViewOnDevice) {
+  const int64_t size = 1024;
+  ASSERT_OK_AND_ASSIGN(auto host_buffer, device_->AllocateHostBuffer(size));
+  for (int64_t i = 0; i < size; ++i) {
+    host_buffer->mutable_data()[i] = static_cast<uint8_t>(i);
+  }
+  ASSERT_OK_AND_ASSIGN(auto device_buffer, Buffer::View(host_buffer, mm_));
+
+  ASSERT_OK_AND_ASSIGN(auto cuda_buffer, CudaBuffer::FromBuffer(device_buffer));
+  ASSERT_EQ(cuda_buffer->address(), device_buffer->address());
+  ASSERT_EQ(cuda_buffer->size(), size);
+
+  ASSERT_OK_AND_ASSIGN(auto reader, Buffer::GetReader(device_buffer));
+  ASSERT_OK_AND_ASSIGN(auto read_buffer, reader->ReadAt(10, 100));
+  ASSERT_OK_AND_ASSIGN(auto read_host_buffer, Buffer::ViewOrCopy(read_buffer, cpu_mm_));
+  AssertBufferEqual(*read_host_buffer, *SliceBuffer(host_buffer, 10, 100));
+}
+
 // ------------------------------------------------------------------------
 // Test CudaBufferWriter
 

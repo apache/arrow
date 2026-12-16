@@ -64,6 +64,21 @@ struct DeviceProperties {
 
 const char kCudaDeviceTypeName[] = "arrow::cuda::CudaDevice";
 
+// A CudaBuffer that views host memory on the device. It keeps the viewed host
+// buffer alive as its parent. This must be a CudaBuffer because
+// CudaBuffer::FromBuffer() and CudaBufferReader require one.
+class CudaHostMemoryView : public CudaBuffer {
+ public:
+  CudaHostMemoryView(uintptr_t address, std::shared_ptr<Buffer> host_buffer,
+                     const std::shared_ptr<CudaContext>& context,
+                     std::shared_ptr<MemoryManager> memory_manager)
+      : CudaBuffer(address, host_buffer->size(), context) {
+    is_mutable_ = host_buffer->is_mutable();
+    parent_ = std::move(host_buffer);
+    SetMemoryManager(std::move(memory_manager));
+  }
+};
+
 }  // namespace
 
 struct CudaDevice::Impl {
@@ -502,7 +517,8 @@ Result<std::shared_ptr<Buffer>> CudaMemoryManager::ViewBufferFrom(
     // CPU-on-device view
     ARROW_ASSIGN_OR_RAISE(auto to_context, cuda_device()->GetContext());
     ARROW_ASSIGN_OR_RAISE(auto address, GetDeviceAddress(buf->data(), to_context));
-    return std::make_shared<Buffer>(address, buf->size(), shared_from_this(), buf);
+    return std::make_shared<CudaHostMemoryView>(address, buf, to_context,
+                                                shared_from_this());
   }
   return nullptr;
 }
