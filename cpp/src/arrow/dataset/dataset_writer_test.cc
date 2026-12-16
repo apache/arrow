@@ -488,9 +488,10 @@ TEST_F(DatasetWriterTestFixture, MinRowGroupBackpressure) {
 
 TEST_F(DatasetWriterTestFixture, MinRowGroupLargerThanStagingLimit) {
   // GH-55642: a single file should reach min_rows_per_group even when that is more
-  // rows than the dataset writer would otherwise be willing to stage
+  // rows than the dataset writer would otherwise be willing to stage.  max_rows_queued
+  // is the smallest value allowed for this min_rows_per_group.
   write_options_.min_rows_per_group = 60;
-  auto dataset_writer = MakeDatasetWriter(/*max_rows=*/100);
+  auto dataset_writer = MakeDatasetWriter(/*max_rows=*/60);
   for (int i = 0; i < 12; i++) {
     dataset_writer->WriteRecordBatch(MakeBatch(10), "");
   }

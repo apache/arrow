@@ -780,13 +780,12 @@ class DatasetWriter::DatasetWriterImpl {
         writer_state_->rows_in_flight_throttle.Release(next_chunk->num_rows());
         return s;
       }
-      RecordStagedRows(dir_queue_itr->first, dir_queue->rows_staged());
-      RETURN_NOT_OK(EvictStagedRowsIfNeeded());
       batch = std::move(remainder);
       if (batch) {
         RETURN_NOT_OK(dir_queue->FinishCurrentFile());
-        RecordStagedRows(dir_queue_itr->first, dir_queue->rows_staged());
       }
+      RecordStagedRows(dir_queue_itr->first, dir_queue->rows_staged());
+      RETURN_NOT_OK(EvictStagedRowsIfNeeded());
     }
 
     if (batch) {
