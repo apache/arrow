@@ -15,7 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-#include <tuple>
+#include <vector>
 
 #include "gtest/gtest.h"
 
@@ -47,16 +47,30 @@ using arrow::io::BufferReader;
 
 namespace parquet::arrow {
 
+struct GeospatialStatisticsTestParam {
+  ParquetDataPageVersion page_version;
+  bool dictionary_enabled;
+  bool page_index_enabled;
+  bool statistics_enabled;
+};
+
+// Define a custom print since the default Googletest print trips Valgrind
+void PrintTo(const GeospatialStatisticsTestParam& param, std::ostream* os) {
+  (*os) << "GeospatialStatisticsTestParam{page_version="
+        << (param.page_version == ParquetDataPageVersion::V1 ? "V1" : "V2")
+        << ", dictionary_enabled=" << param.dictionary_enabled
+        << ", page_index_enabled=" << param.page_index_enabled
+        << ", statistics_enabled=" << param.statistics_enabled << "}";
+}
+
 class GeospatialStatisticsTest
-    : public ::testing::TestWithParam<
-          std::tuple<ParquetDataPageVersion, bool, bool, bool>> {};
+    : public ::testing::TestWithParam<GeospatialStatisticsTestParam> {};
 
 // GH-46205
 TEST_P(GeospatialStatisticsTest, NullCounts) {
-  const auto [page_version, dictionary_enabled, page_index_enabled, statistics_enabled] =
-      GetParam();
+  const auto& param = GetParam();
   ::arrow::BinaryBuilder builder;
-  const auto point = test::MakeWKBPoint({1, 2}, false, false);
+  const auto point = test::MakeWKBPoint({1, 2}, /*has_z=*/false, /*has_m=*/false);
   // Three row groups: no nulls, mixed values, and all nulls, with two pages each.
   for (int i = 0; i < 12; ++i) {
     if (i >= 8 || i == 4 || i == 6) {
@@ -76,14 +90,16 @@ TEST_P(GeospatialStatisticsTest, NullCounts) {
   ASSERT_OK(table->ValidateFull());
 
   WriterProperties::Builder properties;
-  properties.data_page_version(page_version)->max_rows_per_page(2)->write_batch_size(2);
-  if (!dictionary_enabled) properties.disable_dictionary();
-  if (page_index_enabled) {
+  properties.data_page_version(param.page_version)
+      ->max_rows_per_page(2)
+      ->write_batch_size(2);
+  if (!param.dictionary_enabled) properties.disable_dictionary();
+  if (param.page_index_enabled) {
     properties.enable_write_page_index();
   } else {
     properties.disable_write_page_index();
   }
-  if (!statistics_enabled) properties.disable_statistics();
+  if (!param.statistics_enabled) properties.disable_statistics();
   ASSERT_OK_AND_ASSIGN(auto sink, ::arrow::io::BufferOutputStream::Create());
   ASSERT_OK(WriteTable(*table, default_memory_pool(), sink, /*chunk_size=*/4,
                        properties.build()));
@@ -97,8 +113,8 @@ TEST_P(GeospatialStatisticsTest, NullCounts) {
     for (int column = 0; column < 2; ++column) {
       ARROW_SCOPED_TRACE("row_group = ", row_group, ", column = ", column);
       auto chunk = metadata->RowGroup(row_group)->ColumnChunk(column);
-      ASSERT_EQ(chunk->is_stats_set(), statistics_enabled);
-      if (statistics_enabled) {
+      ASSERT_EQ(chunk->is_stats_set(), param.statistics_enabled);
+      if (param.statistics_enabled) {
         auto stats = chunk->statistics();
         ASSERT_NE(stats, nullptr);
         ASSERT_TRUE(stats->HasNullCount());
@@ -118,7 +134,8 @@ TEST_P(GeospatialStatisticsTest, NullCounts) {
         auto data_page = std::static_pointer_cast<DataPage>(page);
         EXPECT_EQ(data_page->num_values(), 2);
         const auto& stats = data_page->statistics();
-        EXPECT_EQ(stats.has_null_count, statistics_enabled && !page_index_enabled);
+        EXPECT_EQ(stats.has_null_count,
+                  param.statistics_enabled && !param.page_index_enabled);
         if (stats.has_null_count) {
           EXPECT_EQ(stats.null_count, row_group);
         }
@@ -130,9 +147,9 @@ TEST_P(GeospatialStatisticsTest, NullCounts) {
 
       // Non-null pages without min/max cannot be represented in a column index.
       const bool has_column_index =
-          page_index_enabled && statistics_enabled && row_group == 2;
+          param.page_index_enabled && param.statistics_enabled && row_group == 2;
       EXPECT_EQ(chunk->GetColumnIndexLocation().has_value(), has_column_index);
-      EXPECT_EQ(chunk->GetOffsetIndexLocation().has_value(), page_index_enabled);
+      EXPECT_EQ(chunk->GetOffsetIndexLocation().has_value(), param.page_index_enabled);
       if (has_column_index) {
         auto index =
             reader->GetPageIndexReader()->RowGroup(row_group)->GetColumnIndex(column);
@@ -145,11 +162,25 @@ TEST_P(GeospatialStatisticsTest, NullCounts) {
   }
 }
 
+std::vector<GeospatialStatisticsTestParam> GeospatialStatisticsTestParams() {
+  std::vector<GeospatialStatisticsTestParam> params;
+  for (auto page_version : {ParquetDataPageVersion::V1, ParquetDataPageVersion::V2}) {
+    for (bool dictionary_enabled : {false, true}) {
+      for (bool page_index_enabled : {false, true}) {
+        for (bool statistics_enabled : {false, true}) {
+          params.push_back({.page_version = page_version,
+                            .dictionary_enabled = dictionary_enabled,
+                            .page_index_enabled = page_index_enabled,
+                            .statistics_enabled = statistics_enabled});
+        }
+      }
+    }
+  }
+  return params;
+}
+
 INSTANTIATE_TEST_SUITE_P(Geospatial, GeospatialStatisticsTest,
-                         ::testing::Combine(::testing::Values(ParquetDataPageVersion::V1,
-                                                              ParquetDataPageVersion::V2),
-                                            ::testing::Bool(), ::testing::Bool(),
-                                            ::testing::Bool()));
+                         ::testing::ValuesIn(GeospatialStatisticsTestParams()));
 
 struct StatisticsTestParam {
   std::shared_ptr<::arrow::Table> table;
