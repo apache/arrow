@@ -105,7 +105,7 @@ def test_flight() -> None:
     schema_result = flight.SchemaResult(schema)
     check(assert_type(flight.SchemaResult.deserialize(schema_result.serialize()),
                       flight.SchemaResult), flight.SchemaResult)
-    info = flight.FlightInfo(schema, descriptor, [endpoint])
+    info = flight.FlightInfo(schema, descriptor, iter([endpoint]))
     check(assert_type(info.app_metadata, bytes), bytes)
     check(assert_type(flight.FlightInfo.deserialize(info.serialize()),
                       flight.FlightInfo), flight.FlightInfo)
@@ -113,6 +113,11 @@ def test_flight() -> None:
     with flight.FlightClient(b"grpc://localhost:1234") as client:
         check(assert_type(client, flight.FlightClient), flight.FlightClient)
     with flight.FlightClient((b"localhost", 1234)) as client:
+        check(assert_type(client, flight.FlightClient), flight.FlightClient)
+    with flight.FlightClient(
+        "grpc://localhost:1234",
+        generic_options=[(b"grpc.primary_user_agent", b"test")],
+    ) as client:
         check(assert_type(client, flight.FlightClient), flight.FlightClient)
     with flight.connect(b"grpc://localhost:1234") as client:
         check(assert_type(client, flight.FlightClient), flight.FlightClient)
@@ -171,6 +176,14 @@ def test_pandas_compat() -> None:
         assert_type(numpy_type_map, dict[type[np.generic] | str, str]), dict
     )
     check(assert_type(numpy_type_map["datetime64[D]"], str), str)
+
+    df = pd.DataFrame({"a": [1, 2, 3]})
+    _, inferred_schema, _ = pandas_compat.dataframe_to_arrays(df, None, False)
+    check(assert_type(inferred_schema, pa.Schema), pa.Schema)
+    arrays, _, _ = pandas_compat.dataframe_to_arrays(
+        df, inferred_schema, False, nthreads=None
+    )
+    check(assert_type(arrays, list[pa.Array]), list)
 
     if TYPE_CHECKING:
         pandas_compat.get_logical_type_from_numpy([1, 2, 3])  # type: ignore[arg-type]

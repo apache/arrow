@@ -45,23 +45,23 @@ def buffers_to_array(
     buffers: ColumnBuffers,
     data_type: tuple[DtypeKind, int, str, str],
     length: int,
-    describe_null: ColumnNullType,
+    describe_null: tuple[ColumnNullType, Any],
     offset: int = 0,
     allow_copy: bool = True,
 ) -> Array: ...
 def validity_buffer_from_mask(
     validity_buff: BufferObject,
     validity_dtype: Dtype,
-    describe_null: ColumnNullType,
+    describe_null: tuple[ColumnNullType, Any],
     length: int,
     offset: int = 0,
     allow_copy: bool = True,
-) -> Buffer: ...
+) -> Buffer | None: ...
 def validity_buffer_nan_sentinel(
     data_pa_buffer: Buffer,
     data_type: Dtype,
-    describe_null: ColumnNullType,
+    describe_null: tuple[ColumnNullType, Any],
     length: int,
     offset: int = 0,
     allow_copy: bool = True,
-) -> Buffer: ...
+) -> Buffer | None: ...

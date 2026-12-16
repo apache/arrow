@@ -122,7 +122,7 @@ warn_unused_ignores = true
 
 # Optional dependencies without type hints.
 [[tool.mypy.overrides]]
-module = ["cuda", "fsspec", "numba.*", "sparse"]
+module = ["fsspec", "numba.*", "sparse"]
 ignore_missing_imports = true
 
 [tool.pyright]
@@ -168,7 +168,7 @@ include = [
 # Some array and scalar classes override methods with a different signature at
 # runtime. Expression.__eq__ and __ne__ return an Expression rather than a bool.
 # HadoopFileSystem.from_uri returns HadoopFileSystem instead of (FileSystem, str).
-# FlightStreamWriter.write_batch doesn't accept custom_metadata.
+# MetadataRecordBatchWriter.write_batch doesn't accept custom_metadata.
 incompatible-method-override = "ignore"
 
 [[tool.ty.overrides]]

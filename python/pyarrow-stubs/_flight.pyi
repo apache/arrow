@@ -17,7 +17,7 @@
 
 import enum
 from collections.abc import Iterable, Iterator, Mapping
-from typing import Any, ClassVar, NamedTuple, Self, TypeAlias
+from typing import ClassVar, NamedTuple, Self, TypeAlias
 
 from pyarrow._stubs_typing import SupportsPyBuffer
 from pyarrow.lib import (
@@ -208,7 +208,7 @@ class FlightInfo(_Weakrefable):
         self,
         schema: Schema | None,
         descriptor: FlightDescriptor,
-        endpoints: list[FlightEndpoint],
+        endpoints: Iterable[FlightEndpoint],
         total_records: int | None = None,
         total_bytes: int | None = None,
         ordered: bool = False,
@@ -298,7 +298,7 @@ class FlightClient(_Weakrefable):
         middleware: Iterable[ClientMiddlewareFactory] | None = None,
         write_size_limit_bytes: int | None = None,
         disable_server_verification: bool | None = None,
-        generic_options: Iterable[tuple[str, int | str]] | None = None,
+        generic_options: Iterable[tuple[str | bytes, int | str | bytes]] | None = None,
     ) -> None: ...
     @property
     def supports_async(self) -> bool: ...
@@ -432,8 +432,8 @@ class ServerMiddleware(_Weakrefable):
     def call_completed(self, exception: Exception | None) -> None: ...
 
 class TracingServerMiddleware(ServerMiddleware):
-    trace_context: dict[str, Any]
-    def __init__(self, trace_context: dict[str, Any]) -> None: ...
+    trace_context: dict[bytes, bytes]
+    def __init__(self, trace_context: dict[bytes, bytes]) -> None: ...
 
 class FlightServerBase(_Weakrefable):
     def __init__(
@@ -499,5 +499,5 @@ def connect(
     middleware: Iterable[ClientMiddlewareFactory] | None = None,
     write_size_limit_bytes: int | None = None,
     disable_server_verification: bool | None = None,
-    generic_options: Iterable[tuple[str, int | str]] | None = None,
+    generic_options: Iterable[tuple[str | bytes, int | str | bytes]] | None = None,
 ) -> FlightClient: ...

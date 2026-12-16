@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from collections.abc import Sequence
 from typing import Any, TypedDict
 
 import numpy as np
@@ -46,12 +47,12 @@ def get_column_metadata(
     field_name: str,
 ) -> _ColumnMetadata: ...
 def construct_metadata(
-    columns_to_convert: list[pd.Series],
+    columns_to_convert: Sequence[pd.Series | pd.Index],
     df: pd.DataFrame,
-    column_names: list[str],
+    column_names: Sequence[str | None],
     index_levels: list[pd.Index],
-    index_descriptors: list[dict[str, Any]],
-    preserve_index: bool,
+    index_descriptors: Sequence[str | dict[str, Any]],
+    preserve_index: bool | None,
     types: list[DataType],
     column_field_names: list[str] | None = None,
 ) -> dict[bytes, bytes]: ...
@@ -60,9 +61,9 @@ def dataframe_to_types(
 ) -> tuple[list[str], list[DataType], dict[bytes, bytes]]: ...
 def dataframe_to_arrays(
     df: pd.DataFrame,
-    schema: Schema,
+    schema: Schema | None,
     preserve_index: bool | None,
-    nthreads: int = 1,
+    nthreads: int | None = 1,
     columns: list[str] | None = None,
     safe: bool = True,
 ) -> tuple[list[Array], Schema, int | None]: ...
