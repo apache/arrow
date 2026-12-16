@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import gc
 import os
 import sys
 from collections import OrderedDict
@@ -1114,6 +1115,7 @@ def test_read_table_memory_pool(tempdir, proxy_pool, use_dataset_path,
     assert result.equals(table)
     assert proxy_pool.bytes_allocated() >= table.nbytes
     result = None
+    gc.collect()
     assert proxy_pool.bytes_allocated() == 0
 
 
@@ -1126,6 +1128,7 @@ def test_parquet_file_memory_pool(tempdir, proxy_pool):
     assert result.equals(table)
     assert proxy_pool.bytes_allocated() >= table.nbytes
     result = None
+    gc.collect()
     assert proxy_pool.bytes_allocated() == 0
 
 
@@ -1139,4 +1142,5 @@ def test_parquet_dataset_memory_pool(tempdir, proxy_pool):
     assert result.num_rows == table.num_rows
     assert proxy_pool.bytes_allocated() > 0
     result = None
+    gc.collect()
     assert proxy_pool.bytes_allocated() == 0
