@@ -893,34 +893,26 @@ Result<std::shared_ptr<Fragment>> ParquetFileFragment::Subset(
 
 namespace {
 
-// Bounds remain valid when the schema cast preserves ordering and every value.
-bool CanUseStatistics(const DataType& physical, const DataType& logical) {
+// Only use bounds for casts that preserve ordering without rounding.
+bool CanUseMinMax(const DataType& physical, const DataType& logical) {
   if (physical.Equals(logical)) return true;
   if (is_integer(physical.id()) && is_integer(logical.id())) {
-    if (is_signed_integer(physical.id()) == is_signed_integer(logical.id())) {
-      return logical.bit_width() > physical.bit_width();
-    }
-    return is_unsigned_integer(physical.id()) &&
-           logical.bit_width() > physical.bit_width();
+    return logical.bit_width() > physical.bit_width() &&
+           (is_unsigned_integer(physical.id()) || is_signed_integer(logical.id()));
   }
   if (is_floating(physical.id()) && is_floating(logical.id())) {
     return logical.bit_width() > physical.bit_width();
   }
-  if (is_integer(physical.id()) &&
-      (logical.id() == Type::FLOAT || logical.id() == Type::DOUBLE)) {
+  if (is_integer(physical.id()) && is_physical_floating(logical.id())) {
     int precision = logical.id() == Type::DOUBLE ? 53 : 24;
     return physical.bit_width() - is_signed_integer(physical.id()) <= precision;
   }
-  if ((is_string(physical.id()) && is_string(logical.id())) ||
-      (is_binary(physical.id()) && is_binary(logical.id()))) {
-    return true;
+  if (is_string(physical.id())) {
+    return is_string(logical.id()) || logical.id() == Type::LARGE_BINARY ||
+           (physical.id() == Type::STRING && logical.id() == Type::BINARY);
   }
+  if (is_binary(physical.id()) && is_binary(logical.id())) return true;
   if (physical.id() == Type::FIXED_SIZE_BINARY && logical.id() == Type::LARGE_BINARY) {
-    return true;
-  }
-  if (is_string(physical.id()) &&
-      (logical.id() == Type::LARGE_BINARY ||
-       (physical.id() == Type::STRING && logical.id() == Type::BINARY))) {
     return true;
   }
   if (is_decimal(physical.id()) && is_decimal(logical.id())) {
@@ -1005,14 +997,7 @@ Result<std::vector<compute::Expression>> ParquetFileFragment::TestRowGroups(
       schema_field = &schema_field->children[match[i]];
     }
 
-    // Statistics are bound to the physical Arrow schema, before any dataset cast.
-    ARROW_ASSIGN_OR_RAISE(auto physical_field, match.Get(*physical_schema_));
     if (!schema_field->is_leaf()) continue;
-    compute::Expression null_test;
-    if (!CanUseStatistics(*physical_field->type(), *parameter->type)) {
-      ARROW_ASSIGN_OR_RAISE(null_test,
-                            is_null(compute::field_ref(ref)).Bind(*physical_schema_));
-    }
     const int column_index = schema_field->column_index;
     if (parameters.size() > 1 && !seen_columns.insert(column_index).second) continue;
 
@@ -1037,9 +1022,10 @@ Result<std::vector<compute::Expression>> ParquetFileFragment::TestRowGroups(
       column_statistics = std::move(statistics);
     }
     if (column_statistics->empty()) continue;
-    if (null_test.is_valid()) {
+    if (!CanUseMinMax(*schema_field->field->type(), *parameter->type)) {
       if (null_tests.empty()) null_tests.resize(parameters.size());
-      null_tests[columns.size()] = std::move(null_test);
+      ARROW_ASSIGN_OR_RAISE(null_tests[columns.size()],
+                            is_null(compute::field_ref(ref)).Bind(*physical_schema_));
     }
     columns.push_back(column_index);
   }
@@ -1066,6 +1052,7 @@ Result<std::vector<compute::Expression>> ParquetFileFragment::TestRowGroups(
     auto guarantee = kTrue;
     for (size_t position = 0; position < columns.size(); ++position) {
       const auto& column = *statistics_expressions_[columns[position]];
+      if (column[i] == kTrue) continue;
       auto statistics = column[i];
       if (!null_tests.empty() && null_tests[position].is_valid()) {
         const auto& null_test = null_tests[position];
@@ -1075,7 +1062,6 @@ Result<std::vector<compute::Expression>> ParquetFileFragment::TestRowGroups(
         statistics = nullness.IsSatisfiable() ? null_test
                                               : is_valid(null_test.call()->arguments[0]);
       }
-      if (statistics == kTrue) continue;
       guarantee = guarantee == kTrue ? std::move(statistics)
                                      : and_(std::move(guarantee), std::move(statistics));
     }
