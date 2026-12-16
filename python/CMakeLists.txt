@@ -1092,10 +1092,8 @@ endif()
 #
 # Type stubs with docstring injection
 #
-# Stubs live in pyarrow-stubs/ during development but are installed
+# Stubs live in pyarrow-stubs/ during development and are installed
 # alongside the package so type checkers can find them (PEP 561).
-# TODO(GH-32609): py.typed is still omitted from wheels (see pyproject.toml)
-# until the stubs are complete (GH-49831).
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/pyarrow-stubs/"
         DESTINATION "."
         FILES_MATCHING

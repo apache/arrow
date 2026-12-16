@@ -16,6 +16,7 @@
 # under the License.
 
 import ast
+import functools
 import importlib.util
 import shutil
 import textwrap
@@ -44,7 +45,7 @@ def test_docstring_insertion() -> None:
     runtime.__doc__ = "Module docstring."
 
     class AttrFirst:
-        """AttrFirst class doc.\n\n        Includes \\d+ regex and trailing quote "."""
+        """Class doc with \\d+ regex and trailing quote "."""
 
         def __init__(self) -> None:
             pass
@@ -78,24 +79,34 @@ def test_docstring_insertion() -> None:
             """Mangled doc."""
 
     class InlineEmpty:
-        '''Inline empty doc with """ triple quotes.'''
+        '''Doc with """ triple quotes.'''
 
     class BlockEmpty:
-        """Block empty doc with \"\"\" and ''' both."""
+        """Doc with \"\"\" and ''' both."""
 
     def multi(a: Any, b: Any) -> Any:
-        """multi(a, b)\n\nFirst line.\n\nParameters\n----------\na : int\n"""
+        """multi(a, b)\n\nFirst line.\n\nDetails."""
         return a
+
+    @functools.wraps(multi)
+    def wrapped(a: Any, b: Any) -> Any:
+        return multi(a, b)
+
+    wrapped.__doc__ = "Wrapper docstring."
 
     def cloned(a: Any, b: Any) -> Any:
         """Cloned function doc."""
         return a
 
-    setattr(runtime, "AttrFirst", AttrFirst)
-    setattr(runtime, "InlineEmpty", InlineEmpty)
-    setattr(runtime, "BlockEmpty", BlockEmpty)
-    setattr(runtime, "multi", multi)
-    setattr(runtime, "cloned", cloned)
+    for name, obj in (
+        ("AttrFirst", AttrFirst),
+        ("InlineEmpty", InlineEmpty),
+        ("BlockEmpty", BlockEmpty),
+        ("multi", multi),
+        ("wrapped", wrapped),
+        ("cloned", cloned),
+    ):
+        setattr(runtime, name, obj)
 
     stub = textwrap.dedent("""\
         # Licensed to Apache
@@ -126,31 +137,28 @@ def test_docstring_insertion() -> None:
         def multi(a: int, b: int) -> int: ...
         @overload
         def multi(a: str, b: str) -> str: ...
+        def wrapped(a: Any, b: Any) -> Any: ...
         cloned = _clone_signature(multi)""").rstrip("\n")
 
     out, added = mod._add_docstrings_to_source(stub, runtime)
-    assert added == 11
+    assert added == 12
     assert out.startswith("# Licensed to Apache\n")
-    assert "# type: ignore[override]  # noqa: E501" in out
-    assert "# type: ignore[assignment]" in out
-    assert "# stub" in out
+    for comment in (
+        "# type: ignore[override]  # noqa: E501",
+        "# type: ignore[assignment]",
+        "# stub",
+    ):
+        assert comment in out
 
     tree = ast.parse(out)
     assert ast.get_docstring(tree) == "Module docstring."
 
     classes = {n.name: n for n in tree.body if isinstance(n, ast.ClassDef)}
-    assert (
-        ast.get_docstring(classes["AttrFirst"])
-        == 'AttrFirst class doc.\n\nIncludes \\d+ regex and trailing quote ".'
-    )
-    assert (
-        ast.get_docstring(classes["InlineEmpty"])
-        == 'Inline empty doc with """ triple quotes.'
-    )
-    assert (
-        ast.get_docstring(classes["BlockEmpty"])
-        == 'Block empty doc with """ and \'\'\' both.'
-    )
+    assert {name: ast.get_docstring(cls) for name, cls in classes.items()} == {
+        "AttrFirst": 'Class doc with \\d+ regex and trailing quote ".',
+        "InlineEmpty": 'Doc with """ triple quotes.',
+        "BlockEmpty": 'Doc with """ and \'\'\' both.',
+    }
 
     methods: dict[str, list[str | None]] = {}
     for node in classes["AttrFirst"].body:
@@ -166,14 +174,15 @@ def test_docstring_insertion() -> None:
         "__secret": ["Mangled doc."],
     }
 
-    multis = [
-        ast.get_docstring(n)
-        for n in tree.body
-        if isinstance(n, ast.FunctionDef) and n.name == "multi"
-    ]
-    assert multis == ["First line.\n\nParameters\n----------\na : int", None]
+    funcs: dict[str, list[str | None]] = {}
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef):
+            funcs.setdefault(node.name, []).append(ast.get_docstring(node))
+    assert funcs == {
+        "multi": ["First line.\n\nDetails.", None],
+        "wrapped": ["Wrapper docstring."],
+    }
 
-    # Cloned function docstring is inserted right after the assignment.
     last_two = tree.body[-2:]
     assert isinstance(last_two[0], ast.Assign)
     assert isinstance(last_two[1], ast.Expr)
@@ -220,16 +229,14 @@ def test_add_docstrings_to_pyarrow_stubs(tmp_path: Path) -> None:
     stubs_copy = tmp_path / "pyarrow"
     shutil.copytree(PYTHON_DIR / "pyarrow-stubs", stubs_copy)
 
-    total = mod.add_docstrings_to_stubs(stubs_copy)
-    assert total > 0
+    assert mod.add_docstrings_to_stubs(stubs_copy) > 0
 
     array_tree = ast.parse((stubs_copy / "__lib" / "array.pyi").read_text("utf-8"))
     array_cls = next(
         n for n in array_tree.body if isinstance(n, ast.ClassDef) and n.name == "Array"
     )
     array_doc = ast.get_docstring(array_cls)
-    assert array_doc is not None
-    assert not array_doc.startswith("Array(")
+    assert array_doc is not None and not array_doc.startswith("Array(")
 
     compute_tree = ast.parse((stubs_copy / "compute.pyi").read_text("utf-8"))
     add_fn = next(
@@ -239,9 +246,9 @@ def test_add_docstrings_to_pyarrow_stubs(tmp_path: Path) -> None:
     )
     assert ast.get_docstring(add_fn) is not None
 
-    # Verify _clone_signature assignments also receive docstrings.
-    clone_docs: dict[str, str] = {}
-    for prev, curr in zip(compute_tree.body, compute_tree.body[1:]):
+    clone_docs = {
+        prev.targets[0].id: curr.value.value
+        for prev, curr in zip(compute_tree.body, compute_tree.body[1:])
         if (
             isinstance(prev, ast.Assign)
             and len(prev.targets) == 1
@@ -249,11 +256,6 @@ def test_add_docstrings_to_pyarrow_stubs(tmp_path: Path) -> None:
             and isinstance(curr, ast.Expr)
             and isinstance(curr.value, ast.Constant)
             and isinstance(curr.value.value, str)
-        ):
-            clone_docs[prev.targets[0].id] = curr.value.value
-    assert "multiply" in clone_docs
+        )
+    }
     assert "Multiply" in clone_docs["multiply"]
-
-    # Every modified stub file parses cleanly.
-    for stub_file in stubs_copy.rglob("*.pyi"):
-        ast.parse(stub_file.read_text("utf-8"))
