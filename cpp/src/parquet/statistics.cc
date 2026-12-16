@@ -914,11 +914,12 @@ class TypedStatisticsImpl : public TypedStatistics<DType> {
 
   void Copy(const T& src, T* dst, ResizableBuffer*) { *dst = src; }
 
-  // Returns a new buffer for Copy(src, dst, ...) when `buffer` cannot take the copy:
-  // it is too small, or `src` or `other` points into it, so that copying into it would
-  // overwrite bytes that are yet to be copied. Returns null when `buffer` can take
-  // the copy, or when there is nothing to copy. Copying into a new buffer keeps the
-  // current bound intact until both bounds are copied.
+  // Returns a new buffer for Copy(src, dst, ...) when `buffer` is too small for `src`,
+  // or when `other`, the other new bound, points into it: the bounds are copied one at
+  // a time, and copying the min into its buffer must not overwrite the max before the
+  // max is copied. Returns null when `buffer` can take the copy, or when there is
+  // nothing to copy. Copying into a new buffer keeps the current bound intact until
+  // both bounds are copied.
   std::shared_ptr<ResizableBuffer> NewBufferFor(const T&, const T&,
                                                 const ResizableBuffer&, const T&) {
     return nullptr;
@@ -1005,7 +1006,8 @@ inline void TypedStatisticsImpl<FLBAType>::Copy(const FLBA& src, FLBA* dst,
   if (IsSameBound(src, *dst)) return;
   uint32_t len = descr_->type_length();
   PARQUET_THROW_NOT_OK(buffer->Resize(len, false));
-  std::memcpy(buffer->mutable_data(), src.ptr, len);
+  // `src` can overlap `buffer`
+  std::memmove(buffer->mutable_data(), src.ptr, len);
   *dst = FLBA(buffer->data());
 }
 
@@ -1014,7 +1016,8 @@ inline void TypedStatisticsImpl<ByteArrayType>::Copy(const ByteArray& src, ByteA
                                                      ResizableBuffer* buffer) {
   if (IsSameBound(src, *dst)) return;
   PARQUET_THROW_NOT_OK(buffer->Resize(src.len, false));
-  std::memcpy(buffer->mutable_data(), src.ptr, src.len);
+  // `src` can overlap `buffer`
+  std::memmove(buffer->mutable_data(), src.ptr, src.len);
   *dst = ByteArray(src.len, buffer->data());
 }
 
@@ -1031,8 +1034,7 @@ inline std::shared_ptr<ResizableBuffer> TypedStatisticsImpl<FLBAType>::NewBuffer
     const FLBA& src, const FLBA& dst, const ResizableBuffer& buffer, const FLBA& other) {
   if (IsSameBound(src, dst)) return nullptr;
   const int64_t length = descr_->type_length();
-  if (buffer.capacity() >= length && !PointsInto(src.ptr, buffer) &&
-      !PointsInto(other.ptr, buffer)) {
+  if (buffer.capacity() >= length && !PointsInto(other.ptr, buffer)) {
     return nullptr;
   }
   return AllocateBuffer(pool_, length);
@@ -1043,8 +1045,7 @@ inline std::shared_ptr<ResizableBuffer> TypedStatisticsImpl<ByteArrayType>::NewB
     const ByteArray& src, const ByteArray& dst, const ResizableBuffer& buffer,
     const ByteArray& other) {
   if (IsSameBound(src, dst)) return nullptr;
-  if (buffer.capacity() >= src.len && !PointsInto(src.ptr, buffer) &&
-      !PointsInto(other.ptr, buffer)) {
+  if (buffer.capacity() >= src.len && !PointsInto(other.ptr, buffer)) {
     return nullptr;
   }
   return AllocateBuffer(pool_, src.len);
