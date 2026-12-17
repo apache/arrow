@@ -1357,9 +1357,32 @@ struct Inequality {
         break;
     }
 
-    std::string func_name = Comparison::GetName(guarantee.cmp);
+    // is_in looks up its argument in the value set cast to the type of the argument, so
+    // the value set and the bound must be compared as that type: the casts can round.
+    const TypeHolder argument_type = is_in_call->arguments[0].type();
+    Datum value_set = options->value_set;
+    if (!value_set.type()->Equals(*argument_type)) {
+      auto maybe_value_set =
+          Cast(value_set, CastOptions::Safe(argument_type.GetSharedPtr()));
+      // In this case is_in casts the argument to the type of the value set instead
+      if (!maybe_value_set.ok()) return std::nullopt;
+      value_set = maybe_value_set.MoveValueUnsafe();
+    }
+    Datum bound = guarantee.bound;
+    Comparison::type cmp = guarantee.cmp;
+    if (&lhs != &is_in_call->arguments[0]) {
+      // The argument is cast(x), and x < bound only guarantees cast(x) <= cast(bound)
+      CastOptions cast_options = CastOptions::Safe(argument_type.GetSharedPtr());
+      cast_options.allow_float_truncate = true;
+      auto maybe_bound = Cast(bound, cast_options);
+      if (!maybe_bound.ok()) return std::nullopt;
+      bound = maybe_bound.MoveValueUnsafe();
+      cmp = static_cast<Comparison::type>(cmp | Comparison::EQUAL);
+    }
+
+    std::string func_name = Comparison::GetName(cmp);
     DCHECK_NE(func_name, "na");
-    std::vector<Datum> args{options->value_set, guarantee.bound};
+    std::vector<Datum> args{value_set, bound};
     ARROW_ASSIGN_OR_RAISE(Datum filter_mask, CallFunction(func_name, args));
     FilterOptions filter_options(null_selection);
     ARROW_ASSIGN_OR_RAISE(Datum simplified_value_set,
