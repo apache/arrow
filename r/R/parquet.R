@@ -663,8 +663,17 @@ calculate_chunk_size <- function(
 #'
 #' @section Factory:
 #'
-#' The `ParquetReaderProperties$create()` factory method instantiates the object
-#' and takes no arguments.
+#' The `ParquetReaderProperties$create()` factory method instantiates the object.
+#' Its optional `footer_key` is a raw vector of 16, 24, or 32 bytes, for files
+#' whose encrypted columns being read are marked as using the footer key.
+#' Columns marked as using a column-specific key are outside this interface,
+#' even if their key bytes are identical to the footer key.
+#' Use an encryption-enabled Arrow C++ build to read such files.
+#' Pass the properties as the `reader_props` argument to [read_parquet()].
+#' Create new reader properties for each encrypted file. This interface does not
+#' accept an additional authenticated data (AAD) prefix from the caller, so it
+#' cannot open files that require a prefix stored outside the file.
+#' Leave `footer_key` as `NULL` for ordinary reads without a key.
 #'
 #' @section Methods:
 #'
@@ -693,6 +702,11 @@ ParquetReaderProperties <- R6Class(
   )
 )
 
-ParquetReaderProperties$create <- function() {
-  parquet___arrow___ReaderProperties__Make()
+ParquetReaderProperties$create <- function(footer_key = NULL) {
+  if (is.null(footer_key)) {
+    footer_key <- raw()
+  } else if (!is.raw(footer_key) || !(length(footer_key) %in% c(16L, 24L, 32L))) {
+    abort("`footer_key` must be a 16-, 24-, or 32-byte raw vector.")
+  }
+  parquet___arrow___ReaderProperties__Make(footer_key)
 }
