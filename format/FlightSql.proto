@@ -1010,7 +1010,7 @@ enum XdbcDataType {
   XDBC_STRUCT = 17;
   /** Composite types with unnamed fields. ODBC SQL_ROW(19); no equivalent in JDBC. */
   XDBC_ROW = 19;
-  /** Ordered collection of elemennts. ODBC SQL_ARRAY(50); JDBC ARRAY(2003). */
+  /** Ordered collection of elements. ODBC SQL_ARRAY(50); JDBC ARRAY(2003). */
   XDBC_ARRAY = 50;
   XDBC_DATE = 91;
   XDBC_TIME = 92;
