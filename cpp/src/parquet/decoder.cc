@@ -2325,11 +2325,12 @@ class DeltaByteArrayDecoderImpl : public TypedDecoderImpl<DType> {
     }
 
     if constexpr (std::is_same_v<DType, FLBAType>) {
+      // Reconstruct values directly in FixedSizeBinaryBuilder's data buffer
+      // to avoid copying them from a temporary std::string.
+      // TODO: Benchmark DecodeDense followed by SpacedExpandLeftward for nullable
+      // batches. Moving wide values to make room for nulls may offset the savings.
       if (null_count == 0 && num_values > 0) {
-        if (ARROW_PREDICT_FALSE(out->byte_width() != this->type_length_)) {
-          return Status::Invalid("Byte width mismatch: builder was ", out->byte_width(),
-                                 " but decoder was ", this->type_length_);
-        }
+        DCHECK_EQ(out->byte_width(), this->type_length_);
         RETURN_NOT_OK(out->Reserve(num_values));
         *out_num_values = DecodeDense(out->GetMutableValue(out->length()), num_values);
         out->UnsafeAdvance(*out_num_values);
