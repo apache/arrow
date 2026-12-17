@@ -137,6 +137,17 @@ def test_flight() -> None:
     check(_ClientMiddleware().sending_headers(), dict)
     check(_ServerMiddleware().sending_headers(), dict)
 
+    # Variables of a narrower list or dict type must be accepted too.
+    class _ServerMiddlewareFactory(flight.ServerMiddlewareFactory):
+        pass
+
+    certificates: list[tuple[bytes, bytes]] = []
+    factories = {"key": _ServerMiddlewareFactory()}
+    with flight.FlightServerBase(
+        "grpc://localhost:0", tls_certificates=certificates, middleware=factories
+    ) as server:
+        check(assert_type(server, flight.FlightServerBase), flight.FlightServerBase)
+
     if TYPE_CHECKING:
         # --- Valid usage ---
         # These calls need a running server, so the checks are static only.
@@ -197,7 +208,7 @@ def test_pandas_compat() -> None:
     arrays, _, _ = pandas_compat.dataframe_to_arrays(
         df, inferred_schema, False, nthreads=None
     )
-    check(assert_type(arrays, list[pa.Array]), list)
+    check(assert_type(arrays, list[pa.Array | pa.ChunkedArray]), list)
 
     int_df = pd.DataFrame({0: [1, 2, 3], 1: [4, 5, 6]})
     names, _, _ = pandas_compat.dataframe_to_types(int_df, False, columns=iter([0]))
@@ -205,7 +216,13 @@ def test_pandas_compat() -> None:
     arrays, _, _ = pandas_compat.dataframe_to_arrays(
         int_df, None, False, columns=iter([0])
     )
-    check(assert_type(arrays, list[pa.Array]), list)
+    check(assert_type(arrays, list[pa.Array | pa.ChunkedArray]), list)
+    # Arrow-backed columns with more than one chunk stay chunked
+    chunked_df = pd.DataFrame(
+        {"a": pd.arrays.ArrowExtensionArray(pa.chunked_array([[1, 2], [3]]))}
+    )
+    arrays, _, _ = pandas_compat.dataframe_to_arrays(chunked_df, None, False)
+    check(assert_type(arrays[0], pa.Array | pa.ChunkedArray), pa.ChunkedArray)
     metadata = pandas_compat.construct_metadata(
         columns_to_convert=(df["a"],),
         df=df,

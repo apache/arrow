@@ -16,7 +16,7 @@
 # under the License.
 
 import enum
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import ClassVar, NamedTuple, Self, TypeAlias
 
 from pyarrow._stubs_typing import SupportsPyBuffer
@@ -443,12 +443,10 @@ class FlightServerBase(_Weakrefable):
         self,
         location: str | bytes | tuple[str | bytes, int] | Location | None = None,
         auth_handler: ServerAuthHandler | None = None,
-        tls_certificates: list[CertKeyPair]
-        | list[tuple[str | bytes, str | bytes]]
-        | None = None,
+        tls_certificates: Sequence[tuple[str | bytes, str | bytes]] | None = None,
         verify_client: bool | None = None,
         root_certificates: str | bytes | None = None,
-        middleware: dict[str, ServerMiddlewareFactory] | None = None,
+        middleware: Mapping[str, ServerMiddlewareFactory] | None = None,
     ) -> None: ...
     @property
     def port(self) -> int: ...

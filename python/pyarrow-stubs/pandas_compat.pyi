@@ -23,7 +23,7 @@ import pandas as pd
 
 from pandas import DatetimeTZDtype
 
-from pyarrow.lib import Array, DataType, Schema, Table
+from pyarrow.lib import Array, ChunkedArray, DataType, Schema, Table
 
 def get_logical_type_map() -> dict[int, str]: ...
 def get_logical_type(arrow_type: DataType) -> str: ...
@@ -68,7 +68,7 @@ def dataframe_to_arrays(
     nthreads: int | None = 1,
     columns: Iterable[str | int] | None = None,
     safe: bool = True,
-) -> tuple[list[Array], Schema, int | None]: ...
+) -> tuple[list[Array | ChunkedArray], Schema, int | None]: ...
 def get_datetimetz_type(
     values: Any, dtype: Any, type_: DataType | None
 ) -> tuple[Any, DataType | None]: ...
