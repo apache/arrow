@@ -689,7 +689,7 @@ def test_metadata_schema_filesystem(tempdir):
     # URI writing to local file.
     fname = "data.parquet"
     file_path = str(tempdir / fname)
-    file_uri = 'file:///' + file_path
+    file_uri = util._filesystem_uri(file_path)
 
     pq.write_table(table, file_path)
 
@@ -701,13 +701,13 @@ def test_metadata_schema_filesystem(tempdir):
     assert pq.read_metadata(
         file_path, filesystem=LocalFileSystem()).equals(metadata)
     assert pq.read_metadata(
-        fname, filesystem=f'file:///{tempdir}').equals(metadata)
+        fname, filesystem=util._filesystem_uri(tempdir)).equals(metadata)
 
     assert pq.read_schema(file_uri).equals(schema)
     assert pq.read_schema(
         file_path, filesystem=LocalFileSystem()).equals(schema)
     assert pq.read_schema(
-        fname, filesystem=f'file:///{tempdir}').equals(schema)
+        fname, filesystem=util._filesystem_uri(tempdir)).equals(schema)
 
     with util.change_cwd(tempdir):
         # Pass `filesystem` arg
