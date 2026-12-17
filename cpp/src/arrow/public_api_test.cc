@@ -106,6 +106,24 @@ TEST(InternalDependencies, FlatbuffersExposed) {
 #endif
 }
 
+TEST(InternalDependencies, SimdjsonExposed) {
+#if defined(SIMDJSON_H) || defined(SIMDJSON_VERSION)
+  FAIL() << "simdjson should not be visible from Arrow public headers.";
+#endif
+}
+
+TEST(InternalDependencies, BoostExposed) {
+#if defined(BOOST_CONFIG_HPP) || defined(BOOST_ASSERT)
+  FAIL() << "Boost should not be visible from Arrow public headers.";
+#endif
+}
+
+TEST(InternalDependencies, AbseilExposed) {
+#if defined(ABSL_BASE_CONFIG_H_) || defined(ABSL_NAMESPACE_BEGIN)
+  FAIL() << "Abseil should not be visible from Arrow public headers.";
+#endif
+}
+
 TEST(TransitiveDependencies, WindowsHeadersExposed) {
 #if defined(SendMessage) || defined(GetObject) || defined(ERROR_INVALID_HANDLE) || \
     defined(FILE_SHARE_READ) || defined(WAIT_TIMEOUT)
