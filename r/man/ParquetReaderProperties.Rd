@@ -22,6 +22,10 @@ and takes no arguments.
 \item \verb{$set_thrift_string_size_limit()}
 \item \verb{$thrift_container_size_limit()}
 \item \verb{$set_thrift_container_size_limit()}
+\item \verb{$page_checksum_verification()}
+\item \verb{$set_page_checksum_verification()}: if \code{TRUE}, verify the CRC checksum
+of each page that has one as it is read, and raise an error on a
+mismatch. Defaults to \code{FALSE}.
 }
 }
 
