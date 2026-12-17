@@ -100,6 +100,12 @@ TEST(InternalDependencies, ProtobufExposed) {
 #endif
 }
 
+TEST(InternalDependencies, FlatbuffersExposed) {
+#ifdef FLATBUFFERS_VERSION_MAJOR
+  FAIL() << "Flatbuffers should not be visible from Arrow public headers.";
+#endif
+}
+
 TEST(TransitiveDependencies, WindowsHeadersExposed) {
 #if defined(SendMessage) || defined(GetObject) || defined(ERROR_INVALID_HANDLE) || \
     defined(FILE_SHARE_READ) || defined(WAIT_TIMEOUT)

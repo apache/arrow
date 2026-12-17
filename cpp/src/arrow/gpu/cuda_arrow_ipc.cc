@@ -24,6 +24,7 @@
 
 #include "arrow/buffer.h"
 #include "arrow/ipc/dictionary.h"
+#include "arrow/ipc/flatbuffers_internal.h"
 #include "arrow/ipc/message.h"
 #include "arrow/ipc/reader.h"
 #include "arrow/ipc/writer.h"
