@@ -27,10 +27,6 @@
 #include "arrow/io/api.h"       // IWYU pragma: keep
 #include "arrow/ipc/api.h"      // IWYU pragma: keep
 
-#ifdef ARROW_COMPUTE
-#  include "arrow/compute/api.h"  // IWYU pragma: keep
-#endif
-
 #ifdef ARROW_CSV
 #  include "arrow/csv/api.h"  // IWYU pragma: keep
 #endif
