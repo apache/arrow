@@ -63,7 +63,8 @@ inline const uint8_t* GetBufferStartFromRootPointer(const void* root) {
   for (auto possible_roots = FLATBUFFERS_MAX_ALIGNMENT / sizeof(uoffset_t) + 1;
        possible_roots; possible_roots--) {
     start -= sizeof(uoffset_t);
-    if (ReadScalar<uoffset_t>(start) + start == reinterpret_cast<const uint8_t*>(root))
+    if (ReadScalar<uoffset_t>(start) + start ==
+        reinterpret_cast<const uint8_t*>(root))
       return start;
   }
   // We didn't find the root, either the "root" passed isn't really a root,
@@ -105,7 +106,8 @@ struct NativeTable {};
 /// if you wish. The resolver does the opposite lookup, for when the object
 /// is being serialized again.
 typedef uint64_t hash_value_t;
-typedef std::function<void(void** pointer_adr, hash_value_t hash)> resolver_function_t;
+typedef std::function<void(void** pointer_adr, hash_value_t hash)>
+    resolver_function_t;
 typedef std::function<hash_value_t(void* pointer)> rehasher_function_t;
 
 // Helper function to test if a field is present, using any of the field
@@ -118,7 +120,8 @@ typedef std::function<hash_value_t(void* pointer)> rehasher_function_t;
 template <typename T>
 bool IsFieldPresent(const T* table, typename T::FlatBuffersVTableOffset field) {
   // Cast, since Table is a private baseclass of any table types.
-  return reinterpret_cast<const Table*>(table)->CheckField(static_cast<voffset_t>(field));
+  return reinterpret_cast<const Table*>(table)->CheckField(
+      static_cast<voffset_t>(field));
 }
 
 // Utility function for reverse lookups on the EnumNames*() functions
@@ -228,12 +231,12 @@ typedef const TypeTable* (*TypeFunction)();
 
 struct TypeTable {
   SequenceType st;
-  size_t num_elems;               // of type_codes, values, names (but not type_refs).
+  size_t num_elems;  // of type_codes, values, names (but not type_refs).
   const TypeCode* type_codes;     // num_elems count
   const TypeFunction* type_refs;  // less than num_elems entries (see TypeCode).
   const int16_t* array_sizes;     // less than num_elems entries (see TypeCode).
-  const int64_t* values;          // Only set for non-consecutive enum/union or structs.
-  const char* const* names;       // Only set if compiled with --reflect-names.
+  const int64_t* values;  // Only set for non-consecutive enum/union or structs.
+  const char* const* names;  // Only set if compiled with --reflect-names.
 };
 
 // String which identifies the current version of FlatBuffers.

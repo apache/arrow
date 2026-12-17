@@ -23,3 +23,6 @@ with the following mechanical change to put its symbols in a private namespace:
 ```console
 sed -i 's/namespace flatbuffers {/namespace arrow_vendored_private::flatbuffers {/g' thirdparty/flatbuffers/include/flatbuffers/*.h
 ```
+
+(note that GNU sed is required for this command to work)
+
