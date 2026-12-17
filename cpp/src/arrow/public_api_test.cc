@@ -27,6 +27,10 @@
 #include "arrow/io/api.h"       // IWYU pragma: keep
 #include "arrow/ipc/api.h"      // IWYU pragma: keep
 
+#ifdef ARROW_COMPUTE
+#  include "arrow/compute/api.h"  // IWYU pragma: keep
+#endif
+
 #ifdef ARROW_CSV
 #  include "arrow/csv/api.h"  // IWYU pragma: keep
 #endif
@@ -97,6 +101,12 @@ TEST(InternalDependencies, DateLibraryExposed) {
 TEST(InternalDependencies, ProtobufExposed) {
 #ifdef PROTOBUF_EXPORT
   FAIL() << "Protocol Buffers should not be visible from Arrow public headers.";
+#endif
+}
+
+TEST(InternalDependencies, FlatbuffersExposed) {
+#ifdef FLATBUFFERS_VERSION_MAJOR
+  FAIL() << "Flatbuffers should not be visible from Arrow public headers.";
 #endif
 }
 

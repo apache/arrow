@@ -24,12 +24,11 @@
 
 #include <gtest/gtest.h>
 
-#include <flatbuffers/flatbuffers.h>
-
 #include "arrow/buffer.h"
 #include "arrow/io/file.h"
 #include "arrow/io/memory.h"
 #include "arrow/io/test_common.h"
+#include "arrow/ipc/flatbuffers_internal.h"
 #include "arrow/ipc/message.h"
 #include "arrow/ipc/metadata_internal.h"
 #include "arrow/ipc/reader.h"

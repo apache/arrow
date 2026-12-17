@@ -24,7 +24,6 @@
 #include <string>
 #include <unordered_set>
 
-#include <flatbuffers/flatbuffers.h>
 #include <gmock/gmock-matchers.h>
 #include <gtest/gtest.h>
 
@@ -34,6 +33,7 @@
 #include "arrow/io/file.h"
 #include "arrow/io/memory.h"
 #include "arrow/io/test_common.h"
+#include "arrow/ipc/flatbuffers_internal.h"
 #include "arrow/ipc/message.h"
 #include "arrow/ipc/metadata_internal.h"
 #include "arrow/ipc/reader.h"

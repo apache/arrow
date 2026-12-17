@@ -18,17 +18,8 @@
 -->
 
 This directory contains a vendored version of Flatbuffers (v26.12.11),
-with mechanical changes to put its symbols in a private namespace:
+with the following mechanical change to put its symbols in a private namespace:
 
 ```console
-sed -i 's/namespace flatbuffers [{]/namespace arrow_vendored_private::flatbuffers {/g' thirdparty/flatbuffers/include/flatbuffers/*.h
-```
-
-and the following addition at the top of `flatbuffers.h`:
-```c++
-// Move this vendored copy of flatbuffers to a private namespace,
-// but continue to access it through the "flatbuffers" alias.
-namespace arrow_vendored_private::flatbuffers {
-}  // namespace arrow_vendored_private::flatbuffers
-namespace flatbuffers = arrow_vendored_private::flatbuffers;
+sed -i 's/namespace flatbuffers {/namespace arrow_vendored_private::flatbuffers {/g' thirdparty/flatbuffers/include/flatbuffers/*.h
 ```

@@ -23,8 +23,6 @@
 #include <unordered_map>
 #include <utility>
 
-#include <flatbuffers/flatbuffers.h>
-
 #include "arrow/extension_type.h"
 #include "arrow/io/interfaces.h"
 #include "arrow/ipc/dictionary.h"

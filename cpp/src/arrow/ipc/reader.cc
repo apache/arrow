@@ -31,8 +31,6 @@
 #include <utility>
 #include <vector>
 
-#include <flatbuffers/flatbuffers.h>  // IWYU pragma: export
-
 #include "arrow/array.h"
 #include "arrow/array/validate.h"
 #include "arrow/buffer.h"
@@ -40,6 +38,7 @@
 #include "arrow/io/caching.h"
 #include "arrow/io/interfaces.h"
 #include "arrow/io/memory.h"
+#include "arrow/ipc/flatbuffers_internal.h"
 #include "arrow/ipc/message.h"
 #include "arrow/ipc/metadata_internal.h"
 #include "arrow/ipc/reader_internal.h"

@@ -19,12 +19,6 @@
 
 #include <algorithm>
 
-// Move this vendored copy of flatbuffers to a private namespace,
-// but continue to access it through the "flatbuffers" alias.
-namespace arrow_vendored_private::flatbuffers {
-}  // namespace arrow_vendored_private::flatbuffers
-namespace flatbuffers = arrow_vendored_private::flatbuffers;
-
 // TODO: These includes are for mitigating the pains of users editing their
 // source because they relied on flatbuffers.h to include everything for them.
 #include "flatbuffers/array.h"
