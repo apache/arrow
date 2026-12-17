@@ -81,10 +81,11 @@ jobs:
             python: "3.12"
           - name: conda-python-3.11-pandas-2.2.2-numpy-2.0.2
             image: conda-python-pandas
-            title: AMD64 Conda Python 3.11 Pandas 2.2.2 NumPy 2.0.2
+            title: AMD64 Conda Python 3.11 Pandas 2.2.2 NumPy 2.0.2 Numba
             python: "3.11"
             pandas: "2.2.2"
             numpy: "2.0.2"
+            numba: latest
           - name: conda-python-3.14-pandas-latest
             image: conda-python-pandas
             title: AMD64 Conda Python 3.14 Pandas latest
@@ -99,6 +100,7 @@ jobs:
       UBUNTU: ${{ matrix.ubuntu || 22.04 }}
       PANDAS: ${{ matrix.pandas || 'latest' }}
       NUMPY: ${{ matrix.numpy || 'latest' }}
+      PYTHON_NUMBA: ${{ matrix.numba || '' }}
     steps:
       - name: Checkout Arrow
         uses: actions/checkout@v7
