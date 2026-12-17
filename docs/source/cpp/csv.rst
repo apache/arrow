@@ -348,6 +348,23 @@ values afterwards using the ``assume_timezone`` compute function.
 |                   |     2021-01-01T00:00:00Z     |                   |
 +-------------------+------------------------------+-------------------+
 
+Date parsing
+------------
+
+By default, date values are parsed from the ``YYYY-MM-DD`` format.  If
+:member:`ConvertOptions::date_parsers` is not empty, only these parsers are
+used for date32 and date64 columns, tried in order; add
+``TimestampParser::MakeISO8601()`` to keep accepting ``YYYY-MM-DD`` values.
+A parsed timestamp is floored to the day: for example, with the parser
+``"%m/%d/%Y %H:%M"``, the value ``03/15/2020 14:30`` yields ``2020-03-15``.
+Values with a zone offset are rejected, and so are fractional seconds with
+the ISO-8601 parser.
+
+The date parsers are also used when inferring date columns.  With the ISO-8601
+parser among them, ISO-8601 timestamps such as ``2021-01-01T12:00:00`` are
+inferred as date32 rather than as timestamp.  With date parsers that do not
+include it, ISO-8601 dates such as ``2021-01-01`` are inferred as timestamp.
+
 Nulls
 -----
 

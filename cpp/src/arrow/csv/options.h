@@ -137,6 +137,15 @@ struct ARROW_EXPORT ConvertOptions {
   /// built-in ISO-8601 parser.
   std::vector<std::shared_ptr<TimestampParser>> timestamp_parsers;
 
+  /// User-defined date parsers, using the virtual parser interface in
+  /// arrow/util/value_parsing.h, for date32 and date64 columns. If no parsers
+  /// are specified, we use the default built-in YYYY-MM-DD parser. Otherwise,
+  /// only these parsers are used, tried starting from the beginning of this
+  /// vector (add the ISO-8601 parser to accept YYYY-MM-DD values). A parsed
+  /// timestamp is floored to the day, and a value with a zone offset is
+  /// rejected. These parsers are also used when inferring date columns.
+  std::vector<std::shared_ptr<TimestampParser>> date_parsers;
+
   /// Create conversion options with default values, including conventional
   /// values for `null_values`, `true_values` and `false_values`
   static ConvertOptions Defaults();

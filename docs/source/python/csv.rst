@@ -172,6 +172,7 @@ Available convert options are:
   ~ConvertOptions.false_values
   ~ConvertOptions.decimal_point
   ~ConvertOptions.timestamp_parsers
+  ~ConvertOptions.date_parsers
   ~ConvertOptions.strings_can_be_null
   ~ConvertOptions.quoted_strings_can_be_null
   ~ConvertOptions.auto_dict_encode
