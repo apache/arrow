@@ -38,6 +38,7 @@ import pytest
 
 import pyarrow as pa
 import pyarrow.fs
+import pyarrow.testing as pat
 
 
 def randsign():
@@ -111,6 +112,16 @@ def randdecimal(precision, scale):
 
 def random_ascii(length):
     return bytes([random.randint(65, 122) for i in range(length)])
+
+
+def random_array(dtype, size, *, seed=0, null_probability=0.0, **options):
+    """Generate a random Arrow array for testing."""
+    metadata = {k: str(v) for k, v in options.items()}
+    if null_probability:
+        metadata["null_probability"] = str(null_probability)
+    field = pa.field("", dtype, nullable=bool(null_probability),
+                     metadata=metadata or None)
+    return pat.RandomArrayGenerator(seed=seed).array_of(field, size)
 
 
 def rands(nchars):

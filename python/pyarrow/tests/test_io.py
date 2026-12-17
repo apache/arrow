@@ -39,6 +39,7 @@ except ImportError:
 from pyarrow.util import guid
 from pyarrow import Codec
 import pyarrow as pa
+from pyarrow.tests import util
 
 
 def check_large_seeks(file_factory, expected_error=None):
@@ -810,7 +811,6 @@ def test_cache_options_pickling(pickle_module):
         assert pickle_module.loads(pickle_module.dumps(option)) == option
 
 
-@pytest.mark.numpy
 @pytest.mark.parametrize("compression", [
     pytest.param(
         "bz2", marks=pytest.mark.xfail(raises=pa.lib.ArrowNotImplementedError)
@@ -826,9 +826,9 @@ def test_compress_decompress(compression):
         pytest.skip(f"{compression} support is not built")
 
     INPUT_SIZE = 10000
-    test_data = (np.random.randint(0, 255, size=INPUT_SIZE)
-                 .astype(np.uint8)
-                 .tobytes())
+    test_data = util.random_array(
+        pa.uint8(), INPUT_SIZE, min=0, max=254
+    ).buffers()[1].to_pybytes()
     test_buf = pa.py_buffer(test_data)
 
     compressed_buf = pa.compress(test_buf, codec=compression)
@@ -851,7 +851,6 @@ def test_compress_decompress(compression):
         pa.decompress(compressed_bytes, codec=compression)
 
 
-@pytest.mark.numpy
 @pytest.mark.parametrize("compression", [
     pytest.param(
         "bz2", marks=pytest.mark.xfail(raises=pa.lib.ArrowNotImplementedError)
@@ -887,9 +886,9 @@ def test_compression_level(compression):
         return
 
     INPUT_SIZE = 10000
-    test_data = (np.random.randint(0, 255, size=INPUT_SIZE)
-                 .astype(np.uint8)
-                 .tobytes())
+    test_data = util.random_array(
+        pa.uint8(), INPUT_SIZE, min=0, max=254
+    ).buffers()[1].to_pybytes()
     test_buf = pa.py_buffer(test_data)
 
     min_level = Codec.minimum_compression_level(compression)
@@ -923,9 +922,7 @@ def test_compression_level(compression):
     # The goal of this part is to ensure the compression_level is being
     # passed down to the C++ layer, not to verify the compression algs
     # themselves
-    rng = np.random.default_rng(seed=42)
-    values = rng.integers(0, 100, 1000)
-    arr = pa.array(values)
+    arr = util.random_array(pa.int64(), 1000, seed=42, min=0, max=99)
     hard_to_compress_buffer = arr.buffers()[1]
 
     weak_codec = Codec(compression, min_level)
