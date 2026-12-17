@@ -57,7 +57,8 @@ TEST(StringArrayAccessor, Test_CDataType_CHAR_Basic) {
 #if defined(__APPLE__)
 TEST(StringArrayAccessor, Test_CDataType_CHAR_NonAsciiSystemEncoding) {
   if (CFStringGetSystemEncoding() != kCFStringEncodingMacRoman) {
-    // Skip on Macs whose system encoding is not Mac Roman. For example MacCyrillic or MacChineseSimp
+    // Skip on Macs whose system encoding is not Mac Roman. For example MacCyrillic or
+    // MacChineseSimp
     GTEST_SKIP() << "Expected bytes below assume the Mac Roman system encoding";
   }
 
@@ -82,17 +83,18 @@ TEST(StringArrayAccessor, Test_CDataType_CHAR_NonAsciiSystemEncoding) {
   ASSERT_EQ(values.size(),
             accessor.GetColumnarData(&binding, 0, values.size(), value_offset, false,
                                      diagnostics, nullptr));
-  
-  // Checks "äöüß"                                   
+
+  // Checks "äöüß"
   ASSERT_EQ(4, str_len_buffer[0]);
   EXPECT_EQ("\x8A\x9A\x9F\xA7", std::string(buffer.data(), 4));
 
-  // CoreFoundation substitutes '?' for each unrepresentable UTF-16 code unit. 
+  // CoreFoundation substitutes '?' for each unrepresentable UTF-16 code unit.
   // An emoji ("😀") is a surrogate pair (2 code units), so it is converted to "??".
   ASSERT_EQ(2, str_len_buffer[1]);
   EXPECT_EQ("??", std::string(buffer.data() + max_str_len, 2));
 
-  // Checks "café 😀", which has representable and unrepresentable characters in one string
+  // Checks "café 😀", which has representable and unrepresentable characters in one
+  // string
   ASSERT_EQ(7, str_len_buffer[2]);
   EXPECT_EQ("caf\x8E ??", std::string(buffer.data() + 2 * max_str_len, 7));
 
@@ -175,7 +177,8 @@ TEST(StringArrayAccessor, Test_CDataType_CHAR_NonAsciiSystemCodePage) {
   // so the emoji ("😀") is converted to an empty string.
   EXPECT_EQ(0, str_len_buffer[1]);
 
-  // Checks "café 😀", which has representable and unrepresentable characters in one string
+  // Checks "café 😀", which has representable and unrepresentable characters in one
+  // string
   ASSERT_EQ(5, str_len_buffer[2]);
   EXPECT_EQ("caf\xE9 ", std::string(buffer.data() + 2 * max_str_len, 5));
 

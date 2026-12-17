@@ -88,7 +88,7 @@ inline RowStatus MoveSingleCellToCharBuffer(
     bool convert_to_clocale = true;
 #  if defined(__APPLE__)
     convert_to_clocale = metadata_settings.use_macos_encoding;
-#  endif // defined(__APPLE__)
+#  endif  // defined(__APPLE__)
     if (convert_to_clocale) {
       // Convert to C locale string
       if (last_retrieved_arrow_row != arrow_row) {
@@ -104,7 +104,7 @@ inline RowStatus MoveSingleCellToCharBuffer(
 #else
     value = raw_value;
     size_in_bytes = raw_value_length;
-#endif // defined(_WIN32) || defined(__APPLE__)
+#endif  // defined(_WIN32) || defined(__APPLE__)
   }
 
   size_t remaining_length = static_cast<size_t>(size_in_bytes - value_offset);
@@ -156,14 +156,13 @@ template <CDataType TARGET_TYPE, typename CHAR_TYPE>
 RowStatus StringArrayFlightSqlAccessor<TARGET_TYPE, CHAR_TYPE>::MoveSingleCellImpl(
     ColumnBinding* binding, int64_t arrow_row, int64_t i, int64_t& value_offset,
     bool update_value_offset, Diagnostics& diagnostics) {
-  return MoveSingleCellToCharBuffer<CHAR_TYPE>(buffer_, last_arrow_row_,
+  return MoveSingleCellToCharBuffer<CHAR_TYPE>(
+      buffer_, last_arrow_row_,
 #if defined(_WIN32) || defined(__APPLE__)
-                                               clocale_str_,
+      clocale_str_,
 #endif
-                                               this->metadata_settings(), binding,
-                                               this->GetArray(), arrow_row, i,
-                                               value_offset, update_value_offset,
-                                               diagnostics);
+      this->metadata_settings(), binding, this->GetArray(), arrow_row, i, value_offset,
+      update_value_offset, diagnostics);
 }
 
 template <CDataType TARGET_TYPE, typename CHAR_TYPE>
