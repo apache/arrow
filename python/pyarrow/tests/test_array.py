@@ -786,6 +786,10 @@ def test_array_from_buffers():
     with pytest.raises(TypeError, match="Argument 'type' has incorrect type"):
         pa.Array.from_buffers(type=None, length=0, buffers=[])
 
+    with pytest.raises(ValueError, match="Use DictionaryArray.from_buffers"):
+        pa.Array.from_buffers(pa.dictionary(pa.int8(), pa.string()), 0,
+                              [None, None])
+
 
 def test_string_binary_from_buffers():
     array = pa.array(["a", None, "b", "c"])
@@ -996,6 +1000,9 @@ def test_dictionary_from_buffers(offset):
     with pytest.raises(TypeError, match="Argument 'type' has incorrect type"):
         pa.DictionaryArray.from_buffers(
             None, len(a), a.indices.buffers(), a.dictionary)
+    with pytest.raises(TypeError, match="Argument 'type' has incorrect type"):
+        pa.DictionaryArray.from_buffers(
+            a.type.index_type, len(a), a.indices.buffers(), a.dictionary)
     with pytest.raises(TypeError, match="Argument 'dictionary' has incorrect type"):
         pa.DictionaryArray.from_buffers(
             a.type, len(a), a.indices.buffers(), None)
