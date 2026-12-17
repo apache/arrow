@@ -2357,3 +2357,16 @@ def test_extension_type_no_overflow():
         assert isinstance(col, pa.ChunkedArray)
         assert col.num_chunks == 1
         assert col.type == ListExtensionType()
+
+
+def test_extension_type_to_string_deserialize_error():
+    class BrokenExtensionType(pa.ExtensionType):
+        def __arrow_ext_serialize__(self):
+            return b""
+
+        @classmethod
+        def __arrow_ext_deserialize__(cls, storage_type, serialized):
+            raise ValueError("boom")
+
+    schema = pa.schema([("x", BrokenExtensionType(pa.null(), "broken"))])
+    assert "extension<broken<BrokenExtensionType>>" in str(schema)
