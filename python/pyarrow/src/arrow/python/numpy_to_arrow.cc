@@ -807,11 +807,14 @@ Status NumPyConverter::VisitString(T* builder) {
 
   auto AppendNonNullValue = [&](const uint8_t* data) {
     if (is_binary_type) {
-      if (ARROW_PREDICT_TRUE(util::ValidateUTF8(data, itemsize_))) {
-        return builder->Append(data, static_cast<int32_t>(itemsize_));
+      // NumPy pads fixed-width bytes values with trailing nul bytes
+      const size_t item_size =
+          strnlen(reinterpret_cast<const char*>(data), static_cast<size_t>(itemsize_));
+      if (ARROW_PREDICT_TRUE(util::ValidateUTF8(data, item_size))) {
+        return builder->Append(data, static_cast<int32_t>(item_size));
       } else {
         return Status::Invalid("Encountered non-UTF8 binary value: ",
-                               HexEncode(data, itemsize_));
+                               HexEncode(data, item_size));
       }
     } else {
       // is_unicode_type case
