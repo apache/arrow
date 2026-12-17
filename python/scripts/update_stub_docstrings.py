@@ -25,6 +25,7 @@ Usage:
 import argparse
 import ast
 import importlib
+import importlib.machinery
 import inspect
 import os
 import shutil
@@ -59,8 +60,7 @@ def _get_docstring(parent, name):
         return obj, None
 
     cleaned = inspect.cleandoc(doc)
-    # Strip Cython's embedded signature header when built without
-    # `embedsignature.format=clinic`.
+    # Strip Cython's embedded signature only from the stub docstring.
     doc_lines = cleaned.splitlines()
     parent_name = getattr(parent, "__name__", None)
     qualname = getattr(obj, "__qualname__", None)
@@ -271,17 +271,21 @@ def _module_name_for_stub(stub_file, stubs_dir):
     return ".".join(["pyarrow", *parts])
 
 
-def _is_unbuilt_optional_extension(exc, pyarrow_dir):
-    """Return True if ModuleNotFoundError is for an optional pyarrow._* extension
-    whose compiled binary is not present in `pyarrow_dir`."""
-    missing = exc.name or ""
-    if not missing.startswith("pyarrow._"):
-        return False
+def _unbuilt_optional_extension(exc, pyarrow_dir):
+    """Return the missing optional PyArrow extension if its binary is absent."""
+    # Modules such as pyarrow.acero raise their own ImportError when the
+    # extension is missing; the ModuleNotFoundError is the context of that.
+    while exc is not None and not isinstance(exc, ModuleNotFoundError):
+        exc = exc.__context__
+    missing = getattr(exc, "name", None) or ""
+    if not missing.startswith("pyarrow._") and missing != "pyarrow.gandiva":
+        return None
     ext_name = missing.removeprefix("pyarrow.")
-    return not any(
-        p.suffix not in (".py", ".pyi")
-        for p in pyarrow_dir.glob(f"{ext_name}.*")
+    is_built = any(
+        (pyarrow_dir / f"{ext_name}{suffix}").exists()
+        for suffix in importlib.machinery.EXTENSION_SUFFIXES
     )
+    return None if is_built else missing
 
 
 def add_docstrings_to_stubs(stubs_dir):
@@ -295,18 +299,20 @@ def add_docstrings_to_stubs(stubs_dir):
     total = 0
     lib_docs = 0
     for stub_file in sorted(stubs_dir.rglob("*.pyi")):
-        if stub_file.name == "_stubs_typing.pyi":
+        # cffi.pyi only declares variables, so avoid a build dependency on cffi.
+        if stub_file.name in ("_stubs_typing.pyi", "cffi.pyi"):
             continue
 
         rel = stub_file.relative_to(stubs_dir)
         module_name = _module_name_for_stub(stub_file, stubs_dir)
         try:
             runtime_module = importlib.import_module(module_name)
-        except ModuleNotFoundError as exc:
-            if _is_unbuilt_optional_extension(exc, pyarrow_dir):
-                print(f"  {rel} -> skipped (optional extension {exc.name} not built)")
-                continue
-            raise
+        except ImportError as exc:
+            missing = _unbuilt_optional_extension(exc, pyarrow_dir)
+            if missing is None:
+                raise
+            print(f"  {rel} -> skipped (optional extension {missing} not built)")
+            continue
 
         source = stub_file.read_text(encoding="utf-8")
         is_split_lib = rel.parts[0] == "__lib"
@@ -391,8 +397,12 @@ if __name__ == "__main__":
         pyarrow_pkg.mkdir()
         _create_importable_pyarrow(pyarrow_pkg, source_dir, install_pyarrow_dir)
 
+        # Use only the standard finders: the import hook of an editable PyArrow
+        # install takes precedence over sys.path and would import that build.
+        sys.meta_path[:] = [
+            importlib.machinery.BuiltinImporter,
+            importlib.machinery.FrozenImporter,
+            importlib.machinery.PathFinder,
+        ]
         sys.path.insert(0, tmpdir)
-        try:
-            add_docstrings_to_stubs(install_pyarrow_dir)
-        finally:
-            sys.path.pop(0)
+        add_docstrings_to_stubs(install_pyarrow_dir)

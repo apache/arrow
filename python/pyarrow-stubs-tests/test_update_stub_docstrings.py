@@ -19,8 +19,10 @@ import ast
 import functools
 import importlib.util
 import shutil
+import sys
 import textwrap
 import types
+from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 from typing import Any
 
@@ -222,6 +224,59 @@ def test_add_docstrings_rejects_corrupted_ast(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(mod, "_format_docstring", lambda doc, indent: f"{indent}x = 1")
     with pytest.raises(RuntimeError, match="altered stub AST"):
         mod._add_docstrings_to_source("def f() -> None: ...\n", runtime)
+
+
+def test_cython_constructor_signature() -> None:
+    import pyarrow.csv as csv
+
+    # Sphinx reads the constructor signature from the runtime docstring.
+    runtime_doc = csv.ReadOptions.__doc__
+    assert runtime_doc is not None and runtime_doc.startswith("ReadOptions(")
+    _, stub_doc = _load_script()._get_docstring(csv, "ReadOptions")
+    assert stub_doc == runtime_doc.split("\n\n", 1)[1]
+
+
+def test_cython_signature_only() -> None:
+    import pyarrow.csv as csv
+
+    _, stub_doc = _load_script()._get_docstring(csv.ReadOptions, "validate")
+    assert stub_doc is None
+
+
+@pytest.mark.parametrize(
+    "module_name, extension",
+    [
+        ("pyarrow._acero", "_acero"),
+        ("pyarrow.acero", "_acero"),
+        ("pyarrow.gandiva", "gandiva"),
+    ],
+)
+def test_unbuilt_optional_extension(
+    module_name: str, extension: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mod = _load_script()
+    missing = f"pyarrow.{extension}"
+    monkeypatch.delitem(sys.modules, module_name, raising=False)
+    monkeypatch.setitem(sys.modules, missing, None)
+    with pytest.raises(ImportError) as exc_info:
+        importlib.import_module(module_name)
+
+    (tmp_path / f"{extension}.pyx").touch()
+    assert mod._unbuilt_optional_extension(exc_info.value, tmp_path) == missing
+    # An extension that is built but fails to import is an error.
+    (tmp_path / f"{extension}{EXTENSION_SUFFIXES[0]}").touch()
+    assert mod._unbuilt_optional_extension(exc_info.value, tmp_path) is None
+
+
+def test_docstrings_without_cffi(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delitem(sys.modules, "pyarrow.cffi", raising=False)
+    monkeypatch.setitem(sys.modules, "cffi", None)
+    (tmp_path / "cffi.pyi").write_text("c_source: str\n", encoding="utf-8")
+    (tmp_path / "lib.pyi").write_text("class Array: ...\n", encoding="utf-8")
+
+    assert _load_script().add_docstrings_to_stubs(tmp_path) > 0
 
 
 def test_add_docstrings_to_pyarrow_stubs(tmp_path: Path) -> None:
