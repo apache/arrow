@@ -591,20 +591,19 @@ std::shared_ptr<arrow::compute::CastOptions> make_cast_options(cpp11::list optio
     out->to_type = cpp11::as_cpp<std::shared_ptr<arrow::DataType>>(to_type);
   }
 
-  SEXP allow_float_truncate = options["allow_float_truncate"];
-  if (!Rf_isNull(allow_float_truncate) && cpp11::as_cpp<bool>(allow_float_truncate)) {
-    out->allow_float_truncate = cpp11::as_cpp<bool>(allow_float_truncate);
-  }
+  auto set_bool_option = [&options](const char* name, bool* field) {
+    SEXP value = options[name];
+    if (!Rf_isNull(value)) {
+      *field = cpp11::as_cpp<bool>(value);
+    }
+  };
 
-  SEXP allow_time_truncate = options["allow_time_truncate"];
-  if (!Rf_isNull(allow_time_truncate) && cpp11::as_cpp<bool>(allow_time_truncate)) {
-    out->allow_time_truncate = cpp11::as_cpp<bool>(allow_time_truncate);
-  }
-
-  SEXP allow_int_overflow = options["allow_int_overflow"];
-  if (!Rf_isNull(allow_int_overflow) && cpp11::as_cpp<bool>(allow_int_overflow)) {
-    out->allow_int_overflow = cpp11::as_cpp<bool>(allow_int_overflow);
-  }
+  set_bool_option("allow_int_overflow", &out->allow_int_overflow);
+  set_bool_option("allow_time_truncate", &out->allow_time_truncate);
+  set_bool_option("allow_time_overflow", &out->allow_time_overflow);
+  set_bool_option("allow_decimal_truncate", &out->allow_decimal_truncate);
+  set_bool_option("allow_float_truncate", &out->allow_float_truncate);
+  set_bool_option("allow_invalid_utf8", &out->allow_invalid_utf8);
   return out;
 }
 

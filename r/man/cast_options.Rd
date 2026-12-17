@@ -9,8 +9,9 @@ cast_options(safe = TRUE, ...)
 \arguments{
 \item{safe}{logical: enforce safe conversion? Default \code{TRUE}}
 
-\item{...}{additional cast options, such as \code{allow_int_overflow},
-\code{allow_time_truncate}, and \code{allow_float_truncate}, which are set to \code{!safe}
+\item{...}{additional cast options: \code{allow_int_overflow},
+\code{allow_time_truncate}, \code{allow_time_overflow}, \code{allow_decimal_truncate},
+\code{allow_float_truncate}, and \code{allow_invalid_utf8}, which are set to \code{!safe}
 by default}
 }
 \value{
