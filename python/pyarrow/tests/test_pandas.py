@@ -2560,6 +2560,57 @@ class TestConvertListTypes:
         expected[2] = None
         tm.assert_series_equal(arr.to_pandas(), expected)
 
+    @pytest.mark.parametrize('nested', ['list', 'map'])
+    def test_nested_dictionary_without_decoding(self, nested):
+        # GH-50842: a dictionary child (a list's values or a map's keys) is
+        # converted to objects without being decoded into a dense array,
+        # which would overflow its 32-bit offsets (16385 * 2**17 > INT32_MAX
+        # bytes here)
+        value = "a" * 2**17
+        child = pa.DictionaryArray.from_arrays(
+            np.zeros(16385, dtype=np.int16), pa.array([value]))
+        if nested == 'list':
+            arr = pa.ListArray.from_arrays([0, len(child)], child)
+            expected = value
+        else:
+            items = pa.array(np.ones(len(child), dtype=np.int8))
+            arr = pa.MapArray.from_arrays([0, len(child)], child, items)
+            expected = (value, 1)
+        result = arr.to_pandas()
+        assert len(result[0]) == len(child)
+        assert result[0][0] == expected
+
+        # Also with several chunks
+        result = pa.chunked_array([arr, arr]).to_pandas()
+        assert len(result) == 2
+        assert len(result[1]) == len(child)
+        assert result[1][-1] == expected
+
+    def test_list_of_dictionary_chunks(self):
+        # The chunks' dictionaries are A, A, B, A, where A is shared by
+        # slices of one array
+        child_a = pa.DictionaryArray.from_arrays(
+            pa.array([1, 0, 1, 0]), pa.array(["a0", "a1"]))
+        child_b = pa.DictionaryArray.from_arrays(
+            pa.array([0, 1]), pa.array(["b0", "b1"]))
+        children = [child_a.slice(0, 2), child_a.slice(2, 1), child_b,
+                    child_a.slice(3, 1)]
+        arr = pa.chunked_array(
+            [pa.ListArray.from_arrays([0, len(child)], child)
+             for child in children])
+        result = arr.to_pandas()
+        assert [list(row) for row in result] == arr.to_pylist()
+
+    def test_list_of_dictionary_deduplicate_objects(self):
+        # Equal values of separate dictionaries are one object
+        arr = pa.chunked_array([
+            pa.ListArray.from_arrays([0, 3], pa.DictionaryArray.from_arrays(
+                pa.array([0, 1, 2]), pa.array(["alpha", "beta", "gamma"])))
+            for _ in range(4)])
+        values = [value for row in arr.to_pandas() for value in row]
+        assert values == ["alpha", "beta", "gamma"] * 4
+        assert len({id(value) for value in values}) == 3
+
     @pytest.mark.large_memory
     def test_auto_chunking_on_list_overflow(self):
         # ARROW-9976
@@ -2629,6 +2680,28 @@ class TestConvertListTypes:
 
         actual = arr.to_pandas()
         tm.assert_series_equal(actual, expected, check_names=False)
+
+        # An integer dictionary with a null entry: the entry is None, as a
+        # null index is
+        items = pa.DictionaryArray.from_arrays(
+            pa.array([0, 1, None]), pa.array([10, None]))
+        arr = pa.MapArray.from_arrays([0, 1, 3], ["k", "l", "m"], items)
+        assert arr.to_pandas().tolist() == [
+            [("k", 10)], [("l", None), ("m", None)]]
+
+        # The same as an extension type's storage
+        ext_items = pa.ExtensionArray.from_storage(
+            pa.opaque(items.type, "type", "vendor"), items)
+        arr = pa.MapArray.from_arrays([0, 1, 3], ["k", "l", "m"], ext_items)
+        assert arr.to_pandas().tolist() == [
+            [("k", 10)], [("l", None), ("m", None)]]
+
+        # A string dictionary with a null entry
+        items = pa.DictionaryArray.from_arrays(
+            pa.array([0, 1, None]), pa.array(["x", None]))
+        arr = pa.MapArray.from_arrays([0, 1, 3], ["k", "l", "m"], items)
+        assert arr.to_pandas().tolist() == [
+            [("k", "x")], [("l", None), ("m", None)]]
 
     def test_list_no_duplicate_base(self):
         # ARROW-18400
@@ -2983,6 +3056,20 @@ class TestConvertStructTypes:
         arr = arr.take([0, None, 2])
         expected[1] = None
         tm.assert_series_equal(arr.to_pandas(), expected)
+
+        # An integer dictionary with a null entry: the entry is None, as a
+        # null index is, also under one or two extension types
+        ints = pa.DictionaryArray.from_arrays(
+            pa.array([0, 1, None]), pa.array([10, None]))
+        ext = pa.ExtensionArray.from_storage(
+            pa.opaque(ints.type, "type", "vendor"), ints)
+        ext_ext = pa.ExtensionArray.from_storage(
+            pa.opaque(ext.type, "type", "vendor"), ext)
+        arr = pa.StructArray.from_arrays([ints, ext, ext_ext], ["i", "e", "ee"])
+        assert arr.to_pandas().tolist() == [
+            {"i": 10, "e": 10, "ee": 10},
+            {"i": None, "e": None, "ee": None},
+            {"i": None, "e": None, "ee": None}]
 
 
 class TestZeroCopyConversion:
