@@ -40,6 +40,13 @@ from pyarrow.lib import (
 )
 
 _BufferLike: TypeAlias = Buffer | bytes | SupportsPyBuffer
+_HeaderValue: TypeAlias = str | bytes | Iterable[str | bytes]
+# Mapping keys are invariant, so allow single-key-type and mixed mappings.
+_Headers: TypeAlias = (
+    Mapping[str, _HeaderValue]
+    | Mapping[bytes, _HeaderValue]
+    | Mapping[str | bytes, _HeaderValue]
+)
 
 class FlightCallOptions(_Weakrefable):
     def __init__(
@@ -303,7 +310,7 @@ class FlightClient(_Weakrefable):
     @property
     def supports_async(self) -> bool: ...
     def as_async(self) -> AsyncioFlightClient: ...
-    def wait_for_available(self, timeout: int = 5) -> None: ...
+    def wait_for_available(self, timeout: float = 5) -> None: ...
     def authenticate(
         self, auth_handler: ClientAuthHandler, options: FlightCallOptions | None = None
     ) -> None: ...
@@ -368,7 +375,7 @@ class GeneratorStream(FlightDataStream):
             | Table
             | RecordBatch
             | RecordBatchReader
-            | tuple[RecordBatch, _BufferLike]
+            | tuple[RecordBatch, _BufferLike | None]
         ],
         options: IpcWriteOptions | None = None,
     ) -> None: ...
@@ -412,9 +419,7 @@ class ClientMiddlewareFactory(_Weakrefable):
     def start_call(self, info: CallInfo) -> ClientMiddleware | None: ...
 
 class ClientMiddleware(_Weakrefable):
-    def sending_headers(
-        self,
-    ) -> Mapping[str | bytes, str | bytes | Iterable[str | bytes]] | None: ...
+    def sending_headers(self) -> _Headers | None: ...
     def received_headers(self, headers: dict[str, list[str] | list[bytes]]) -> None: ...
     def call_completed(self, exception: Exception | None) -> None: ...
 
@@ -426,9 +431,7 @@ class ServerMiddlewareFactory(_Weakrefable):
 class TracingServerMiddlewareFactory(ServerMiddlewareFactory): ...
 
 class ServerMiddleware(_Weakrefable):
-    def sending_headers(
-        self,
-    ) -> Mapping[str | bytes, str | bytes | Iterable[str | bytes]] | None: ...
+    def sending_headers(self) -> _Headers | None: ...
     def call_completed(self, exception: Exception | None) -> None: ...
 
 class TracingServerMiddleware(ServerMiddleware):

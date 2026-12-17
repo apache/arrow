@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any, TypedDict
 
 import numpy as np
@@ -50,21 +50,23 @@ def construct_metadata(
     columns_to_convert: Sequence[pd.Series | pd.Index],
     df: pd.DataFrame,
     column_names: Sequence[str | None],
-    index_levels: list[pd.Index],
+    index_levels: Sequence[pd.Index],
     index_descriptors: Sequence[str | dict[str, Any]],
     preserve_index: bool | None,
-    types: list[DataType],
-    column_field_names: list[str] | None = None,
+    types: Sequence[DataType],
+    column_field_names: Sequence[str] | None = None,
 ) -> dict[bytes, bytes]: ...
 def dataframe_to_types(
-    df: pd.DataFrame, preserve_index: bool | None, columns: list[str] | None = None
+    df: pd.DataFrame,
+    preserve_index: bool | None,
+    columns: Iterable[str | int] | None = None,
 ) -> tuple[list[str], list[DataType], dict[bytes, bytes]]: ...
 def dataframe_to_arrays(
     df: pd.DataFrame,
     schema: Schema | None,
     preserve_index: bool | None,
     nthreads: int | None = 1,
-    columns: list[str] | None = None,
+    columns: Iterable[str | int] | None = None,
     safe: bool = True,
 ) -> tuple[list[Array], Schema, int | None]: ...
 def get_datetimetz_type(

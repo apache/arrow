@@ -18,7 +18,6 @@
 from typing import Any, TypeAlias
 
 from pyarrow.lib import Array, Buffer, DataType, DictionaryArray, RecordBatch, Table
-
 from pyarrow.interchange.column import (
     ColumnBuffers,
     ColumnNullType,

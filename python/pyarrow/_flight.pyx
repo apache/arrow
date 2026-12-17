@@ -1524,7 +1524,7 @@ cdef class FlightClient(_Weakrefable):
 
         Parameters
         ----------
-        timeout : int, default 5
+        timeout : float, default 5
             The maximum seconds to wait.
         """
         deadline = time.time() + timeout

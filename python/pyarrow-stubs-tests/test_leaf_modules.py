@@ -124,13 +124,27 @@ def test_flight() -> None:
     with flight.connect((b"localhost", 1234)) as client:
         check(assert_type(client, flight.FlightClient), flight.FlightClient)
 
+    # Mapping keys are invariant, so overrides returning str or bytes keys only
+    # must be accepted too.
+    class _ClientMiddleware(flight.ClientMiddleware):
+        def sending_headers(self) -> dict[str, str]:
+            return {"key": "value"}
+
+    class _ServerMiddleware(flight.ServerMiddleware):
+        def sending_headers(self) -> dict[bytes, list[bytes]]:
+            return {b"key": [b"value"]}
+
+    check(_ClientMiddleware().sending_headers(), dict)
+    check(_ServerMiddleware().sending_headers(), dict)
+
     if TYPE_CHECKING:
         # --- Valid usage ---
         # These calls need a running server, so the checks are static only.
         def _write(writer: flight.FlightStreamWriter) -> None:
             writer.write_metadata(memoryview(b"metadata"))
 
-        flight.GeneratorStream(schema, [(pa.record_batch([[1]], names=["a"]), b"meta")])
+        batch = pa.record_batch([[1]], names=["a"])
+        flight.GeneratorStream(schema, [(batch, None), (batch, b"meta")])
 
         # b"cert" isn't a real certificate, so this call can't run.
         flight.connect(
@@ -184,6 +198,25 @@ def test_pandas_compat() -> None:
         df, inferred_schema, False, nthreads=None
     )
     check(assert_type(arrays, list[pa.Array]), list)
+
+    int_df = pd.DataFrame({0: [1, 2, 3], 1: [4, 5, 6]})
+    names, _, _ = pandas_compat.dataframe_to_types(int_df, False, columns=iter([0]))
+    check(assert_type(names, list[str]), list)
+    arrays, _, _ = pandas_compat.dataframe_to_arrays(
+        int_df, None, False, columns=iter([0])
+    )
+    check(assert_type(arrays, list[pa.Array]), list)
+    metadata = pandas_compat.construct_metadata(
+        columns_to_convert=(df["a"],),
+        df=df,
+        column_names=("a",),
+        index_levels=(),
+        index_descriptors=(),
+        preserve_index=False,
+        types=(pa.int64(),),
+        column_field_names=("a",),
+    )
+    check(assert_type(metadata, dict[bytes, bytes]), dict)
 
     if TYPE_CHECKING:
         pandas_compat.get_logical_type_from_numpy([1, 2, 3])  # type: ignore[arg-type]
