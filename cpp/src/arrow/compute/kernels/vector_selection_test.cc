@@ -2213,6 +2213,8 @@ TEST(TestTakeKernelWithChunkedIndices, TakeChunkedArray) {
     ASSERT_RAISES(IndexError, TakeCCC(int_ty, {}, {"[0]"}).Value(&chunked_arr));
     ASSERT_RAISES(IndexError, TakeCCC(int_ty, {"[]"}, {"[0]"}).Value(&chunked_arr));
   }
+
+  AssertTakeCCC(int64(), {"[1, 2]", "[3, 4]"}, {}, {});
 }
 
 TEST(TestTakeKernelWithTable, TakeTable) {
