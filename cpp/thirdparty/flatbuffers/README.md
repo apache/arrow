@@ -26,3 +26,6 @@ sed -i 's/namespace flatbuffers {/namespace arrow_vendored_private::flatbuffers 
 
 (note that GNU sed is required for this command to work)
 
+When updating to a new vendored version, please ensure only the set of
+files transitively included from `flatbuffers.h` is bundled.
+
