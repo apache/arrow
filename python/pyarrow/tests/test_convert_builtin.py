@@ -160,7 +160,7 @@ def test_object_with_getitem():
     # https://github.com/apache/arrow/issues/34944
     # considered as sequence because of __getitem__, but has no length
     with pytest.raises(TypeError, match="has no len()"):
-        pa.array(ObjectWithOnlyGetitem())
+        pa.array(ObjectWithOnlyGetitem())  # type: ignore[arg-type]
 
 
 def _as_list(xs):
@@ -2093,7 +2093,7 @@ def test_structarray_from_arrays_coerce():
         ['ints', 'strs', 'bools', 'int_nonnull'])
 
     with pytest.raises(ValueError):
-        pa.StructArray.from_arrays(arrays)
+        pa.StructArray.from_arrays(arrays)  # type: ignore[arg-type]
 
     assert result.equals(expected)
 

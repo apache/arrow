@@ -63,7 +63,7 @@ def test_copy_to():
         assert batch_copied["col"].buffers()[1].address != arr.buffers()[1].address
 
     with pytest.raises(TypeError, match="Argument 'destination' has incorrect type"):
-        arr.copy_to(mm.device.device_type)
+        arr.copy_to(mm.device.device_type)  # type: ignore[arg-type]
 
     with pytest.raises(TypeError, match="Argument 'destination' has incorrect type"):
-        batch.copy_to(mm.device.device_type)
+        batch.copy_to(mm.device.device_type)  # type: ignore[arg-type]

@@ -127,7 +127,7 @@ def test_parse_options(pickle_module):
         assert opts.unexpected_field_behavior == value
 
     with pytest.raises(ValueError):
-        opts.unexpected_field_behavior = "invalid-value"
+        opts.unexpected_field_behavior = "invalid-value"  # type: ignore[assignment]
 
     check_options_class_pickling(cls, pickler=pickle_module,
                                  explicit_schema=schema,

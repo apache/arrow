@@ -353,9 +353,9 @@ def test_convert_options(pickle_module):
     assert opts.column_types == {'x': pa.binary()}
 
     with pytest.raises(TypeError, match='DataType expected'):
-        opts.column_types = {'a': None}
+        opts.column_types = {'a': None}  # type: ignore[assignment]
     with pytest.raises(TypeError):
-        opts.column_types = 0
+        opts.column_types = 0  # type: ignore[assignment]
 
     assert opts.default_column_type is None
     opts.default_column_type = pa.string()
@@ -366,7 +366,7 @@ def test_convert_options(pickle_module):
     assert opts.default_column_type is None
 
     with pytest.raises(TypeError, match='DataType expected'):
-        opts.default_column_type = 123
+        opts.default_column_type = 123  # type: ignore[assignment]
 
     assert isinstance(opts.null_values, list)
     assert '' in opts.null_values

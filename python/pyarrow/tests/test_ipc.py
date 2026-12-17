@@ -491,7 +491,7 @@ def test_write_options():
     assert options.metadata_version == pa.ipc.MetadataVersion.V4
     for value in ('V5', 42):
         with pytest.raises((TypeError, ValueError)):
-            options.metadata_version = value
+            options.metadata_version = value  # type: ignore[assignment]
 
     assert options.compression is None
     for value in ['lz4', 'zstd']:
@@ -504,7 +504,7 @@ def test_write_options():
     assert options.compression is None
 
     with pytest.raises(TypeError):
-        options.compression = 0
+        options.compression = 0  # type: ignore[assignment]
 
     assert options.use_threads is True
     options.use_threads = False
@@ -577,7 +577,7 @@ def test_read_options():
     assert options.included_fields == [0, 1]
 
     with pytest.raises(TypeError):
-        options.included_fields = None
+        options.included_fields = None  # type: ignore[assignment]
 
     options = pa.ipc.IpcReadOptions(
         use_threads=False, ensure_native_endian=False,
@@ -1226,11 +1226,11 @@ def test_py_record_batch_reader():
     batches = make_batches()
     with pytest.raises(TypeError):
         reader = pa.RecordBatchReader.from_batches(
-            [('field', pa.int64())], batches)
+            [('field', pa.int64())], batches)  # type: ignore[arg-type]
         pass
 
     with pytest.raises(TypeError):
-        reader = pa.RecordBatchReader.from_batches(None, batches)
+        reader = pa.RecordBatchReader.from_batches(None, batches)  # type: ignore[arg-type]  # noqa: E501
         pass
 
 
@@ -1277,10 +1277,10 @@ def test_record_batch_reader_from_arrow_stream():
 
     # Proper type errors for wrong input
     with pytest.raises(TypeError):
-        pa.RecordBatchReader.from_stream(data[0]['a'])
+        pa.RecordBatchReader.from_stream(data[0]['a'])  # type: ignore[arg-type]
 
     with pytest.raises(TypeError):
-        pa.RecordBatchReader.from_stream(expected, schema=data[0])
+        pa.RecordBatchReader.from_stream(expected, schema=data[0])  # type: ignore[arg-type]  # noqa: E501
 
 
 def test_record_batch_reader_cast():

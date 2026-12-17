@@ -248,7 +248,7 @@ def test_call_tabular_function_rejects_invalid_registry():
     # fails only on registry validation and not on how args is handled.
     with pytest.raises(TypeError,
                        match="func_registry must be a FunctionRegistry"):
-        pc.call_tabular_function("", [], 1)
+        pc.call_tabular_function("", [], 1)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("register_function", [
@@ -1775,7 +1775,7 @@ def test_filter_errors():
     scalar = pa.scalar(True)
     for filt in [batch, table, scalar]:
         with pytest.raises(TypeError):
-            table.filter(filt)
+            table.filter(filt)  # type: ignore[arg-type]
 
 
 def test_filter_null_type():
@@ -4221,7 +4221,7 @@ def test_rank_options():
     with pytest.raises(ValueError,
                        match=r'"NonExisting" is not a valid tiebreaker'):
         pc.RankOptions(sort_keys=[("", "descending", "at_end")],
-                       tiebreaker="NonExisting")
+                       tiebreaker="NonExisting")  # type: ignore[arg-type]
 
 
 def test_rank_quantile_options():

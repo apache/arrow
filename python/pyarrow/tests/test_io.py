@@ -301,7 +301,7 @@ def test_bytes_reader():
 
 def test_bytes_reader_non_bytes():
     with pytest.raises(TypeError):
-        pa.BufferReader('some sample data')
+        pa.BufferReader('some sample data')  # type: ignore[arg-type]
 
 
 def test_bytes_reader_retains_parent_reference():
@@ -449,7 +449,7 @@ def test_buffer_bytearray(pickle_module):
 def test_buffer_invalid():
     with pytest.raises(TypeError,
                        match="(bytes-like object|buffer interface)"):
-        pa.py_buffer(None)
+        pa.py_buffer(None)  # type: ignore[arg-type]
 
 
 def test_buffer_weakref():
@@ -748,7 +748,7 @@ def test_non_cpu_buffer(pickle_module):
         pickle_module.dumps(cuda_buf, protocol=4)
 
     with pytest.raises(NotImplementedError, match=msg):
-        memoryview(buf_on_gpu)
+        memoryview(buf_on_gpu)  # type: ignore[arg-type]
 
 
 def test_cache_options():
@@ -948,12 +948,12 @@ def test_buffer_memoryview_is_immutable():
     assert result.readonly
 
     with pytest.raises(TypeError) as exc:
-        result[0] = b'h'
+        result[0] = b'h'  # type: ignore[call-overload]
         assert 'cannot modify read-only' in str(exc.value)
 
     b = bytes(buf)
     with pytest.raises(TypeError) as exc:
-        b[0] = b'h'
+        b[0] = b'h'  # type: ignore[index]
         assert 'cannot modify read-only' in str(exc.value)
 
 
@@ -1017,7 +1017,7 @@ def test_nativefile_write_memoryview():
     f.write(bytearray(data))
     f.write(pa.py_buffer(data))
     with pytest.raises(TypeError):
-        f.write(data.decode('utf8'))
+        f.write(data.decode('utf8'))  # type: ignore[arg-type]
 
     buf = f.getvalue()
 
@@ -1317,7 +1317,7 @@ def test_native_file_write_reject_unicode():
     # ARROW-3227
     nf = pa.BufferOutputStream()
     with pytest.raises(TypeError):
-        nf.write('foo')
+        nf.write('foo')  # type: ignore[arg-type]
 
 
 def test_native_file_modes(tmpdir):
@@ -1697,7 +1697,7 @@ def test_compressed_input_invalid():
     with pytest.raises(ValueError):
         pa.CompressedInputStream(raw, "unknown_compression")
     with pytest.raises(TypeError):
-        pa.CompressedInputStream(raw, None)
+        pa.CompressedInputStream(raw, None)  # type: ignore[arg-type]
 
     with pa.CompressedInputStream(raw, "gzip") as compressed:
         with pytest.raises(IOError, match="zlib inflate failed"):
@@ -1770,7 +1770,7 @@ def test_unknown_compression_raises():
     with pytest.raises(ValueError):
         Codec.is_available('unknown')
     with pytest.raises(TypeError):
-        Codec(None)
+        Codec(None)  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         Codec('unknown')
 
@@ -1996,7 +1996,7 @@ def test_input_stream_file_path_buffered(tmpdir):
     with pytest.raises(ValueError, match=msg):
         pa.input_stream(file_path, buffer_size=-1)
     with pytest.raises(TypeError):
-        pa.input_stream(file_path, buffer_size='million')
+        pa.input_stream(file_path, buffer_size='million')  # type: ignore[arg-type]
 
 
 @pytest.mark.gzip
@@ -2058,7 +2058,7 @@ def test_input_stream_errors(tmpdir):
 
     for arg in [bytearray(), StringIO()]:
         with pytest.raises(TypeError):
-            pa.input_stream(arg)
+            pa.input_stream(arg)  # type: ignore[arg-type]
 
     with assert_file_not_found():
         pa.input_stream("non_existent_file")
@@ -2235,7 +2235,7 @@ def test_output_stream_errors(tmpdir):
 
     for arg in [bytearray(), StringIO()]:
         with pytest.raises(TypeError):
-            pa.output_stream(arg)
+            pa.output_stream(arg)  # type: ignore[arg-type]
 
     fn = str(tmpdir / 'new_file')
     with open(fn, 'wb') as f:

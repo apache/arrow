@@ -796,7 +796,7 @@ def test_recordbatch_get_field():
         batch.field('d')
 
     with pytest.raises(TypeError):
-        batch.field(None)
+        batch.field(None)  # type: ignore[arg-type]
 
     with pytest.raises(IndexError):
         batch.field(4)
@@ -817,7 +817,7 @@ def test_recordbatch_select_column():
         batch.column('d')
 
     with pytest.raises(TypeError):
-        batch.column(None)
+        batch.column(None)  # type: ignore[arg-type]
 
     with pytest.raises(IndexError):
         batch.column(4)
@@ -876,7 +876,7 @@ def test_recordbatch_select():
 
 def test_recordbatch_from_struct_array_invalid():
     with pytest.raises(TypeError):
-        pa.RecordBatch.from_struct_array(pa.array(range(5)))
+        pa.RecordBatch.from_struct_array(pa.array(range(5)))  # type: ignore[arg-type]
 
 
 def test_recordbatch_from_struct_array():
@@ -926,7 +926,7 @@ def test_recordbatch_to_struct_array():
 
 def test_table_from_struct_array_invalid():
     with pytest.raises(TypeError, match="Argument 'struct_array' has incorrect type"):
-        pa.Table.from_struct_array(pa.array(range(5)))
+        pa.Table.from_struct_array(pa.array(range(5)))  # type: ignore[arg-type]
 
 
 def test_table_from_struct_array_empty_chunked_array_invalid():
@@ -1427,7 +1427,7 @@ def test_table_like_slice_uint64_scalar_overflow(factory):
 
     assert obj.slice(overflow).equals(obj.slice(len(obj)))
     with pytest.raises(OverflowError):
-        obj.slice(0, overflow)
+        obj.slice(0, overflow)  # type: ignore[arg-type]
 
 
 def test_recordbatch_slice_getitem():
@@ -1689,7 +1689,7 @@ def test_table_get_field():
         table.field('d')
 
     with pytest.raises(TypeError):
-        table.field(None)
+        table.field(None)  # type: ignore[arg-type]
 
     with pytest.raises(IndexError):
         table.field(4)
@@ -1710,7 +1710,7 @@ def test_table_select_column():
         table.column('d')
 
     with pytest.raises(TypeError):
-        table.column(None)
+        table.column(None)  # type: ignore[arg-type]
 
     with pytest.raises(IndexError):
         table.column(4)
@@ -2088,13 +2088,13 @@ def test_concat_tables_invalid_option():
     t = pa.Table.from_arrays([list(range(10))], names=('a',))
 
     with pytest.raises(ValueError, match="Invalid promote_options: invalid"):
-        pa.concat_tables([t, t], promote_options="invalid")
+        pa.concat_tables([t, t], promote_options="invalid")  # type: ignore[arg-type]
 
 
 def test_concat_tables_none_table():
     # ARROW-11997
     with pytest.raises(AttributeError):
-        pa.concat_tables([None])
+        pa.concat_tables([None])  # type: ignore[list-item]
 
 
 @pytest.mark.pandas
@@ -2128,9 +2128,9 @@ def test_concat_tables_removed_promote_option():
     t2 = pa.Table.from_arrays([pa.array([3, 4], type=pa.int64())], ["f"])
 
     with pytest.raises(TypeError, match="promote"):
-        pa.concat_tables([t1, t2], promote=True)
+        pa.concat_tables([t1, t2], promote=True)  # type: ignore[call-arg]
     with pytest.raises(TypeError, match="promote"):
-        pa.concat_tables([t1, t2], promote=False)
+        pa.concat_tables([t1, t2], promote=False)  # type: ignore[call-arg]
 
 
 def test_concat_tables_with_promotion():
@@ -2226,7 +2226,7 @@ def test_concat_batches_different_schema():
 def test_concat_batches_none_batches():
     # ARROW-11997
     with pytest.raises(AttributeError):
-        pa.concat_batches([None])
+        pa.concat_batches([None])  # type: ignore[list-item]
 
 
 @pytest.mark.parametrize(
@@ -2703,10 +2703,10 @@ def test_table_factory_function_args_pandas():
 
 def test_factory_functions_invalid_input():
     with pytest.raises(TypeError, match="Expected pandas DataFrame, python"):
-        pa.table("invalid input")
+        pa.table("invalid input")  # type: ignore[arg-type]
 
     with pytest.raises(TypeError, match="Expected pandas DataFrame"):
-        pa.record_batch("invalid input")
+        pa.record_batch("invalid input")  # type: ignore[arg-type]
 
 
 def test_table_repr_to_string():

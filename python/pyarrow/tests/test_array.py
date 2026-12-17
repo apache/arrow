@@ -73,7 +73,7 @@ def test_constructor_raises():
     # This could happen by wrong capitalization.
     # ARROW-2638: prevent calling extension class constructors directly
     with pytest.raises(TypeError):
-        pa.Array([1, 2])
+        pa.Array([1, 2])  # type: ignore[call-arg]
 
 
 def test_list_format():
@@ -607,9 +607,9 @@ def test_array_slice_negative_integer_scalars():
     negative = pa.scalar(-1, type=pa.int64())
 
     with pytest.raises(IndexError):
-        arr.slice(negative)
+        arr.slice(negative)  # type: ignore[arg-type]
     with pytest.raises(ValueError):
-        arr.slice(0, negative)
+        arr.slice(0, negative)  # type: ignore[arg-type]
 
 
 def test_array_slice_uint64_scalar_overflow():
@@ -618,7 +618,7 @@ def test_array_slice_uint64_scalar_overflow():
 
     assert arr.slice(overflow).equals(arr.slice(len(arr)))
     with pytest.raises(OverflowError):
-        arr.slice(0, overflow)
+        arr.slice(0, overflow)  # type: ignore[arg-type]
 
 
 def test_array_slice_negative_step():
@@ -781,10 +781,10 @@ def test_array_from_buffers():
     assert arr.to_pylist() == [None, 6, 7]
 
     with pytest.raises(TypeError):
-        pa.Array.from_buffers(pa.int16(), 3, ['', ''], offset=1)
+        pa.Array.from_buffers(pa.int16(), 3, ['', ''], offset=1)  # type: ignore[list-item]  # noqa: E501
 
     with pytest.raises(TypeError, match="Argument 'type' has incorrect type"):
-        pa.Array.from_buffers(type=None, length=0, buffers=[])
+        pa.Array.from_buffers(type=None, length=0, buffers=[])  # type: ignore[arg-type]
 
 
 def test_string_binary_from_buffers():
@@ -872,7 +872,7 @@ def test_list_from_buffers(list_type_factory):
 
     with pytest.raises(TypeError, match="Array child must not be None"):
         pa.Array.from_buffers(
-            type=ty, length=4, buffers=buffers[:ty.num_buffers], children=[None])
+            type=ty, length=4, buffers=buffers[:ty.num_buffers], children=[None])  # type: ignore[list-item]  # noqa: E501
 
 
 def test_struct_from_buffers():
@@ -959,15 +959,15 @@ def test_struct_from_arrays():
 
     # Bad masks
     with pytest.raises(TypeError, match='Mask must be'):
-        pa.StructArray.from_arrays(arrays, fields, mask=[True, False, False])
+        pa.StructArray.from_arrays(arrays, fields, mask=[True, False, False])  # type: ignore[arg-type]  # noqa: E501
 
     with pytest.raises(ValueError, match='not contain nulls'):
         pa.StructArray.from_arrays(
-            arrays, fields, mask=pa.array([True, False, None]))
+            arrays, fields, mask=pa.array([True, False, None]))  # type: ignore[arg-type]  # noqa: E501
 
     with pytest.raises(TypeError, match='Mask must be'):
         pa.StructArray.from_arrays(
-            arrays, fields, mask=pa.chunked_array([mask]))
+            arrays, fields, mask=pa.chunked_array([mask]))  # type: ignore[arg-type]
 
     # Non-empty array with no fields https://github.com/apache/arrow/issues/15109
     arr = pa.StructArray.from_arrays([], [], mask=mask)
@@ -995,10 +995,10 @@ def test_dictionary_from_buffers(offset):
 
     with pytest.raises(TypeError, match="Argument 'type' has incorrect type"):
         pa.DictionaryArray.from_buffers(
-            None, len(a), a.indices.buffers(), a.dictionary)
+            None, len(a), a.indices.buffers(), a.dictionary)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="Argument 'dictionary' has incorrect type"):
         pa.DictionaryArray.from_buffers(
-            a.type, len(a), a.indices.buffers(), None)
+            a.type, len(a), a.indices.buffers(), None)  # type: ignore[arg-type]
 
 
 @pytest.mark.numpy
@@ -1388,7 +1388,7 @@ def test_map_from_arrays():
 
     # raise on invalid offsets
     with pytest.raises(ValueError):
-        pa.MapArray.from_arrays(offsets + [6], keys, items)
+        pa.MapArray.from_arrays(offsets + [6], keys, items)  # type: ignore[arg-type]
 
     # raise on length of keys != items
     with pytest.raises(ValueError):
@@ -2626,7 +2626,7 @@ def test_pandas_null_sentinels_raise_error():
     for case, ty in cases:
         # Both types of exceptions are raised. May want to clean that up
         with pytest.raises((ValueError, TypeError)):
-            pa.array(case, type=ty)
+            pa.array(case, type=ty)  # type: ignore[arg-type]
 
         # from_pandas option suppresses failure
         result = pa.array(case, type=ty, from_pandas=True)
@@ -2794,13 +2794,13 @@ def test_array_from_numpy_timedelta_incorrect_unit():
 
         for data in [[td], np.array([td])]:
             with pytest.raises(NotImplementedError):
-                pa.array(data)
+                pa.array(data)  # type: ignore[arg-type]
 
     # unsupported unit
     td = np.timedelta64(1, 'M')
     for data in [[td], np.array([td])]:
         with pytest.raises(NotImplementedError):
-            pa.array(data)
+            pa.array(data)  # type: ignore[arg-type]
 
 
 @pytest.mark.numpy
@@ -3328,7 +3328,7 @@ def test_nbytes_size():
 def test_invalid_tensor_constructor_repr():
     # ARROW-2638: prevent calling extension class constructors directly
     with pytest.raises(TypeError):
-        repr(pa.Tensor([1]))
+        repr(pa.Tensor([1]))  # type: ignore[call-arg]
 
 
 def test_invalid_tensor_construction():
@@ -3607,7 +3607,7 @@ def test_struct_array_field():
 
     for invalid_index in [None, pa.int16()]:
         with pytest.raises(TypeError):
-            a.field(invalid_index)
+            a.field(invalid_index)  # type: ignore[arg-type]
 
     for invalid_index in [3, -3]:
         with pytest.raises(IndexError):
@@ -3846,7 +3846,7 @@ def test_array_supported_masks():
 
     with pytest.raises(pa.ArrowTypeError):
         arr = pa.array([4, None, 4, 3],
-                       mask=[1.0, 2.0, 3.0, 4.0])
+                       mask=[1.0, 2.0, 3.0, 4.0])  # type: ignore[list-item]
 
     with pytest.raises(pa.ArrowTypeError):
         arr = pa.array([4, None, 4, 3],
@@ -3950,7 +3950,7 @@ def test_array_invalid_mask_raises():
     ]
     for obj, mask, ex, msg in cases:
         with pytest.raises(ex, match=msg):
-            pa.array(obj, mask=mask)
+            pa.array(obj, mask=mask)  # type: ignore[arg-type]
 
 
 def test_array_from_large_pyints():
@@ -4124,11 +4124,11 @@ def test_concat_array_invalid_type():
     # ARROW-9920 - do not segfault on non-array input
 
     with pytest.raises(TypeError, match="should contain Array objects"):
-        pa.concat_arrays([None])
+        pa.concat_arrays([None])  # type: ignore[list-item]
 
     arr = pa.chunked_array([[0, 1], [3, 4]])
     with pytest.raises(TypeError, match="should contain Array objects"):
-        pa.concat_arrays(arr)
+        pa.concat_arrays(arr)  # type: ignore[arg-type]
 
 
 @pytest.mark.pandas
@@ -4322,7 +4322,7 @@ def test_run_end_encoded_from_buffers():
                                            1, offset, children)
 
     with pytest.raises(TypeError, match="Argument 'type' has incorrect type"):
-        pa.RunEndEncodedArray.from_buffers(type=None, length=0, buffers=[])
+        pa.RunEndEncodedArray.from_buffers(type=None, length=0, buffers=[])  # type: ignore[arg-type]  # noqa: E501
 
 
 @pytest.mark.numpy

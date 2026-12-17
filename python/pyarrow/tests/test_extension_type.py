@@ -442,7 +442,7 @@ def test_ext_array_wrap_array():
 
     # Not an array or chunked array
     with pytest.raises(TypeError, match="Expected array or chunked array"):
-        ty.wrap_array(None)
+        ty.wrap_array(None)  # type: ignore[arg-type]
 
 
 def test_ext_scalar_from_array():
@@ -1065,7 +1065,7 @@ def test_generic_ext_array_pickling(registered_period_type, pickle_module):
 def test_generic_ext_type_register(registered_period_type):
     # test that trying to register other type does not segfault
     with pytest.raises(TypeError):
-        pa.register_extension_type(pa.string())
+        pa.register_extension_type(pa.string())  # type: ignore[arg-type]
 
     # register second time raises KeyError
     period_type = PeriodType('D')
@@ -1823,14 +1823,14 @@ def test_tensor_array_from_numpy(np_type_str):
         pa.FixedShapeTensorArray.from_numpy_ndarray(arr, dim_names=['only_one'])
 
     with pytest.raises(TypeError, match="dim_names must be a tuple or list"):
-        pa.FixedShapeTensorArray.from_numpy_ndarray(arr, dim_names=123)
+        pa.FixedShapeTensorArray.from_numpy_ndarray(arr, dim_names=123)  # type: ignore[arg-type]  # noqa: E501
 
     with pytest.raises(TypeError, match="dim_names must be a tuple or list"):
         pa.FixedShapeTensorArray.from_numpy_ndarray(
-            arr, dim_names=(x for x in range(2)))
+            arr, dim_names=(x for x in range(2)))  # type: ignore[arg-type]
 
     with pytest.raises(TypeError, match="Each element of dim_names must be a string"):
-        pa.FixedShapeTensorArray.from_numpy_ndarray(arr, dim_names=[0, 1])
+        pa.FixedShapeTensorArray.from_numpy_ndarray(arr, dim_names=[0, 1])  # type: ignore[list-item]  # noqa: E501
 
 
 @pytest.mark.numpy

@@ -395,20 +395,20 @@ def test_filesystem_dataset(mockfs):
 
     # validation of required arguments
     with pytest.raises(TypeError, match="incorrect type"):
-        ds.FileSystemDataset(fragments, file_format, schema)
+        ds.FileSystemDataset(fragments, file_format, schema)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="Fragment must not be None"):
-        ds.FileSystemDataset([None], schema=schema, format=file_format)
+        ds.FileSystemDataset([None], schema=schema, format=file_format)  # type: ignore[list-item]  # noqa: E501
     with pytest.raises(TypeError, match="Argument 'schema' has incorrect type"):
-        ds.FileSystemDataset(fragments, schema=None, format=file_format)
+        ds.FileSystemDataset(fragments, schema=None, format=file_format)  # type: ignore[arg-type]  # noqa: E501
     with pytest.raises(TypeError, match="Argument 'format' has incorrect type"):
-        ds.FileSystemDataset(fragments, schema=schema, format=None)
+        ds.FileSystemDataset(fragments, schema=schema, format=None)  # type: ignore[arg-type]  # noqa: E501
     # validation of root_partition
     with pytest.raises(TypeError, match="incorrect type"):
         ds.FileSystemDataset(fragments, schema=schema,
-                             format=file_format, root_partition=1)
+                             format=file_format, root_partition=1)  # type: ignore[arg-type]  # noqa: E501
     # missing required argument in from_paths
     with pytest.raises(TypeError, match="incorrect type"):
-        ds.FileSystemDataset.from_paths(fragments, format=file_format)
+        ds.FileSystemDataset.from_paths(fragments, format=file_format)  # type: ignore[arg-type,call-arg]  # noqa: E501
 
 
 def test_filesystem_dataset_no_filesystem_interaction(dataset_reader):
@@ -966,7 +966,7 @@ def test_partition_keys():
     assert ds.get_partition_keys(null) == {'a': None}
 
     with pytest.raises(TypeError, match="Argument 'partition_expression'"):
-        ds.get_partition_keys(None)
+        ds.get_partition_keys(None)  # type: ignore[arg-type]
 
 
 @pytest.mark.parquet
@@ -2260,7 +2260,7 @@ def test_dictionary_partitioning_outer_nulls_raises(tempdir):
 def test_positional_keywords_raises(tempdir):
     table = pa.table({'a': ['x', 'y', None], 'b': ['x', 'y', 'z']})
     with pytest.raises(TypeError):
-        ds.write_dataset(table, tempdir, "basename-{i}.arrow")
+        ds.write_dataset(table, tempdir, "basename-{i}.arrow")  # type: ignore[call-arg]
 
 
 @pytest.mark.parquet
@@ -2697,7 +2697,7 @@ def test_construct_from_invalid_sources_raise(multisourcefs):
         "Expected a list of tables or batches. The given list contains a int"
     )
     with pytest.raises(TypeError, match=expected):
-        ds.InMemoryDataset([batch1, 0])
+        ds.InMemoryDataset([batch1, 0])  # type: ignore[arg-type]
 
 
 def test_construct_in_memory(dataset_reader):
@@ -6298,13 +6298,13 @@ def test_make_write_options_error():
              "'pyarrow._dataset_parquet.ParquetFileFormat' objects "
              "doesn't apply to a 'int'")
     with pytest.raises(TypeError) as excinfo:
-        pa.dataset.ParquetFileFormat.make_write_options(43)
+        pa.dataset.ParquetFileFormat.make_write_options(43)  # type: ignore[arg-type]
     assert msg_1 in str(excinfo.value) or msg_2 in str(excinfo.value)
 
     pformat = pa.dataset.ParquetFileFormat()
     msg = "make_write_options\\(\\) takes exactly 0 positional arguments"
     with pytest.raises(TypeError, match=msg):
-        pformat.make_write_options(43)
+        pformat.make_write_options(43)  # type: ignore[call-arg]
 
 
 @pytest.mark.substrait

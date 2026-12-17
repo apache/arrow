@@ -352,10 +352,10 @@ def test_parquet_sorting_column():
         pq.SortingColumn.from_ordering(schema, (("a", "not a valid sort order")))
 
     with pytest.raises(TypeError, match="Argument 'schema' has incorrect type"):
-        pq.SortingColumn.from_ordering(None, ())
+        pq.SortingColumn.from_ordering(None, ())  # type: ignore[arg-type]
 
     with pytest.raises(TypeError, match="Argument 'schema' has incorrect type"):
-        pq.SortingColumn.to_ordering(None, ())
+        pq.SortingColumn.to_ordering(None, ())  # type: ignore[arg-type]
 
     with pytest.raises(ValueError, match="inconsistent null placement"):
         sorting_cols = (
@@ -878,10 +878,10 @@ def test_internal_class_instantiation():
         pq.FileMetaData()
 
     with pytest.raises(TypeError, match="Argument 'container'"):
-        pq.ParquetSchema(None)
+        pq.ParquetSchema(None)  # type: ignore[arg-type]
 
     with pytest.raises(TypeError, match="Argument 'schema'"):
-        pq.ColumnSchema(None, 0)
+        pq.ColumnSchema(None, 0)  # type: ignore[arg-type]
 
 
 def test_read_schema_uuid_extension_type(tmp_path):
