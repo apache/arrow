@@ -17,12 +17,17 @@
 #include "arrow/flight/sql/odbc/tests/odbc_test_suite.h"
 
 #include "arrow/flight/sql/odbc/odbc_impl/platform.h"
+#include "arrow/flight/sql/odbc/tests/blocking_flight_sql_server.h"
 
 #include <sql.h>
 #include <sqltypes.h>
 #include <sqlucode.h>
 
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <limits>
+#include <thread>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -2274,6 +2279,283 @@ TYPED_TEST(StatementTest, TestSQLCloseCursorWithoutCursor) {
 
   // Verify invalid cursor error state is returned
   VerifyOdbcErrorState(SQL_HANDLE_STMT, this->stmt, kErrorState24000);
+}
+
+TYPED_TEST(StatementTest, TestSQLCancelBeforeQuery) {
+  ASSERT_EQ(SQL_SUCCESS, SQLCancel(this->stmt));
+
+  ASSIGN_SQLWCHAR_ARR_AND_LEN(wsql, L"SELECT 1;");
+  ASSERT_EQ(SQL_SUCCESS, SQLExecDirect(this->stmt, wsql, wsql_len));
+  ASSERT_EQ(SQL_SUCCESS, SQLFetch(this->stmt))
+      << GetOdbcErrorMessage(SQL_HANDLE_STMT, this->stmt);
+
+  SQLINTEGER val;
+  ASSERT_EQ(SQL_SUCCESS, SQLGetData(this->stmt, 1, SQL_C_LONG, &val, 0, nullptr));
+  EXPECT_EQ(1, val);
+}
+
+TYPED_TEST(StatementTest, TestSQLCancelOnIdleStatement) {
+  ASSIGN_SQLWCHAR_ARR_AND_LEN(wsql, L"SELECT 1;");
+
+  ASSERT_EQ(SQL_SUCCESS, SQLExecDirect(this->stmt, wsql, wsql_len));
+
+  ASSERT_EQ(SQL_SUCCESS, SQLCancel(this->stmt));
+
+#ifdef _WIN32
+  // The Windows Driver Manager forwards SQLCancel straight to the driver, and per
+  // ODBC 3.5 it has no effect when no fetch is in progress: the cursor stays open
+  // and fetching proceeds normally.
+  ASSERT_EQ(SQL_SUCCESS, SQLFetch(this->stmt))
+      << GetOdbcErrorMessage(SQL_HANDLE_STMT, this->stmt);
+
+  SQLINTEGER val;
+  ASSERT_EQ(SQL_SUCCESS, SQLGetData(this->stmt, 1, SQL_C_LONG, &val, 0, nullptr));
+  EXPECT_EQ(1, val);
+#else
+  // unixODBC and iODBC instead apply the legacy ODBC 2.x behavior unconditionally:
+  // SQLCancel with no function in progress and an open cursor closes that cursor,
+  // the same as SQLFreeStmt(SQL_CLOSE), before the call ever reaches the driver.
+  // This is a Driver Manager limitation that the driver cannot prevent.
+  ASSERT_EQ(SQL_ERROR, SQLFetch(this->stmt));
+#  ifdef __APPLE__
+  VerifyOdbcErrorState(SQL_HANDLE_STMT, this->stmt, kErrorStateS1010);
+#  else
+  VerifyOdbcErrorState(SQL_HANDLE_STMT, this->stmt, kErrorStateHY010);
+#  endif  // __APPLE__
+#endif    // _WIN32
+}
+
+// GH-55800 TODO: Implement mock server that can run an interruptible query, and add a
+// test that cancels it and verifies execution actually stops server-side.
+
+namespace {
+
+// Regression test for GH-55790: SQLCancel must be safe to call from another thread
+// and must stop an in-progress fetch promptly. The mock and remote fixtures below
+// checks its own captured SQLSTATE.
+void RunSQLCancelDuringFetchTest(SQLHSTMT stmt, std::string* captured_error_state_out) {
+  // A plain (non-recursive) CTE cross-joined with itself a few times, to produce
+  // a large result set (20^4 = 160000 rows) using only portable SQL.
+  ASSIGN_SQLWCHAR_ARR_AND_LEN(
+      wsql,
+      L"WITH v(x) AS (VALUES (1),(2),(3),(4),(5),(6),(7),(8),(9),(10),"
+      L"(11),(12),(13),(14),(15),(16),(17),(18),(19),(20)) "
+      L"SELECT a.x FROM v a CROSS JOIN v b CROSS JOIN v c CROSS JOIN v d;");
+
+  ASSERT_EQ(SQL_SUCCESS, SQLExecDirect(stmt, wsql, wsql_len))
+      << GetOdbcErrorMessage(SQL_HANDLE_STMT, stmt);
+
+  std::atomic<bool> fetch_started{false};
+  std::atomic<bool> fetch_done{false};
+  std::atomic<int> rows_fetched{0};
+  std::atomic<SQLRETURN> final_rc{SQL_SUCCESS};
+  std::string& captured_error_state = *captured_error_state_out;
+  // cancel_mutex prevents a late SQLCancel() from overwriting the real fetch error.
+  std::mutex cancel_mutex;
+  bool stop_cancelling = false;
+  std::thread fetch_thread([&]() {
+    fetch_started = true;
+    SQLINTEGER val;
+    while (true) {
+      SQLRETURN rc = SQLFetch(stmt);
+      if (rc != SQL_SUCCESS) {
+        final_rc = rc;
+        std::lock_guard<std::mutex> lock(cancel_mutex);
+        stop_cancelling = true;
+        captured_error_state = GetOdbcErrorState(SQL_HANDLE_STMT, stmt);
+        break;
+      }
+      rc = SQLGetData(stmt, 1, SQL_C_LONG, &val, 0, nullptr);
+      if (rc != SQL_SUCCESS) {
+        final_rc = rc;
+        std::lock_guard<std::mutex> lock(cancel_mutex);
+        stop_cancelling = true;
+        captured_error_state = GetOdbcErrorState(SQL_HANDLE_STMT, stmt);
+        break;
+      }
+      rows_fetched++;
+    }
+    fetch_done = true;
+  });
+  // Guarantee fetch_thread is always joined
+  struct JoinOnExit {
+    std::thread& t;
+    ~JoinOnExit() {
+      if (t.joinable()) {
+        t.join();
+      }
+    }
+  } join_fetch_thread_on_exit{fetch_thread};
+
+  while (!fetch_started) {
+    std::this_thread::yield();
+  }
+
+  // The mock server returns rows so quickly that SQLCancel()
+  // may not run before the fetch finishes. Keep calling it until
+  // the fetch stops, with each call protected by cancel_mutex.
+  while (!fetch_done.load()) {
+    std::lock_guard<std::mutex> lock(cancel_mutex);
+    if (stop_cancelling) {
+      break;
+    }
+    SQLCancel(stmt);
+  }
+
+  fetch_thread.join();
+
+  // The cancel should have interrupted the fetch well before all 160000 rows were
+  // read, and the interrupted call must report an error.
+  EXPECT_LT(rows_fetched.load(), 160000);
+  ASSERT_EQ(SQL_ERROR, final_rc.load());
+}
+}  // namespace
+
+// A dedicated blockable Flight SQL server.
+// Starts the server, connects, and allocates the statement in SetUp(); TearDown()
+// releases any blocked fetch before freeing the statement, disconnecting, and
+// shutting the server down, so a stream that is still blocked when a test fails
+// never makes SQLFreeHandle() hang joining its producer.
+//
+// Future GH-55800 tests can reuse this fixture.
+class StatementBlockingServerTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    ASSERT_OK_AND_ASSIGN(auto location, Location::ForGrpcTcp("0.0.0.0", 0));
+    arrow::flight::FlightServerOptions options(location);
+    ASSERT_OK_AND_ASSIGN(server_, BlockingDoGetFlightSqlServer::Create());
+    ASSERT_OK(server_->Init(options));
+
+    std::string connect_str =
+        "driver={Apache Arrow Flight SQL ODBC Driver};HOST=localhost;port=" +
+        std::to_string(server_->port()) + ";useEncryption=false;UseWideChar=true;";
+    ASSERT_NO_FATAL_FAILURE(ODBCTestBase::Connect(connect_str, env, conn));
+    ASSERT_EQ(SQL_SUCCESS, SQLAllocHandle(SQL_HANDLE_STMT, conn, &stmt));
+  }
+
+  void TearDown() override {
+    server_->ReleaseBlockedFetch();
+    SQLFreeHandle(SQL_HANDLE_STMT, stmt);
+    ODBCTestBase::Disconnect(env, conn);
+    EXPECT_OK(server_->Shutdown());
+    EXPECT_OK(server_->Wait());
+  }
+
+  std::shared_ptr<BlockingDoGetFlightSqlServer> server_;
+  SQLHENV env = SQL_NULL_HENV;
+  SQLHDBC conn = SQL_NULL_HDBC;
+  SQLHSTMT stmt = SQL_NULL_HSTMT;
+};
+
+// This mock test uses its own dedicated, blockable server, so SQLCancel() always
+// occurs during an actively running fetch, and HY008 is the only possible value.
+TEST_F(StatementBlockingServerTest, TestSQLCancelDuringFetch) {
+  server_->ArmBlockOnNextFetch();
+
+  ASSIGN_SQLWCHAR_ARR_AND_LEN(wsql, L"SELECT 1;");
+  ASSERT_EQ(SQL_SUCCESS, SQLExecDirect(stmt, wsql, wsql_len))
+      << GetOdbcErrorMessage(SQL_HANDLE_STMT, stmt);
+
+  std::atomic<bool> fetch_started{false};
+  std::atomic<SQLRETURN> final_rc{SQL_SUCCESS};
+  std::string captured_error_state;
+  // `cancel_mutex` protects the actual fetch error from a late `SQLCancel()` call.
+  // It remains locked while the code updates `stop_cancelling` and reads the
+  // diagnostic state. This prevents `SQLCancel()` from running between the return of
+  //`SQLFetch()` and the diagnostic capture by `GetOdbcErrorState()`.
+  std::mutex cancel_mutex;
+  bool stop_cancelling = false;
+  std::thread fetch_thread([&]() {
+    fetch_started = true;
+    SQLRETURN rc = SQLFetch(stmt);
+    final_rc = rc;
+    std::lock_guard<std::mutex> lock(cancel_mutex);
+    stop_cancelling = true;
+    if (rc != SQL_SUCCESS) {
+      captured_error_state = GetOdbcErrorState(SQL_HANDLE_STMT, stmt);
+    }
+  });
+  // Guarantee the fetch thread is always released and joined, even on an ASSERT
+  // failure below.
+  struct ReleaseAndJoinOnExit {
+    BlockingDoGetFlightSqlServer* server;
+    std::thread& t;
+    ~ReleaseAndJoinOnExit() {
+      server->ReleaseBlockedFetch();
+      if (t.joinable()) {
+        t.join();
+      }
+    }
+  } release_and_join_on_exit{server_.get(), fetch_thread};
+
+  // Confirm no row has been delivered yet and SQLFetch() has been dispatched.
+  ASSERT_TRUE(server_->WaitUntilFetchBlocked(std::chrono::seconds(10)))
+      << "Mock server never reached the fetch block point";
+  while (!fetch_started.load()) {
+    std::this_thread::yield();
+  }
+
+  // If `SQLCancel()` cannot wake the blocked producer, the test may hang while
+  // holding `cancel_mutex`. The watchdog prevents this by failing after the timeout
+  // and releasing the fetch so cleanup can continue.
+  std::mutex watchdog_mutex;
+  std::condition_variable watchdog_cv;
+  bool cancel_loop_done = false;
+  std::thread watchdog_thread([&]() {
+    std::unique_lock<std::mutex> lock(watchdog_mutex);
+    if (!watchdog_cv.wait_for(lock, std::chrono::seconds(15),
+                              [&] { return cancel_loop_done; })) {
+      ADD_FAILURE() << "SQLCancel() never interrupted the fetch within the timeout";
+      server_->ReleaseBlockedFetch();
+    }
+  });
+  struct JoinWatchdogOnExit {
+    std::thread& t;
+    ~JoinWatchdogOnExit() { t.join(); }
+  } join_watchdog_on_exit{watchdog_thread};
+
+  // `fetch_in_progress_` may not be set yet, so retry until `SQLCancel()`
+  // interrupts the fetch. Each attempt holds `cancel_mutex`, keeping it
+  // synchronized with the fetch thread’s diagnostic capture above.
+  for (int attempt = 0; attempt < 10000; ++attempt) {
+    {
+      std::lock_guard<std::mutex> lock(cancel_mutex);
+      if (stop_cancelling) {
+        break;
+      }
+      ASSERT_EQ(SQL_SUCCESS, SQLCancel(stmt));
+    }
+    std::this_thread::yield();
+  }
+
+  {
+    std::lock_guard<std::mutex> lock(watchdog_mutex);
+    cancel_loop_done = true;
+  }
+  watchdog_cv.notify_all();
+
+  server_->ReleaseBlockedFetch();
+  fetch_thread.join();
+
+  ASSERT_EQ(SQL_ERROR, final_rc.load());
+  EXPECT_EQ(kErrorStateHY008, captured_error_state);
+}
+
+// TODO(GH-55800): can't block the remote server like the mock fixture above, so this
+// still races SQLCancel() and must tolerate several SQLSTATEs. Narrow this to one
+// specific error per platform once cancelling a query stops it server-side.
+TEST_F(StatementRemoteTest, TestSQLCancelDuringFetch) {
+  std::string captured_error_state;
+  RunSQLCancelDuringFetchTest(this->stmt, &captured_error_state);
+#ifdef _WIN32
+  EXPECT_EQ(kErrorStateEmpty, captured_error_state);
+#elif defined(__APPLE__)
+  EXPECT_THAT(captured_error_state,
+              ::testing::AnyOf(kErrorStateHY008, kErrorStateS1010, kErrorStateEmpty));
+#else  // Linux
+  EXPECT_THAT(captured_error_state, ::testing::AnyOf(kErrorStateHY008, kErrorStateHY010,
+                                                     kErrorStateNoDiagnostic));
+#endif
 }
 
 }  // namespace arrow::flight::sql::odbc
