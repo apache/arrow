@@ -440,7 +440,11 @@ gdv_float64 get_scale_multiplier(gdv_int32 scale) {
   if (scale >= 0 && scale < 20) {
     return values[scale];
   }
-  return power_float64_float64(10.0, scale);
+  // Use double pow rather than power_float64_float64 (powl): on aarch64 Linux,
+  // long double is a software-emulated 128-bit type whose conversion helpers
+  // (e.g. __floatsitf, __trunctfdf2) live in libgcc.a and cannot be resolved by
+  // the JIT. The result is a double either way, so long double gains nothing here.
+  return pow(10.0, static_cast<gdv_float64>(scale));
 }
 
 // returns the binary representation of a given integer (e.g. 928 -> 1110100000)
