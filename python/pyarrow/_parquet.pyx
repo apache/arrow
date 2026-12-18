@@ -863,6 +863,8 @@ cdef class SortingColumn:
             f"descending={self.descending}, nulls_first={self.nulls_first})"
 
     def __eq__(self, SortingColumn other):
+        if other is None:
+            return NotImplemented
         return (self.column_index == other.column_index and
                 self.descending == other.descending and
                 self.nulls_first == other.nulls_first)
@@ -1203,7 +1205,7 @@ cdef class FileMetaData(_Weakrefable):
             c_string c_path = tobytes(path)
         self._metadata.set_file_path(c_path)
 
-    def append_row_groups(self, FileMetaData other):
+    def append_row_groups(self, FileMetaData other not None):
         """
         Append row groups from other FileMetaData object.
 
