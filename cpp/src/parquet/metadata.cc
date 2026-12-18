@@ -1650,6 +1650,12 @@ bool ApplicationVersion::HasCorrectStatistics(Type::type col_type,
     if (col_type != Type::FIXED_LEN_BYTE_ARRAY && col_type != Type::BYTE_ARRAY) {
       return true;
     }
+
+    // Older parquet-mr versions compare binary statistics byte by byte
+    // using signed bytes, which is not the numeric order for decimals.
+    if (application_ == "parquet-mr" && !max_equals_min) {
+      return false;
+    }
   }
   // created_by is not populated, which could have been caused by
   // parquet-mr during the same time as PARQUET-251, see PARQUET-297
