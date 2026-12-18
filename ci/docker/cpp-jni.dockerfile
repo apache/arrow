@@ -27,7 +27,6 @@ RUN dnf module enable -y llvm-toolset && \
       autoconf \
       curl \
       flex \
-      gcc-toolset-15-gcc-c++ \
       gdb \
       git \
       llvm-devel \
@@ -36,14 +35,6 @@ RUN dnf module enable -y llvm-toolset && \
       perl-Time-Piece \
       wget \
       zip
-
-# Use gcc-toolset-15 instead of the base image's default gcc-toolset-14:
-# GCC 14 on aarch64 segfaults compiling gtest >= 1.18 headers
-# (class [[nodiscard]] in gtest-param-util.h).
-# See https://github.com/apache/arrow/issues/55852
-ENV DEVTOOLSET_ROOTPATH=/opt/rh/gcc-toolset-15/root
-ENV LD_LIBRARY_PATH=${DEVTOOLSET_ROOTPATH}/usr/lib64:${DEVTOOLSET_ROOTPATH}/usr/lib:${DEVTOOLSET_ROOTPATH}/usr/lib64/dyninst:${DEVTOOLSET_ROOTPATH}/usr/lib/dyninst \
-    PATH=${DEVTOOLSET_ROOTPATH}/usr/bin:${PATH}
 
 # A system Python is required for Ninja and vcpkg in this Dockerfile.
 # On manylinux_2_28 base images, no system Python is installed.
