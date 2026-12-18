@@ -315,3 +315,30 @@ Committers can review the past collaborations for the user and approve.
 
 Collaborators that have been inactive for a period of time can be removed from the
 list of collaborators.
+
+.. _vouching:
+
+Vouching First-Time Contributors
+================================
+
+Committers and :ref:`collaborators <collaborators>` (GitHub ``OWNER``, ``MEMBER``,
+or ``COLLABORATOR``) can vouch or unvouch first-time contributors before or after
+they open a pull request. Entries are stored in ``VOUCHED.td`` in the shared
+`arctosalliance/arrow-vouched <https://github.com/arctosalliance/arrow-vouched>`_
+registry and apply across Apache Arrow repositories using it.
+
+Leave one of the following comments on a GitHub issue, pull request, or
+discussion:
+
+- ``/vouch`` or ``/vouch <reason>`` -- vouch the thread author.
+- ``/vouch @username`` or ``/vouch @username <reason>`` -- vouch a specific
+  participant (for example in multi-participant threads).
+- ``/unvouch`` or ``/unvouch @username`` -- remove an entry from ``VOUCHED.td``.
+
+Wait for the bot to add a ``+1`` reaction confirming ``VOUCHED.td`` has been
+updated. If a first-time pull request was already auto-closed, comment
+``/vouch`` on the pull request and reopen it (the hourly check skips pull
+requests reopened by a maintainer or collaborator).
+
+Denouncing (adding ``-username`` in ``VOUCHED.td``) is disabled via comments
+and reserved for manual PMC updates in Code of Conduct cases.

@@ -54,6 +54,8 @@ The ``.yml`` files in ``.github/workflows`` are workflows which are run on GitHu
   - ``@github-actions rebase`` - rebases the PR onto the main branch
 - ``dev.yml`` - runs any time there is activity on a PR, or a PR is merged; it runs the linter and tests that the PR can be merged
 - ``dev_update_milestones.yml`` - runs on a schedule (and via ``workflow_dispatch``); runs ``archery release update-milestones --execute`` to set the milestone on closed GitHub issues merged since the previous major release
+- ``vouch.yml`` - runs on an hourly schedule (and via ``workflow_dispatch``); checks recent open PRs against ``VOUCHED.td`` in `arctosalliance/arrow-vouched <https://github.com/arctosalliance/arrow-vouched>`_ and auto-closes unvouched first-time or denounced PRs
+- ``vouch_manage.yml`` - runs on ``issue_comment`` and ``discussion_comment`` events from maintainers or collaborators to handle ``/vouch`` and ``/unvouch`` commands in ``arctosalliance/arrow-vouched``
 
 PR housekeeping (component labels, PR title validation and the GitHub issue link in the PR description) is handled by the `Boring Cyborg <https://github.com/kaxil/boring-cyborg>`_ GitHub App, configured in ``.github/boring-cyborg.yml``.
 
