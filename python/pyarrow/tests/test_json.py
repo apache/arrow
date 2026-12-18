@@ -676,3 +676,52 @@ class TestSerialStreamingJSONRead(BaseTestStreamingJSONRead, unittest.TestCase):
 class TestThreadedStreamingJSONRead(BaseTestStreamingJSONRead, unittest.TestCase):
 
     use_threads = True
+
+
+def make_native_file(kind, data, tmp_path):
+    path = str(tmp_path / "data.json")
+    with open(path, "wb") as f:
+        f.write(data)
+    if kind == "BufferReader":
+        return pa.BufferReader(data)
+    if kind == "OSFile":
+        return pa.OSFile(path)
+    if kind == "MemoryMappedFile":
+        return pa.memory_map(path)
+    if kind == "input_stream":
+        return pa.input_stream(path)
+    if kind == "CompressedInputStream":
+        with pa.CompressedOutputStream(path + ".gz", "gzip") as out:
+            out.write(data)
+        return pa.CompressedInputStream(pa.OSFile(path + ".gz"), "gzip")
+    if kind == "PythonFile":
+        return pa.PythonFile(io.BytesIO(data), mode="r")
+    raise ValueError(kind)
+
+
+native_file_kinds = pytest.mark.parametrize("kind", [
+    "BufferReader",
+    "OSFile",
+    "MemoryMappedFile",
+    "input_stream",
+    pytest.param("CompressedInputStream", marks=pytest.mark.gzip),
+    "PythonFile",
+])
+
+
+@native_file_kinds
+def test_read_json_native_file(kind, tmp_path):
+    # GH-56290
+    data = b'{"a": 1, "b": "x"}\n{"a": 2, "b": "y"}\n'
+    expected = pa.table({"a": [1, 2], "b": ["x", "y"]})
+    with make_native_file(kind, data, tmp_path) as source:
+        assert read_json(source).equals(expected)
+
+
+@native_file_kinds
+def test_open_json_native_file(kind, tmp_path):
+    # GH-56290
+    data = b'{"a": 1, "b": "x"}\n{"a": 2, "b": "y"}\n'
+    expected = pa.table({"a": [1, 2], "b": ["x", "y"]})
+    with make_native_file(kind, data, tmp_path) as source:
+        assert open_json(source).read_all().equals(expected)
