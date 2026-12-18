@@ -494,11 +494,7 @@ struct Logb {
     static_assert(std::is_same<T, Arg0>::value, "");
     static_assert(std::is_same<Arg0, Arg1>::value, "");
     if (x == 0.0) {
-      if (base == 0.0 || base < 0.0) {
-        return std::numeric_limits<T>::quiet_NaN();
-      } else {
-        return -std::numeric_limits<T>::infinity();
-      }
+      return -std::numeric_limits<T>::infinity() / std::log(base);
     } else if (x < 0.0) {
       return std::numeric_limits<T>::quiet_NaN();
     }
@@ -1483,15 +1479,15 @@ const FunctionDoc log1p_checked_doc{
 
 const FunctionDoc logb_doc{
     "Compute base `b` logarithm",
-    ("Values <= 0 return -inf or NaN. Null values return null.\n"
+    ("Values <= 0 return -inf, inf or NaN. Null values return null.\n"
      "Use function \"logb_checked\" if you want non-positive values to raise an error."),
     {"x", "b"}};
 
 const FunctionDoc logb_checked_doc{
     "Compute base `b` logarithm",
-    ("Values <= 0 return -inf or NaN. Null values return null.\n"
-     "Use function \"logb\" if you want non-positive values to return "
-     "-inf or NaN."),
+    ("Non-positive values raise an error. Null values return null.\n"
+     "Use function \"logb\" if you want non-positive values\n"
+     "to return -inf, inf or NaN."),
     {"x", "b"}};
 
 }  // namespace
