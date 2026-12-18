@@ -610,18 +610,24 @@ TEST(RowSelectionReader, DoesNotAttachUnfilteredStatistics) {
 TEST(RowSelectionReader, SelectAllWithStatistics) {
   ASSERT_OK_AND_ASSIGN(auto input, SelectionTestTable()->SelectColumns({0}));
   ASSERT_OK_AND_ASSIGN(auto buffer, WriteSelectionTable(input));
-  ArrowReaderProperties properties;
-  properties.set_should_load_statistics(true);
-  ASSERT_OK_AND_ASSIGN(auto file, OpenSelectionFile(buffer, properties));
-  for (int64_t size : {2, 16}) {
-    SCOPED_TRACE(size);
-    file->set_batch_size(size);
-    ASSERT_OK_AND_ASSIGN(auto reader, ReadSelection(*file, SelectSlices({{0, 16}}), {0}));
-    ASSERT_OK_AND_ASSIGN(auto result, reader->ToTable());
-    ASSERT_OK(result->ValidateFull());
-    EXPECT_EQ(result->num_rows(), input->num_rows());
-    EXPECT_EQ(result->column(0)->chunk(0)->data()->statistics, nullptr);
-    ::arrow::AssertTablesEqual(*input, *result, false);
+  for (bool load : {false, true}) {
+    SCOPED_TRACE(load);
+    ArrowReaderProperties properties;
+    properties.set_should_load_statistics(load);
+    ASSERT_OK_AND_ASSIGN(auto file, OpenSelectionFile(buffer, properties));
+    for (int64_t size : {2, 16}) {
+      SCOPED_TRACE(size);
+      file->set_batch_size(size);
+      ASSERT_OK_AND_ASSIGN(auto reader,
+                           ReadSelection(*file, SelectSlices({{0, 16}}), {0}));
+      ASSERT_OK_AND_ASSIGN(auto result, reader->ToTable());
+      ASSERT_OK(result->ValidateFull());
+      EXPECT_EQ(result->num_rows(), input->num_rows());
+      for (const auto& chunk : result->column(0)->chunks()) {
+        EXPECT_EQ(chunk->data()->statistics, nullptr);
+      }
+      ::arrow::AssertTablesEqual(*input, *result, false);
+    }
   }
 }
 
@@ -945,45 +951,53 @@ TEST(RowSelectionReader, ReadsOffsetIndexOncePerPhysicalRowGroup) {
 }
 
 TEST(RowSelectionReader, InconsistentPageRows) {
-  ASSERT_OK_AND_ASSIGN(auto input, SelectionTestTable()->SelectColumns({0}));
-  for (auto version : {ParquetDataPageVersion::V1, ParquetDataPageVersion::V2}) {
-    auto writer = WriterProperties::Builder()
-                      .enable_write_page_index()
-                      ->max_rows_per_page(3)
-                      ->write_batch_size(1)
-                      ->data_page_version(version)
-                      ->build();
-    ASSERT_OK_AND_ASSIGN(auto buffer, WriteSelectionTable(input, writer));
-    ASSERT_OK_AND_ASSIGN(auto original, OpenSelectionFile(buffer));
-    auto group = original->parquet_reader()->metadata()->RowGroup(0);
-    const auto location = group->ColumnChunk(0)->GetOffsetIndexLocation();
-    ASSERT_TRUE(location.has_value());
-    format::OffsetIndex index;
-    ThriftDeserializer(default_reader_properties())
-        .DeserializeMessage(buffer->data() + location->offset, location->length, &index);
-    ASSERT_EQ(index.page_locations.size(), 2);
-    ASSERT_EQ(index.page_locations[1].first_row_index, 3);
-    for (int start : {0, 2}) {
-      index.page_locations[1].first_row_index = start;
-      ThriftSerializer serializer;
-      auto bytes = serializer.SerializeToString(&index);
-      ASSERT_EQ(bytes.size(), location->length);
-      auto data = buffer->ToString();
-      data.replace(location->offset, location->length, bytes);
-      for (bool pre_buffer : {false, true}) {
-        ArrowReaderProperties properties;
-        properties.set_pre_buffer(pre_buffer);
-        ASSERT_OK_AND_ASSIGN(
-            auto file, OpenSelectionFile(::arrow::Buffer::FromString(data), properties));
-        ASSERT_OK_AND_ASSIGN(auto reader,
-                             ReadSelection(*file, SelectSlices({{2, 1}}), {0}));
-        if (start == 0) {
-          ASSERT_OK_AND_ASSIGN(auto result, reader->ToTable());
-          ::arrow::AssertTablesEqual(*input->Slice(2, 1), *result, false);
-        } else {
-          auto result = reader->ToTable();
-          EXPECT_TRUE(result.status().IsIOError())
-              << (result.ok() ? (*result)->ToString() : result.status().ToString());
+  ASSERT_OK_AND_ASSIGN(auto flat, SelectionTestTable()->SelectColumns({0}));
+  auto type = ::arrow::list(::arrow::int32());
+  auto lists = Table::Make(::arrow::schema({::arrow::field("items", type)}),
+                           {ArrayFromJSON(type, "[[0], [1], [2], [3], [4]]")});
+  for (const auto& input : {flat, lists}) {
+    ASSERT_OK(input->ValidateFull());
+    for (auto version : {ParquetDataPageVersion::V1, ParquetDataPageVersion::V2}) {
+      auto writer = WriterProperties::Builder()
+                        .enable_write_page_index()
+                        ->max_rows_per_page(3)
+                        ->write_batch_size(1)
+                        ->data_page_version(version)
+                        ->build();
+      ASSERT_OK_AND_ASSIGN(auto buffer, WriteSelectionTable(input, writer));
+      ASSERT_OK_AND_ASSIGN(auto original, OpenSelectionFile(buffer));
+      auto group = original->parquet_reader()->metadata()->RowGroup(0);
+      const auto location = group->ColumnChunk(0)->GetOffsetIndexLocation();
+      ASSERT_TRUE(location.has_value());
+      format::OffsetIndex index;
+      ThriftDeserializer(default_reader_properties())
+          .DeserializeMessage(buffer->data() + location->offset, location->length,
+                              &index);
+      ASSERT_EQ(index.page_locations.size(), 2);
+      ASSERT_EQ(index.page_locations[1].first_row_index, 3);
+      for (int start : {0, 2}) {
+        index.page_locations[1].first_row_index = start;
+        ThriftSerializer serializer;
+        auto bytes = serializer.SerializeToString(&index);
+        ASSERT_EQ(bytes.size(), location->length);
+        auto data = buffer->ToString();
+        data.replace(location->offset, location->length, bytes);
+        for (bool pre_buffer : {false, true}) {
+          ArrowReaderProperties properties;
+          properties.set_pre_buffer(pre_buffer);
+          ASSERT_OK_AND_ASSIGN(
+              auto file,
+              OpenSelectionFile(::arrow::Buffer::FromString(data), properties));
+          ASSERT_OK_AND_ASSIGN(auto reader,
+                               ReadSelection(*file, SelectSlices({{2, 1}}), {0}));
+          if (start == 0) {
+            ASSERT_OK_AND_ASSIGN(auto result, reader->ToTable());
+            ::arrow::AssertTablesEqual(*input->Slice(2, 1), *result, false);
+          } else {
+            auto result = reader->ToTable();
+            EXPECT_TRUE(result.status().IsIOError())
+                << (result.ok() ? (*result)->ToString() : result.status().ToString());
+          }
         }
       }
     }

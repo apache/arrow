@@ -1292,11 +1292,6 @@ FileReaderImpl::GetRecordBatchReaderWithSelection(const RowSelection& selection,
     return GetRecordBatchReader(std::vector<int>{}, column_indices);
   }
   const int64_t batch_size = std::min(properties().batch_size(), metadata->num_rows());
-  if (!properties().should_load_statistics() && !column_indices.empty() &&
-      runs.size() == 1 && !runs.front().skip && runs.front().row_count == scan_rows) {
-    return GetRecordBatchReader(scan_groups, column_indices, nullptr, batch_size);
-  }
-
   auto selections = std::make_shared<RowGroupSelections>();
   selections->num_rows = scan_rows;
   // Auto includes a trailing skip in the average but never executes it.

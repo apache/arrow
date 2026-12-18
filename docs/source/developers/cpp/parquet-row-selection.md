@@ -217,7 +217,8 @@ can be used for seeking. They cannot detect every incorrect row number.
 Errors reading or decrypting an index propagate. A data page whose
 header type, encoded length or row count contradicts a chosen location
 also fails the read. V2 pages report the row count. On flat V1 pages,
-the value count is the row count. Repeated V1 pages have no such count.
+the value count is the row count. For repeated V1 pages,
+the value count gives an upper bound on the number of rows.
 
 ### Why a pruned page can still appear in a read
 

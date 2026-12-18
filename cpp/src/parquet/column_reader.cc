@@ -505,15 +505,18 @@ std::shared_ptr<Page> SerializedPageReader::NextPage() {
            (type != PageType::DATA_PAGE && type != PageType::DATA_PAGE_V2))) {
         throw ParquetException("Offset index does not match data page header");
       }
-      if (!dictionary &&
-          (type == PageType::DATA_PAGE_V2 || !filtered_index_->repeated())) {
+      if (!dictionary) {
         const size_t page = next_filtered_page_ - 1;
         const auto rows = filtered_index_->end_row_exclusive(page) -
                           filtered_index_->first_row_index(page);
-        const auto header_rows = type == PageType::DATA_PAGE_V2
-                                     ? current_page_header_.data_page_header_v2.num_rows
-                                     : current_page_header_.data_page_header.num_values;
-        if (rows != header_rows) {
+        bool matches;
+        if (type == PageType::DATA_PAGE_V2) {
+          matches = rows == current_page_header_.data_page_header_v2.num_rows;
+        } else {
+          const auto values = current_page_header_.data_page_header.num_values;
+          matches = filtered_index_->repeated() ? rows <= values : rows == values;
+        }
+        if (!matches) {
           throw ParquetException("Offset index does not match data page row count");
         }
       }
