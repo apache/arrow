@@ -601,6 +601,9 @@ TEST_F(TestPartitioning, HivePartitioning) {
                                             equal(field_ref("beta"), literal(3.25f))));
   AssertParse("/beta=3.25/", equal(field_ref("beta"), literal(3.25f)));
   AssertParse("", literal(true));
+  // An unterminated component is a filename, even if it looks like a Hive key.
+  AssertParse("//alpha=7///beta=invalid", equal(field_ref("alpha"), literal(7)));
+  AssertParseError("//alpha=7///beta=invalid/");
 
   AssertParse("/alpha=0/beta=3.25/ignored=2341/",
               and_(equal(field_ref("alpha"), literal(0)),

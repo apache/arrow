@@ -388,6 +388,119 @@ TEST_F(FileSystemDatasetFactoryTest, FilenameNotPartOfPartitions) {
   }
 }
 
+TEST_F(FileSystemDatasetFactoryTest, HivePartitionExpressionsForSiblingFiles) {
+  auto s = schema({field("p", int32())});
+  factory_options_.partitioning = std::make_shared<HivePartitioning>(s);
+  std::vector<fs::FileInfo> files = {fs::File("p=3/a"), fs::File("p=3/b"),
+                                     fs::File("p=4/c"), fs::File("p=3/d"),
+                                     fs::File("root")};
+  MakeFileSystem(files);
+  ASSERT_OK_AND_ASSIGN(
+      factory_, FileSystemDatasetFactory::Make(fs_, files, format_, factory_options_));
+  ASSERT_OK_AND_ASSIGN(auto dataset, factory_->Finish(s));
+  ASSERT_OK_AND_ASSIGN(auto fragments, dataset->GetFragments());
+  std::vector<std::pair<std::string, compute::Expression>> actual;
+  for (const auto& maybe_fragment : fragments) {
+    ASSERT_OK_AND_ASSIGN(auto fragment, maybe_fragment);
+    actual.emplace_back(PathOf(fragment), fragment->partition_expression());
+  }
+  auto p3 = equal(field_ref("p"), literal(3));
+  auto p4 = equal(field_ref("p"), literal(4));
+  EXPECT_THAT(actual, testing::UnorderedElementsAre(
+                          testing::Pair("p=3/a", p3), testing::Pair("p=3/b", p3),
+                          testing::Pair("p=4/c", p4), testing::Pair("p=3/d", p3),
+                          testing::Pair("root", literal(true))));
+}
+
+TEST(Partitioning, CanReusePartitionExpressionForSiblings) {
+  struct CustomDirectory : DirectoryPartitioning {
+    using DirectoryPartitioning::DirectoryPartitioning;
+  };
+  auto s = schema({field("name", utf8())});
+  FunctionPartitioning function(
+      s, [](const std::string& path) { return equal(field_ref("name"), literal(path)); });
+  EXPECT_TRUE(DirectoryPartitioning(s).CanReusePartitionExpressionForSiblings());
+  EXPECT_TRUE(HivePartitioning(s).CanReusePartitionExpressionForSiblings());
+  EXPECT_FALSE(FilenamePartitioning(s).CanReusePartitionExpressionForSiblings());
+  EXPECT_FALSE(function.CanReusePartitionExpressionForSiblings());
+  EXPECT_FALSE(CustomDirectory(s).CanReusePartitionExpressionForSiblings());
+}
+
+TEST_F(FileSystemDatasetFactoryTest, CustomPartitioningCanReuseSiblingExpressions) {
+  struct CountingDirectory : DirectoryPartitioning {
+    using DirectoryPartitioning::DirectoryPartitioning;
+    bool CanReusePartitionExpressionForSiblings() const override { return true; }
+    Result<compute::Expression> Parse(const std::string& path) const override {
+      parsed_paths.push_back(path);
+      return DirectoryPartitioning::Parse(path);
+    }
+    mutable std::vector<std::string> parsed_paths;
+  };
+  auto s = schema({field("p", int32())});
+  auto partitioning = std::make_shared<CountingDirectory>(s);
+  factory_options_.partitioning = partitioning;
+  std::vector<fs::FileInfo> files = {fs::File("3/a"), fs::File("3/b"), fs::File("4/c"),
+                                     fs::File("3/d")};
+  MakeFileSystem(files);
+  ASSERT_OK_AND_ASSIGN(
+      factory_, FileSystemDatasetFactory::Make(fs_, files, format_, factory_options_));
+  ASSERT_OK_AND_ASSIGN(auto dataset, factory_->Finish(s));
+  EXPECT_THAT(partitioning->parsed_paths, testing::ElementsAre("3/a", "4/c", "3/d"));
+  AssertFilesAre(dataset, {"3/a", "3/b", "4/c", "3/d"});
+  ASSERT_OK_AND_ASSIGN(auto fragments, dataset->GetFragments());
+  DirectoryPartitioning reference(s);
+  for (const auto& maybe_fragment : fragments) {
+    ASSERT_OK_AND_ASSIGN(auto fragment, maybe_fragment);
+    const auto& path = PathOf(fragment);
+    ASSERT_OK_AND_ASSIGN(auto expected, reference.Parse(path));
+    EXPECT_EQ(fragment->partition_expression(), expected) << path;
+  }
+}
+
+TEST_F(FileSystemDatasetFactoryTest, AbsoluteAndRelativeFilesHaveDifferentParents) {
+  struct ParentPartitioning : FunctionPartitioning {
+    using FunctionPartitioning::FunctionPartitioning;
+    bool CanReusePartitionExpressionForSiblings() const override { return true; }
+  };
+  auto s = schema({field("absolute", boolean())});
+  factory_options_.partition_base_dir = "unrelated";
+  factory_options_.partitioning =
+      std::make_shared<ParentPartitioning>(s, [](const std::string& path) {
+        return equal(field_ref("absolute"), literal(path.starts_with('/')));
+      });
+  std::vector<fs::FileInfo> files = {fs::File("/a"), fs::File("b")};
+  MakeFileSystem(std::vector<fs::FileInfo>{});
+  ASSERT_OK_AND_ASSIGN(
+      factory_, FileSystemDatasetFactory::Make(fs_, files, format_, factory_options_));
+  ASSERT_OK_AND_ASSIGN(auto dataset, factory_->Finish(s));
+  AssertFilesAre(dataset, {"/a", "b"});
+  ASSERT_OK_AND_ASSIGN(auto fragments, dataset->GetFragments());
+  for (const auto& maybe_fragment : fragments) {
+    ASSERT_OK_AND_ASSIGN(auto fragment, maybe_fragment);
+    const auto& path = PathOf(fragment);
+    EXPECT_EQ(fragment->partition_expression(),
+              equal(field_ref("absolute"), literal(path == "/a")))
+        << path;
+  }
+}
+
+TEST_F(FileSystemDatasetFactoryTest, HiveSubclassCanParseFilenames) {
+  struct PathPartitioning : HivePartitioning {
+    using HivePartitioning::HivePartitioning;
+    Result<compute::Expression> Parse(const std::string& path) const override {
+      return equal(field_ref("source"), literal(path));
+    }
+  };
+  auto s = schema({field("source", utf8())});
+  factory_options_.partitioning = std::make_shared<PathPartitioning>(s);
+  selector_.recursive = true;
+  MakeFactory({fs::File("dir/a"), fs::File("dir/b")});
+  ASSERT_OK_AND_ASSIGN(auto dataset, factory_->Finish(s));
+  AssertFragmentsHavePartitionExpressions(dataset,
+                                          {equal(field_ref("source"), literal("dir/a")),
+                                           equal(field_ref("source"), literal("dir/b"))});
+}
+
 TEST_F(FileSystemDatasetFactoryTest, UnparseablePartitionExpression) {
   auto s = schema({field("first", int32()), field("second", int32())});
   factory_options_.partitioning = std::make_shared<HivePartitioning>(s);

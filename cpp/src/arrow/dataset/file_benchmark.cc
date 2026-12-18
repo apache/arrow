@@ -25,6 +25,7 @@
 #include "arrow/filesystem/mockfs.h"
 #include "arrow/filesystem/test_util.h"
 #include "arrow/testing/gtest_util.h"
+#include "arrow/type.h"
 #include "arrow/util/iterator.h"
 
 namespace arrow {
@@ -86,9 +87,36 @@ static void GetFilteredFragments(benchmark::State& state, compute::Expression fi
   state.counters["num_filtered_fragments"] = static_cast<double>(num_filtered_fragments);
 }
 
+// Hold the file count fixed and vary how many consecutive fragments share a partition.
+static void FinishHiveDataset(benchmark::State& state) {
+  constexpr int64_t kNumFiles = 4096;
+  const int64_t files_per_partition = state.range(0);
+  std::vector<fs::FileInfo> files;
+  files.reserve(kNumFiles);
+  for (int64_t i = 0; i < kNumFiles; ++i) {
+    const int64_t partition = i / files_per_partition;
+    files.push_back(fs::File("a=" + std::to_string(partition / 16) +
+                             "/b=" + std::to_string(partition % 16) + "/part-" +
+                             std::to_string(i) + ".feather"));
+  }
+  auto filesystem = std::make_shared<fs::internal::MockFileSystem>(fs::kNoTime);
+  auto schema = arrow::schema({field("a", int32()), field("b", int32())});
+  FileSystemFactoryOptions options;
+  options.partitioning = std::make_shared<HivePartitioning>(schema);
+  ASSERT_OK_AND_ASSIGN(
+      auto factory, FileSystemDatasetFactory::Make(
+                        filesystem, files, std::make_shared<IpcFileFormat>(), options));
+  for (auto _ : state) {
+    ASSERT_OK_AND_ASSIGN(auto dataset, factory->Finish(schema));
+    benchmark::DoNotOptimize(dataset);
+  }
+  state.SetItemsProcessed(state.iterations() * kNumFiles);
+}
+
 using compute::field_ref;
 using compute::literal;
 
+BENCHMARK(FinishHiveDataset)->ArgName("files_per_partition")->Arg(1)->Arg(128);
 BENCHMARK(GetAllFragments);
 // Drill down to a subtree.
 BENCHMARK_CAPTURE(GetFilteredFragments, single_dir, equal(field_ref("a"), literal(90)));
