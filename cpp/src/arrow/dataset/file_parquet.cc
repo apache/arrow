@@ -31,6 +31,7 @@
 #include "arrow/dataset/scanner.h"
 #include "arrow/filesystem/path_util.h"
 #include "arrow/table.h"
+#include "arrow/type_traits.h"
 #include "arrow/util/checked_cast.h"
 #include "arrow/util/future.h"
 #include "arrow/util/iterator.h"
@@ -831,9 +832,6 @@ Status ParquetFileFragment::SetMetadata(
     physical_schema_ = given_physical_schema_;
   }
 
-  statistics_expressions_.resize(row_groups_->size(), compute::literal(true));
-  statistics_expressions_complete_.resize(manifest_->descr->num_columns(), false);
-
   for (int row_group : *row_groups_) {
     // Ensure RowGroups are indexing valid RowGroups before augmenting.
     if (row_group < metadata_->num_row_groups()) continue;
@@ -847,10 +845,14 @@ Status ParquetFileFragment::SetMetadata(
 }
 
 Status ParquetFileFragment::ClearCachedMetadata() {
+  auto lock = physical_schema_mutex_.Lock();
   metadata_.reset();
   manifest_.reset();
   original_metadata_.reset();
-  return FileFragment::ClearCachedMetadata();
+  statistics_expressions_.clear();
+  combined_statistics_ = {};
+  physical_schema_.reset();
+  return Status::OK();
 }
 
 Result<FragmentVector> ParquetFileFragment::SplitByRowGroup(
@@ -891,13 +893,67 @@ Result<std::shared_ptr<Fragment>> ParquetFileFragment::Subset(
   return new_fragment;
 }
 
-inline void FoldingAnd(compute::Expression* l, compute::Expression r) {
-  if (*l == compute::literal(true)) {
-    *l = std::move(r);
-  } else {
-    *l = and_(std::move(*l), std::move(r));
+namespace {
+
+// Only use bounds for casts that preserve ordering without rounding.
+bool CanUseMinMax(const DataType& physical, const DataType& logical) {
+  if (physical.Equals(logical)) return true;
+  if (is_integer(physical.id()) && is_integer(logical.id())) {
+    return logical.bit_width() > physical.bit_width() &&
+           (is_unsigned_integer(physical.id()) || is_signed_integer(logical.id()));
+  }
+  if (is_floating(physical.id()) && is_floating(logical.id())) {
+    return logical.bit_width() > physical.bit_width();
+  }
+  if (is_integer(physical.id()) && is_physical_floating(logical.id())) {
+    int precision = logical.id() == Type::DOUBLE ? 53 : 24;
+    return physical.bit_width() - is_signed_integer(physical.id()) <= precision;
+  }
+  if (is_string_or_string_view(physical.id())) {
+    return is_string_or_string_view(logical.id()) ||
+           (is_string(physical.id()) && logical.id() == Type::LARGE_BINARY) ||
+           (physical.id() == Type::STRING && logical.id() == Type::BINARY);
+  }
+  if (is_binary_or_binary_view(physical.id()) && is_binary_or_binary_view(logical.id())) {
+    return true;
+  }
+  if (physical.id() == Type::FIXED_SIZE_BINARY && logical.id() == Type::LARGE_BINARY) {
+    return true;
+  }
+  if (is_decimal(physical.id()) && is_decimal(logical.id())) {
+    const auto& from = checked_cast<const DecimalType&>(physical);
+    const auto& to = checked_cast<const DecimalType&>(logical);
+    return from.scale() == to.scale() && from.precision() <= to.precision();
+  }
+  if (physical.id() == Type::DATE32 && logical.id() == Type::DATE64) return true;
+  if (physical.id() == Type::DATE32 && logical.id() == Type::TIMESTAMP) {
+    const auto& to = checked_cast<const TimestampType&>(logical);
+    return to.timezone().empty() && to.unit() <= TimeUnit::MILLI;
+  }
+  if (physical.id() == Type::TIMESTAMP && logical.id() == Type::TIMESTAMP) {
+    const auto& from = checked_cast<const TimestampType&>(physical);
+    const auto& to = checked_cast<const TimestampType&>(logical);
+    return from.timezone() == to.timezone() && from.unit() <= to.unit();
+  }
+  // Parquet stores time32 seconds as milliseconds. Keep time-of-day comparisons.
+  return is_time(physical.id()) &&
+         (physical.id() == logical.id() ||
+          (physical.id() == Type::TIME32 && logical.id() == Type::TIME64));
+}
+
+void CollectFieldParameters(
+    const compute::Expression& expression,
+    std::vector<const compute::Expression::Parameter*>* parameters) {
+  if (const auto* parameter = expression.parameter()) {
+    parameters->push_back(parameter);
+  } else if (const auto* call = expression.call()) {
+    for (const auto& argument : call->arguments) {
+      CollectFieldParameters(argument, parameters);
+    }
   }
 }
+
+}  // namespace
 
 Result<std::vector<int>> ParquetFileFragment::FilterRowGroups(
     compute::Expression predicate) {
@@ -926,9 +982,16 @@ Result<std::vector<compute::Expression>> ParquetFileFragment::TestRowGroups(
     return std::vector<compute::Expression>{};
   }
 
-  for (const FieldRef& ref : FieldsInExpression(predicate)) {
+  std::vector<const compute::Expression::Parameter*> parameters;
+  CollectFieldParameters(predicate, &parameters);
+  static const auto kTrue = compute::literal(true);
+  std::unordered_set<int> seen_columns;
+  std::vector<int> columns;
+  columns.reserve(parameters.size());
+  std::vector<compute::Expression> null_tests;
+  for (const auto* parameter : parameters) {
+    const auto& ref = parameter->ref;
     ARROW_ASSIGN_OR_RAISE(auto match, ref.FindOneOrNone(*physical_schema_));
-
     if (match.empty()) continue;
     const SchemaField* schema_field = &manifest_->schema_fields[match[0]];
 
@@ -940,29 +1003,78 @@ Result<std::vector<compute::Expression>> ParquetFileFragment::TestRowGroups(
     }
 
     if (!schema_field->is_leaf()) continue;
-    if (statistics_expressions_complete_[schema_field->column_index]) continue;
-    statistics_expressions_complete_[schema_field->column_index] = true;
+    const int column_index = schema_field->column_index;
+    if (parameters.size() > 1 && !seen_columns.insert(column_index).second) continue;
 
-    int i = 0;
-    for (int row_group : *row_groups_) {
-      auto row_group_metadata = metadata_->RowGroup(row_group);
-
-      if (auto minmax = ColumnChunkStatisticsAsExpression(ref, *schema_field,
-                                                          *row_group_metadata)) {
-        FoldingAnd(&statistics_expressions_[i], std::move(*minmax));
-        ARROW_ASSIGN_OR_RAISE(statistics_expressions_[i],
-                              statistics_expressions_[i].Bind(*physical_schema_));
-      }
-
-      ++i;
+    if (statistics_expressions_.empty()) {
+      statistics_expressions_.resize(manifest_->descr->num_columns());
     }
+    auto& column_statistics = statistics_expressions_[column_index];
+    if (!column_statistics) {
+      std::vector<compute::Expression> statistics;
+      for (size_t i = 0; i < row_groups_->size(); ++i) {
+        auto row_group_metadata = metadata_->RowGroup((*row_groups_)[i]);
+        auto minmax =
+            ColumnChunkStatisticsAsExpression(ref, *schema_field, *row_group_metadata);
+        if (minmax) {
+          ARROW_ASSIGN_OR_RAISE(auto bound, minmax->Bind(*physical_schema_));
+          if (statistics.empty()) {
+            statistics.resize(row_groups_->size(), kTrue);
+          }
+          statistics[i] = std::move(bound);
+        }
+      }
+      column_statistics = std::move(statistics);
+    }
+    if (column_statistics->empty()) continue;
+    if (!CanUseMinMax(*schema_field->field->type(), *parameter->type)) {
+      if (null_tests.empty()) null_tests.resize(parameters.size());
+      ARROW_ASSIGN_OR_RAISE(null_tests[columns.size()],
+                            is_null(compute::field_ref(ref)).Bind(*physical_schema_));
+    }
+    columns.push_back(column_index);
   }
 
   std::vector<compute::Expression> row_groups(row_groups_->size());
+  const bool cacheable = null_tests.empty() && columns.size() > 1;
+  const std::vector<compute::Expression>* guarantees = nullptr;
+  if (null_tests.empty() && columns.size() == 1) {
+    guarantees = &*statistics_expressions_[columns.front()];
+  } else if (cacheable && columns == combined_statistics_.columns) {
+    guarantees = &combined_statistics_.guarantees;
+  }
+  if (guarantees) {
+    for (size_t i = 0; i < row_groups.size(); ++i) {
+      ARROW_ASSIGN_OR_RAISE(row_groups[i],
+                            SimplifyWithGuarantee(predicate, (*guarantees)[i]));
+    }
+    return row_groups;
+  }
+
+  std::vector<compute::Expression> combined;
+  if (cacheable) combined.reserve(row_groups.size());
   for (size_t i = 0; i < row_groups_->size(); ++i) {
-    ARROW_ASSIGN_OR_RAISE(auto row_group_predicate,
-                          SimplifyWithGuarantee(predicate, statistics_expressions_[i]));
-    row_groups[i] = std::move(row_group_predicate);
+    auto guarantee = kTrue;
+    for (size_t position = 0; position < columns.size(); ++position) {
+      const auto& column = *statistics_expressions_[columns[position]];
+      if (column[i] == kTrue) continue;
+      auto statistics = column[i];
+      if (!null_tests.empty() && null_tests[position].is_valid()) {
+        const auto& null_test = null_tests[position];
+        ARROW_ASSIGN_OR_RAISE(auto nullness,
+                              SimplifyWithGuarantee(null_test, statistics));
+        if (!nullness.literal()) continue;
+        statistics = nullness.IsSatisfiable() ? null_test
+                                              : is_valid(null_test.call()->arguments[0]);
+      }
+      guarantee = guarantee == kTrue ? std::move(statistics)
+                                     : and_(std::move(guarantee), std::move(statistics));
+    }
+    ARROW_ASSIGN_OR_RAISE(row_groups[i], SimplifyWithGuarantee(predicate, guarantee));
+    if (cacheable) combined.push_back(std::move(guarantee));
+  }
+  if (cacheable) {
+    combined_statistics_ = {std::move(columns), std::move(combined)};
   }
   return row_groups;
 }
@@ -972,12 +1084,13 @@ Result<std::optional<int64_t>> ParquetFileFragment::TryCountRows(
   DCHECK_NE(metadata_, nullptr);
   if (ExpressionHasFieldRefs(predicate)) {
     ARROW_ASSIGN_OR_RAISE(auto expressions, TestRowGroups(std::move(predicate)));
+    static const auto kTrue = compute::literal(true);
     int64_t rows = 0;
     for (size_t i = 0; i < row_groups_->size(); i++) {
       // If the row group is entirely excluded, exclude it from the row count
       if (!expressions[i].IsSatisfiable()) continue;
       // Unless the row group is entirely included, bail out of fast path
-      if (expressions[i] != compute::literal(true)) return std::nullopt;
+      if (expressions[i] != kTrue) return std::nullopt;
       BEGIN_PARQUET_CATCH_EXCEPTIONS
       rows += metadata()->RowGroup((*row_groups_)[i])->num_rows();
       END_PARQUET_CATCH_EXCEPTIONS

@@ -1804,6 +1804,17 @@ def test_fragments_parquet_row_groups_predicate(tempdir):
 
 
 @pytest.mark.parquet
+def test_parquet_cast_timestamp_filter(tempdir):
+    table = pa.table({"x": ["2009-01-01 12:00:00", "2009-01-03 12:00:00"]})
+    _, path = _create_single_file(tempdir, table)
+    schema = pa.schema([("x", pa.timestamp("s"))])
+    dataset = ds.dataset(path, schema=schema)
+    cutoff = pa.scalar(datetime.datetime(2009, 1, 2), type=pa.timestamp('s'))
+    predicate = ds.field('x') <= cutoff
+    assert dataset.filter(predicate).head(10).equals(table.slice(0, 1).cast(schema))
+
+
+@pytest.mark.parquet
 def test_fragments_parquet_row_groups_reconstruct(tempdir, dataset_reader,
                                                   pickle_module):
     table, dataset = _create_dataset_for_fragments(tempdir, chunk_size=2)
