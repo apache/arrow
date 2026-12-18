@@ -1067,6 +1067,46 @@ TEST_P(RecordReaderPrimitiveTypeTest, SkipRequiredTopLevel) {
 // Flat optional columns, exercised with and without the flat optional optimization.
 class RecordReaderFlatOptionalTest : public RecordReaderPrimitiveTypeTest {};
 
+TEST_P(RecordReaderFlatOptionalTest, ReplacePartiallyReadPageReader) {
+  Init(schema::Int32("b", Repetition::OPTIONAL));
+  auto set_page = [&](const std::vector<int32_t>& values,
+                      const std::vector<int16_t>& definitions) {
+    auto page = MakeDataPage<Int32Type>(
+        descr_, values, static_cast<int>(values.size()), Encoding::PLAIN, {}, 0,
+        definitions, descr_->max_definition_level(), {}, descr_->max_repetition_level());
+    record_reader_->SetPageReader(std::make_unique<MockPageReader>(
+        std::vector<std::shared_ptr<Page>>{std::move(page)}));
+  };
+  set_page({10, 20, 30}, {1, 0, 1, 1});
+  ASSERT_EQ(record_reader_->ReadRecords(1), 1);
+  set_page({40, 50}, {1, 1});
+  ASSERT_EQ(record_reader_->ReadRecords(2), 2);
+  CheckReadValues({10, 40, 50}, {1, 1, 1}, {});
+  EXPECT_EQ(record_reader_->values_written(), 3);
+  EXPECT_EQ(record_reader_->null_count(), 0);
+}
+
+TEST_P(RecordReaderPrimitiveTypeTest, ReplacePartiallyReadRepeatedPageReader) {
+  Init(schema::Int32("b", Repetition::REPEATED));
+  auto set_page = [&](const std::vector<int32_t>& values,
+                      const std::vector<int16_t>& repetitions) {
+    auto page = MakeDataPage<Int32Type>(
+        descr_, values, static_cast<int>(values.size()), Encoding::PLAIN, {}, 0,
+        std::vector<int16_t>(values.size(), 1), descr_->max_definition_level(),
+        repetitions, descr_->max_repetition_level());
+    record_reader_->SetPageReader(std::make_unique<MockPageReader>(
+        std::vector<std::shared_ptr<Page>>{std::move(page)}));
+  };
+  set_page({10, 11, 12, 13}, {0, 1, 0, 1});
+  ASSERT_EQ(record_reader_->ReadRecords(1), 1);
+  set_page({20, 21, 30}, {0, 1, 0});
+  ASSERT_EQ(record_reader_->ReadRecords(1), 1);
+  ASSERT_EQ(record_reader_->SkipRecords(1), 1);
+  CheckReadValues({10, 11, 20, 21}, {1, 1, 1, 1}, {0, 1, 0, 1});
+  EXPECT_EQ(record_reader_->values_written(), 4);
+  EXPECT_EQ(record_reader_->ReadRecords(1), 0);
+}
+
 // Skip an optional field. Intentionally included some null values.
 TEST_P(RecordReaderFlatOptionalTest, SkipOptional) {
   Init(schema::Int32("b", Repetition::OPTIONAL));

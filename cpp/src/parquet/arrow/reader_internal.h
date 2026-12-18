@@ -19,7 +19,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <memory>
 #include <unordered_set>
@@ -31,6 +30,7 @@
 #include "parquet/file_reader.h"
 #include "parquet/metadata.h"
 #include "parquet/platform.h"
+#include "parquet/row_selection_internal.h"
 #include "parquet/schema.h"
 
 namespace arrow {
@@ -54,6 +54,18 @@ namespace arrow {
 
 class ColumnReaderImpl;
 
+using ::parquet::internal::RowGroupSelection;
+
+// The group-local selections bound page I/O. Decoders consume the original
+// runs, which can span multiple groups or extend beyond the last one.
+struct RowGroupSelections {
+  std::vector<RowGroupSelection> groups;
+  std::vector<RowSelector> runs;
+  int64_t num_rows = 0;        // All rows in scan order, including pruned groups.
+  int64_t requested_rows = 0;  // Sum of select runs before any reads.
+  bool exact_reads = false;
+};
+
 // ----------------------------------------------------------------------
 // Iteration utilities
 
@@ -61,25 +73,39 @@ class ColumnReaderImpl;
 // so we can read only a single row group if we want
 class FileColumnIterator {
  public:
-  explicit FileColumnIterator(int column_index, ParquetFileReader* reader,
-                              std::vector<int> row_groups)
+  explicit FileColumnIterator(
+      int column_index, ParquetFileReader* reader,
+      std::shared_ptr<const std::vector<int>> row_groups,
+      std::shared_ptr<const RowGroupSelections> selections = nullptr)
       : column_index_(column_index),
         reader_(reader),
         schema_(reader->metadata()->schema()),
-        row_groups_(row_groups.begin(), row_groups.end()),
-        row_group_index_(-1) {}
+        row_groups_(std::move(row_groups)),
+        row_group_index_(-1),
+        selections_(std::move(selections)) {}
 
   virtual ~FileColumnIterator() {}
 
   std::unique_ptr<::parquet::PageReader> NextChunk() {
-    if (row_groups_.empty()) {
+    if (next_row_group_ == row_groups_->size()) {
       return nullptr;
     }
 
-    row_group_index_ = row_groups_.front();
-    auto row_group_reader = reader_->RowGroup(row_group_index_);
-    row_groups_.pop_front();
-    return row_group_reader->GetColumnPageReader(column_index_);
+    const auto index = next_row_group_++;
+    row_group_index_ = (*row_groups_)[index];
+    if (selections_) {
+      const auto& group = selections_->groups[index];
+      if (group.reader) return group.reader->GetColumnPageReader(column_index_);
+    }
+    return reader_->RowGroup(row_group_index_)->GetColumnPageReader(column_index_);
+  }
+
+  const RowGroupSelections* selections() const { return selections_.get(); }
+
+  int64_t next_group_start() const {
+    return next_row_group_ < selections_->groups.size()
+               ? selections_->groups[next_row_group_].first_row
+               : selections_->num_rows;
   }
 
   const SchemaDescriptor* schema() const { return schema_; }
@@ -104,8 +130,10 @@ class FileColumnIterator {
   int column_index_;
   ParquetFileReader* reader_;
   const SchemaDescriptor* schema_;
-  std::deque<int> row_groups_;
+  std::shared_ptr<const std::vector<int>> row_groups_;
+  size_t next_row_group_ = 0;
   int row_group_index_;
+  std::shared_ptr<const RowGroupSelections> selections_;
 };
 
 using FileColumnIteratorFactory =

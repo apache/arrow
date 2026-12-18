@@ -65,6 +65,8 @@ struct ParquetVersion {
 class FileMetaData;
 class FileCryptoMetaData;
 class RowGroupMetaData;
+struct RowSelector;
+class RowSelection;
 
 class ColumnDescriptor;
 class SchemaDescriptor;

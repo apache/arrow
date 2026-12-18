@@ -21,11 +21,13 @@
 // N.B. we don't include async_generator.h as it's relatively heavy
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "parquet/file_reader.h"
 #include "parquet/platform.h"
 #include "parquet/properties.h"
+#include "parquet/row_selection.h"
 
 namespace arrow {
 
@@ -46,6 +48,7 @@ class SchemaDescriptor;
 
 namespace arrow {
 
+class RecordBatchReaderBuilder;
 class ColumnChunkReader;
 class ColumnReader;
 struct SchemaManifest;
@@ -176,6 +179,11 @@ class PARQUET_EXPORT FileReader {
   virtual ::arrow::Result<std::unique_ptr<::arrow::RecordBatchReader>>
   GetRecordBatchReader(const std::vector<int>& row_group_indices,
                        const std::vector<int>& column_indices) = 0;
+
+  /// \brief Configure a synchronous record batch scan. This FileReader must
+  /// outlive the builder and the resulting RecordBatchReader.
+  /// \note API EXPERIMENTAL
+  RecordBatchReaderBuilder GetRecordBatchReaderBuilder();
 
   /// \brief Return a generator of record batches.
   ///
@@ -330,6 +338,32 @@ class PARQUET_EXPORT ColumnReader {
   // the data available in the file.
   virtual ::arrow::Status NextBatch(int64_t batch_size,
                                     std::shared_ptr<::arrow::ChunkedArray>* out) = 0;
+};
+
+/// \brief EXPERIMENTAL: Configure one synchronous Parquet scan.
+class PARQUET_EXPORT RecordBatchReaderBuilder {
+ public:
+  /// Scan these row groups in the specified order. Defaults to all row groups.
+  RecordBatchReaderBuilder& WithRowGroups(std::vector<int> row_groups);
+  /// Project Parquet leaf columns. Defaults to all columns.
+  RecordBatchReaderBuilder& WithProjection(std::vector<int> column_indices);
+  /// Consume skip/select runs over the concatenated rows of the chosen groups.
+  /// Unspecified trailing rows are skipped. An explicit empty selection reads
+  /// zero rows. Overlong selections follow parquet-rs Auto at end of input.
+  /// A trailing skip is ignored. A short read may end the scan or raise a
+  /// read error, depending on the average run length.
+  RecordBatchReaderBuilder& WithRowSelection(RowSelection selection);
+  /// Build the scan. Leaves with a usable offset index can skip entire pages.
+  /// Pre-buffering may coalesce neighboring ranges.
+  ::arrow::Result<std::unique_ptr<::arrow::RecordBatchReader>> Build() const;
+
+ private:
+  friend class FileReader;
+  explicit RecordBatchReaderBuilder(FileReader& reader) : reader_(reader) {}
+  FileReader& reader_;
+  std::optional<std::vector<int>> row_groups_;
+  std::optional<std::vector<int>> projection_;
+  std::optional<RowSelection> selection_;
 };
 
 /// \brief Experimental helper class for bindings (like Python) that struggle

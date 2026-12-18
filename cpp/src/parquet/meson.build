@@ -49,6 +49,7 @@ parquet_srcs = files(
     'platform.cc',
     'printer.cc',
     'properties.cc',
+    'row_selection.cc',
     'schema.cc',
     'size_statistics.cc',
     'statistics.cc',
@@ -153,6 +154,7 @@ install_headers(
         'platform.h',
         'printer.h',
         'properties.h',
+        'row_selection.h',
         'schema.h',
         'size_statistics.h',
         'statistics.h',
@@ -211,6 +213,7 @@ parquet_tests = {
             'column_scanner_test.cc',
             'level_conversion_test.cc',
             'reader_test.cc',
+            'row_selection_test.cc',
             'stream_reader_test.cc',
         ),
     },
@@ -222,6 +225,7 @@ parquet_tests = {
         ),
     },
     'chunker-test': {'sources': files('chunker_internal_test.cc')},
+    'row-selection-test': {'sources': files('arrow/row_selection_test.cc')},
     'arrow-reader-writer-test': {
         'sources': files(
             'arrow/arrow_encoding_test.cc',
