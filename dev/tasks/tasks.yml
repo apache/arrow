@@ -710,8 +710,6 @@ tasks:
     ci: github
     template: docs/github.linux.yml
     params:
-      env:
-        JDK: 21
       pr_number: Unset
       image: debian-docs
       publish: false
@@ -820,8 +818,6 @@ tasks:
     ci: github
     template: docs/github.linux.yml
     params:
-      env:
-        JDK: 21
       pr_number: Unset
       image: debian-docs
       publish: true

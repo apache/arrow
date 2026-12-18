@@ -49,8 +49,6 @@ jobs:
     runs-on: ubuntu-latest
     if: ${{ !contains(github.event.pull_request.title, 'WIP') }}
     timeout-minutes: 150
-    env:
-      JDK: 21
     steps:
       - name: Checkout Arrow
         uses: actions/checkout@v7
@@ -76,7 +74,6 @@ jobs:
         env:
           ARCHERY_DOCKER_USER: ${{ secrets.DOCKERHUB_USER }}
           ARCHERY_DOCKER_PASSWORD: ${{ secrets.DOCKERHUB_TOKEN }}
-          JDK: 21
         run: archery docker run debian-docs
       - name: Docker Push
         if: >-
