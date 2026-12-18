@@ -1709,9 +1709,10 @@ class ColumnChunkMetaDataBuilder::ColumnChunkMetaDataBuilderImpl {
               const std::map<Encoding::type, int32_t>& dict_encoding_stats,
               const std::map<Encoding::type, int32_t>& data_encoding_stats,
               const std::shared_ptr<Encryptor>& encryptor) {
-    // Marked as present only at the end, so that a failure leaves no unredacted metadata
-    // of an encrypted column in a plaintext footer
-    column_chunk_->__isset.meta_data = false;
+    // In an encrypted file, the metadata is marked as present only at the end, so that a
+    // failure leaves no unredacted metadata of an encrypted column in a plaintext footer
+    const bool file_encrypted = properties_->file_encryption_properties() != nullptr;
+    column_chunk_->__isset.meta_data = !file_encrypted;
     if (dictionary_page_offset > 0) {
       column_chunk_->meta_data.__set_dictionary_page_offset(dictionary_page_offset);
     }
@@ -1772,8 +1773,11 @@ class ColumnChunkMetaDataBuilder::ColumnChunkMetaDataBuilderImpl {
     }
 
     bool has_meta_data = true;
-    const auto& encrypt_md =
-        properties_->column_encryption_properties(column_->path()->ToDotString());
+    std::shared_ptr<ColumnEncryptionProperties> encrypt_md;
+    if (file_encrypted) {
+      encrypt_md =
+          properties_->column_encryption_properties(column_->path()->ToDotString());
+    }
     // column is encrypted
     if (encrypt_md != nullptr && encrypt_md->is_encrypted()) {
       column_chunk_->__isset.crypto_metadata = true;
