@@ -98,3 +98,26 @@ index 34f113f..10ca500 100644
      )
  endif()
  
+diff --git a/ports/gtest/portfile.cmake b/ports/gtest/portfile.cmake
+index 54f9c555d..79738d237 100644
+--- a/ports/gtest/portfile.cmake
++++ b/ports/gtest/portfile.cmake
+@@ -14,6 +14,18 @@ vcpkg_from_github(
+         fix-main-lib-path.patch
+ )
+ 
++# GCC 14 on aarch64 segfaults (ICE) compiling the class [[nodiscard]]
++# declarations added in gtest 1.18. Strip [[nodiscard]] from the headers.
++# See https://github.com/apache/arrow/issues/55852
++file(GLOB_RECURSE gtest_headers
++     "${SOURCE_PATH}/googletest/include/*.h"
++     "${SOURCE_PATH}/googlemock/include/*.h")
++foreach(gtest_header IN LISTS gtest_headers)
++  file(READ "${gtest_header}" gtest_header_content)
++  string(REPLACE "[[nodiscard]]" "" gtest_header_content "${gtest_header_content}")
++  file(WRITE "${gtest_header}" "${gtest_header_content}")
++endforeach()
++
+ string(COMPARE EQUAL "${VCPKG_CRT_LINKAGE}" "dynamic" GTEST_FORCE_SHARED_CRT)
+ 
+ vcpkg_cmake_configure(
