@@ -448,9 +448,9 @@ class TestPrimitiveWriter : public PrimitiveTypedTest<TestType> {
     // Metadata accessor must be created lazily.
     // This is because the ColumnChunkMetaData semantics dictate the metadata object is
     // complete (no changes to the metadata buffer can be made after instantiation)
-    ApplicationVersion app_version(this->writer_properties_->created_by());
+    app_version_ = ApplicationVersion(this->writer_properties_->created_by());
     return ColumnChunkMetaData::Make(metadata_->contents(), this->descr_,
-                                     default_reader_properties(), &app_version);
+                                     default_reader_properties(), &app_version_);
   }
 
   EncodedStatistics metadata_encoded_stats() { return metadata_stats()->Encode(); }
@@ -478,6 +478,8 @@ class TestPrimitiveWriter : public PrimitiveTypedTest<TestType> {
   std::unique_ptr<ColumnChunkMetaDataBuilder> metadata_;
   std::shared_ptr<::arrow::io::BufferOutputStream> sink_;
   std::shared_ptr<WriterProperties> writer_properties_;
+  // Must outlive the metadata returned by metadata_accessor().
+  ApplicationVersion app_version_;
   std::vector<std::vector<uint8_t>> data_buffer_;
 };
 
