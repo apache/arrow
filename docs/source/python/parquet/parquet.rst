@@ -139,7 +139,8 @@ control various settings when writing a Parquet file.
   the time is treated as local/unknown timezone.
 * ``write_page_index``, to write statistics to the page index
   instead of writing it to each data page header.
-  Note that PyArrow does not yet use the page index on the read side.
+  When you select a range of rows with ``ParquetFile.read_row_group``,
+  the reader can use the offset index to skip unrelated data pages.
 * ``write_page_checksum``, to write a page checksum. Use with
   ``page_checksum_verification=True`` on read to detect data corruption.
 * ``sorting_columns``, to record the sort order of the data in each
