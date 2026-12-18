@@ -107,11 +107,10 @@ Type Checking
 PyArrow provides type stubs (``*.pyi`` files) for static type checking. These
 stubs are located in the ``pyarrow-stubs/`` directory, which is laid out as a
 :pep:`561` stub-only package for ``pyarrow``, so type checkers and IDEs pick
-it up from the ``arrow/python`` directory.
-
-.. note::
-   The stubs aren't included in the distributed wheel packages until they are
-   complete (see `GH-49831 <https://github.com/apache/arrow/issues/49831>`_).
+it up from the ``arrow/python`` directory. The stubs and ``py.typed`` marker
+are installed alongside the package, and the wheel builds add the docstrings of
+the built modules to them with ``scripts/update_stub_docstrings.py``
+(``PYARROW_REQUIRE_STUB_DOCSTRINGS=ON``).
 
 Run all the commands in this section from the ``arrow/python`` directory,
 which holds the type checker configurations in ``pyproject.toml``:
@@ -187,10 +186,8 @@ Checking the PyArrow tests also needs their dependencies from
          $ mypy
 
       The mypy configuration is in the ``[tool.mypy]`` section of ``pyproject.toml``.
-      With an editable install, mypy finds ``pyarrow-stubs`` automatically. With a
-      non-editable install (``pip install .`` or a wheel built with
-      ``python -m build``), the stubs aren't installed yet, so pass ``pyarrow-stubs``
-      along with the files you check:
+      To check edits to ``pyarrow-stubs`` against another file without
+      reinstalling, pass ``pyarrow-stubs`` along with the files you check:
 
       .. code-block::
 
