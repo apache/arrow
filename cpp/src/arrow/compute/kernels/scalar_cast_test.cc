@@ -883,6 +883,11 @@ TEST(Cast, Decimal32ToDecimal32) {
     options.to_type = expected->type();
     CheckCastFails(d_4_2, options);
   }
+
+  // The upscaled value overflows the 32-bit storage
+  options.allow_decimal_truncate = false;
+  options.to_type = decimal32(9, 1);
+  CheckCastFails(ArrayFromJSON(decimal32(9, 0), R"(["484091167"])"), options);
 }
 
 TEST(Cast, Decimal64ToDecimal64) {
@@ -1043,6 +1048,12 @@ TEST(Cast, Decimal128ToDecimal128) {
     options.to_type = expected->type();
     CheckCastFails(d_4_2, options);
   }
+
+  // The upscaled value overflows the 128-bit storage
+  options.allow_decimal_truncate = false;
+  options.to_type = decimal128(38, 10);
+  CheckCastFails(ArrayFromJSON(decimal128(38, 0), R"(["35312443972574548776135033080"])"),
+                 options);
 }
 
 TEST(Cast, Decimal256ToDecimal256) {
@@ -1123,6 +1134,12 @@ TEST(Cast, Decimal256ToDecimal256) {
     options.to_type = expected->type();
     CheckCastFails(d_4_2, options);
   }
+
+  // The upscaled value overflows the 256-bit storage
+  options.allow_decimal_truncate = false;
+  options.to_type = decimal256(76, 20);
+  const auto too_large = R"(["3)" + std::string(59, '0') + R"("])";
+  CheckCastFails(ArrayFromJSON(decimal256(76, 0), too_large), options);
 }
 
 TEST(Cast, Decimal32ToDecimal64) {
