@@ -244,11 +244,16 @@ struct SortQuantiler {
 
     const double higher_value = DataPointToDouble(in[higher_index], in_type);
 
-    if (interpolation == QuantileOptions::LINEAR) {
-      // more stable than naive linear interpolation
-      return fraction * higher_value + (1 - fraction) * lower_value;
+    if (std::isinf(lower_value) && std::isinf(higher_value)) {
+      return std::nan("");
+    } else if (std::isinf(lower_value)) {
+      return lower_value;
+    } else if (std::isinf(higher_value)) {
+      return higher_value;
+    } else if (interpolation == QuantileOptions::LINEAR) {
+      return std::lerp(lower_value, higher_value, fraction);
     } else if (interpolation == QuantileOptions::MIDPOINT) {
-      return lower_value / 2 + higher_value / 2;
+      return std::midpoint(lower_value, higher_value);
     } else {
       DCHECK(false);
       return NAN;
@@ -405,9 +410,9 @@ struct CountQuantiler {
     const double higher_value = static_cast<double>(bins->right_index + this->min);
 
     if (interpolation == QuantileOptions::LINEAR) {
-      return fraction * higher_value + (1 - fraction) * lower_value;
+      return std::lerp(lower_value, higher_value, fraction);
     } else if (interpolation == QuantileOptions::MIDPOINT) {
-      return lower_value / 2 + higher_value / 2;
+      return std::midpoint(lower_value, higher_value);
     } else {
       DCHECK(false);
       return NAN;
