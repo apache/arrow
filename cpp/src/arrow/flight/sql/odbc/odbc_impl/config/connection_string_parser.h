@@ -19,6 +19,8 @@
 
 #include <string>
 
+#include "arrow/result.h"
+
 #include "arrow/flight/sql/odbc/odbc_impl/config/configuration.h"
 
 namespace arrow::flight::sql::odbc {
@@ -71,6 +73,19 @@ class ConnectionStringParser {
   /** Configuration. */
   Configuration& cfg_;
 };
+
+/**
+ * Convert a double-NUL-terminated list of NUL-separated wide attribute strings, as passed
+ * to ConfigDSNW, to UTF-8 while preserving the embedded NUL separators.
+ *
+ * Constructing a std::wstring directly from the pointer would stop at the first NUL, so
+ * the length of the list is measured up to (and including) its double-NUL terminator
+ * before the conversion.
+ *
+ * @param wattributes Pointer to the double-NUL-terminated wide attribute list. May be
+ * NULL, which is treated as an empty list.
+ */
+arrow::Result<std::string> WideConfigAttributesToUTF8(const wchar_t* wattributes);
 
 }  // namespace config
 }  // namespace arrow::flight::sql::odbc

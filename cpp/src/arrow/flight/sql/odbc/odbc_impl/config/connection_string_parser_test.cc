@@ -66,6 +66,39 @@ TEST(ConnectionStringParserTest, ParsesConfigAttributesNulDelimited) {
   EXPECT_EQ("1234", config.Get("port"));
 }
 
+// The wide attribute list passed to ConfigDSNW is NUL-separated and
+// double-NUL-terminated. Converting it must keep every attribute, not stop at the first
+// NUL.
+TEST(ConnectionStringParserTest, ParsesWideConfigAttributesNulDelimited) {
+  Configuration config;
+  ConnectionStringParser parser(config);
+  const wchar_t wattrs[] = L"driver=x\0token=abc++def==\0port=1234\0";
+
+  auto attributes_result = WideConfigAttributesToUTF8(wattrs);
+  ASSERT_TRUE(attributes_result.ok()) << attributes_result.status().ToString();
+  const std::string attributes = attributes_result.MoveValueUnsafe();
+
+  const std::string expected("driver=x\0token=abc++def==\0port=1234\0\0", 37);
+  EXPECT_EQ(expected, attributes);
+
+  parser.ParseConfigAttributes(attributes.c_str());
+
+  EXPECT_EQ("x", config.Get("driver"));
+  EXPECT_EQ("abc++def==", config.Get("token"));
+  EXPECT_EQ("1234", config.Get("port"));
+}
+
+TEST(ConnectionStringParserTest, ConvertsEmptyWideConfigAttributes) {
+  const wchar_t wattrs[] = L"\0";
+  auto attributes_result = WideConfigAttributesToUTF8(wattrs);
+  ASSERT_TRUE(attributes_result.ok()) << attributes_result.status().ToString();
+  EXPECT_EQ(std::string("\0\0", 2), attributes_result.MoveValueUnsafe());
+
+  auto null_result = WideConfigAttributesToUTF8(nullptr);
+  ASSERT_TRUE(null_result.ok()) << null_result.status().ToString();
+  EXPECT_EQ(std::string("\0\0", 2), null_result.MoveValueUnsafe());
+}
+
 TEST(ConnectionStringParserTest, EmptyValueDoesNotCrash) {
   Configuration config;
   ConnectionStringParser parser(config);
