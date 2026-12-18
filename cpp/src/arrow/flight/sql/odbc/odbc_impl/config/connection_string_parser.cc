@@ -17,6 +17,8 @@
 
 #include "arrow/flight/sql/odbc/odbc_impl/config/connection_string_parser.h"
 
+#include "arrow/util/utf8.h"
+
 #include <stdint.h>
 #include <iostream>
 #include <string>
@@ -94,6 +96,23 @@ void ConnectionStringParser::ParseConfigAttributes(const char* str) {
   ++len;
 
   ParseConnectionString(str, len, '\0');
+}
+
+arrow::Result<std::string> WideConfigAttributesToUTF8(const wchar_t* wattributes) {
+  if (wattributes == nullptr) {
+    // Return a double-NUL-terminated empty list.
+    return std::string(2, '\0');
+  }
+
+  // Measure the list length up to its double-NUL terminator, as
+  // ParseConfigAttributes does.
+  size_t len = 0;
+  while (wattributes[len] || wattributes[len + 1]) ++len;
+
+  // Include both terminating NULs so the converted string is double-NUL-terminated.
+  len += 2;
+
+  return arrow::util::WideStringToUTF8(std::wstring(wattributes, len));
 }
 
 }  // namespace config
