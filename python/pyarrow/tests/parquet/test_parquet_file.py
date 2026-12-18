@@ -89,6 +89,68 @@ def test_read_single_row_group():
     tm.assert_frame_equal(df, result.to_pandas())
 
 
+@pytest.mark.parametrize("pre_buffer", [False, True])
+def test_row_group_slice_reads(pre_buffer):
+    class Source(io.BytesIO):
+        def read(self, n=-1):
+            start = self.tell()
+            data = super().read(n)
+            reads.append((start, start + len(data)))
+            return data
+
+    reads = []
+    source = Source()
+    table = pa.table({"id": range(8192)})
+    pq.write_table(table, source, use_dictionary=False, compression=None,
+                   write_page_index=True, max_rows_per_page=1024)
+    reader = pq.ParquetFile(source, pre_buffer=pre_buffer)
+    column = reader.metadata.row_group(0).column(0)
+    assert column.has_offset_index
+    reads.clear()
+    actual = reader.read_row_group(0, row_offset=7167, row_count=1)
+    assert actual.equals(table.slice(7167, 1))
+    assert reads
+    for start, end in reads:
+        assert not start <= column.data_page_offset < end
+    reads.clear()
+    assert reader.read_row_group(0, row_count=0).equals(table.slice(0, 0))
+    assert not reads
+
+
+@pytest.mark.parametrize("page_index", [False, True])
+@pytest.mark.parametrize("pre_buffer", [False, True])
+def test_row_group_slice(page_index, pre_buffer):
+    values = [None, [], [1, None], [2, 3, 4]] * 4
+    table = pa.table({"id": range(16), "curve": pa.StructArray.from_arrays(
+        [pa.array(values)], names=["flux"])})
+    source = io.BytesIO()
+    pq.write_table(table, source, row_group_size=8, max_rows_per_page=2,
+                   write_batch_size=1, write_page_index=page_index)
+    reader = pq.ParquetFile(source, pre_buffer=pre_buffer)
+    for columns in (None, ["curve.flux"], []):
+        expected = reader.read_row_group(1, columns)
+        for start, count in [(0, 8), (1, 4), (2, 2), (7, None), (8, 0)]:
+            actual = reader.read_row_group(
+                1, columns, row_offset=start, row_count=count)
+            actual.validate(full=True)
+            length = 8 - start if count is None else count
+            assert actual.num_rows == length
+            assert actual.equals(expected.slice(start, length))
+
+
+def test_row_group_slice_bounds():
+    source = io.BytesIO()
+    pq.write_table(pa.table({"id": range(16)}), source, row_group_size=8)
+    reader = pq.ParquetFile(source)
+    for start, count in [(-1, 1), (9, 0), (0, -1), (7, 2), (1, 2**63)]:
+        with pytest.raises(ValueError, match="row_offset|row_count"):
+            reader.read_row_group(0, row_offset=start, row_count=count)
+    with pytest.raises(TypeError):
+        reader.read_row_group(0, row_offset=0.5)
+    with pytest.raises(TypeError):
+        reader.read_row_group(0, row_count=1.5)
+
+
 @pytest.mark.pandas
 def test_read_single_row_group_with_column_subset():
     N, K = 10000, 4

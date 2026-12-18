@@ -447,7 +447,7 @@ class ParquetFile:
         return self.reader.closed
 
     def read_row_group(self, i, columns=None, use_threads=True,
-                       use_pandas_metadata=False):
+                       use_pandas_metadata=False, *, row_offset=0, row_count=None):
         """
         Read a single row group from a Parquet file.
 
@@ -464,6 +464,12 @@ class ParquetFile:
         use_pandas_metadata : bool, default False
             If True and file has custom pandas schema metadata, ensure that
             index columns are also loaded.
+        row_offset : int, default 0
+            Zero-based position of the first row within this row group.
+        row_count : int, optional
+            Number of rows to read, or all remaining rows if omitted.
+            The range must fit in the row group. The reader can skip data
+            pages in columns with a Parquet offset index.
 
         Returns
         -------
@@ -490,8 +496,9 @@ class ParquetFile:
         """
         column_indices = self._get_column_indices(
             columns, use_pandas_metadata=use_pandas_metadata)
-        return self.reader.read_row_group(i, column_indices=column_indices,
-                                          use_threads=use_threads)
+        return self.reader.read_row_group(
+            i, column_indices=column_indices, use_threads=use_threads,
+            row_offset=row_offset, row_count=row_count)
 
     def read_row_groups(self, row_groups, columns=None, use_threads=True,
                         use_pandas_metadata=False):
@@ -896,7 +903,7 @@ write_page_index : bool, default False
     statistics to each data page header. The page index makes statistics-based
     filtering more efficient than the page header, as it gathers all the
     statistics for a Parquet file in a single place, avoiding scattered I/O.
-    Note that the page index is not yet used on the read size by PyArrow.
+    Row group slices can use the offset index to skip unrelated data pages.
 write_page_checksum : bool, default False
     Whether to write page checksums in general for all columns.
     Page checksums enable detection of data corruption, which might occur during
