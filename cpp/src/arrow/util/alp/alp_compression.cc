@@ -48,6 +48,24 @@ class AlpInlines {
   using EncodedUnsigned = typename Constants::EncodedUnsigned;
   using EncodedSigned = typename Constants::EncodedSigned;
 
+  // Encodes one value using the exponent/factor pair.
+  static EncodedSigned EncodeValue(const T value,
+                                   const AlpExponentAndFactor exponent_and_factor) {
+    const T tmp_encoded_value =
+        value * Constants::GetPowerOfTen(exponent_and_factor.exponent) *
+        Constants::GetInversePowerOfTen(exponent_and_factor.factor);
+    return NumberToInt(tmp_encoded_value);
+  }
+
+  // Decodes one encoded integer using the exponent/factor pair.
+  static T DecodeValue(const EncodedSigned encoded_value,
+                       const AlpExponentAndFactor exponent_and_factor) {
+    // The cast to T is needed to prevent a signed integer overflow.
+    return static_cast<T>(encoded_value) *
+           Constants::GetPowerOfTen(exponent_and_factor.factor) *
+           Constants::GetInversePowerOfTen(exponent_and_factor.exponent);
+  }
+
   struct Multipliers {
     T encode_exponent;
     T encode_factor;
@@ -146,7 +164,6 @@ std::optional<int64_t> EstimateCompressedSizeBits(
   static constexpr int kBatchSize = 8;
   const size_t n = inputs.size();
   int64_t num_exceptions = 0;
-  const auto multipliers = AlpInlines<T>::GetMultipliers(exponent_and_factor);
 
   size_t i = 0;
   for (; i + kBatchSize <= n; i += kBatchSize) {
@@ -155,11 +172,12 @@ std::optional<int64_t> EstimateCompressedSizeBits(
 
     // Pass 1: Encode (vectorizable: multiply + magic-number round)
     for (int j = 0; j < kBatchSize; j++) {
-      encoded_values[j] = AlpInlines<T>::EncodeValue(inputs[i + j], multipliers);
+      encoded_values[j] = AlpInlines<T>::EncodeValue(inputs[i + j], exponent_and_factor);
     }
     // Pass 2: Decode (vectorizable: int->float cast + multiply)
     for (int j = 0; j < kBatchSize; j++) {
-      decoded_values[j] = AlpInlines<T>::DecodeValue(encoded_values[j], multipliers);
+      decoded_values[j] =
+          AlpInlines<T>::DecodeValue(encoded_values[j], exponent_and_factor);
     }
     // Pass 3: Compare and accumulate min/max/exceptions
     for (int j = 0; j < kBatchSize; j++) {
@@ -174,8 +192,9 @@ std::optional<int64_t> EstimateCompressedSizeBits(
   // Scalar tail for remaining elements
   for (; i < n; i++) {
     const EncodedSigned encoded_value =
-        AlpInlines<T>::EncodeValue(inputs[i], multipliers);
-    const T decoded_value = AlpInlines<T>::DecodeValue(encoded_value, multipliers);
+        AlpInlines<T>::EncodeValue(inputs[i], exponent_and_factor);
+    const T decoded_value =
+        AlpInlines<T>::DecodeValue(encoded_value, exponent_and_factor);
     if (decoded_value == inputs[i]) {
       max_encoded_value = std::max(encoded_value, max_encoded_value);
       min_encoded_value = std::min(encoded_value, min_encoded_value);
