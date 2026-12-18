@@ -46,6 +46,8 @@ namespace arrow {
 
 namespace internal {
 
+class Dictionary32BuilderAccess;
+
 template <typename T, typename Enable = void>
 struct DictionaryValue {
   using type = typename T::c_type;
@@ -765,6 +767,9 @@ class Dictionary32Builder : public internal::DictionaryBuilderBase<Int32Builder,
     this->null_count_ += this->indices_builder_.null_count() - null_count_before;
     return Status::OK();
   }
+
+ private:
+  friend class internal::Dictionary32BuilderAccess;
 };
 
 // ----------------------------------------------------------------------
