@@ -85,6 +85,13 @@ namespace parquet {
 
 namespace {
 
+bool CanWriteLegacyStatistics(const ColumnDescriptor& descr) {
+  // Legacy min/max fields use signed comparison; only populate them for
+  // TypeDefinedOrder with signed sort order, not for IEEE total order.
+  return descr.column_order().get_order() == ColumnOrder::TYPE_DEFINED_ORDER &&
+         descr.sort_order() == SortOrder::SIGNED;
+}
+
 // Visitor that extracts the value buffer from a FlatArray at a given offset.
 struct ValueBufferSlicer {
   template <typename T>
@@ -1017,7 +1024,7 @@ void ColumnWriterImpl::BuildDataPageV1(int64_t definition_levels_rle_size,
   }
   auto [page_stats, page_size_stats] = GetPageStatistics();
   page_stats.ApplyStatSizeLimits(properties_->max_statistics_size(descr_->path()));
-  page_stats.set_is_signed(SortOrder::SIGNED == descr_->sort_order());
+  page_stats.set_is_signed(CanWriteLegacyStatistics(*descr_));
   ResetPageStatistics();
 
   std::shared_ptr<Buffer> compressed_data;
@@ -1082,7 +1089,7 @@ void ColumnWriterImpl::BuildDataPageV2(int64_t definition_levels_rle_size,
 
   auto [page_stats, page_size_stats] = GetPageStatistics();
   page_stats.ApplyStatSizeLimits(properties_->max_statistics_size(descr_->path()));
-  page_stats.set_is_signed(SortOrder::SIGNED == descr_->sort_order());
+  page_stats.set_is_signed(CanWriteLegacyStatistics(*descr_));
   ResetPageStatistics();
 
   int32_t num_values = static_cast<int32_t>(num_buffered_values_);
@@ -1124,7 +1131,7 @@ int64_t ColumnWriterImpl::Close() {
     auto [chunk_statistics, chunk_size_statistics] = GetChunkStatistics();
     chunk_statistics.ApplyStatSizeLimits(
         properties_->max_statistics_size(descr_->path()));
-    chunk_statistics.set_is_signed(SortOrder::SIGNED == descr_->sort_order());
+    chunk_statistics.set_is_signed(CanWriteLegacyStatistics(*descr_));
 
     // Write stats only if the column has at least one row written
     if (rows_written_ > 0 && chunk_statistics.is_set()) {
@@ -1312,7 +1319,7 @@ class TypedColumnWriterImpl : public ColumnWriterImpl,
     // SortOrder::UNKNOWN. Currently, the presence of statistics is tied to
     // having a known sort order and so null counts will be missing.
     if (properties->statistics_enabled(descr_->path())) {
-      if (SortOrder::UNKNOWN != descr_->sort_order()) {
+      if (descr_->can_use_min_max()) {
         page_statistics_ = MakeStatistics<ParquetType>(descr_, allocator_);
         chunk_statistics_ = MakeStatistics<ParquetType>(descr_, allocator_);
       }
@@ -2569,12 +2576,10 @@ Status TypedColumnWriterImpl<ParquetType>::WriteArrowBinary(const int16_t* def_l
         data_slice, MaybeReplaceValidity(data_slice, null_count, ctx->memory_pool));
 
     current_encoder_->Put(*data_slice);
-    // Null values in ancestors count as nulls.
-    const int64_t non_null = data_slice->length() - data_slice->null_count();
     if (page_statistics_ != nullptr) {
-      page_statistics_->Update(*data_slice, /*update_counts=*/false);
-      page_statistics_->IncrementNullCount(batch_size - non_null);
-      page_statistics_->IncrementNumValues(non_null);
+      page_statistics_->Update(*data_slice);
+      // Nulls from ancestors without a leaf slot also count as Parquet nulls.
+      page_statistics_->IncrementNullCount(batch_size - data_slice->length());
     }
 
     UpdateUnencodedDataBytes();
@@ -2587,6 +2592,7 @@ Status TypedColumnWriterImpl<ParquetType>::WriteArrowBinary(const int16_t* def_l
       bloom_filter_writer_->Update(*data_slice);
     }
 
+    const int64_t non_null = data_slice->length() - data_slice->null_count();
     CommitWriteAndCheckPageLimit(batch_size, batch_num_values, batch_size - non_null,
                                  check_page);
     CheckDictionarySizeLimit();
