@@ -68,6 +68,7 @@ def _get_docstring(parent, name):
         f"{prefix}("
         for prefix in (
             name,
+            name.strip("_") if name.startswith("__") and name.endswith("__") else None,
             f"{parent_name}.{name}" if parent_name else None,
             qualname,
         )
@@ -276,7 +277,7 @@ def _unbuilt_optional_extension(exc, pyarrow_dir):
     # Modules such as pyarrow.acero raise their own ImportError when the
     # extension is missing; the ModuleNotFoundError is the context of that.
     while exc is not None and not isinstance(exc, ModuleNotFoundError):
-        exc = exc.__context__
+        exc = exc.__cause__ or exc.__context__
     missing = getattr(exc, "name", None) or ""
     if not missing.startswith("pyarrow._") and missing != "pyarrow.gandiva":
         return None

@@ -237,10 +237,12 @@ def test_cython_constructor_signature() -> None:
 
 
 def test_cython_signature_only() -> None:
+    import pyarrow as pa
     import pyarrow.csv as csv
 
-    _, stub_doc = _load_script()._get_docstring(csv.ReadOptions, "validate")
-    assert stub_doc is None
+    mod = _load_script()
+    assert mod._get_docstring(csv.ReadOptions, "validate")[1] is None
+    assert mod._get_docstring(pa.FloatScalar, "__float__")[1] is None
 
 
 @pytest.mark.parametrize(
