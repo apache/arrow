@@ -17,6 +17,10 @@
 
 // Implementation of casting to integer, floating point, or decimal types
 
+#include <bit>
+#include <limits>
+#include <type_traits>
+
 #include "arrow/array/builder_primitive.h"
 #include "arrow/compute/kernels/common_internal.h"
 #include "arrow/compute/kernels/scalar_cast_internal.h"
@@ -200,34 +204,103 @@ Status CastFloatingToInteger(KernelContext* ctx, const ExecSpan& batch, ExecResu
 // ----------------------------------------------------------------------
 // Implement fast integer to floating point cast
 
-// These are the limits for exact representation of whole numbers in floating
-// point numbers
-template <typename T>
-struct FloatingIntegerBound {};
+template <typename InT, typename OutT>
+constexpr bool IsExactIntegerToFloat(InT val) noexcept {
+  using U = std::make_unsigned_t<InT>;
+  static_assert(std::numeric_limits<OutT>::is_iec559 &&
+                std::numeric_limits<OutT>::radix == 2);
+  static_assert(std::numeric_limits<OutT>::max_exponent >=
+                std::numeric_limits<U>::digits);
+  U magnitude = static_cast<U>(val);
+  if constexpr (std::is_signed_v<InT>) {
+    if (val < 0) {
+      magnitude = static_cast<U>(U{0} - magnitude);
+    }
+  }
 
-template <>
-struct FloatingIntegerBound<float> {
-  static const int64_t value = 1LL << 24;
-};
-
-template <>
-struct FloatingIntegerBound<double> {
-  static const int64_t value = 1LL << 53;
-};
-
-template <typename InType, typename OutType, typename InT = typename InType::c_type,
-          typename OutT = typename OutType::c_type,
-          bool IsSigned = is_signed_integer_type<InType>::value>
-Status CheckIntegerFloatTruncateImpl(const ExecValue& input) {
-  using InScalarType = typename TypeTraits<InType>::ScalarType;
-  const int64_t limit = FloatingIntegerBound<OutT>::value;
-  InScalarType bound_lower(IsSigned ? -limit : 0);
-  InScalarType bound_upper(limit);
-  return CheckIntegersInRange(input.array, bound_lower, bound_upper);
+  // The bits between the leading and trailing zeros must fit in the significand.
+  constexpr int kMinZeroBits =
+      std::numeric_limits<U>::digits - std::numeric_limits<OutT>::digits;
+  return std::countl_zero(magnitude) + std::countr_zero(magnitude) >= kMinZeroBits;
 }
 
-Status CheckForIntegerToFloatingTruncation(const ExecValue& input, Type::type out_type) {
-  switch (input.type()->id()) {
+template <typename InType, typename OutType, typename InT = typename InType::c_type,
+          typename OutT = typename OutType::c_type>
+Status CheckIntegerFloatTruncateImpl(const ArraySpan& input, const DataType& out_type) {
+  using U = std::make_unsigned_t<InT>;
+  constexpr int kMantissaBits = std::numeric_limits<OutT>::digits;
+  static_assert(kMantissaBits < std::numeric_limits<InT>::digits);
+  constexpr InT kLimit = static_cast<InT>(U{1} << kMantissaBits);
+
+  if (out_type.id() == Type::HALF_FLOAT) {
+    // Half-float casts validate against the contiguous integer range.
+    using InScalar = typename TypeTraits<InType>::ScalarType;
+    InT lower_limit = 0;
+    if constexpr (std::is_signed_v<InT>) {
+      lower_limit = -kLimit;
+    }
+    return CheckIntegersInRange(input, InScalar(lower_limit), InScalar(kLimit));
+  }
+
+  auto IsOutsideContiguousRange = [](InT val) {
+    if constexpr (std::is_signed_v<InT>) {
+      return val < -kLimit || val > kLimit;
+    } else {
+      return val > kLimit;
+    }
+  };
+
+  const InT* values = input.GetValues<InT>(1);
+  const uint8_t* bitmap = input.buffers[0].data;
+  OptionalBitBlockCounter bit_counter(bitmap, input.offset, input.length);
+  for (int64_t position = 0; position < input.length;) {
+    const BitBlockCount block = bit_counter.NextWord();
+    const int64_t bitmap_offset = input.offset + position;
+    const bool has_nulls = block.popcount < block.length;
+    bool block_outside_contiguous = false;
+    if (!has_nulls) {
+      // Every integer within the contiguous range is exact.
+      int64_t i = 0;
+      for (int64_t chunk = 0; chunk < block.length / 8; ++chunk) {
+        for (int j = 0; j < 8; ++j) {
+          block_outside_contiguous |= IsOutsideContiguousRange(values[i++]);
+        }
+      }
+      for (; i < block.length; ++i) {
+        block_outside_contiguous |= IsOutsideContiguousRange(values[i]);
+      }
+    } else if (block.popcount > 0) {
+      int64_t i = 0;
+      for (int64_t chunk = 0; chunk < block.length / 8; ++chunk) {
+        for (int j = 0; j < 8; ++j) {
+          block_outside_contiguous |= bit_util::GetBit(bitmap, bitmap_offset + i) &&
+                                      IsOutsideContiguousRange(values[i]);
+          ++i;
+        }
+      }
+      for (; i < block.length; ++i) {
+        block_outside_contiguous |= bit_util::GetBit(bitmap, bitmap_offset + i) &&
+                                    IsOutsideContiguousRange(values[i]);
+      }
+    }
+    if (ARROW_PREDICT_FALSE(block_outside_contiguous)) {
+      for (int64_t i = 0; i < block.length; ++i) {
+        if ((!has_nulls || bit_util::GetBit(bitmap, bitmap_offset + i)) &&
+            !IsExactIntegerToFloat<InT, OutT>(values[i])) {
+          return Status::Invalid("Integer value ", values[i],
+                                 " was truncated converting to ", out_type);
+        }
+      }
+    }
+    values += block.length;
+    position += block.length;
+  }
+  return Status::OK();
+}
+
+Status CheckForIntegerToFloatingTruncation(const ArraySpan& input,
+                                           const DataType& out_type) {
+  switch (input.type->id()) {
     // Small integers are all exactly representable as whole numbers
     case Type::INT8:
     case Type::INT16:
@@ -235,29 +308,29 @@ Status CheckForIntegerToFloatingTruncation(const ExecValue& input, Type::type ou
     case Type::UINT16:
       return Status::OK();
     case Type::INT32: {
-      if (out_type == Type::DOUBLE) {
+      if (out_type.id() == Type::DOUBLE) {
         return Status::OK();
       }
-      return CheckIntegerFloatTruncateImpl<Int32Type, FloatType>(input);
+      return CheckIntegerFloatTruncateImpl<Int32Type, FloatType>(input, out_type);
     }
     case Type::UINT32: {
-      if (out_type == Type::DOUBLE) {
+      if (out_type.id() == Type::DOUBLE) {
         return Status::OK();
       }
-      return CheckIntegerFloatTruncateImpl<UInt32Type, FloatType>(input);
+      return CheckIntegerFloatTruncateImpl<UInt32Type, FloatType>(input, out_type);
     }
     case Type::INT64: {
-      if (out_type == Type::FLOAT) {
-        return CheckIntegerFloatTruncateImpl<Int64Type, FloatType>(input);
+      if (out_type.id() == Type::FLOAT) {
+        return CheckIntegerFloatTruncateImpl<Int64Type, FloatType>(input, out_type);
       } else {
-        return CheckIntegerFloatTruncateImpl<Int64Type, DoubleType>(input);
+        return CheckIntegerFloatTruncateImpl<Int64Type, DoubleType>(input, out_type);
       }
     }
     case Type::UINT64: {
-      if (out_type == Type::FLOAT) {
-        return CheckIntegerFloatTruncateImpl<UInt64Type, FloatType>(input);
+      if (out_type.id() == Type::FLOAT) {
+        return CheckIntegerFloatTruncateImpl<UInt64Type, FloatType>(input, out_type);
       } else {
-        return CheckIntegerFloatTruncateImpl<UInt64Type, DoubleType>(input);
+        return CheckIntegerFloatTruncateImpl<UInt64Type, DoubleType>(input, out_type);
       }
     }
     default:
@@ -269,11 +342,11 @@ Status CheckForIntegerToFloatingTruncation(const ExecValue& input, Type::type ou
 
 Status CastIntegerToFloating(KernelContext* ctx, const ExecSpan& batch, ExecResult* out) {
   const auto& options = checked_cast<const CastState*>(ctx->state())->options;
-  Type::type out_type = out->type()->id();
+  const DataType& out_type = *out->type();
   if (!options.allow_float_truncate) {
-    RETURN_NOT_OK(CheckForIntegerToFloatingTruncation(batch[0], out_type));
+    RETURN_NOT_OK(CheckForIntegerToFloatingTruncation(batch[0].array, out_type));
   }
-  CastNumberToNumberUnsafe(batch[0].type()->id(), out_type, batch[0].array,
+  CastNumberToNumberUnsafe(batch[0].type()->id(), out_type.id(), batch[0].array,
                            out->array_span_mutable());
   return Status::OK();
 }
