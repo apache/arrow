@@ -225,6 +225,42 @@ popd
 
 rm -rf dist/temp-fix-wheel
 
+build_cloudfs=OFF
+if [ "${ARROW_S3}" == "ON" ] || [ "${ARROW_GCS}" == "ON" ] || [ "${ARROW_AZURE}" == "ON" ]; then
+  build_cloudfs=ON
+fi
+
+if [ "${build_cloudfs}" == "ON" ]; then
+  echo "=== (${PYTHON_VERSION}) Building pyarrow-cloudfs wheel ==="
+  # CMake pulls libarrow_s3, libarrow_gcs and libarrow_azure from
+  # /tmp/arrow-dist via CMAKE_PREFIX_PATH.
+  python -m build --wheel --no-isolation --outdir dist \
+    -C cmake.define.PYARROW_CLOUDFS_S3="${ARROW_S3}" \
+    -C cmake.define.PYARROW_CLOUDFS_GCS="${ARROW_GCS}" \
+    -C cmake.define.PYARROW_CLOUDFS_AZURE="${ARROW_AZURE}" \
+    pyarrow-cloudfs
+fi
+
+if [ "${ARROW_FLIGHT}" == "ON" ]; then
+  echo "=== (${PYTHON_VERSION}) Building pyarrow-flight wheel ==="
+  # CMake pulls libarrow_flight from /tmp/arrow-dist via CMAKE_PREFIX_PATH.
+  python -m build --wheel --no-isolation --outdir dist pyarrow-flight
+fi
+
 echo "=== (${PYTHON_VERSION}) Tag the wheel with ${LINUX_WHEEL_KIND}${LINUX_WHEEL_VERSION} ==="
-auditwheel repair dist/pyarrow-*.whl -w repaired_wheels
+# libarrow ships in pyarrow, libarrow_s3, libarrow_gcs and libarrow_azure in
+# pyarrow-cloudfs, and libarrow_flight in pyarrow-flight: no wheel may graft
+# another's libraries.
+auditwheel repair \
+  --exclude 'libarrow_s3.so.*' \
+  --exclude 'libarrow_gcs.so.*' \
+  --exclude 'libarrow_azure.so.*' \
+  --exclude 'libarrow_flight.so.*' \
+  dist/pyarrow-*.whl -w repaired_wheels
+if [ "${build_cloudfs}" == "ON" ]; then
+  auditwheel repair --exclude 'libarrow.so.*' dist/pyarrow_cloudfs-*.whl -w repaired_wheels
+fi
+if [ "${ARROW_FLIGHT}" == "ON" ]; then
+  auditwheel repair --exclude 'libarrow.so.*' dist/pyarrow_flight-*.whl -w repaired_wheels
+fi
 popd
