@@ -150,31 +150,31 @@ Status GetReader(const SchemaField& field, const std::shared_ptr<ReaderContext>&
 // Consume a logical batch across row groups. A selector advances by the
 // requested count even on a short read. Only a zero read ends the batch.
 template <typename Skip, typename Read>
-Result<int64_t> ReadSelectedRecords(std::span<const RowSelector>& runs, int64_t& offset,
+Result<int64_t> ReadSelectedRecords(std::span<const RowSelector>* runs, int64_t* offset,
                                     int64_t batch_size, bool exact_reads, Skip skip,
                                     Read read) {
   int64_t selected = 0;
-  while (selected < batch_size && !runs.empty()) {
-    const auto run = runs.front();
+  while (selected < batch_size && !runs->empty()) {
+    const auto run = runs->front();
     if (run.skip) {
       const int64_t skipped = skip(run.row_count);
       if (skipped != run.row_count) {
         return Status::Invalid("Expected to skip ", run.row_count, " rows, got ",
                                skipped);
       }
-      runs = runs.subspan(1);
+      *runs = runs->subspan(1);
       continue;
     }
 
-    const int64_t requested = std::min(run.row_count - offset, batch_size - selected);
+    const int64_t requested = std::min(run.row_count - *offset, batch_size - selected);
     const int64_t count = read(requested);
     if (exact_reads && count != requested) {
       return Status::Invalid("Expected to read ", requested, " rows, got ", count);
     }
-    offset += requested;
-    if (offset == run.row_count) {
-      runs = runs.subspan(1);
-      offset = 0;
+    *offset += requested;
+    if (*offset == run.row_count) {
+      *runs = runs->subspan(1);
+      *offset = 0;
     }
     if (count == 0) break;
     selected += count;
@@ -632,7 +632,7 @@ class LeafReader : public ColumnReaderImpl {
 
   Status LoadSelectedBatch(int64_t records_to_read) {
     ARROW_RETURN_NOT_OK(ReadSelectedRecords(
-        runs_, rows_in_run_, records_to_read, input_->selections()->exact_reads,
+        &runs_, &rows_in_run_, records_to_read, input_->selections()->exact_reads,
         [this](int64_t count) { return SkipAcrossRowGroups(count); },
         [this](int64_t count) { return ReadAcrossRowGroups(count); }));
     // Statistics describe the whole column chunk, not the selected rows.
@@ -1242,6 +1242,9 @@ RecordBatchReaderBuilder& RecordBatchReaderBuilder::WithRowSelection(
 }
 
 Result<std::unique_ptr<RecordBatchReader>> RecordBatchReaderBuilder::Build() const {
+  if (reader_.properties().batch_size() <= 0) {
+    return Status::Invalid("Batch size must be positive");
+  }
   if (!selection_ && !projection_) {
     return row_groups_ ? reader_.GetRecordBatchReader(*row_groups_)
                        : reader_.GetRecordBatchReader();
@@ -1266,9 +1269,6 @@ FileReaderImpl::GetRecordBatchReaderWithSelection(const RowSelection& selection,
                                                   const std::vector<int>& scan_groups,
                                                   const std::vector<int>& column_indices,
                                                   bool all_groups) {
-  if (properties().batch_size() <= 0) {
-    return Status::Invalid("Batch size must be positive when reading selected rows");
-  }
   RETURN_NOT_OK(BoundsCheck(scan_groups, column_indices));
   auto runs = selection.selectors();
   if (runs.empty()) {
@@ -1284,15 +1284,16 @@ FileReaderImpl::GetRecordBatchReaderWithSelection(const RowSelection& selection,
     }
     scan_rows += rows;
   }
-  if (metadata->num_rows() < 0 || (all_groups && scan_rows != metadata->num_rows())) {
+  if (metadata->num_rows() < 0 ||
+      ((all_groups || metadata->num_rows() == 0) && scan_rows != metadata->num_rows())) {
     return Status::Invalid("Row group row counts do not match the file row count");
   }
   if (metadata->num_rows() == 0) {
     return GetRecordBatchReader(std::vector<int>{}, column_indices);
   }
   const int64_t batch_size = std::min(properties().batch_size(), metadata->num_rows());
-  if (!column_indices.empty() && runs.size() == 1 && !runs.front().skip &&
-      runs.front().row_count == scan_rows) {
+  if (!properties().should_load_statistics() && !column_indices.empty() &&
+      runs.size() == 1 && !runs.front().skip && runs.front().row_count == scan_rows) {
     return GetRecordBatchReader(scan_groups, column_indices, nullptr, batch_size);
   }
 
@@ -1424,7 +1425,7 @@ Result<std::unique_ptr<RecordBatchReader>> FileReaderImpl::GetRecordBatchReader(
             available -= n;
             return n;
           };
-          ARROW_ASSIGN_OR_RAISE(auto length, ReadSelectedRecords(runs, offset, request,
+          ARROW_ASSIGN_OR_RAISE(auto length, ReadSelectedRecords(&runs, &offset, request,
                                                                  selections->exact_reads,
                                                                  consume, consume));
           if (length == 0) return ::arrow::IterationTraits<RecordBatchIterator>::End();

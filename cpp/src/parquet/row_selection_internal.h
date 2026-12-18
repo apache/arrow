@@ -53,8 +53,10 @@ struct RowGroupSelection {
 class FilteredOffsetIndex {
  public:
   FilteredOffsetIndex(std::shared_ptr<const OffsetIndex> offset_index,
-                      const RowSelection& rows, int64_t chunk_start, int64_t num_rows);
+                      const RowSelection& rows, int64_t chunk_start, int64_t num_rows,
+                      bool repeated);
 
+  bool repeated() const { return repeated_; }
   size_t page_count() const { return index_map_.size(); }
   int32_t page_ordinal(size_t i) const { return index_map_[i]; }
 
@@ -83,6 +85,7 @@ class FilteredOffsetIndex {
   std::vector<int32_t> index_map_;
   ::arrow::io::ReadRange dictionary_range_;
   int64_t num_rows_;
+  bool repeated_;
 };
 
 // Open a stream bounded to the specified file range, including the page header.

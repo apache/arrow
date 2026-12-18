@@ -119,9 +119,11 @@ all its rows. For example, selecting 49 rows from a 48-row group returns all
 
 To construct the same runs from half-open ranges for a group of 100 rows, use
 ``RowSelection::FromConsecutiveRanges({{10, 20}}, 100)``. It adds the final
-80-row skip explicitly. Given the page locations from one column chunk's offset
-index, a row-group-local selection's ``ScanRanges`` method returns the byte range
-of each selected data page, including its header.
+80-row skip explicitly. This method throws ``ParquetException`` for a negative
+row count, out-of-bounds or reversed ranges, or nonempty ranges that overlap
+or are out of order. Limit the selection to one row group before calling
+``ScanRanges`` with the page locations from a column chunk in that group.
+The result includes the header of each selected data page.
 
 Row selection omits wholly unselected row groups. Within a partially selected
 row group, each projected leaf column uses its Parquet ``OffsetIndex``, when
@@ -135,9 +137,10 @@ An indexed list page ends on a record boundary, so returning its last record
 does not require reading the next page. Pre-buffering can
 coalesce nearby byte ranges according to the configured cache options. Columns
 without a usable offset index use sequential record skipping.
-Partial selections do not attach column-chunk
-statistics to output arrays because those statistics describe unfiltered data.
-The asynchronous batch generator and Dataset predicate evaluation are unchanged.
+Selected batches omit column-chunk statistics because the batch can
+contain only part of the chunk. Row selection is available through the
+synchronous reader builder. The asynchronous batch generator and Dataset
+scans do not use it.
 
 Performance and Memory Efficiency
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -728,5 +731,6 @@ Miscellaneous
 | CRC checksums            | ✓        | ✓        |         |
 +--------------------------+----------+----------+---------+
 
-* \(1) Access to the Column Index, Offset Index and Bloom Filter structures
-  is provided, but data read APIs do not currently make any use of them.
+* \(1) The synchronous row selection reader can use the Offset Index to skip
+  data pages. The reader exposes the Column Index and Bloom Filter for
+  inspection but does not use them to select rows.

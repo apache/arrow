@@ -312,14 +312,16 @@ class SerializedRowGroup : public RowGroupReader::Contents {
     }
     const auto col_range = ColumnRange(*col);
     std::shared_ptr<ArrowInputStream> stream;
-    if (cached_source_ && prebuffered_column_chunks_bitmap_ &&
+    if (cached_source_ && prebuffered_column_chunks_bitmap_ != nullptr &&
         ::arrow::bit_util::GetBit(prebuffered_column_chunks_bitmap_->data(), i)) {
+      // PARQUET-1698: if read coalescing is enabled, read from pre-buffered
+      // segments.
       PARQUET_ASSIGN_OR_THROW(auto buffer, cached_source_->Read(col_range));
       if (buffer) {
         stream = std::make_shared<::arrow::io::BufferReader>(*std::move(buffer));
       }
     }
-    if (!stream) {
+    if (stream == nullptr) {
       stream = properties_.GetStream(source_, col_range.offset, col_range.length);
     }
 
@@ -359,7 +361,8 @@ class SerializedRowGroup : public RowGroupReader::Contents {
         const auto chunk = ColumnRange(*metadata()->ColumnChunk(col));
         if (CanReadIndexedPages(*index, chunk, metadata()->num_rows())) {
           auto filtered = std::make_shared<internal::FilteredOffsetIndex>(
-              std::move(index), *indexes.rows, chunk.offset, metadata()->num_rows());
+              std::move(index), *indexes.rows, chunk.offset, metadata()->num_rows(),
+              metadata()->schema()->Column(col)->max_repetition_level() > 0);
           indexes.by_column.emplace(col, std::move(filtered));
         }
       }

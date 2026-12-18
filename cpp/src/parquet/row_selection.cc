@@ -113,8 +113,8 @@ void FilterOffsetIndex(std::span<const RowSelector> runs,
 
 internal::FilteredOffsetIndex::FilteredOffsetIndex(
     std::shared_ptr<const OffsetIndex> offset_index, const RowSelection& rows,
-    int64_t chunk_start, int64_t num_rows)
-    : offset_index_(std::move(offset_index)), num_rows_(num_rows) {
+    int64_t chunk_start, int64_t num_rows, bool repeated)
+    : offset_index_(std::move(offset_index)), num_rows_(num_rows), repeated_(repeated) {
   const auto& pages = offset_index_->page_locations();
   dictionary_range_ = {chunk_start, pages.front().offset - chunk_start};
   FilterOffsetIndex(rows.selectors(), pages,

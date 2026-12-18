@@ -402,7 +402,7 @@ add_parquet_test(writer-test
 
 add_parquet_test(chunker-test SOURCES chunker_internal_test.cc)
 
-add_parquet_test(row-selection-test SOURCES arrow/row_selection_test.cc)
+add_parquet_test(arrow-row-selection-test SOURCES arrow/row_selection_test.cc)
 
 add_parquet_test(arrow-reader-writer-test
                  SOURCES

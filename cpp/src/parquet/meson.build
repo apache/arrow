@@ -225,7 +225,9 @@ parquet_tests = {
         ),
     },
     'chunker-test': {'sources': files('chunker_internal_test.cc')},
-    'row-selection-test': {'sources': files('arrow/row_selection_test.cc')},
+    'arrow-row-selection-test': {
+        'sources': files('arrow/row_selection_test.cc'),
+    },
     'arrow-reader-writer-test': {
         'sources': files(
             'arrow/arrow_encoding_test.cc',

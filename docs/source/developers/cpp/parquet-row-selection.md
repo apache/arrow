@@ -26,20 +26,7 @@ the entire chunk. The reader therefore uses the
 [Parquet offset index](https://github.com/apache/parquet-format/blob/master/PageIndex.md)
 to choose pages before scheduling reads.
 
-## Three questions for review
-
-1. **Which rows reach the caller?** The result must match a full read of
-   the requested row groups followed by a slice for each selected run.
-   Reordering or repeating a group changes scan positions. Check
-   `GetRecordBatchReaderWithSelection` with `SelectionFollowsRowGroupOrder`.
-2. **Do all leaves return the same records?** An integer and a list may
-   have different page boundaries. A leaf without an index must stay in
-   step with an indexed leaf. Check `SkipWholePages` and
-   `LoadSelectedBatch` with `AlignsIndexedAndUnindexedColumns`.
-3. **Which bytes reach the file interface?** A request may span a page
-   that the decoder omits. Check `CalculateOffsetRanges` with
-   `OffsetIndexSkipsUnselectedPageBytes` for exact coverage and
-   `SparseSelectionReadBytes` for the effect of default cache settings.
+## Row selection and page reads
 
 ```text
 RowSelection in scan order
@@ -173,8 +160,8 @@ All paths in this table are relative to `cpp/src/parquet/`.
 The builder is a non-virtual entry point on `FileReader`. Without a
 selection it delegates to existing overloads. An explicit selection on
 a third-party `FileReader` that lacks this implementation returns
-`NotImplemented`. Partial selections omit column-chunk statistics because
-those statistics describe the full chunk.
+`NotImplemented`. Selected batches omit column-chunk statistics because
+the statistics can include rows outside the batch.
 
 
 ### When the reader loads indexes
@@ -228,8 +215,9 @@ or out-of-group row starts, overlapping or out-of-chunk byte ranges,
 and nonpositive page sizes. These checks establish that the locations
 can be used for seeking. They cannot detect every incorrect row number.
 Errors reading or decrypting an index propagate. A data page whose
-header type or encoded length contradicts a chosen location also fails
-the read.
+header type, encoded length or row count contradicts a chosen location
+also fails the read. V2 pages report the row count. On flat V1 pages,
+the value count is the row count. Repeated V1 pages have no such count.
 
 ### Why a pruned page can still appear in a read
 
@@ -340,10 +328,10 @@ build=cpp/build-row-selection
 cmake -S cpp -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Debug \
   -DARROW_PARQUET=ON -DARROW_COMPUTE=ON -DARROW_BUILD_TESTS=ON \
   -DPARQUET_REQUIRE_ENCRYPTION=ON
-cmake --build "$build" --target parquet-row-selection-test \
+cmake --build "$build" --target parquet-arrow-row-selection-test \
   parquet-reader-test parquet-internals-test parquet-arrow-reader-writer-test
 ctest --test-dir "$build" --output-on-failure \
-  -R '^parquet-(row-selection|reader|internals|arrow-reader-writer)-test$'
+  -R '^parquet-(arrow-row-selection|reader|internals|arrow-reader-writer)-test$'
 ```
 
 The following tests in `cpp/src/parquet/arrow/row_selection_test.cc`
@@ -365,7 +353,7 @@ To inspect the byte counts with the default cache settings, run the
 following from the same shell.
 
 ```bash
-"$build/debug/parquet-row-selection-test" \
+"$build/debug/parquet-arrow-row-selection-test" \
   --gtest_filter=RowSelectionReader.SparseSelectionReadBytes \
   --gtest_output="xml:$build/row-selection-io.xml"
 grep '_read_bytes' "$build/row-selection-io.xml"
