@@ -193,3 +193,15 @@ fi
 # Move the verified wheels
 mkdir -p "${source_dir}/python/repaired_wheels"
 mv "${source_dir}"/python/dist/*.whl "${source_dir}"/python/repaired_wheels/
+
+if [ "${ARROW_S3}" == "ON" ] || [ "${ARROW_GCS}" == "ON" ] || [ "${ARROW_AZURE}" == "ON" ]; then
+  echo "=== (${PYTHON_VERSION}) Building pyarrow-cloudfs wheel ==="
+  # CMake pulls libarrow_s3, libarrow_gcs and libarrow_azure from the Arrow
+  # install via CMAKE_PREFIX_PATH.
+  python -m build --wheel --no-isolation \
+    --outdir "${source_dir}/python/repaired_wheels" \
+    -C cmake.define.PYARROW_CLOUDFS_S3="${ARROW_S3}" \
+    -C cmake.define.PYARROW_CLOUDFS_GCS="${ARROW_GCS}" \
+    -C cmake.define.PYARROW_CLOUDFS_AZURE="${ARROW_AZURE}" \
+    "${source_dir}/python/pyarrow-cloudfs"
+fi
