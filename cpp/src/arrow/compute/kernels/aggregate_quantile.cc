@@ -25,6 +25,7 @@
 #include "arrow/compute/registry_internal.h"
 #include "arrow/stl_allocator.h"
 #include "arrow/util/logging_internal.h"
+#include "arrow/util/unreachable.h"
 
 namespace arrow {
 namespace compute {
@@ -255,7 +256,7 @@ struct SortQuantiler {
     } else if (interpolation == QuantileOptions::MIDPOINT) {
       return std::midpoint(lower_value, higher_value);
     } else {
-      DCHECK(false);
+      Unreachable();
       return NAN;
     }
   }
@@ -414,7 +415,7 @@ struct CountQuantiler {
     } else if (interpolation == QuantileOptions::MIDPOINT) {
       return std::midpoint(lower_value, higher_value);
     } else {
-      DCHECK(false);
+      Unreachable();
       return NAN;
     }
   }
