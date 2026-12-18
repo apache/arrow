@@ -1589,6 +1589,9 @@ cdef class Buffer(_Weakrefable):
             self.buffer.get().size())
 
     def __getbuffer__(self, cp.Py_buffer* buffer, int flags):
+        self._fill_buffer(buffer, flags)
+
+    cdef int _fill_buffer(self, cp.Py_buffer* buffer, int flags) except -1:
         self._assert_cpu()
 
         if self.buffer.get().is_mutable():
@@ -1612,6 +1615,7 @@ cdef class Buffer(_Weakrefable):
         buffer.shape = self.shape
         buffer.strides = self.strides
         buffer.suboffsets = NULL
+        return 0
 
 
 cdef class ResizableBuffer(Buffer):
@@ -1619,8 +1623,20 @@ cdef class ResizableBuffer(Buffer):
     A base class for buffers that can be resized.
     """
 
+    def __cinit__(self):
+        self.exports = 0
+
     cdef void init_rz(self, const shared_ptr[CResizableBuffer]& buffer):
         self.init(<shared_ptr[CBuffer]> buffer)
+
+    def __getbuffer__(self, cp.Py_buffer* buffer, int flags):
+        with self.lock:
+            self._fill_buffer(buffer, flags)
+            self.exports += 1
+
+    def __releasebuffer__(self, cp.Py_buffer* buffer):
+        with self.lock:
+            self.exports -= 1
 
     def resize(self, int64_t new_size, shrink_to_fit=False):
         """
@@ -1634,11 +1650,28 @@ cdef class ResizableBuffer(Buffer):
             If this is true, the buffer is shrunk when new_size is less
             than the current size.
             If this is false, the buffer is never shrunk.
+
+        Raises
+        ------
+        BufferError
+            If the buffer is exported through the buffer protocol, for
+            example by a memoryview or a NumPy array. This applies even
+            when no reallocation is needed.
         """
-        cdef c_bool c_shrink_to_fit = shrink_to_fit
-        with nogil:
-            check_status((<CResizableBuffer*> self.buffer.get())
-                         .Resize(new_size, c_shrink_to_fit))
+        cdef:
+            c_bool c_shrink_to_fit = shrink_to_fit
+            c_bool exported
+            CStatus status
+        # Exports and Resize() share the lock, so no export can see the
+        # old memory once it is reallocated.
+        with nogil, self.lock:
+            exported = self.exports > 0
+            if not exported:
+                status = (<CResizableBuffer*> self.buffer.get()).Resize(
+                    new_size, c_shrink_to_fit)
+        if exported:
+            raise BufferError("Cannot resize a buffer with active exports")
+        check_status(status)
 
 
 cdef shared_ptr[CResizableBuffer] _allocate_buffer(CMemoryPool* pool) except *:
