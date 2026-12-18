@@ -105,7 +105,10 @@ struct SourceNode : ExecNode, public TracedNode {
   static Result<ExecNode*> Make(ExecPlan* plan, std::vector<ExecNode*> inputs,
                                 const ExecNodeOptions& options) {
     RETURN_NOT_OK(ValidateExecNodeInputs(plan, inputs, 0, "SourceNode"));
-    const auto& source_options = checked_cast<const SourceNodeOptions&>(options);
+    ARROW_ASSIGN_OR_RAISE(
+        const auto* source_options_ptr,
+        ValidateExecNodeOptions<SourceNodeOptions>(options, "SourceNode"));
+    const auto& source_options = *source_options_ptr;
     return plan->EmplaceNode<SourceNode>(plan, source_options.output_schema,
                                          source_options.generator,
                                          source_options.ordering);
@@ -308,7 +311,10 @@ struct TableSourceNode : public SourceNode {
   static Result<ExecNode*> Make(ExecPlan* plan, std::vector<ExecNode*> inputs,
                                 const ExecNodeOptions& options) {
     RETURN_NOT_OK(ValidateExecNodeInputs(plan, inputs, 0, "TableSourceNode"));
-    const auto& table_options = checked_cast<const TableSourceNodeOptions&>(options);
+    ARROW_ASSIGN_OR_RAISE(
+        const auto* table_options_ptr,
+        ValidateExecNodeOptions<TableSourceNodeOptions>(options, "TableSourceNode"));
+    const auto& table_options = *table_options_ptr;
     const auto& table = table_options.table;
     const int64_t batch_size = table_options.max_batch_size;
 
@@ -377,7 +383,9 @@ struct SchemaSourceNode : public SourceNode {
   static Result<ExecNode*> Make(ExecPlan* plan, std::vector<ExecNode*> inputs,
                                 const ExecNodeOptions& options) {
     RETURN_NOT_OK(ValidateExecNodeInputs(plan, inputs, 0, This::kKindName));
-    const auto& cast_options = checked_cast<const Options&>(options);
+    ARROW_ASSIGN_OR_RAISE(const auto* cast_options_ptr,
+                          ValidateExecNodeOptions<Options>(options, This::kKindName));
+    const auto& cast_options = *cast_options_ptr;
     auto& it_maker = cast_options.it_maker;
     auto& schema = cast_options.schema;
     auto io_executor = cast_options.io_executor;
@@ -413,8 +421,10 @@ struct RecordBatchReaderSourceNode : public SourceNode {
   static Result<ExecNode*> Make(ExecPlan* plan, std::vector<ExecNode*> inputs,
                                 const ExecNodeOptions& options) {
     RETURN_NOT_OK(ValidateExecNodeInputs(plan, inputs, 0, kKindName));
-    const auto& cast_options =
-        checked_cast<const RecordBatchReaderSourceNodeOptions&>(options);
+    ARROW_ASSIGN_OR_RAISE(
+        const auto* cast_options_ptr,
+        ValidateExecNodeOptions<RecordBatchReaderSourceNodeOptions>(options, kKindName));
+    const auto& cast_options = *cast_options_ptr;
     auto& reader = cast_options.reader;
     auto io_executor = cast_options.io_executor;
 
