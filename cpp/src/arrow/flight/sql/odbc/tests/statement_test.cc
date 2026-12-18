@@ -2459,21 +2459,26 @@ TEST_F(StatementBlockingServerTest, TestSQLCancelDuringFetch) {
   std::atomic<bool> fetch_started{false};
   std::atomic<SQLRETURN> final_rc{SQL_SUCCESS};
   std::string captured_error_state;
-  // `cancel_mutex` protects the actual fetch error from a late `SQLCancel()` call.
-  // It remains locked while the code updates `stop_cancelling` and reads the
-  // diagnostic state. This prevents `SQLCancel()` from running between the return of
-  //`SQLFetch()` and the diagnostic capture by `GetOdbcErrorState()`.
-  std::mutex cancel_mutex;
-  bool stop_cancelling = false;
+  // Any ODBC call on `stmt` after SQLFetch() returns, SQLCancel() included, clears
+  // the statement's diagnostic records (the Windows Driver Manager does this), so no
+  // SQLCancel() may follow the fetch's return. The server withholds the row until
+  // released, so SQLFetch() only returns once a SQLCancel() has interrupted it; the
+  // fetch thread signals that return through `fetch_returned`.
+  std::mutex fetch_mutex;
+  std::condition_variable fetch_cv;
+  bool fetch_returned = false;
   std::thread fetch_thread([&]() {
     fetch_started = true;
     SQLRETURN rc = SQLFetch(stmt);
     final_rc = rc;
-    std::lock_guard<std::mutex> lock(cancel_mutex);
-    stop_cancelling = true;
     if (rc != SQL_SUCCESS) {
       captured_error_state = GetOdbcErrorState(SQL_HANDLE_STMT, stmt);
     }
+    {
+      std::lock_guard<std::mutex> lock(fetch_mutex);
+      fetch_returned = true;
+    }
+    fetch_cv.notify_all();
   });
   // Guarantee the fetch thread is always released and joined, even on an ASSERT
   // failure below.
@@ -2495,9 +2500,9 @@ TEST_F(StatementBlockingServerTest, TestSQLCancelDuringFetch) {
     std::this_thread::yield();
   }
 
-  // If `SQLCancel()` cannot wake the blocked producer, the test may hang while
-  // holding `cancel_mutex`. The watchdog prevents this by failing after the timeout
-  // and releasing the fetch so cleanup can continue.
+  // If `SQLCancel()` cannot wake the blocked producer, the fetch never returns. The
+  // watchdog fails the test after the timeout and releases the fetch so cleanup can
+  // continue.
   std::mutex watchdog_mutex;
   std::condition_variable watchdog_cv;
   bool cancel_loop_done = false;
@@ -2514,18 +2519,17 @@ TEST_F(StatementBlockingServerTest, TestSQLCancelDuringFetch) {
     ~JoinWatchdogOnExit() { t.join(); }
   } join_watchdog_on_exit{watchdog_thread};
 
-  // `fetch_in_progress_` may not be set yet, so retry until `SQLCancel()`
-  // interrupts the fetch. Each attempt holds `cancel_mutex`, keeping it
-  // synchronized with the fetch thread’s diagnostic capture above.
-  for (int attempt = 0; attempt < 10000; ++attempt) {
-    {
-      std::lock_guard<std::mutex> lock(cancel_mutex);
-      if (stop_cancelling) {
-        break;
-      }
-      ASSERT_EQ(SQL_SUCCESS, SQLCancel(stmt));
+  // A `SQLCancel()` that runs before the driver marks the fetch in progress has no
+  // effect, and the fetch stays blocked. After each attempt, wait for the fetch to
+  // return and only cancel again if it has not, so that no `SQLCancel()` runs after
+  // `SQLFetch()` returns.
+  for (int attempt = 0; attempt < 10; ++attempt) {
+    ASSERT_EQ(SQL_SUCCESS, SQLCancel(stmt));
+    std::unique_lock<std::mutex> lock(fetch_mutex);
+    if (fetch_cv.wait_for(lock, std::chrono::seconds(1),
+                          [&] { return fetch_returned; })) {
+      break;
     }
-    std::this_thread::yield();
   }
 
   {
