@@ -372,6 +372,7 @@ class FileSerializer : public ParquetFileWriter::Contents {
       }
       row_group_writer_.reset();
       row_group_serializer_ = nullptr;
+      previous_row_group_writer_.reset();
 
       // Per the Parquet spec, Bloom filter data can be stored either:
       // 1) After all row groups (before page indexes), or
@@ -426,11 +427,11 @@ class FileSerializer : public ParquetFileWriter::Contents {
     // Cleared once the next row group writer is created
     row_group_failed_ = true;
     if (row_group_writer_) {
-      // Release the writer before its metadata builder is replaced below, even if
-      // closing it fails, and count its rows only if it closes
-      auto row_group_writer = std::move(row_group_writer_);
+      // Stop using the writer as the current one before its metadata builder is
+      // replaced below, even if closing it fails, and count its rows only if it closes
+      previous_row_group_writer_ = std::move(row_group_writer_);
       row_group_serializer_ = nullptr;
-      row_group_writer->Close();
+      previous_row_group_writer_->Close();
       num_rows_ += num_rows;
     }
     num_row_groups_++;
@@ -447,6 +448,7 @@ class FileSerializer : public ParquetFileWriter::Contents {
         content_defined_chunkers_);
     RowGroupSerializer* row_group_serializer = contents.get();
     row_group_writer_ = std::make_unique<RowGroupWriter>(std::move(contents));
+    previous_row_group_writer_.reset();
     row_group_serializer_ = row_group_serializer;
     row_group_failed_ = false;
     return row_group_writer_.get();
@@ -563,6 +565,9 @@ class FileSerializer : public ParquetFileWriter::Contents {
   std::unique_ptr<RowGroupWriter> row_group_writer_;
   // The contents of row_group_writer_
   RowGroupSerializer* row_group_serializer_ = nullptr;
+  // The row group writer that AppendRowGroup() closes. It stays allocated until the next
+  // one is created, or until Close() if that fails, because callers may still hold it.
+  std::unique_ptr<RowGroupWriter> previous_row_group_writer_;
   bool row_group_failed_ = false;
   std::unique_ptr<PageIndexBuilder> page_index_builder_;
   std::unique_ptr<InternalFileEncryptor> file_encryptor_;

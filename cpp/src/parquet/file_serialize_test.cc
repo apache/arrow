@@ -545,6 +545,61 @@ TEST(TestBufferedRowGroupWriter, FailedCloseStopsAppends) {
   }
 }
 
+TEST(TestBufferedRowGroupWriter, FailedAppendKeepsPreviousWriter) {
+  // GH-56244: after a failed AppendRowGroup() or AppendBufferedRowGroup(), the writer of
+  // the previous row group stays allocated until the file writer closes, so closing it
+  // again does nothing
+  schema::NodeVector fields;
+  fields.push_back(
+      PrimitiveNode::Make("col", parquet::Repetition::REQUIRED, parquet::Type::INT32));
+  auto schema = std::static_pointer_cast<GroupNode>(
+      GroupNode::Make("schema", Repetition::REQUIRED, fields));
+  constexpr int kNumRows = 10;
+  const std::vector<int32_t> values(kNumRows, 42);
+
+  // Both calls can fail while closing the previous row group. Once it is closed, only
+  // AppendBufferedRowGroup() allocates from the pool, for the next column writers.
+  for (const auto& [buffered, close_first] :
+       {std::pair{false, false}, std::pair{true, false}, std::pair{true, true}}) {
+    SCOPED_TRACE(std::string(buffered ? "AppendBufferedRowGroup" : "AppendRowGroup") +
+                 (close_first ? " after closing the row group" : ""));
+    FailingMemoryPool pool;
+    // Dictionary encoding uses a memo table, whose allocation failures GH-56242 covers
+    auto writer_props =
+        WriterProperties::Builder().memory_pool(&pool)->disable_dictionary()->build();
+    for (int64_t allocations = 0;; ++allocations) {
+      SCOPED_TRACE("allocations = " + std::to_string(allocations));
+      auto file_writer =
+          ParquetFileWriter::Open(CreateOutputStream(), schema, writer_props);
+      RowGroupWriter* rg_writer = file_writer->AppendBufferedRowGroup();
+      static_cast<Int32Writer*>(rg_writer->column(0))
+          ->WriteBatch(kNumRows, nullptr, nullptr, values.data());
+      if (close_first) {
+        rg_writer->Close();
+      }
+      pool.FailAfter(allocations);
+      ::arrow::Status status;
+      try {
+        if (buffered) {
+          file_writer->AppendBufferedRowGroup();
+        } else {
+          file_writer->AppendRowGroup();
+        }
+      } catch (const ParquetStatusException& e) {
+        status = e.status();
+      }
+      if (!pool.failed()) {
+        ASSERT_TRUE(status.ok()) << status.ToString();
+        // The earlier iterations failed an allocation in the append
+        ASSERT_GT(allocations, 0);
+        break;
+      }
+      ASSERT_TRUE(status.IsOutOfMemory()) << status.ToString();
+      ASSERT_NO_THROW(rg_writer->Close());
+    }
+  }
+}
+
 TEST(ParquetRoundtrip, AllNulls) {
   auto primitive_node =
       PrimitiveNode::Make("nulls", Repetition::OPTIONAL, nullptr, Type::INT32);
