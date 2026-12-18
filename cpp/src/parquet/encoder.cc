@@ -71,27 +71,6 @@ template <typename T>
 using ArrowPoolVector = std::vector<T, ::arrow::stl::allocator<T>>;
 
 namespace parquet {
-
-void AlpOptions::Validate() const {
-  if (vector_size < 8 || vector_size > 32768 ||
-      !::arrow::bit_util::HasSingleBit(static_cast<uint32_t>(vector_size))) {
-    throw ParquetException("ALP vector size must be a power of two in [8, 32768]");
-  }
-}
-
-void EncodingOptions::Validate() const {
-  for (const auto& [encoding, value] : options) {
-    switch (encoding) {
-      case Encoding::ALP:
-        Get<AlpOptions>(encoding).Validate();
-        break;
-      default:
-        throw ParquetException("Encoding options are not supported for encoding ",
-                               EncodingToString(encoding));
-    }
-  }
-}
-
 namespace {
 
 // The Parquet spec isn't very clear whether ByteArray lengths are signed or
@@ -1033,13 +1012,10 @@ class AlpEncoder : public EncoderImpl, virtual public TypedEncoder<DType> {
   int64_t EstimatedDataEncodedSize() override { return sink_.length(); }
 
   std::shared_ptr<Buffer> FlushValues() override {
-    const int64_t num_elements = sink_.length() / static_cast<int64_t>(sizeof(T));
-    const std::span<const T> input{reinterpret_cast<const T*>(sink_.data()),
-                                   static_cast<size_t>(num_elements)};
-
+    const auto input = sink_.span_as<T>();
     PARQUET_ASSIGN_OR_THROW(
         int64_t max_comp_size,
-        Codec::GetMaxCompressedSize(num_elements, alp_options_.vector_size));
+        Codec::GetMaxCompressedSize(input.size(), alp_options_.vector_size));
     PARQUET_ASSIGN_OR_THROW(
         auto compressed_buffer,
         ::arrow::AllocateResizableBuffer(max_comp_size, this->memory_pool()));
