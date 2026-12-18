@@ -56,7 +56,7 @@
   catch (const ::parquet::ParquetException& e) {       \
     return ::arrow::Status::IOError(e.what());         \
   }                                                    \
-  catch (const std::bad_alloc& e) {                    \
+  catch (const ::std::bad_alloc& e) {                  \
     return ::arrow::Status::OutOfMemory(e.what());     \
   }
 

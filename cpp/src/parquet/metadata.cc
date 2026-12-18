@@ -1709,6 +1709,9 @@ class ColumnChunkMetaDataBuilder::ColumnChunkMetaDataBuilderImpl {
               const std::map<Encoding::type, int32_t>& dict_encoding_stats,
               const std::map<Encoding::type, int32_t>& data_encoding_stats,
               const std::shared_ptr<Encryptor>& encryptor) {
+    // Marked as present only at the end, so that a failure leaves no unredacted metadata
+    // of an encrypted column in a plaintext footer
+    column_chunk_->__isset.meta_data = false;
     if (dictionary_page_offset > 0) {
       column_chunk_->meta_data.__set_dictionary_page_offset(dictionary_page_offset);
     }
@@ -1819,8 +1822,6 @@ class ColumnChunkMetaDataBuilder::ColumnChunkMetaDataBuilderImpl {
         }
       }
     }
-    // Set last, so that a failure above leaves no unredacted metadata of an encrypted
-    // column in a plaintext footer
     column_chunk_->__isset.meta_data = has_meta_data;
   }
 

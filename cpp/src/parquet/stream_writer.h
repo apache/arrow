@@ -178,11 +178,12 @@ class PARQUET_EXPORT StreamWriter {
 
   /// \brief Terminate the current row and advance to next one.
   /// \throws ParquetException if all columns in the row were not
-  /// written or skipped.
+  /// written or skipped, or if a previous EndRowGroup() failed.
   void EndRow();
 
   /// \brief Terminate the current row group and create new one.
-  /// If closing the row group or creating the next one fails, later writes throw.
+  /// If closing the row group or creating the next one fails, later writes, EndRow()
+  /// and EndRowGroup() calls throw.
   void EndRowGroup();
 
  protected:

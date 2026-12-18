@@ -285,9 +285,8 @@ void StreamWriter::SkipOptionalColumn() {
 }
 
 void StreamWriter::EndRow() {
-  if (!file_writer_) {
-    throw ParquetException("StreamWriter not initialized");
-  }
+  // Throws if the StreamWriter is not initialized or a previous EndRowGroup() failed
+  row_group_writer();
   if (static_cast<std::size_t>(column_index_) < nodes_.size()) {
     throw ParquetException("Cannot end row with " + std::to_string(column_index_) +
                            " of " + std::to_string(nodes_.size()) + " columns written");
@@ -307,11 +306,8 @@ void StreamWriter::EndRow() {
 }
 
 void StreamWriter::EndRowGroup() {
-  if (!file_writer_) {
-    throw ParquetException("StreamWriter not initialized");
-  }
   // Avoid creating empty row groups.
-  if (row_group_writer_ && row_group_writer_->num_rows() > 0) {
+  if (row_group_writer()->num_rows() > 0) {
     // The row group can't be written to once closing it starts, and
     // AppendBufferedRowGroup() invalidates its writer even if it throws
     row_group_writer_.release()->Close();

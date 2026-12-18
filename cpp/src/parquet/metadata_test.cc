@@ -603,25 +603,33 @@ TEST(Metadata, EncryptionFailureLeavesNoUnredactedMetadata) {
           ->build();
   auto file_metadata = FileMetaDataBuilder::Make(&schema, properties);
   auto column_metadata = file_metadata->AppendRowGroup()->NextColumnChunk();
+  const auto* column_chunk =
+      static_cast<const format::ColumnChunk*>(column_metadata->contents());
   EncodedStatistics statistics;
   statistics.set_min("min").set_max("max");
-  column_metadata->SetStatistics(statistics);
 
-  // Encrypting with a key whose length differs from the cipher's fails
   auto aes_encryptor = encryption::AesEncryptor::Make(ParquetCipher::AES_GCM_V1,
-                                                      /*key_len=*/32, /*metadata=*/true);
-  auto encryptor =
-      std::make_shared<Encryptor>(aes_encryptor.get(), key, /*file_aad=*/"",
-                                  /*aad=*/"", ::arrow::default_memory_pool());
-  EXPECT_THROW(column_metadata->Finish(
-                   /*num_values=*/1, /*dictionary_page_offset=*/0,
-                   /*index_page_offset=*/-1, /*data_page_offset=*/4,
-                   /*compressed_size=*/10, /*uncompressed_size=*/10,
-                   /*has_dictionary=*/false, /*dictionary_fallback=*/false,
-                   /*dict_encoding_stats_=*/{}, /*data_encoding_stats_=*/{}, encryptor),
-               ParquetException);
-  EXPECT_FALSE(static_cast<const format::ColumnChunk*>(column_metadata->contents())
-                   ->__isset.meta_data);
+                                                      /*key_len=*/16, /*metadata=*/true);
+  // Encrypting with a key whose length differs from the cipher's fails
+  auto failing_aes_encryptor = encryption::AesEncryptor::Make(
+      ParquetCipher::AES_GCM_V1, /*key_len=*/32, /*metadata=*/true);
+  auto finish = [&](encryption::AesEncryptor* aes) {
+    column_metadata->SetStatistics(statistics);
+    column_metadata->Finish(
+        /*num_values=*/1, /*dictionary_page_offset=*/0, /*index_page_offset=*/-1,
+        /*data_page_offset=*/4, /*compressed_size=*/10, /*uncompressed_size=*/10,
+        /*has_dictionary=*/false, /*dictionary_fallback=*/false,
+        /*dict_encoding_stats_=*/{}, /*data_encoding_stats_=*/{},
+        std::make_shared<Encryptor>(aes, key, /*file_aad=*/"", /*aad=*/"",
+                                    ::arrow::default_memory_pool()));
+  };
+  EXPECT_THROW(finish(failing_aes_encryptor.get()), ParquetException);
+  EXPECT_FALSE(column_chunk->__isset.meta_data);
+  // Also when an earlier Finish() marked the metadata as present
+  finish(aes_encryptor.get());
+  ASSERT_TRUE(column_chunk->__isset.meta_data);
+  EXPECT_THROW(finish(failing_aes_encryptor.get()), ParquetException);
+  EXPECT_FALSE(column_chunk->__isset.meta_data);
 }
 #endif
 
