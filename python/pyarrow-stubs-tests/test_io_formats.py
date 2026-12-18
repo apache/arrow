@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, BinaryIO
 import pytest
 import pyarrow as pa
 import pyarrow._feather as _feather
+import pyarrow._json as _json
 import pyarrow.csv as csv
 import pyarrow.feather as feather
 import pyarrow.fs as fs
@@ -262,6 +263,16 @@ def test_csv_and_json() -> None:
 
     jtable = pa_json.read_json(pa.py_buffer(b'{"a": 1}\n{"a": 2}\n'))
     check(assert_type(jtable, pa.Table), pa.Table)
+
+    # The readers also take a NativeFile
+    check(assert_type(csv.read_csv(pa.BufferReader(b"a,b\n1,2\n")), pa.Table),
+          pa.Table)
+    check(assert_type(csv.open_csv(pa.BufferReader(b"a,b\n1,2\n")),
+                      csv.CSVStreamingReader), csv.CSVStreamingReader)
+    check(assert_type(pa_json.read_json(pa.BufferReader(b'{"a": 1}\n')), pa.Table),
+          pa.Table)
+    check(assert_type(pa_json.open_json(pa.BufferReader(b'{"a": 1}\n')),
+                      _json.JSONStreamingReader), _json.JSONStreamingReader)
 
     json_parse_opts = pa_json.ParseOptions()
     check(assert_type(json_parse_opts.explicit_schema, pa.Schema | None), type(None))
