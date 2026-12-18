@@ -50,6 +50,7 @@ test_that("union", {
   compare_dplyr_binding(
     .input |>
       dplyr::union(example_data) |>
+      arrange(int) |>
       collect(),
     example_data
   )
