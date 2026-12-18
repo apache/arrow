@@ -50,7 +50,7 @@ The order of application is as follows:
 
 \code{CsvParseOptions$create()} takes the following arguments:
 \itemize{
-\item \code{delimiter} Field delimiting character (default \code{","})
+\item \code{delimiter} Non-empty field delimiter string (default \code{","})
 \item \code{quoting} Logical: are strings quoted? (default \code{TRUE})
 \item \code{quote_char} Quoting character, if \code{quoting} is \code{TRUE} (default \code{'"'})
 \item \code{double_quote} Logical: are quotes inside values double-quoted? (default \code{TRUE})

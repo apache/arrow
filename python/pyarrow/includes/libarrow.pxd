@@ -2067,7 +2067,7 @@ cdef extern from "arrow/csv/api.h" namespace "arrow::csv" nogil:
         CQuotingStyle_None "arrow::csv::QuotingStyle::None"
 
     cdef cppclass CCSVParseOptions" arrow::csv::ParseOptions":
-        unsigned char delimiter
+        c_string delimiter_string
         c_bool quoting
         unsigned char quote_char
         c_bool double_quote

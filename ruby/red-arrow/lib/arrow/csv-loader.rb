@@ -30,8 +30,14 @@ module Arrow
     def initialize(path_or_data, **options)
       @path_or_data = path_or_data
       @options = options
-      if @options.key?(:delimiter)
-        @options[:col_sep] = @options.delete(:delimiter)
+      # Both readers use :col_sep. Apply aliases in increasing order of priority.
+      [:delimiter, :delimiter_string].each do |key|
+        if @options.key?(key)
+          @options[:col_sep] = @options.delete(key)
+        end
+      end
+      if @options[:col_sep].nil? || @options[:col_sep] == ""
+        @options.delete(:col_sep)
       end
       @compression = @options.delete(:compression)
     end
@@ -117,7 +123,7 @@ module Arrow
         when :encoding
           # process encoding on opening input
         when :col_sep
-          options.delimiter = value
+          options.delimiter_string = value
         else
           setter = "#{key}="
           if options.respond_to?(setter)

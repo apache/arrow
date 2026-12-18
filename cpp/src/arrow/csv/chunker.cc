@@ -48,7 +48,9 @@ class Lexer {
   };
 
   explicit Lexer(const ParseOptions& options)
-      : options_(options), bulk_filter_(options_) {
+      : options_(options),
+        bulk_filter_(options_),
+        delimiter_first_byte_(internal::GetDelimiter(options).front()) {
     DCHECK_EQ(SpecializedOptions::quoting, options_.quoting);
     DCHECK_EQ(SpecializedOptions::escaping, options_.escaping);
     if constexpr (SpecializedOptions::multi_delimiter) {
@@ -186,7 +188,7 @@ class Lexer {
         if (ARROW_PREDICT_FALSE(delimiter_matcher_->Consume(c))) {
           goto FieldStart;
         }
-      } else if (ARROW_PREDICT_FALSE(c == options_.delimiter)) {
+      } else if (ARROW_PREDICT_FALSE(c == delimiter_first_byte_)) {
         goto FieldStart;
       }
     }
@@ -286,6 +288,7 @@ class Lexer {
 
   const ParseOptions& options_;
   const BulkFilterType bulk_filter_;
+  const char delimiter_first_byte_;
   State state_ = FIELD_START;
 
   std::optional<internal::StreamingDelimiterMatcher> delimiter_matcher_;
@@ -409,18 +412,13 @@ std::unique_ptr<Chunker> MakeChunker(const ParseOptions& options) {
   } else {
     // Unlike the parser, the chunker only needs delimiters to identify field starts
     // for quote recognition.  Without quoting, delimiters cannot affect line boundaries.
-    auto lexing_options = options;
-    if (lexing_options.delimiter_string.size() == 1) {
-      lexing_options.delimiter = lexing_options.delimiter_string.front();
-    }
     const bool multi_delimiter = options.quoting && options.delimiter_string.size() > 1;
     delimiter = internal::DispatchBool(
         [&]<bool Quoting, bool Escaping, bool MultiDelimiter>()
             -> std::shared_ptr<BoundaryFinder> {
           using SpecializedOptions =
               internal::SpecializedOptions<Quoting, Escaping, MultiDelimiter>;
-          return std::make_shared<LexingBoundaryFinder<SpecializedOptions>>(
-              std::move(lexing_options));
+          return std::make_shared<LexingBoundaryFinder<SpecializedOptions>>(options);
         },
         options.quoting, options.escaping, multi_delimiter);
   }
