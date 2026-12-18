@@ -559,9 +559,7 @@ cdef class ChunkedArray(_PandasConvertible):
                     "If using `np.array(obj, copy=False)` replace it with "
                     "`np.asarray(obj)` to allow a copy when needed"
                 )
-            if dtype is not None and np.dtype(dtype) != values.dtype:
-                raise ValueError("Unable to avoid a copy while converting the dtype")
-            return values
+            return np.array(values, dtype=dtype, copy=False)
         values = self.to_numpy()
         if copy is True and not values.flags.writeable:
             return np.array(values, dtype=dtype, copy=True)
