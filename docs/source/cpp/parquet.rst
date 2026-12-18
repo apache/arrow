@@ -128,14 +128,7 @@ The result includes the header of each selected data page.
 Row selection omits wholly unselected row groups. Within a partially selected
 row group, each projected leaf column uses its Parquet ``OffsetIndex``, when
 available, to locate the data pages containing selected logical rows.
-The reader retains the original page ordinals for each indexed column.
-Pre-buffering and decoding share this filtered offset index. Pre-buffering
-also includes any dictionary prefix. The selection logic is shared with
-``ScanRanges``. Each decoder uses the original page boundaries to skip
-logical rows between retained pages and decodes partial pages.
-An indexed list page ends on a record boundary, so returning its last record
-does not require reading the next page. Pre-buffering can
-coalesce nearby byte ranges according to the configured cache options. Columns
+Pre-buffering can coalesce nearby ranges according to the cache options. Columns
 without a usable offset index use sequential record skipping.
 Selected batches omit column-chunk statistics because the batch can
 contain only part of the chunk. Row selection is available through the

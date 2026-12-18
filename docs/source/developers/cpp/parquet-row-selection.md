@@ -306,64 +306,6 @@ For a comparison with Java, check whether the build includes the
 Two implementations can agree on all page ranges and return different
 records. Compare values with a full read as an independent reference.
 
-Earlier work on the row interval API includes Gang Wu's
-[Arrow #45234](https://github.com/apache/arrow/pull/45234) and Samuel
-Wein's [Arrow #48635](https://github.com/apache/arrow/pull/48635).
-[Arrow #39393](https://github.com/apache/arrow/pull/39393) explores
-page pruning in the reader. [Paimon C++ #167](https://github.com/apache/paimon-cpp/pull/167)
-illustrates seeking to selected pages, preserving the dictionary prefix
-and checking the byte ranges requested from the file.
-
-## Verifying the implementation
-
-Start with the [C++ build prerequisites](building.rst) and the Arrow
-and Parquet test data submodules. From the repository root, choose an
-unused build directory. These commands use a single-configuration Ninja
-build and enable encryption coverage.
-
-```bash
-export ARROW_TEST_DATA="$PWD/testing/data"
-export PARQUET_TEST_DATA="$PWD/cpp/submodules/parquet-testing/data"
-build=cpp/build-row-selection
-cmake -S cpp -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-  -DARROW_PARQUET=ON -DARROW_COMPUTE=ON -DARROW_BUILD_TESTS=ON \
-  -DPARQUET_REQUIRE_ENCRYPTION=ON
-cmake --build "$build" --target parquet-arrow-row-selection-test \
-  parquet-reader-test parquet-internals-test parquet-arrow-reader-writer-test
-ctest --test-dir "$build" --output-on-failure \
-  -R '^parquet-(arrow-row-selection|reader|internals|arrow-reader-writer)-test$'
-```
-
-The following tests in `cpp/src/parquet/arrow/row_selection_test.cc`
-exercise different failure modes.
-
-| Question | Test |
-| --- | --- |
-| Does a repeated visit keep its own order and share index access? | `SelectionFollowsRowGroupOrder`, `ReadsOffsetIndexOncePerPhysicalRowGroup` |
-| Can the leaf readers stay synchronized across different page boundaries? | `LargeNestedRecordsAcrossPages`, `AlignsIndexedAndUnindexedColumns` |
-| Do reads avoid the pruned page bytes when gaps cannot be merged? | `OffsetIndexSkipsUnselectedPageBytes` |
-| Are the original page ordinals used for decryption? | `EncryptedPages` |
-| Which batches are observable before end of stream or error? | `EndOfScanMatchesParquetRsAuto`, `AutoConsumesSelectorsAcrossRowGroups` |
-
-The tests `ReplacePartiallyReadPageReader` and
-`ReplacePartiallyReadRepeatedPageReader` in
-`cpp/src/parquet/column_reader_test.cc` check decoder reuse.
-
-To inspect the byte counts with the default cache settings, run the
-following from the same shell.
-
-```bash
-"$build/debug/parquet-arrow-row-selection-test" \
-  --gtest_filter=RowSelectionReader.SparseSelectionReadBytes \
-  --gtest_output="xml:$build/row-selection-io.xml"
-grep '_read_bytes' "$build/row-selection-io.xml"
-```
-
-This test selects rows 5000 and 60000 from 65,536 integers in a single
-group with 16 pages. It counts the bytes requested through the file
-interface after opening the file. The count includes index reads and
-excludes opening the footer. Compare sparse and full reads **within**
-each file, then repeat without an offset index. Different metadata
-layouts, compression, page sizes and cache settings can change the
-counts. These measurements do not establish remote latency or the
-number of bytes transferred by a storage service.
+The tests in `cpp/src/parquet/arrow/row_selection_test.cc` check selected
+rows and file reads. The tests in `cpp/src/parquet/column_reader_test.cc`
+check decoder reuse.

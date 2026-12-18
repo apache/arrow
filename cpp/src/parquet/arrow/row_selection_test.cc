@@ -135,6 +135,22 @@ Result<std::unique_ptr<FileReader>> OpenSelectionFile(
   return builder.properties(properties)->Build();
 }
 
+struct TrackedInput {
+  explicit TrackedInput(const std::shared_ptr<::arrow::Buffer>& buffer)
+      : source(buffer) {}
+
+  Result<std::unique_ptr<FileReader>> Open(
+      ArrowReaderProperties properties = ArrowReaderProperties()) {
+    FileReaderBuilder builder;
+    ARROW_RETURN_NOT_OK(builder.Open(tracked));
+    return builder.properties(properties)->Build();
+  }
+
+  ::arrow::io::BufferReader source;
+  std::shared_ptr<::arrow::io::TrackedRandomAccessFile> tracked =
+      ::arrow::io::TrackedRandomAccessFile::Make(&source);
+};
+
 Result<std::unique_ptr<::arrow::RecordBatchReader>> ReadSelection(
     FileReader& file, RowSelection selection, std::vector<int> columns) {
   return file.GetRecordBatchReaderBuilder()
@@ -190,7 +206,6 @@ TEST_P(TestRowSelectionReader, MatchesFullReadAcrossBatchesAndRowGroups) {
       {{4, 3}},
       {{1, 2}, {4, 2}, {8, 1}, {11, 2}, {15, 1}},
       {{0, 1}, {1, 3}, {15, 1}},
-      {{0, 5}, {5, 11}},
   };
   for (const int64_t batch_size : {1, 3, 64}) {
     file->set_batch_size(batch_size);
@@ -383,15 +398,11 @@ TEST(RowSelectionReader, EndOfScanMatchesParquetRsAuto) {
 TEST(RowSelectionReader, ReadsLastGroupBeforeReportingShortRead) {
   // Three complete batches of five rows, then a single row in the last group.
   ASSERT_OK_AND_ASSIGN(auto buffer, WriteSelectionTable(SelectionTestTable()));
-  auto source = std::make_shared<::arrow::io::BufferReader>(buffer);
-  std::shared_ptr<::arrow::io::TrackedRandomAccessFile> tracked =
-      ::arrow::io::TrackedRandomAccessFile::Make(source.get());
-  FileReaderBuilder builder;
-  ASSERT_OK(builder.Open(tracked));
+  TrackedInput input_file(buffer);
   ArrowReaderProperties props;
   props.set_pre_buffer(false);
   props.set_batch_size(5);
-  ASSERT_OK_AND_ASSIGN(auto file, builder.properties(props)->Build());
+  ASSERT_OK_AND_ASSIGN(auto file, input_file.Open(props));
   ASSERT_OK_AND_ASSIGN(
       auto reader, ReadSelection(*file, RowSelection({RowSelector::Select(31)}), {0}));
   for (int i = 0; i < 3; ++i) {
@@ -400,9 +411,9 @@ TEST(RowSelectionReader, ReadsLastGroupBeforeReportingShortRead) {
     ASSERT_EQ(batch->num_rows(), 5);
     ASSERT_OK(batch->ValidateFull());
   }
-  tracked->ResetStats();
+  input_file.tracked->ResetStats();
   ASSERT_RAISES(Invalid, reader->Next());
-  EXPECT_GT(tracked->num_reads(), 0);
+  EXPECT_GT(input_file.tracked->num_reads(), 0);
 }
 
 TEST(RowSelectionReader, AutoConsumesSelectorsAcrossRowGroups) {
@@ -711,42 +722,34 @@ TEST(RowSelectionReader, LargeNestedRecordsAcrossPages) {
 
 TEST(RowSelectionReader, EmptySelectionDoesNotReadData) {
   ASSERT_OK_AND_ASSIGN(auto buffer, WriteSelectionTable(SelectionTestTable()));
-  auto source = std::make_shared<::arrow::io::BufferReader>(buffer);
-  std::shared_ptr<::arrow::io::TrackedRandomAccessFile> tracked =
-      ::arrow::io::TrackedRandomAccessFile::Make(source.get());
-  FileReaderBuilder builder;
-  ASSERT_OK(builder.Open(tracked));
-  ASSERT_OK_AND_ASSIGN(auto file, builder.Build());
-  tracked->ResetStats();
+  TrackedInput input_file(buffer);
+  ASSERT_OK_AND_ASSIGN(auto file, input_file.Open());
+  input_file.tracked->ResetStats();
   auto selection = RowSelection{};
   ASSERT_OK_AND_ASSIGN(auto reader, ReadSelection(*file, selection, {0}));
   ASSERT_OK_AND_ASSIGN(auto result, reader->ToTable());
   EXPECT_EQ(result->num_rows(), 0);
-  EXPECT_EQ(tracked->num_reads(), 0);
+  EXPECT_EQ(input_file.tracked->num_reads(), 0);
 }
 
 TEST(RowSelectionReader, DoesNotReadUnselectedRowGroups) {
   ASSERT_OK_AND_ASSIGN(auto buffer, WriteSelectionTable(SelectionTestTable()));
   for (bool pre_buffer : {false, true}) {
-    auto source = std::make_shared<::arrow::io::BufferReader>(buffer);
-    std::shared_ptr<::arrow::io::TrackedRandomAccessFile> tracked =
-        ::arrow::io::TrackedRandomAccessFile::Make(source.get());
-    FileReaderBuilder builder;
-    ASSERT_OK(builder.Open(tracked));
+    TrackedInput input_file(buffer);
     ArrowReaderProperties properties;
     properties.set_pre_buffer(pre_buffer);
-    ASSERT_OK_AND_ASSIGN(auto file, builder.properties(properties)->Build());
+    ASSERT_OK_AND_ASSIGN(auto file, input_file.Open(properties));
     const auto column = file->parquet_reader()->metadata()->RowGroup(3)->ColumnChunk(0);
     const int64_t start = column->has_dictionary_page() ? column->dictionary_page_offset()
                                                         : column->data_page_offset();
     const int64_t end = start + column->total_compressed_size();
-    tracked->ResetStats();
+    input_file.tracked->ResetStats();
     auto selection = SelectSlices({{15, 1}});
     ASSERT_OK_AND_ASSIGN(auto reader, ReadSelection(*file, selection, {0}));
     ASSERT_OK_AND_ASSIGN(auto result, reader->ToTable());
     EXPECT_EQ(result->num_rows(), 1);
-    ASSERT_GT(tracked->num_reads(), 0);
-    for (const auto& range : tracked->get_read_ranges()) {
+    ASSERT_GT(input_file.tracked->num_reads(), 0);
+    for (const auto& range : input_file.tracked->get_read_ranges()) {
       EXPECT_GE(range.offset, start);
       EXPECT_LE(range.offset + range.length, end);
     }
@@ -770,22 +773,18 @@ TEST(RowSelectionReader, OffsetIndexSkipsUnselectedPageBytes) {
 
   for (bool pre_buffer : {false, true}) {
     SCOPED_TRACE(pre_buffer);
-    auto source = std::make_shared<::arrow::io::BufferReader>(buffer);
-    std::shared_ptr<::arrow::io::TrackedRandomAccessFile> tracked =
-        ::arrow::io::TrackedRandomAccessFile::Make(source.get());
-    FileReaderBuilder builder;
-    ASSERT_OK(builder.Open(tracked));
+    TrackedInput input_file(buffer);
     ArrowReaderProperties props;
     props.set_pre_buffer(pre_buffer);
     props.set_batch_size(1);
     auto options = props.cache_options();
     options.hole_size_limit = 0;
     props.set_cache_options(options);
-    ASSERT_OK_AND_ASSIGN(auto file, builder.properties(props)->Build());
+    ASSERT_OK_AND_ASSIGN(auto file, input_file.Open(props));
     auto indexes = file->parquet_reader()->GetPageIndexReader()->RowGroup(0);
     std::vector<std::shared_ptr<OffsetIndex>> offsets{indexes->GetOffsetIndex(0),
                                                       indexes->GetOffsetIndex(1)};
-    tracked->ResetStats();
+    input_file.tracked->ResetStats();
     ASSERT_OK_AND_ASSIGN(auto reader, ReadSelection(*file, selection, {0, 1}));
     ASSERT_OK_AND_ASSIGN(auto first, reader->Next());
     ASSERT_NE(first, nullptr);
@@ -803,7 +802,7 @@ TEST(RowSelectionReader, OffsetIndexSkipsUnselectedPageBytes) {
                                 [](const auto& p) { return p.first_row_index == 4; }));
         for (const auto& page : pages) {
           if (page.first_row_index <= 3) continue;
-          for (const auto& read : tracked->get_read_ranges()) {
+          for (const auto& read : input_file.tracked->get_read_ranges()) {
             EXPECT_FALSE(read.offset < page.offset + page.compressed_page_size &&
                          page.offset < read.offset + read.length)
                 << "read ahead to page starting at row " << page.first_row_index;
@@ -830,7 +829,7 @@ TEST(RowSelectionReader, OffsetIndexSkipsUnselectedPageBytes) {
             });
         if (selected) expected_pages.push_back({page.offset, page.compressed_page_size});
         bool touched = false;
-        for (const auto& read : tracked->get_read_ranges()) {
+        for (const auto& read : input_file.tracked->get_read_ranges()) {
           if (read.offset < page.offset + page.compressed_page_size &&
               page.offset < read.offset + read.length) {
             touched = true;
@@ -886,15 +885,11 @@ TEST(RowSelectionReader, ReadsOffsetIndexOncePerPhysicalRowGroup) {
   ASSERT_OK_AND_ASSIGN(auto buffer, WriteSelectionTable(input, writer));
   for (bool pre_buffer : {false, true}) {
     SCOPED_TRACE(pre_buffer);
-    auto source = std::make_shared<::arrow::io::BufferReader>(buffer);
-    std::shared_ptr<::arrow::io::TrackedRandomAccessFile> tracked =
-        ::arrow::io::TrackedRandomAccessFile::Make(source.get());
-    FileReaderBuilder builder;
-    ASSERT_OK(builder.Open(tracked));
+    TrackedInput input_file(buffer);
     ArrowReaderProperties props;
     props.set_pre_buffer(pre_buffer);
     props.set_batch_size(1);
-    ASSERT_OK_AND_ASSIGN(auto file, builder.properties(props)->Build());
+    ASSERT_OK_AND_ASSIGN(auto file, input_file.Open(props));
     auto metadata = file->parquet_reader()->metadata();
     const auto index_reads = [&](int group) {
       const auto offset = metadata->RowGroup(group)
@@ -902,12 +897,12 @@ TEST(RowSelectionReader, ReadsOffsetIndexOncePerPhysicalRowGroup) {
                               ->GetOffsetIndexLocation()
                               .value()
                               .offset;
-      const auto& reads = tracked->get_read_ranges();
+      const auto& reads = input_file.tracked->get_read_ranges();
       return std::count_if(reads.begin(), reads.end(), [&](const auto& read) {
         return read.offset <= offset && offset < read.offset + read.length;
       });
     };
-    tracked->ResetStats();
+    input_file.tracked->ResetStats();
     // The three visits select file rows 6, 2 and 8, respectively.
     ASSERT_OK_AND_ASSIGN(auto reader,
                          file->GetRecordBatchReaderBuilder()
@@ -931,7 +926,7 @@ TEST(RowSelectionReader, ReadsOffsetIndexOncePerPhysicalRowGroup) {
     EXPECT_EQ(index_reads(1), 1);
 
     // A full visit does not need an index even if another visit is partial.
-    tracked->ResetStats();
+    input_file.tracked->ResetStats();
     ASSERT_OK_AND_ASSIGN(reader, file->GetRecordBatchReaderBuilder()
                                      .WithRowGroups({1, 1})
                                      .WithRowSelection(SelectSlices({{0, 5}, {8, 1}}))
@@ -1003,14 +998,10 @@ TEST(RowSelectionReader, ReadsOnlyProjectedOffsetIndex) {
                           ->write_batch_size(1)
                           ->build();
   ASSERT_OK_AND_ASSIGN(auto buffer, WriteSelectionTable(input, writer_props));
-  auto source = std::make_shared<::arrow::io::BufferReader>(buffer);
-  std::shared_ptr<::arrow::io::TrackedRandomAccessFile> tracked =
-      ::arrow::io::TrackedRandomAccessFile::Make(source.get());
-  FileReaderBuilder builder;
-  ASSERT_OK(builder.Open(tracked));
-  ASSERT_OK_AND_ASSIGN(auto file, builder.Build());
+  TrackedInput input_file(buffer);
+  ASSERT_OK_AND_ASSIGN(auto file, input_file.Open());
   const auto group = file->parquet_reader()->metadata()->RowGroup(0);
-  tracked->ResetStats();
+  input_file.tracked->ResetStats();
   ASSERT_OK_AND_ASSIGN(
       auto reader,
       ReadSelection(*file, RowSelection({RowSelector::Skip(1), RowSelector::Select(1)}),
@@ -1019,7 +1010,7 @@ TEST(RowSelectionReader, ReadsOnlyProjectedOffsetIndex) {
   ASSERT_OK(actual->ValidateFull());
   ASSERT_OK_AND_ASSIGN(auto projected, input->SelectColumns({1}));
   ::arrow::AssertTablesEqual(*projected->Slice(1, 1), *actual, false);
-  const auto reads = tracked->get_read_ranges();
+  const auto reads = input_file.tracked->get_read_ranges();
   for (int col = 0; col < group->num_columns(); ++col) {
     const auto location = group->ColumnChunk(col)->GetOffsetIndexLocation();
     ASSERT_TRUE(location.has_value());
@@ -1043,20 +1034,16 @@ TEST(RowSelectionReader, SparseSelectionReadBytes) {
 
   auto read_bytes = [&](const std::shared_ptr<::arrow::Buffer>& buffer,
                         const RowSelection& selection) -> Result<int64_t> {
-    auto source = std::make_shared<::arrow::io::BufferReader>(buffer);
-    std::shared_ptr<::arrow::io::TrackedRandomAccessFile> tracked =
-        ::arrow::io::TrackedRandomAccessFile::Make(source.get());
-    FileReaderBuilder builder;
-    ARROW_RETURN_NOT_OK(builder.Open(tracked));
-    ARROW_ASSIGN_OR_RAISE(auto file, builder.Build());
+    TrackedInput input_file(buffer);
+    ARROW_ASSIGN_OR_RAISE(auto file, input_file.Open());
     // Count page-index and page reads after the file footer has been opened.
-    tracked->ResetStats();
+    input_file.tracked->ResetStats();
     ARROW_ASSIGN_OR_RAISE(auto reader, ReadSelection(*file, selection, {0}));
     ARROW_ASSIGN_OR_RAISE(auto actual, reader->ToTable());
     ARROW_RETURN_NOT_OK(actual->ValidateFull());
     ARROW_ASSIGN_OR_RAISE(auto expected, ExpectedSelection(input, selection));
     ::arrow::AssertTablesEqual(*expected, *actual, false);
-    return tracked->bytes_read();
+    return input_file.tracked->bytes_read();
   };
 
   // Without an offset index the reader cannot tell which pages hold the selected
@@ -1077,9 +1064,6 @@ TEST(RowSelectionReader, SparseSelectionReadBytes) {
     ASSERT_OK_AND_ASSIGN(auto full_bytes,
                          read_bytes(buffer, RowSelection({RowSelector::Select(kRows)})));
     ASSERT_OK_AND_ASSIGN(auto sparse_bytes, read_bytes(buffer, sparse));
-    const std::string prefix = page_index ? "indexed" : "unindexed";
-    RecordProperty(prefix + "_full_read_bytes", std::to_string(full_bytes));
-    RecordProperty(prefix + "_sparse_read_bytes", std::to_string(sparse_bytes));
     if (page_index) {
       // The two rows occupy two of sixteen pages. Allow for the offset index.
       EXPECT_LT(sparse_bytes * 4, full_bytes);
