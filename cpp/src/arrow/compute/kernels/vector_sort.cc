@@ -399,6 +399,9 @@ class RadixRecordBatchSorter {
   // Offset is for table sorting
   Result<NullLikePartition> Sort(int64_t offset = 0) {
     ARROW_RETURN_NOT_OK(status_);
+    // At least one sort key is required: callers must handle the empty case
+    // themselves (see e.g. `SortStructArray`).
+    DCHECK(!sort_keys_.empty());
 
     // Create column sorters from right to left
     std::vector<std::unique_ptr<RecordBatchColumnSorter>> column_sorts(sort_keys_.size());
@@ -487,6 +490,9 @@ class MultipleKeyRecordBatchSorter : public TypeVisitor {
   // are processed in Comparator.
   Status Sort() {
     RETURN_NOT_OK(status_);
+    // At least one sort key is required: callers must handle the empty case
+    // themselves (see e.g. `SortStructArray`).
+    DCHECK(!sort_keys_.empty());
     return sort_keys_[0].type->Accept(this);
   }
 
@@ -1115,6 +1121,17 @@ Result<NullLikePartition> SortChunkedArray(ExecContext* ctx, std::span<uint64_t>
 Result<NullLikePartition> SortStructArray(ExecContext* ctx, std::span<uint64_t> indices,
                                           const StructArray& array, SortOrder sort_order,
                                           NullPlacement null_placement) {
+  if (array.num_fields() == 0) {
+    // A struct array is sorted by its fields, with one sort key per field. With no
+    // fields there are no sort keys and all non-null elements compare equal, so a
+    // stable sort leaves them in their original order. Top-level nulls are still
+    // partitioned according to `null_placement`, which is consistent with the general
+    // case: there, `Flatten()` propagates a null struct element into every flattened
+    // column, making the element sort as null for all sort keys.
+    return PartitionNullsAndNans<StructArray, StablePartitioner>(
+        indices, array, /*offset=*/0, null_placement);
+  }
+
   ARROW_ASSIGN_OR_RAISE(auto columns, array.Flatten());
   auto batch = RecordBatch::Make(schema(array.type()->fields()), array.length(),
                                  std::move(columns));
