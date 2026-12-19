@@ -1204,6 +1204,33 @@ TEST(TestParquetStatistics, NoNullCount) {
   }
 }
 
+TEST(TestParquetStatistics, SignedZeroRange) {
+  auto field = ::arrow::field("x", float64());
+  auto parquet_node_ptr = ::parquet::schema::Double("x", ::parquet::Repetition::REQUIRED);
+  ::parquet::ColumnDescriptor descr(parquet_node_ptr, /*max_definition_level=*/1,
+                                    /*max_repetition_level=*/0);
+
+  auto double_to_parquet_stats = [](double v) {
+    std::string value;
+    value.resize(sizeof(double));
+    memcpy(value.data(), &v, sizeof(double));
+    return value;
+  };
+  ::parquet::EncodedStatistics encoded_stats;
+  encoded_stats.set_min(double_to_parquet_stats(-0.0));
+  encoded_stats.set_max(double_to_parquet_stats(0.0));
+  encoded_stats.has_null_count = true;
+  encoded_stats.null_count = 0;
+  auto stats = ::parquet::Statistics::Make(&descr, &encoded_stats, /*num_values=*/10);
+
+  // GH-56272: must not be simplified to x == -0.0
+  auto stat_expression =
+      ParquetFileFragment::EvaluateStatisticsAsExpression(*field, *stats);
+  ASSERT_TRUE(stat_expression.has_value());
+  ASSERT_NE(stat_expression->call(), nullptr);
+  EXPECT_EQ(stat_expression->call()->function_name, "and_kleene");
+}
+
 TEST_F(TestParquetFileFormat, MultithreadedScanRegression) {
   // GH-38438: This test is similar to MultithreadedScan, but it try to use self
   // designed Executor and DelayedBufferReader to mock async execution to make
