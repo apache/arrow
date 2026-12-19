@@ -147,6 +147,41 @@ Status GetReader(const SchemaField& field, const std::shared_ptr<ReaderContext>&
                  std::unique_ptr<ColumnReaderImpl>* out);
 
 // ----------------------------------------------------------------------
+// Consume a logical batch across row groups. A selector advances by the
+// requested count even on a short read. Only a zero read ends the batch.
+template <typename Skip, typename Read>
+Result<int64_t> ReadSelectedRecords(std::span<const RowSelector>* runs, int64_t* offset,
+                                    int64_t batch_size, bool exact_reads, Skip skip,
+                                    Read read) {
+  int64_t selected = 0;
+  while (selected < batch_size && !runs->empty()) {
+    const auto run = runs->front();
+    if (run.skip) {
+      const int64_t skipped = skip(run.row_count);
+      if (skipped != run.row_count) {
+        return Status::Invalid("Expected to skip ", run.row_count, " rows, got ",
+                               skipped);
+      }
+      *runs = runs->subspan(1);
+      continue;
+    }
+
+    const int64_t requested = std::min(run.row_count - *offset, batch_size - selected);
+    const int64_t count = read(requested);
+    if (exact_reads && count != requested) {
+      return Status::Invalid("Expected to read ", requested, " rows, got ", count);
+    }
+    *offset += requested;
+    if (*offset == run.row_count) {
+      *runs = runs->subspan(1);
+      *offset = 0;
+    }
+    if (count == 0) break;
+    selected += count;
+  }
+  return selected;
+}
+
 // FileReaderImpl forward declaration
 
 class FileReaderImpl : public FileReader {
@@ -163,9 +198,12 @@ class FileReaderImpl : public FileReader {
                                 reader_properties_, &manifest_);
   }
 
-  FileColumnIteratorFactory SomeRowGroupsFactory(std::vector<int> row_groups) {
-    return [row_groups](int i, ParquetFileReader* reader) {
-      return new FileColumnIterator(i, reader, row_groups);
+  FileColumnIteratorFactory SomeRowGroupsFactory(
+      std::vector<int> row_groups,
+      std::shared_ptr<const RowGroupSelections> selections = nullptr) {
+    return [row_groups = std::make_shared<const std::vector<int>>(std::move(row_groups)),
+            selections = std::move(selections)](int i, ParquetFileReader* reader) {
+      return new FileColumnIterator(i, reader, row_groups, selections);
     };
   }
 
@@ -211,47 +249,40 @@ class FileReaderImpl : public FileReader {
     return ReadRowGroups(Iota(reader_->metadata()->num_row_groups()), column_indices);
   }
 
-  Status GetFieldReader(int i,
-                        const std::shared_ptr<std::unordered_set<int>>& included_leaves,
-                        const std::vector<int>& row_groups,
-                        std::unique_ptr<ColumnReaderImpl>* out) {
-    // Should be covered by GetRecordBatchReader checks but
-    // manifest_.schema_fields is a separate variable so be extra careful.
-    if (ARROW_PREDICT_FALSE(i < 0 ||
-                            static_cast<size_t>(i) >= manifest_.schema_fields.size())) {
-      return Status::Invalid("Column index out of bounds (got ", i,
-                             ", should be "
-                             "between 0 and ",
-                             manifest_.schema_fields.size(), ")");
-    }
-    auto ctx = std::make_shared<ReaderContext>();
-    ctx->reader = reader_.get();
-    ctx->pool = pool_;
-    ctx->iterator_factory = SomeRowGroupsFactory(row_groups);
-    ctx->filter_leaves = true;
-    ctx->included_leaves = included_leaves;
-    ctx->reader_properties = &reader_properties_;
-    return GetReader(manifest_.schema_fields[i], ctx, out);
-  }
-
   Status GetFieldReaders(const std::vector<int>& column_indices,
                          const std::vector<int>& row_groups,
                          std::vector<std::shared_ptr<ColumnReaderImpl>>* out,
                          std::shared_ptr<::arrow::Schema>* out_schema,
-                         std::vector<int>* out_field_indices) {
+                         std::vector<int>* out_field_indices,
+                         std::shared_ptr<const RowGroupSelections> selections = nullptr) {
     // We only need to read schema fields which have columns indicated
     // in the indices vector
     ARROW_ASSIGN_OR_RAISE(std::vector<int> field_indices,
                           manifest_.GetFieldIndices(column_indices));
 
-    auto included_leaves = VectorToSharedSet(column_indices);
+    auto ctx = std::make_shared<ReaderContext>();
+    ctx->reader = reader_.get();
+    ctx->pool = pool_;
+    ctx->iterator_factory = SomeRowGroupsFactory(row_groups, std::move(selections));
+    ctx->filter_leaves = true;
+    ctx->included_leaves = VectorToSharedSet(column_indices);
+    ctx->reader_properties = &reader_properties_;
 
     out->resize(field_indices.size());
     ::arrow::FieldVector out_fields(field_indices.size());
     for (size_t i = 0; i < out->size(); ++i) {
       std::unique_ptr<ColumnReaderImpl> reader;
-      RETURN_NOT_OK(
-          GetFieldReader(field_indices[i], included_leaves, row_groups, &reader));
+      const int field_index = field_indices[i];
+      // Should be covered by GetRecordBatchReader checks but
+      // manifest_.schema_fields is a separate variable so be extra careful.
+      if (ARROW_PREDICT_FALSE(field_index < 0 || static_cast<size_t>(field_index) >=
+                                                     manifest_.schema_fields.size())) {
+        return Status::Invalid("Column index out of bounds (got ", field_index,
+                               ", should be "
+                               "between 0 and ",
+                               manifest_.schema_fields.size(), ")");
+      }
+      RETURN_NOT_OK(GetReader(manifest_.schema_fields[field_index], ctx, &reader));
 
       out_fields[i] = reader->field();
       out->at(i) = std::move(reader);
@@ -347,6 +378,15 @@ class FileReaderImpl : public FileReader {
   Result<std::unique_ptr<RecordBatchReader>> GetRecordBatchReader(
       const std::vector<int>& row_group_indices,
       const std::vector<int>& column_indices) override;
+
+  Result<std::unique_ptr<RecordBatchReader>> GetRecordBatchReaderWithSelection(
+      const RowSelection& selection, const std::vector<int>& scan_groups,
+      const std::vector<int>& column_indices, bool all_groups);
+
+  Result<std::unique_ptr<RecordBatchReader>> GetRecordBatchReader(
+      const std::vector<int>& row_groups, const std::vector<int>& column_indices,
+      std::shared_ptr<RowGroupSelections> selections,
+      std::optional<int64_t> selection_batch_size = std::nullopt);
 
   Result<std::unique_ptr<RecordBatchReader>> GetRecordBatchReader(
       const std::vector<int>& row_group_indices) override {
@@ -486,6 +526,11 @@ class LeafReader : public ColumnReaderImpl {
         .arrow_type = type_for_reading,
         .allow_levels_optimization = true,
     });
+    if (auto* selections = input_->selections()) {
+      runs_ = selections->runs;
+      // A leading skip opens the first required group at its scan position.
+      if (!runs_.empty() && runs_.front().skip) return;
+    }
     NextRowGroup();
   }
 
@@ -509,6 +554,9 @@ class LeafReader : public ColumnReaderImpl {
     record_reader_->Reset();
     // Pre-allocation gives much better performance for flat columns
     record_reader_->Reserve(records_to_read);
+    if (input_->selections()) {
+      return LoadSelectedBatch(records_to_read);
+    }
     const bool should_load_statistics = ctx_->reader_properties->should_load_statistics();
     int64_t num_target_row_groups = 0;
     while (records_to_read > 0) {
@@ -547,6 +595,51 @@ class LeafReader : public ColumnReaderImpl {
   const std::shared_ptr<Field> field() override { return field_; }
 
  private:
+  int64_t SkipAcrossRowGroups(int64_t count) {
+    // Interior skips end in the current or the next selected group. Account
+    // for pruned groups without opening their column chunks.
+    const auto start = position_;
+    const auto target = start + count;
+    const int64_t next = input_->next_group_start();
+    if (target >= next) {
+      NextRowGroup();
+      position_ = next;
+    }
+    if (record_reader_->HasMoreData() && position_ < target) {
+      position_ += record_reader_->SkipRecords(target - position_);
+    }
+    return position_ - start;
+  }
+
+  int64_t ReadAcrossRowGroups(int64_t count) {
+    int64_t read = 0;
+    while (read < count && record_reader_->HasMoreData()) {
+      const int64_t n = record_reader_->ReadRecords(count - read);
+      if (n == 0) {
+        // A select can cross only contiguous groups. A truncated column
+        // must not borrow rows from the next group.
+        if (position_ != input_->next_group_start()) {
+          throw ParquetException("Unexpected end of column while reading selected rows");
+        }
+        NextRowGroup();
+      } else {
+        read += n;
+        position_ += n;
+      }
+    }
+    return read;
+  }
+
+  Status LoadSelectedBatch(int64_t records_to_read) {
+    ARROW_RETURN_NOT_OK(ReadSelectedRecords(
+        &runs_, &rows_in_run_, records_to_read, input_->selections()->exact_reads,
+        [this](int64_t count) { return SkipAcrossRowGroups(count); },
+        [this](int64_t count) { return ReadAcrossRowGroups(count); }));
+    // Statistics describe the whole column chunk, not the selected rows.
+    return TransferColumnData(record_reader_.get(), nullptr, field_, descr_, ctx_.get(),
+                              &out_);
+  }
+
   std::shared_ptr<ChunkedArray> out_;
   void NextRowGroup() {
     std::unique_ptr<PageReader> page_reader = input_->NextChunk();
@@ -558,6 +651,9 @@ class LeafReader : public ColumnReaderImpl {
   std::unique_ptr<FileColumnIterator> input_;
   const ColumnDescriptor* descr_;
   std::shared_ptr<RecordReader> record_reader_;
+  std::span<const RowSelector> runs_;
+  int64_t position_ = 0;
+  int64_t rows_in_run_ = 0;
 };
 
 // Column reader for extension arrays
@@ -1120,9 +1216,141 @@ Status GetReader(const SchemaField& field, const std::shared_ptr<ReaderContext>&
 
 Result<std::unique_ptr<RecordBatchReader>> FileReaderImpl::GetRecordBatchReader(
     const std::vector<int>& row_groups, const std::vector<int>& column_indices) {
+  return GetRecordBatchReader(row_groups, column_indices, nullptr);
+}
+
+RecordBatchReaderBuilder FileReader::GetRecordBatchReaderBuilder() {
+  return RecordBatchReaderBuilder(*this);
+}
+
+RecordBatchReaderBuilder& RecordBatchReaderBuilder::WithRowGroups(
+    std::vector<int> groups) {
+  row_groups_ = std::move(groups);
+  return *this;
+}
+
+RecordBatchReaderBuilder& RecordBatchReaderBuilder::WithProjection(
+    std::vector<int> columns) {
+  projection_ = std::move(columns);
+  return *this;
+}
+
+RecordBatchReaderBuilder& RecordBatchReaderBuilder::WithRowSelection(
+    RowSelection selection) {
+  selection_ = std::move(selection);
+  return *this;
+}
+
+Result<std::unique_ptr<RecordBatchReader>> RecordBatchReaderBuilder::Build() const {
+  if (reader_.properties().batch_size() <= 0) {
+    return Status::Invalid("Batch size must be positive");
+  }
+  if (!selection_ && !projection_) {
+    return row_groups_ ? reader_.GetRecordBatchReader(*row_groups_)
+                       : reader_.GetRecordBatchReader();
+  }
+  const auto default_groups =
+      row_groups_ ? std::vector<int>{} : Iota(reader_.num_row_groups());
+  const auto& groups = row_groups_ ? *row_groups_ : default_groups;
+  if (!selection_) return reader_.GetRecordBatchReader(groups, *projection_);
+
+  auto* impl = dynamic_cast<FileReaderImpl*>(&reader_);
+  if (!impl)
+    return Status::NotImplemented("Row selection is not implemented by this FileReader");
+  const auto default_columns =
+      projection_ ? std::vector<int>{} : Iota(impl->num_columns());
+  return impl->GetRecordBatchReaderWithSelection(
+      *selection_, groups, projection_ ? *projection_ : default_columns,
+      !row_groups_.has_value());
+}
+
+Result<std::unique_ptr<RecordBatchReader>>
+FileReaderImpl::GetRecordBatchReaderWithSelection(const RowSelection& selection,
+                                                  const std::vector<int>& scan_groups,
+                                                  const std::vector<int>& column_indices,
+                                                  bool all_groups) {
+  RETURN_NOT_OK(BoundsCheck(scan_groups, column_indices));
+  auto runs = selection.selectors();
+  if (runs.empty()) {
+    return GetRecordBatchReader(std::vector<int>{}, column_indices);
+  }
+
+  auto metadata = reader_->metadata();
+  int64_t scan_rows = 0;
+  for (int rg : scan_groups) {
+    const auto rows = metadata->RowGroup(rg)->num_rows();
+    if (rows < 0 || rows > std::numeric_limits<int64_t>::max() - scan_rows) {
+      return Status::Invalid("Invalid row count in selected row groups");
+    }
+    scan_rows += rows;
+  }
+  if (metadata->num_rows() < 0 ||
+      ((all_groups || metadata->num_rows() == 0) && scan_rows != metadata->num_rows())) {
+    return Status::Invalid("Row group row counts do not match the file row count");
+  }
+  if (metadata->num_rows() == 0) {
+    return GetRecordBatchReader(std::vector<int>{}, column_indices);
+  }
+  const int64_t batch_size = std::min(properties().batch_size(), metadata->num_rows());
+  auto selections = std::make_shared<RowGroupSelections>();
+  selections->num_rows = scan_rows;
+  // Auto includes a trailing skip in the average but never executes it.
+  constexpr int64_t kAutoThreshold = 32;
+  selections->exact_reads =
+      static_cast<int64_t>(runs.size()) > selection.total_row_count() / kAutoThreshold;
+  if (runs.back().skip) runs = runs.first(runs.size() - 1);
+  selections->runs.assign(runs.begin(), runs.end());
+  selections->requested_rows = selection.row_count();
+  if (column_indices.empty()) {
+    return GetRecordBatchReader({}, column_indices, std::move(selections), batch_size);
+  }
+
+  int64_t used = 0;
+  int64_t first_row = 0;
+  std::vector<int> row_groups;
+  for (int rg : scan_groups) {
+    if (runs.empty()) break;
+    const auto group_rows = metadata->RowGroup(rg)->num_rows();
+    RowGroupSelection local;
+    local.first_row = first_row;
+    first_row += group_rows;
+    std::vector<RowSelector> local_runs;
+    int64_t row = 0;
+    while (row < group_rows && !runs.empty()) {
+      const auto run = runs.front();
+      const int64_t count = std::min(run.row_count - used, group_rows - row);
+      if (!run.skip) local.num_selected_rows += count;
+      local_runs.push_back({count, run.skip});
+      row += count;
+      used += count;
+      if (used == run.row_count) {
+        runs = runs.subspan(1);
+        used = 0;
+      }
+    }
+    if (local.num_selected_rows > 0) {
+      if (local_runs.back().skip) local_runs.pop_back();
+      local.rows = std::make_shared<RowSelection>(local_runs);
+      row_groups.push_back(rg);
+      selections->groups.push_back(std::move(local));
+    }
+  }
+  return GetRecordBatchReader(row_groups, column_indices, std::move(selections),
+                              batch_size);
+}
+
+Result<std::unique_ptr<RecordBatchReader>> FileReaderImpl::GetRecordBatchReader(
+    const std::vector<int>& row_groups, const std::vector<int>& column_indices,
+    std::shared_ptr<RowGroupSelections> selections,
+    std::optional<int64_t> selection_batch_size) {
   RETURN_NOT_OK(BoundsCheck(row_groups, column_indices));
 
-  if (reader_properties_.pre_buffer()) {
+  if (selections) {
+    BEGIN_PARQUET_CATCH_EXCEPTIONS
+    RowGroupSelection::BindReaders(reader_.get(), row_groups, column_indices,
+                                   reader_properties_, &selections->groups);
+    END_PARQUET_CATCH_EXCEPTIONS
+  } else if (reader_properties_.pre_buffer()) {
     // PARQUET-1698/PARQUET-1820: pre-buffer row groups/column chunks if enabled
     BEGIN_PARQUET_CATCH_EXCEPTIONS
     reader_->PreBuffer(row_groups, column_indices, reader_properties_.io_context(),
@@ -1134,11 +1362,11 @@ Result<std::unique_ptr<RecordBatchReader>> FileReaderImpl::GetRecordBatchReader(
   std::shared_ptr<::arrow::Schema> batch_schema;
   std::vector<int> field_indices;
   RETURN_NOT_OK(GetFieldReaders(column_indices, row_groups, &readers, &batch_schema,
-                                &field_indices));
+                                &field_indices, selections));
 
-  if (readers.empty()) {
+  if (readers.empty() && !selections) {
     // Just generate all batches right now; they're cheap since they have no columns.
-    int64_t batch_size = properties().batch_size();
+    const int64_t batch_size = properties().batch_size();
     auto max_sized_batch =
         ::arrow::RecordBatch::Make(batch_schema, batch_size, ::arrow::ArrayVector{});
 
@@ -1159,10 +1387,15 @@ Result<std::unique_ptr<RecordBatchReader>> FileReaderImpl::GetRecordBatchReader(
         ::arrow::MakeVectorIterator(std::move(batches)), std::move(batch_schema));
   }
 
-  int64_t num_rows = 0;
-  for (int row_group : row_groups) {
-    num_rows += parquet_reader()->metadata()->RowGroup(row_group)->num_rows();
+  int64_t num_rows = selections ? selections->requested_rows : 0;
+  if (!selections) {
+    for (int row_group : row_groups) {
+      num_rows += parquet_reader()->metadata()->RowGroup(row_group)->num_rows();
+    }
   }
+
+  std::span<const RowSelector> runs;
+  if (selections && readers.empty()) runs = selections->runs;
 
   using ::arrow::RecordBatchIterator;
 
@@ -1171,17 +1404,34 @@ Result<std::unique_ptr<RecordBatchReader>> FileReaderImpl::GetRecordBatchReader(
   // `this` is a non-owning pointer so we are relying on the parent FileReader outliving
   // this RecordBatchReader.
   ::arrow::Iterator<RecordBatchIterator> batches = ::arrow::MakeFunctionIterator(
-      [readers, batch_schema, num_rows,
+      [readers, batch_schema, selection_batch_size, num_rows, selections, runs,
+       offset = int64_t{0}, available = selections ? selections->num_rows : 0,
        this]() mutable -> ::arrow::Result<RecordBatchIterator> {
+        const int64_t request =
+            std::min(selection_batch_size.value_or(properties().batch_size()), num_rows);
+        num_rows -= request;
+        if (request == 0) {
+          return ::arrow::IterationTraits<RecordBatchIterator>::End();
+        }
+        if (readers.empty()) {
+          // With no physical columns, row group counts are the only input.
+          auto consume = [&](int64_t count) {
+            const int64_t n = std::min(count, available);
+            available -= n;
+            return n;
+          };
+          ARROW_ASSIGN_OR_RAISE(auto length, ReadSelectedRecords(&runs, &offset, request,
+                                                                 selections->exact_reads,
+                                                                 consume, consume));
+          if (length == 0) return ::arrow::IterationTraits<RecordBatchIterator>::End();
+          return ::arrow::MakeVectorIterator(::arrow::RecordBatchVector{
+              ::arrow::RecordBatch::Make(batch_schema, length, ::arrow::ArrayVector{})});
+        }
+
         ::arrow::ChunkedArrayVector columns(readers.size());
-
-        // don't reserve more rows than necessary
-        int64_t batch_size = std::min(properties().batch_size(), num_rows);
-        num_rows -= batch_size;
-
         RETURN_NOT_OK(::arrow::internal::OptionalParallelFor(
             reader_properties_.use_threads(), static_cast<int>(readers.size()),
-            [&](int i) { return readers[i]->NextBatch(batch_size, &columns[i]); }));
+            [&](int i) { return readers[i]->NextBatch(request, &columns[i]); }));
 
         for (const auto& column : columns) {
           if (column == nullptr || column->length() == 0) {

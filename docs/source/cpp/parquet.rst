@@ -84,6 +84,57 @@ size set in :class:`ArrowReaderProperties`.
    For reading multi-file datasets or pushing down filters to prune row groups,
    see :ref:`Tabular Datasets<cpp-dataset>`.
 
+Selecting rows by position
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The experimental synchronous scan builder applies row-group selection first.
+A :class:`RowSelection` describes consecutive logical records to skip or select
+in the concatenated row groups, in the order supplied. For example, to read
+records 10 through 19 from row group 2:
+
+.. code-block:: cpp
+
+   using parquet::RowSelection;
+   using parquet::RowSelector;
+   ARROW_ASSIGN_OR_RAISE(
+       auto batches,
+       reader->GetRecordBatchReaderBuilder()
+           .WithRowGroups({2})
+           .WithProjection({0, 2})
+           .WithRowSelection(RowSelection({RowSelector::Skip(10), RowSelector::Select(10)}))
+           .Build());
+
+Omitting the row groups scans the entire file in order. Projection indices are
+Parquet leaf columns. Omitting the selection reads every row in the chosen
+groups. An explicit empty selection reads zero rows. A short selection skips the
+remaining rows. The builder owns its settings and the file reader must outlive
+the resulting batch reader.
+
+Overlong selections follow the synchronous parquet-rs 60.2 Auto policy. A
+trailing skip is ignored. With an average normalized run length below 32,
+a batch that needs rows beyond the input raises a read error. At 32 or above,
+a select can return a short batch at EOF. A skip that is executed must find
+all its rows. For example, selecting 49 rows from a 48-row group returns all
+48. Skipping 48 and selecting one raises an error when reading.
+
+To construct the same runs from half-open ranges for a group of 100 rows, use
+``RowSelection::FromConsecutiveRanges({{10, 20}}, 100)``. It adds the final
+80-row skip explicitly. This method throws ``ParquetException`` for a negative
+row count, out-of-bounds or reversed ranges, or nonempty ranges that overlap
+or are out of order. Limit the selection to one row group before calling
+``ScanRanges`` with the page locations from a column chunk in that group.
+The result includes the header of each selected data page.
+
+Row selection omits wholly unselected row groups. Within a partially selected
+row group, each projected leaf column uses its Parquet ``OffsetIndex``, when
+available, to locate the data pages containing selected logical rows.
+Pre-buffering can coalesce nearby ranges according to the cache options. Columns
+without a usable offset index use sequential record skipping.
+Selected batches omit column-chunk statistics because the batch can
+contain only part of the chunk. Row selection is available through the
+synchronous reader builder. The asynchronous batch generator and Dataset
+scans do not use it.
+
 Performance and Memory Efficiency
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -673,5 +724,6 @@ Miscellaneous
 | CRC checksums            | ✓        | ✓        |         |
 +--------------------------+----------+----------+---------+
 
-* \(1) Access to the Column Index, Offset Index and Bloom Filter structures
-  is provided, but data read APIs do not currently make any use of them.
+* \(1) The synchronous row selection reader can use the Offset Index to skip
+  data pages. The reader exposes the Column Index and Bloom Filter for
+  inspection but does not use them to select rows.

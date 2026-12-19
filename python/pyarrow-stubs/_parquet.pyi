@@ -440,6 +440,9 @@ class ParquetReader(_Weakrefable):
         i: int,
         column_indices: Iterable[int] | None = None,
         use_threads: bool = True,
+        *,
+        row_offset: int = 0,
+        row_count: int | None = None,
     ) -> Table: ...
     def read_row_groups(
         self,

@@ -38,8 +38,9 @@ class PageReader;
 class RowGroupMetaData;
 
 namespace internal {
+struct RowGroupSelection;
 class RecordReader;
-}
+}  // namespace internal
 
 class PARQUET_EXPORT RowGroupReader {
  public:
@@ -242,6 +243,7 @@ class PARQUET_EXPORT ParquetFileReader {
                                  const std::vector<int>& column_indices) const;
 
  private:
+  friend struct internal::RowGroupSelection;
   // Holds a pointer to an instance of Contents implementation
   std::unique_ptr<Contents> contents_;
 };
