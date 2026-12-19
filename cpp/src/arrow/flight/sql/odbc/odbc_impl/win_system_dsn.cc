@@ -106,7 +106,10 @@ BOOL INSTAPI ConfigDSNW(HWND hwnd_parent, WORD req, LPCWSTR wdriver,
   Configuration config;
   ConnectionStringParser parser(config);
 
-  auto attributes_result = arrow::util::WideStringToUTF8(std::wstring(wattributes));
+  // wattributes is a double-NUL-terminated list of NUL-separated strings, so convert the
+  // whole list rather than stopping at the first NUL.
+  auto attributes_result =
+      arrow::flight::sql::odbc::config::WideConfigAttributesToUTF8(wattributes);
   if (!attributes_result.status().ok()) {
     PostArrowUtilError(attributes_result.status());
     return FALSE;
