@@ -582,4 +582,9 @@ test_that("read_parquet() col_select works with nested columns (GH-55578)", {
   # list columns are read back as arrow_list
   nested$nested <- as.list(nested$nested)
   expect_identical(nested, df[, "nested"])
+
+  # selection order is kept when a nested column is selected with others
+  mixed <- read_parquet(tf, col_select = c("c", "nested", "a"))
+  mixed$nested <- as.list(mixed$nested)
+  expect_identical(mixed, df[, c("c", "nested", "a")])
 })
