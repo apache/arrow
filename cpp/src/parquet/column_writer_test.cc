@@ -126,6 +126,10 @@ class TestPrimitiveWriter : public PrimitiveTypedTest<TestType> {
       wp_builder.dictionary_pagesize_limit(DICTIONARY_PAGE_SIZE);
     } else {
       wp_builder.disable_dictionary();
+      if (column_properties.encoding() == Encoding::PFOR) {
+        // PFOR needs the writer's opt-in.
+        wp_builder.enable_pfor_encoding();
+      }
       wp_builder.encoding(column_properties.encoding());
     }
     if (enable_checksum) {
@@ -204,6 +208,39 @@ class TestPrimitiveWriter : public PrimitiveTypedTest<TestType> {
     auto writer =
         this->BuildWriter(SMALL_SIZE, column_properties, ParquetVersion::PARQUET_2_LATEST,
                           ParquetDataPageVersion::V2);
+    writer->WriteBatch(SMALL_SIZE, definition_levels.data(), nullptr, this->values_ptr_);
+    writer->Close();
+
+    ASSERT_EQ(SMALL_SIZE, this->metadata_num_values());
+
+    this->ReadColumn();
+    const int64_t num_expected = SMALL_SIZE - num_nulls;
+    ASSERT_EQ(num_expected, this->values_read_);
+    this->values_out_.resize(num_expected);
+    this->values_.resize(num_expected);
+    ASSERT_EQ(this->values_, this->values_out_);
+  }
+  // Round-trip an optional PFOR column through one data page of either version.
+  // Optional pages carry definition levels, so the page's value count includes
+  // the nulls while the PFOR payload holds only the non-null values, and when
+  // every value is null the encoder is flushed with no values at all.
+  void TestPforOptional(int num_nulls, ParquetDataPageVersion page_version) {
+    ASSERT_LE(num_nulls, SMALL_SIZE);
+    this->SetUpSchema(Repetition::OPTIONAL);
+    this->descr_ = this->schema_.Column(0);
+    this->GenerateData(SMALL_SIZE);
+
+    // The nulls come first, so the values the writer consumes are the leading
+    // SMALL_SIZE - num_nulls entries of `values_`.
+    std::vector<int16_t> definition_levels(SMALL_SIZE, 1);
+    for (int i = 0; i < num_nulls; ++i) {
+      definition_levels[i] = 0;
+    }
+
+    ColumnProperties column_properties;
+    column_properties.set_encoding(Encoding::PFOR);
+    auto writer = this->BuildWriter(SMALL_SIZE, column_properties,
+                                    ParquetVersion::PARQUET_2_LATEST, page_version);
     writer->WriteBatch(SMALL_SIZE, definition_levels.data(), nullptr, this->values_ptr_);
     writer->Close();
 
@@ -2619,6 +2656,40 @@ TEST_F(TestFloatValuesWriter, AlpAllNullDataPageV2) {
 
 TEST_F(TestDoubleValuesWriter, AlpAllNullDataPageV2) {
   this->TestAlpOptionalDataPageV2(/*num_nulls=*/SMALL_SIZE);
+}
+
+// PFOR on an optional column, with nulls, in both data page versions
+TEST_F(TestValuesWriterInt32Type, PforOptionalDataPageV1) {
+  this->TestPforOptional(/*num_nulls=*/3, ParquetDataPageVersion::V1);
+}
+
+TEST_F(TestValuesWriterInt64Type, PforOptionalDataPageV1) {
+  this->TestPforOptional(/*num_nulls=*/3, ParquetDataPageVersion::V1);
+}
+
+TEST_F(TestValuesWriterInt32Type, PforOptionalDataPageV2) {
+  this->TestPforOptional(/*num_nulls=*/3, ParquetDataPageVersion::V2);
+}
+
+TEST_F(TestValuesWriterInt64Type, PforOptionalDataPageV2) {
+  this->TestPforOptional(/*num_nulls=*/3, ParquetDataPageVersion::V2);
+}
+
+// An all-null page holds no values, so its PFOR payload is a bare header
+TEST_F(TestValuesWriterInt32Type, PforAllNullDataPageV1) {
+  this->TestPforOptional(/*num_nulls=*/SMALL_SIZE, ParquetDataPageVersion::V1);
+}
+
+TEST_F(TestValuesWriterInt64Type, PforAllNullDataPageV1) {
+  this->TestPforOptional(/*num_nulls=*/SMALL_SIZE, ParquetDataPageVersion::V1);
+}
+
+TEST_F(TestValuesWriterInt32Type, PforAllNullDataPageV2) {
+  this->TestPforOptional(/*num_nulls=*/SMALL_SIZE, ParquetDataPageVersion::V2);
+}
+
+TEST_F(TestValuesWriterInt64Type, PforAllNullDataPageV2) {
+  this->TestPforOptional(/*num_nulls=*/SMALL_SIZE, ParquetDataPageVersion::V2);
 }
 
 }  // namespace test

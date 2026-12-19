@@ -275,6 +275,7 @@ util_tests = {
     },
     'arrow-encoding-utility-test': {'sources': ['alp/alp_test.cc']},
     'arrow-crc32-test': {'sources': ['crc32_test.cc']},
+    'arrow-pfor-test': {'sources': ['pfor/pfor_test.cc']},
 }
 
 foreach key, val : util_tests
@@ -315,5 +316,13 @@ foreach util_benchmark : util_benchmarks
     )
     benchmark(benchmark_name, exc)
 endforeach
+
+exc = executable(
+    'pfor-benchmark',
+    sources: 'pfor/pfor_benchmark.cc',
+    dependencies: [arrow_benchmark_dep],
+    implicit_include_directories: false,
+)
+benchmark('pfor-benchmark', exc)
 
 # TODO: XSimd benchmark. See GH-45823

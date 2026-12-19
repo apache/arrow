@@ -23,6 +23,7 @@
 #include <cstdlib>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <string>
 #include <utility>
 #include <vector>
@@ -443,6 +444,57 @@ TEST_F(TestPrimitiveReader, TestRepetitionLvlBytesWithMaxRepetitionZero) {
   EXPECT_EQ(4, reader->ReadBatch(batch_size, def_levels_out, /*rep_levels=*/nullptr,
                                  values, &values_read));
   EXPECT_EQ(3, values_read);
+}
+
+// A PFOR page whose header declares fewer values than its definition levels
+// mark non-null is malformed, and reading it fails rather than returning fewer
+// values than the levels say, in both data page versions.
+TEST_F(TestPrimitiveReader, TestPforPageWithFewerValuesThanLevels) {
+  constexpr int kLevels = 20;
+  constexpr int kNulls = 5;
+  constexpr int kEncodedValues = 10;
+  max_def_level_ = 1;
+  max_rep_level_ = 0;
+  NodePtr type = schema::Int32("a", Repetition::OPTIONAL);
+  const ColumnDescriptor descr(type, max_def_level_, max_rep_level_);
+
+  std::vector<int16_t> def_levels(kLevels, 1);
+  std::fill(def_levels.begin(), def_levels.begin() + kNulls, 0);
+  std::vector<int32_t> values(kEncodedValues);
+  std::iota(values.begin(), values.end(), 100);
+  auto encoder =
+      MakeTypedEncoder<Int32Type>(Encoding::PFOR, /*use_dictionary=*/false, &descr);
+  encoder->Put(values.data(), kEncodedValues);
+  std::shared_ptr<Buffer> encoded = encoder->FlushValues();
+
+  // A DataPageV2 stores its levels without a length prefix: two RLE runs of
+  // bit width 1, the nulls and then the rest.
+  const std::vector<uint8_t> v2_levels = {kNulls << 1, 0, (kLevels - kNulls) << 1, 1};
+  std::vector<uint8_t> v2_data(v2_levels);
+  v2_data.insert(v2_data.end(), encoded->data(), encoded->data() + encoded->size());
+
+  const std::vector<std::shared_ptr<Page>> pages = {
+      MakeDataPage<Int32Type>(&descr, /*values=*/{}, kLevels, Encoding::PFOR,
+                              encoded->data(), static_cast<int>(encoded->size()),
+                              def_levels, max_def_level_, /*rep_levels=*/{},
+                              max_rep_level_),
+      std::make_shared<DataPageV2>(Buffer::Wrap(v2_data), kLevels, kNulls, kLevels,
+                                   Encoding::PFOR, static_cast<int32_t>(v2_levels.size()),
+                                   /*rep_levels_byte_length=*/0,
+                                   static_cast<int32_t>(v2_data.size()))};
+  for (const auto& page : pages) {
+    SCOPED_TRACE(page->type() == PageType::DATA_PAGE ? "V1" : "V2");
+    pages_ = {page};
+    InitReader(&descr);
+    auto reader = static_cast<Int32Reader*>(reader_.get());
+    std::vector<int16_t> def_levels_out(kLevels);
+    std::vector<int32_t> values_out(kLevels);
+    int64_t values_read = 0;
+    ASSERT_THROW(reader->ReadBatch(kLevels, def_levels_out.data(), /*rep_levels=*/nullptr,
+                                   values_out.data(), &values_read),
+                 ParquetException);
+    pages_.clear();
+  }
 }
 
 // Page claims to have two values but only 1 is present.
