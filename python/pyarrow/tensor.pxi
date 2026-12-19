@@ -171,7 +171,8 @@ strides: {self.strides}"""
         >>> tensor.dim_name(1)
         'dim2'
         """
-        return frombytes(self.tp.dim_name(i))
+        cdef int index = <int> _normalize_index(i, self.tp.ndim())
+        return frombytes(self.tp.dim_name(index))
 
     @property
     def dim_names(self):
@@ -742,7 +743,8 @@ shape: {self.shape}"""
         -------
         str
         """
-        return frombytes(self.stp.dim_name(i))
+        cdef int index = <int> _normalize_index(i, self.stp.ndim())
+        return frombytes(self.stp.dim_name(index))
 
     @property
     def dim_names(self):
@@ -1023,7 +1025,8 @@ shape: {self.shape}"""
         -------
         str
         """
-        return frombytes(self.stp.dim_name(i))
+        cdef int index = <int> _normalize_index(i, self.stp.ndim())
+        return frombytes(self.stp.dim_name(index))
 
     @property
     def dim_names(self):
@@ -1295,7 +1298,8 @@ shape: {self.shape}"""
         -------
         str
         """
-        return frombytes(self.stp.dim_name(i))
+        cdef int index = <int> _normalize_index(i, self.stp.ndim())
+        return frombytes(self.stp.dim_name(index))
 
     @property
     def dim_names(self):
@@ -1549,7 +1553,8 @@ shape: {self.shape}"""
         -------
         str
         """
-        return frombytes(self.stp.dim_name(i))
+        cdef int index = <int> _normalize_index(i, self.stp.ndim())
+        return frombytes(self.stp.dim_name(index))
 
     @property
     def dim_names(self):
