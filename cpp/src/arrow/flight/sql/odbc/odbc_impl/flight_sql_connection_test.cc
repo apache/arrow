@@ -100,6 +100,25 @@ TEST(MetadataSettingsTest, UseWideCharTest) {
   connection.Close();
 }
 
+TEST(MetadataSettingsTest, UseMacOSEncodingTest) {
+  FlightSqlConnection connection(OdbcVersion::V_3);
+  connection.SetClosed(false);
+
+  const Connection::ConnPropertyMap default_properties = {};
+  const Connection::ConnPropertyMap properties1 = {
+      {std::string(FlightSqlConnection::USE_MACOS_ENCODING), "true"},
+  };
+  const Connection::ConnPropertyMap properties2 = {
+      {std::string(FlightSqlConnection::USE_MACOS_ENCODING), "false"},
+  };
+
+  EXPECT_EQ(false, connection.GetUseMacOSEncoding(default_properties));
+  EXPECT_EQ(true, connection.GetUseMacOSEncoding(properties1));
+  EXPECT_EQ(false, connection.GetUseMacOSEncoding(properties2));
+
+  connection.Close();
+}
+
 TEST(BuildLocationTests, ForTcp) {
   std::vector<std::string_view> missing_attr;
   Connection::ConnPropertyMap properties = {

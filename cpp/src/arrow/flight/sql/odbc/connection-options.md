@@ -62,3 +62,4 @@ useWideChar   = true
 | `stringColumnLength` | Maximum length of a string column. Some apps may require a lower length. | `NONE` |
 | `useWideChar` | Setting to determine if wide characters should be used. Important for Unicode applications. | `true` on Windows, `false` on macOS & Linux |
 | `chunkBufferCapacity` | Capacity of a chunk buffer. Larger values will improve throughput at the cost of increased memory usage. | 5 |
+| `UseMacOSEncoding` | macOS only, ignored on Windows and Linux. When `true`, text fetched with `SQL_C_CHAR` is converted to macOS system encoding instead of UTF-8. Characters that the system encoding cannot represent are replaced with `?`. | `false` |

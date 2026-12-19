@@ -77,6 +77,7 @@ class FlightSqlConnection : public Connection {
   static constexpr std::string_view STRING_COLUMN_LENGTH = "StringColumnLength";
   static constexpr std::string_view USE_WIDE_CHAR = "UseWideChar";
   static constexpr std::string_view CHUNK_BUFFER_CAPACITY = "ChunkBufferCapacity";
+  static constexpr std::string_view USE_MACOS_ENCODING = "UseMacOSEncoding";
 
   explicit FlightSqlConnection(OdbcVersion odbc_version,
                                const std::string& driver_version = "0.9.0.0");
@@ -120,6 +121,8 @@ class FlightSqlConnection : public Connection {
   std::optional<int32_t> GetStringColumnLength(const ConnPropertyMap& conn_property_map);
 
   bool GetUseWideChar(const ConnPropertyMap& conn_property_map);
+
+  bool GetUseMacOSEncoding(const ConnPropertyMap& conn_property_map);
 
   size_t GetChunkBufferCapacity(const ConnPropertyMap& conn_property_map);
 };
