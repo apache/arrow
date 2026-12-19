@@ -217,6 +217,9 @@ struct DictionaryBuilderCase {
           return Status::Invalid("Dictionary type ", *dictionary->type(),
                                  " does not match value type ", *value_type);
         }
+        if (dictionary->null_count() > 0) {
+          return Status::Invalid("Cannot insert dictionary values containing nulls");
+        }
         // Insert the dictionary after construction, so that a failure is returned
         // instead of aborting in the constructor that takes a dictionary. The
         // indices start at the width that constructor uses.

@@ -285,7 +285,8 @@ void StreamWriter::SkipOptionalColumn() {
 }
 
 void StreamWriter::EndRow() {
-  // Throws if the StreamWriter is not initialized or a previous EndRowGroup() failed
+  // Throws if the StreamWriter is not initialized or a failed EndRowGroup() left it
+  // without a row group
   row_group_writer();
   if (static_cast<std::size_t>(column_index_) < nodes_.size()) {
     throw ParquetException("Cannot end row with " + std::to_string(column_index_) +

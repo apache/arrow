@@ -87,7 +87,7 @@ class PARQUET_EXPORT FileWriter {
   /// \brief Start a new row group.
   ///
   /// Returns an error if not all columns have been written. Once starting a row group
-  /// fails, no other row group can be started, and the file can only be closed.
+  /// fails, no other row group can be started, and no more data can be written.
   virtual ::arrow::Status NewRowGroup() = 0;
 
   /// \brief Write ColumnChunk in row group using an array.
@@ -105,7 +105,7 @@ class PARQUET_EXPORT FileWriter {
   /// \brief Start a new buffered row group.
   ///
   /// Returns an error if not all columns have been written. Once starting a row group
-  /// fails, no other row group can be started, and the file can only be closed.
+  /// fails, no other row group can be started, and no more data can be written.
   virtual ::arrow::Status NewBufferedRowGroup() = 0;
 
   /// \brief Write a RecordBatch into the buffered row group.
