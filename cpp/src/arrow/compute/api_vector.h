@@ -359,8 +359,8 @@ class ARROW_EXPORT CumulativeOptions : public FunctionOptions {
   /// operation and input type.
   /// - sum: 0
   /// - prod: 1
-  /// - min: maximum of the input type
-  /// - max: minimum of the input type
+  /// - min: maximum of the input type (NaN for floating-point types)
+  /// - max: minimum of the input type (NaN for floating-point types)
   /// - mean: start is ignored because it has no meaning for mean
   std::optional<std::shared_ptr<Scalar>> start;
 

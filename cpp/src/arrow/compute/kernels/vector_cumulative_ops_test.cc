@@ -945,6 +945,21 @@ TEST(TestCumulative, NaN) {
   CheckVectorUnary("cumulative_min", ArrayFromJSON(float64(), "[5, 4, NaN, 2, 1]"),
                    ArrayFromJSON(float64(), "[5, 4, 4, 2, 1]"));
 
+  // GH-55769: leading NaNs must not be replaced by the default start
+  for (const auto& ty : FloatingPointTypes()) {
+    CheckVectorUnary("cumulative_max", ArrayFromJSON(ty, "[NaN, NaN, 1, NaN, 2]"),
+                     ArrayFromJSON(ty, "[NaN, NaN, 1, 1, 2]"));
+    CheckVectorUnary("cumulative_min", ArrayFromJSON(ty, "[NaN, NaN, 2, NaN, 1]"),
+                     ArrayFromJSON(ty, "[NaN, NaN, 2, 2, 1]"));
+
+    // An explicit start is a real value and still applies from the first element
+    CumulativeOptions options(0.0);
+    CheckVectorUnary("cumulative_max", ArrayFromJSON(ty, "[NaN, -1, 1]"),
+                     ArrayFromJSON(ty, "[0, 0, 1]"), &options);
+    CheckVectorUnary("cumulative_min", ArrayFromJSON(ty, "[NaN, 1, -1]"),
+                     ArrayFromJSON(ty, "[0, 0, -1]"), &options);
+  }
+
   // mean with NaN is always Nan
   CheckVectorUnary("cumulative_mean", ArrayFromJSON(float64(), "[5, 4, NaN, 2, 1]"),
                    ArrayFromJSON(float64(), "[5, 4.5, NaN, NaN, NaN]"));
