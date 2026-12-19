@@ -729,7 +729,10 @@ class HashJoinNode : public ExecNode, public TracedNode {
 
     std::unique_ptr<HashJoinSchema> schema_mgr = std::make_unique<HashJoinSchema>();
 
-    const auto& join_options = checked_cast<const HashJoinNodeOptions&>(options);
+    ARROW_ASSIGN_OR_RAISE(
+        const auto* join_options_ptr,
+        ValidateExecNodeOptions<HashJoinNodeOptions>(options, "HashJoinNode"));
+    const auto& join_options = *join_options_ptr;
     RETURN_NOT_OK(ValidateHashJoinNodeOptions(join_options));
 
     const auto& left_schema = *(inputs[0]->output_schema());

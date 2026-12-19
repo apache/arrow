@@ -190,7 +190,10 @@ class PivotLongerNode : public ExecNode, public TracedNode {
                                 const ExecNodeOptions& options) {
     RETURN_NOT_OK(ValidateExecNodeInputs(plan, inputs, 1, "PivotLongerNode"));
 
-    const auto& pivot_options = checked_cast<const PivotLongerNodeOptions&>(options);
+    ARROW_ASSIGN_OR_RAISE(
+        const auto* pivot_options_ptr,
+        ValidateExecNodeOptions<PivotLongerNodeOptions>(options, "PivotLongerNode"));
+    const auto& pivot_options = *pivot_options_ptr;
 
     std::vector<BoundRowTemplate> templates;
     for (const auto& row_template : pivot_options.row_templates) {

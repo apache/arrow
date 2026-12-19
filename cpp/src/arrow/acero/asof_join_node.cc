@@ -1364,7 +1364,10 @@ class AsofJoinNode : public ExecNode {
   static arrow::Result<ExecNode*> Make(ExecPlan* plan, std::vector<ExecNode*> inputs,
                                        const ExecNodeOptions& options) {
     DCHECK_GE(inputs.size(), 2) << "Must have at least two inputs";
-    const auto& join_options = checked_cast<const AsofJoinNodeOptions&>(options);
+    ARROW_ASSIGN_OR_RAISE(
+        const auto* join_options_ptr,
+        ValidateExecNodeOptions<AsofJoinNodeOptions>(options, "AsofJoinNode"));
+    const auto& join_options = *join_options_ptr;
     ARROW_ASSIGN_OR_RAISE(size_t n_by, GetByKeySize(join_options.input_keys));
     size_t n_input = inputs.size();
     std::vector<std::string> input_labels(n_input);

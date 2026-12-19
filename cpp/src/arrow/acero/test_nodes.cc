@@ -114,11 +114,13 @@ class JitterNode : public ExecNode {
   static Result<ExecNode*> Make(ExecPlan* plan, std::vector<ExecNode*> inputs,
                                 const ExecNodeOptions& options) {
     RETURN_NOT_OK(ValidateExecNodeInputs(plan, inputs, 1, "JitterNode"));
-    const auto& jitter_options = checked_cast<const JitterNodeOptions&>(options);
+    ARROW_ASSIGN_OR_RAISE(
+        const auto* jitter_options,
+        ValidateExecNodeOptions<JitterNodeOptions>(options, "JitterNode"));
     std::shared_ptr<Schema> output_schema = inputs[0]->output_schema();
     return plan->EmplaceNode<JitterNode>(plan, std::move(inputs),
-                                         std::move(output_schema), jitter_options.seed,
-                                         jitter_options.max_jitter_modifier);
+                                         std::move(output_schema), jitter_options->seed,
+                                         jitter_options->max_jitter_modifier);
   }
 
   const char* kind_name() const override { return "JitterNode"; }
