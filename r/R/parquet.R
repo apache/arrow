@@ -495,19 +495,24 @@ ParquetFileWriter$create <- function(
 #' - `$ReadColumn(i)`: read the `i`th field (1-based) of the schema returned by
 #'    `$GetSchema()` as a [ChunkedArray].
 #'
-#' `column_indices` count Parquet leaf columns, not the fields of the schema
-#' returned by `$GetSchema()`. Parquet stores each non-nested value as its own
-#' column, called a leaf column, so a nested field takes up one leaf column per
-#' innermost child. For example, in a file with fields `a`, `s` (a struct with
-#' children `x` and `y`) and `b`, the leaf columns are `a` (0), `s.x` (1),
-#' `s.y` (2) and `b` (3). Selecting only some of a nested field's leaves
-#' returns that field with only those children.
-#'
 #' @section Active bindings:
 #'
 #' - `$num_rows`: number of rows.
-#' - `$num_columns`: number of Parquet leaf columns.
+#' - `$num_columns`: number of columns. See "Nested columns" below if the file
+#'    has any.
 #' - `$num_row_groups`: number of row groups.
+#'
+#' @section Nested columns:
+#'
+#' If the file has no nested columns (structs, lists or maps), `column_indices`
+#' are simply the positions of the columns in `$GetSchema()`.
+#'
+#' When the file contains nested fields, Parquet stores them as one column per
+#' innermost child, called a leaf column, and `column_indices` and
+#' `$num_columns` count leaf columns. For example, in a file with fields `a`,
+#' `s` (a struct with children `x` and `y`) and `b`, the leaf columns are `a`
+#' (0), `s.x` (1), `s.y` (2) and `b` (3). Selecting only some of a nested
+#' field's leaves returns that field with only those children.
 #'
 #' @export
 #' @examplesIf arrow_with_parquet()
