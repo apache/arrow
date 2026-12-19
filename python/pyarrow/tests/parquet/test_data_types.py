@@ -635,3 +635,70 @@ def test_undefined_logical_type(parquet_test_datadir):
         b"unknown string 2",
         b"unknown string 3"
     ]
+
+
+# Parquet FINITE_VECTOR logical type
+# -----------------------------------------------------------------------------
+
+def test_finite_vector_write_option():
+    table = pa.table({"v": pa.array([[1.0, 2.0], None], pa.list_(pa.float32(), 2))})
+
+    # Disabled by default
+    buf = pa.BufferOutputStream()
+    _write_table(table, buf)
+    schema_str = repr(pq.ParquetFile(pa.BufferReader(buf.getvalue())).schema)
+    assert "FiniteVector" not in schema_str
+    assert "group field_id=-1 v (List)" in schema_str
+
+    # Enabled via write_table and ParquetWriter, with and without stored Arrow schema
+    for store_schema in (True, False):
+        buf = pa.BufferOutputStream()
+        with pq.ParquetWriter(
+            buf, table.schema, store_schema=store_schema,
+            use_finite_vector_logical_type=True
+        ) as writer:
+            writer.write_table(table)
+        raw = buf.getvalue()
+        assert "(FiniteVector(num_elements=2))" in repr(
+            pq.ParquetFile(pa.BufferReader(raw)).schema)
+        result = _read_table(pa.BufferReader(raw))
+        expected_type = (
+            table.schema if store_schema
+            else pa.schema([pa.field(
+                "v", pa.list_(pa.field("element", pa.float32(), nullable=False), 2))])
+        )
+        assert result.schema == expected_type
+        assert result.column("v").to_pylist() == table.column("v").to_pylist()
+
+    for bad_row in ([1.0, float("nan")], [1.0, None]):
+        bad_table = pa.table({"v": pa.array([bad_row], pa.list_(pa.float32(), 2))})
+        with pytest.raises(
+            pa.ArrowInvalid, match="FINITE_VECTOR column 'v.list.element'"
+        ):
+            _write_table(
+                bad_table, pa.BufferOutputStream(), use_finite_vector_logical_type=True)
+
+
+def test_finite_vector_fixed_shape_tensor_roundtrip():
+    tensor_type = pa.fixed_shape_tensor(pa.float32(), [2, 2])
+    storage = pa.array([[1, 2, 3, 4], [5, 6, 7, 8]], pa.list_(pa.float32(), 4))
+    table = pa.table({"t": pa.ExtensionArray.from_storage(tensor_type, storage)})
+    buf = pa.BufferOutputStream()
+    _write_table(table, buf, use_finite_vector_logical_type=True)
+    raw = buf.getvalue()
+    assert "(FiniteVector(num_elements=4))" in repr(
+        pq.ParquetFile(pa.BufferReader(raw)).schema)
+    result = _read_table(pa.BufferReader(raw))
+    assert result.schema == table.schema
+    assert result.equals(table)
+
+
+def test_finite_vector_dataset_write_option(tempdir):
+    ds = pytest.importorskip("pyarrow.dataset")
+    table = pa.table({"v": pa.array([[1, 2], None], pa.list_(pa.float32(), 2))})
+    file_options = ds.ParquetFileFormat().make_write_options(
+        use_finite_vector_logical_type=True)
+    ds.write_dataset(table, tempdir, format="parquet", file_options=file_options)
+    path = next(tempdir.glob("*.parquet"))
+    assert "(FiniteVector(num_elements=2))" in repr(pq.ParquetFile(path).schema)
+    assert pq.read_table(path).equals(table)
