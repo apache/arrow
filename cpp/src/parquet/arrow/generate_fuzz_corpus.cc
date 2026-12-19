@@ -100,6 +100,8 @@ WriterProperties::Builder MakePropertiesBuilder() {
   builder.enable_store_decimal_as_integer();
   // DataPageV2 has more interesting features such as selective compression
   builder.data_page_version(parquet::ParquetDataPageVersion::V2);
+  // PFOR is written only for the columns that select it
+  builder.enable_pfor_encoding();
   return builder;
 }
 
@@ -394,7 +396,7 @@ Result<std::vector<ColumnWithEncodings>> AllColumnsWithEncodings(
     int32_t length, double null_probability = 0.2) {
   const EncodingVector kIntEncodings = {Encoding::PLAIN, Encoding::RLE_DICTIONARY,
                                         Encoding::DELTA_BINARY_PACKED,
-                                        Encoding::BYTE_STREAM_SPLIT};
+                                        Encoding::BYTE_STREAM_SPLIT, Encoding::PFOR};
   const EncodingVector kFloatEncodings = {Encoding::PLAIN, Encoding::RLE_DICTIONARY,
                                           Encoding::BYTE_STREAM_SPLIT, Encoding::ALP};
   const EncodingVector kBooleanEncodings = {Encoding::PLAIN, Encoding::RLE};

@@ -417,6 +417,8 @@ Encodings
 +--------------------------+----------+----------+---------+
 | ALP                      | ✓        | ✓        | \(3)    |
 +--------------------------+----------+----------+---------+
+| PFOR                     | ✓        | ✓        | \(4)    |
++--------------------------+----------+----------+---------+
 
 * \(1) Only supported for encoding definition and repetition levels,
   and boolean values.
@@ -427,6 +429,12 @@ Encodings
 * \(3) Only supported for FLOAT and DOUBLE values. ALP is a Preview feature in the
   Parquet format, so other readers may not support it. It is never selected
   automatically: a column uses ALP only where ``encoding()`` names it.
+
+* \(4) Only supported for INT32 and INT64 values. PFOR is a proposed encoding,
+  so other readers may not support it. It is never selected automatically: a
+  column uses PFOR only where
+  :func:`WriterProperties::Builder::enable_pfor_encoding` allows it,
+  ``encoding()`` names it and dictionary encoding is off for that column.
 
 Types
 -----
