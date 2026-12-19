@@ -146,6 +146,169 @@ TEST_F(TestBuilder, TestResizeDownsize) {
   ASSERT_EQ(500, builder.length());
 }
 
+// Fails each allocation of a Resize() in turn. The capacity that the builder reports
+// afterwards must be backed by every one of its buffers, and the builder must keep
+// working once allocations succeed again.
+TEST_F(TestBuilder, FailedResizeKeepsCapacityWithinBuffers) {
+  constexpr int64_t kLength = 1024;
+  struct ResizeCase {
+    int64_t initial_length;
+    int64_t initial_capacity;
+    int64_t new_capacity;
+  };
+  // Grow an empty builder, a full one and a partly filled one, and shrink one
+  const std::vector<ResizeCase> cases = {{0, 0, kLength},
+                                         {kLength, kLength, 2 * kLength},
+                                         {kLength, 2 * kLength, 4 * kLength},
+                                         {kLength, 4 * kLength, 2 * kLength}};
+  for (const auto& type : {boolean(), int32(), fixed_size_binary(4), binary(),
+                           binary_view(), list_view(int32())}) {
+    auto expected = random::RandomArrayGenerator(42).ArrayOf(type, 4 * kLength, 0.5);
+    ASSERT_OK(expected->ValidateFull());
+    const ArraySpan span(*expected->data());
+    for (const auto& c : cases) {
+      for (int64_t fail_after = 0;; ++fail_after) {
+        ARROW_SCOPED_TRACE("type = ", type->ToString(), ", capacity ", c.initial_capacity,
+                           " -> ", c.new_capacity, ", fail_after = ", fail_after);
+        FailingMemoryPool pool;
+        ASSERT_OK_AND_ASSIGN(auto builder, MakeBuilder(type, &pool));
+        if (c.initial_capacity > 0) {
+          ASSERT_OK(builder->Resize(c.initial_capacity));
+          ASSERT_OK(builder->AppendArraySlice(span, 0, c.initial_length));
+        }
+        pool.FailAfter(fail_after);
+        const Status status = builder->Resize(c.new_capacity);
+        const bool failed = pool.failed();
+        pool.FailAfter(-1);
+        if (!failed) {
+          ASSERT_OK(status);
+          break;
+        }
+        ASSERT_RAISES(OutOfMemory, status);
+        ASSERT_EQ(builder->length(), c.initial_length);
+        if (c.new_capacity > c.initial_capacity) {
+          ASSERT_EQ(builder->capacity(), c.initial_capacity);
+        }
+
+        // Fill the reported capacity, which appends without growing, then keep
+        // appending
+        const int64_t capacity = builder->capacity();
+        ASSERT_OK(builder->AppendArraySlice(span, c.initial_length,
+                                            capacity - c.initial_length));
+        ASSERT_OK(builder->AppendArraySlice(span, capacity, 4 * kLength - capacity));
+        ASSERT_OK_AND_ASSIGN(auto actual, builder->Finish());
+        ASSERT_OK(actual->ValidateFull());
+        AssertArraysEqual(*expected, *actual);
+      }
+    }
+  }
+}
+
+TEST_F(TestBuilder, RetryFailedAdaptiveIntResize) {
+  FailingMemoryPool pool;
+  AdaptiveIntBuilder builder(&pool);
+  // Allocate the data but fail the validity bitmap
+  pool.FailAfter(1);
+  ASSERT_RAISES(OutOfMemory, builder.Resize(1024));
+  // The retry reuses the data and only allocates the bitmap
+  pool.FailAfter(1);
+  ASSERT_OK(builder.Resize(1024));
+  pool.FailAfter(-1);
+
+  ASSERT_OK(builder.Append(1));
+  ASSERT_OK(builder.AppendNull());
+  ASSERT_OK(builder.Append(300));
+  ASSERT_OK_AND_ASSIGN(auto actual, builder.Finish());
+  ASSERT_OK(actual->ValidateFull());
+  AssertArraysEqual(*ArrayFromJSON(int16(), "[1, null, 300]"), *actual);
+}
+
+TEST_F(TestBuilder, FailedAdaptiveIntWideningKeepsValues) {
+  FailingMemoryPool pool;
+  AdaptiveIntBuilder builder(&pool);
+  ASSERT_OK(builder.Resize(32));
+  const std::vector<int64_t> values = {1, 2, 300};
+  ASSERT_OK(builder.AppendValues(values.data(), 2));
+  // Grow the data but fail the validity bitmap, which keeps the capacity
+  pool.FailAfter(1);
+  ASSERT_RAISES(OutOfMemory, builder.Resize(1024));
+  ASSERT_EQ(builder.capacity(), 32);
+  // Appending 300 widens the values from int8 to int16, which resizes the data
+  pool.FailAfter(0);
+  ASSERT_RAISES(OutOfMemory, builder.AppendValues(values.data() + 2, 1));
+  pool.FailAfter(-1);
+  ASSERT_EQ(builder.length(), 2);
+
+  ASSERT_OK(builder.AppendValues(values.data() + 2, 1));
+  ASSERT_EQ(builder.capacity(), 32);
+  ASSERT_OK_AND_ASSIGN(auto actual, builder.Finish());
+  ASSERT_OK(actual->ValidateFull());
+  AssertArraysEqual(*ArrayFromJSON(int16(), "[1, 2, 300]"), *actual);
+}
+
+namespace {
+
+// Adaptive integer builders keep appended values pending and commit them 1024 at a
+// time. Leaves 1023 pending values, one of which needs 16 bits, then fails each
+// allocation of the commit that Append(), AppendNull() or AppendEmptyValue() starts.
+template <typename BuilderType>
+void CheckFailedAdaptiveIntCommit(const std::shared_ptr<DataType>& type) {
+  constexpr int kNumPending = 1024;
+  std::string pending_json = "300";
+  for (int i = 1; i < kNumPending - 1; ++i) {
+    pending_json += ", 1";
+  }
+  const std::string appended_json[] = {"2", "null", "0"};
+  for (int kind = 0; kind < 3; ++kind) {
+    ARROW_SCOPED_TRACE("appending ", appended_json[kind]);
+    auto append = [kind](BuilderType* builder) {
+      switch (kind) {
+        case 0:
+          return builder->Append(2);
+        case 1:
+          return builder->AppendNull();
+        default:
+          return builder->AppendEmptyValue();
+      }
+    };
+    const auto expected =
+        ArrayFromJSON(type, "[" + pending_json + ", " + appended_json[kind] + ", 3]");
+    for (int64_t fail_after = 0;; ++fail_after) {
+      ARROW_SCOPED_TRACE("fail_after = ", fail_after);
+      FailingMemoryPool pool;
+      BuilderType builder(&pool);
+      ASSERT_OK(builder.Append(300));
+      for (int i = 1; i < kNumPending - 1; ++i) {
+        ASSERT_OK(builder.Append(1));
+      }
+      pool.FailAfter(fail_after);
+      const Status status = append(&builder);
+      const bool failed = pool.failed();
+      pool.FailAfter(-1);
+      if (!failed) {
+        ASSERT_OK(status);
+        break;
+      }
+      ASSERT_RAISES(OutOfMemory, status);
+      ASSERT_EQ(builder.length(), kNumPending - 1);
+      ASSERT_EQ(builder.null_count(), 0);
+
+      ASSERT_OK(append(&builder));
+      ASSERT_OK(builder.Append(3));
+      ASSERT_OK_AND_ASSIGN(auto actual, builder.Finish());
+      ASSERT_OK(actual->ValidateFull());
+      AssertArraysEqual(*expected, *actual);
+    }
+  }
+}
+
+}  // namespace
+
+TEST_F(TestBuilder, FailedAdaptiveIntCommitKeepsPendingValues) {
+  CheckFailedAdaptiveIntCommit<AdaptiveIntBuilder>(int16());
+  CheckFailedAdaptiveIntCommit<AdaptiveUIntBuilder>(uint16());
+}
+
 template <typename Attrs>
 class TestPrimitiveBuilder : public TestBuilder {
  public:
