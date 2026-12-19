@@ -4118,7 +4118,7 @@ namespace {
 
 // Compiles round(float64, int32) through the Gandiva JIT and evaluates it on the
 // inputs. Unlike the native tests in extended_math_ops_test.cc, this compiles the whole
-// round_float64_int32, including the powl(10, scale) fallback in get_scale_multiplier,
+// round_float64_int32, including the pow(10, scale) fallback in get_scale_multiplier,
 // which LLVM lowers to exp10. That is what the Darwin triple fix in engine.cc covers.
 // The decimal128 round tests in decimal_test.cc use integer arithmetic instead and
 // never reach exp10.
