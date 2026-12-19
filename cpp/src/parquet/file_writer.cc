@@ -238,8 +238,9 @@ class RowGroupSerializer : public RowGroupWriter::Contents {
       }
 
       // Ensures all columns have been written
-      metadata_->set_num_rows(num_rows_);
       metadata_->Finish(total_bytes_written_, row_group_ordinal_);
+      // Counted only once the row group is complete, as the file writer counts it
+      metadata_->set_num_rows(num_rows_);
       finished_ = true;
     }
   }

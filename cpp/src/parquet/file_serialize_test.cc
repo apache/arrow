@@ -600,6 +600,28 @@ TEST(TestBufferedRowGroupWriter, FailedAppendKeepsPreviousWriter) {
   }
 }
 
+TEST(TestRowGroupWriter, FailedCloseCountsNoRows) {
+  // GH-56244: the rows of a row group that failed to close are counted neither by the
+  // file writer nor in the file metadata
+  schema::NodeVector fields;
+  fields.push_back(
+      PrimitiveNode::Make("a", parquet::Repetition::REQUIRED, parquet::Type::INT32));
+  fields.push_back(
+      PrimitiveNode::Make("b", parquet::Repetition::REQUIRED, parquet::Type::INT32));
+  auto schema = std::static_pointer_cast<GroupNode>(
+      GroupNode::Make("schema", Repetition::REQUIRED, fields));
+  auto file_writer = ParquetFileWriter::Open(CreateOutputStream(), schema);
+  RowGroupWriter* rg_writer = file_writer->AppendRowGroup();
+  const int32_t value = 42;
+  static_cast<Int32Writer*>(rg_writer->NextColumn())
+      ->WriteBatch(1, nullptr, nullptr, &value);
+  // Closing the row group fails, because its second column was not written
+  ASSERT_THROW(file_writer->AppendRowGroup(), ParquetException);
+  ASSERT_EQ(0, file_writer->num_rows());
+  file_writer->Close();
+  ASSERT_EQ(0, file_writer->metadata()->num_rows());
+}
+
 TEST(ParquetRoundtrip, AllNulls) {
   auto primitive_node =
       PrimitiveNode::Make("nulls", Repetition::OPTIONAL, nullptr, Type::INT32);
