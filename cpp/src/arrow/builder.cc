@@ -212,6 +212,11 @@ struct DictionaryBuilderCase {
         out->reset(new AdaptiveBuilderType(dictionary, pool, kDefaultBufferAlignment,
                                            ordered, unsigned_index));
       } else {
+        // Checked before the builder allocates a memo table for the value type
+        if (!dictionary->type()->Equals(*value_type)) {
+          return Status::Invalid("Dictionary type ", *dictionary->type(),
+                                 " does not match value type ", *value_type);
+        }
         // Insert the dictionary after construction, so that a failure is returned
         // instead of aborting in the constructor that takes a dictionary. The
         // indices start at the width that constructor uses.

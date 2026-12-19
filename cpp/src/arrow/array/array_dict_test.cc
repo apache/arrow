@@ -1148,6 +1148,11 @@ TEST(TestDictionaryBuilderSuppliedDictionary, InsertionError) {
   ASSERT_RAISES(Invalid,
                 MakeDictionaryBuilder(type, ArrayFromJSON(utf8(), R"(["a", null])")));
   ASSERT_RAISES(Invalid, MakeDictionaryBuilder(type, ArrayFromJSON(int32(), "[1, 2]")));
+  // The type is checked before anything is allocated
+  CappedMemoryPool empty_pool(default_memory_pool(), /*bytes_allocated_limit=*/0);
+  ASSERT_RAISES(Invalid,
+                MakeDictionaryBuilder(dictionary(int8(), int32()),
+                                      ArrayFromJSON(int8(), "[1, 2]"), &empty_pool));
 
   StringBuilder values_builder;
   for (int i = 0; i < 100; ++i) {

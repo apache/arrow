@@ -1709,10 +1709,11 @@ class ColumnChunkMetaDataBuilder::ColumnChunkMetaDataBuilderImpl {
               const std::map<Encoding::type, int32_t>& dict_encoding_stats,
               const std::map<Encoding::type, int32_t>& data_encoding_stats,
               const std::shared_ptr<Encryptor>& encryptor) {
-    // In an encrypted file, the metadata is marked as present only at the end, so that a
-    // failure leaves no unredacted metadata of an encrypted column in a plaintext footer
-    const bool file_encrypted = properties_->file_encryption_properties() != nullptr;
-    column_chunk_->__isset.meta_data = !file_encrypted;
+    const auto& encrypt_md = encryption_properties_;
+    const bool encrypted = encrypt_md != nullptr && encrypt_md->is_encrypted();
+    // The metadata of an encrypted column is marked as present only at the end, so that
+    // a failure leaves none of it unredacted in a plaintext footer
+    column_chunk_->__isset.meta_data = !encrypted;
     if (dictionary_page_offset > 0) {
       column_chunk_->meta_data.__set_dictionary_page_offset(dictionary_page_offset);
     }
@@ -1773,13 +1774,8 @@ class ColumnChunkMetaDataBuilder::ColumnChunkMetaDataBuilderImpl {
     }
 
     bool has_meta_data = true;
-    std::shared_ptr<ColumnEncryptionProperties> encrypt_md;
-    if (file_encrypted) {
-      encrypt_md =
-          properties_->column_encryption_properties(column_->path()->ToDotString());
-    }
     // column is encrypted
-    if (encrypt_md != nullptr && encrypt_md->is_encrypted()) {
+    if (encrypted) {
       column_chunk_->__isset.crypto_metadata = true;
       format::ColumnCryptoMetaData ccmd;
       if (encrypt_md->is_encrypted_with_footer_key()) {
@@ -1851,12 +1847,19 @@ class ColumnChunkMetaDataBuilder::ColumnChunkMetaDataBuilderImpl {
     column_chunk_->meta_data.__set_path_in_schema(column_->path()->ToDotVector());
     column_chunk_->meta_data.__set_codec(
         ToThrift(properties_->compression(column_->path())));
+    if (properties_->file_encryption_properties() != nullptr) {
+      encryption_properties_ =
+          properties_->column_encryption_properties(column_->path()->ToDotString());
+    }
   }
 
   format::ColumnChunk* column_chunk_;
   std::unique_ptr<format::ColumnChunk> owned_column_chunk_;
   const std::shared_ptr<WriterProperties> properties_;
   const ColumnDescriptor* column_;
+  // Looked up before the column is written, so that Finish() needs no allocation to
+  // know whether the column is encrypted
+  std::shared_ptr<ColumnEncryptionProperties> encryption_properties_;
   std::shared_ptr<const KeyValueMetadata> key_value_metadata_;
 };
 
