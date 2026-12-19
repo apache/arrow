@@ -18,6 +18,7 @@
 #include "parquet/encoding.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstdint>
 #include <cstdlib>
@@ -28,6 +29,10 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#if defined(ARROW_HAVE_NEON) || defined(ARROW_HAVE_SSE4_2)
+#  include <xsimd/xsimd.hpp>
+#endif
 
 #include "arrow/array.h"
 #include "arrow/stl_allocator.h"
@@ -1444,6 +1449,30 @@ std::shared_ptr<Buffer> DeltaLengthByteArrayEncoder::FlushValues() {
 // ----------------------------------------------------------------------
 // DELTA_BYTE_ARRAY encoder
 
+ARROW_FORCE_INLINE uint32_t CommonPrefixLength(std::string_view left,
+                                               std::string_view right) {
+  const size_t limit = std::min(left.size(), right.size());
+  size_t i = 0;
+#if defined(ARROW_HAVE_NEON) || defined(ARROW_HAVE_SSE4_2)
+  using Batch = xsimd::batch<char>;
+  if (limit >= Batch::size && left.front() != right.front()) {
+    return 0;
+  }
+  for (; limit - i >= Batch::size; i += Batch::size) {
+    const auto a = Batch::load_unaligned(left.data() + i);
+    const auto b = Batch::load_unaligned(right.data() + i);
+    const auto different = (a != b).mask();
+    if (different != 0) {
+      return static_cast<uint32_t>(i + std::countr_zero(different));
+    }
+  }
+#endif
+  while (i < limit && left[i] == right[i]) {
+    ++i;
+  }
+  return static_cast<uint32_t>(i);
+}
+
 /// Delta Byte Array encoding also known as incremental encoding or front compression:
 /// for each element in a sequence of strings, store the prefix length of the previous
 /// entry plus the suffix.
@@ -1454,8 +1483,6 @@ std::shared_ptr<Buffer> DeltaLengthByteArrayEncoder::FlushValues() {
 
 template <typename DType>
 class DeltaByteArrayEncoder : public EncoderImpl, virtual public TypedEncoder<DType> {
-  static constexpr std::string_view kEmpty = "";
-
  public:
   using T = typename DType::c_type;
 
@@ -1464,10 +1491,7 @@ class DeltaByteArrayEncoder : public EncoderImpl, virtual public TypedEncoder<DT
       : EncoderImpl(descr, Encoding::DELTA_BYTE_ARRAY, pool),
         sink_(pool),
         prefix_length_encoder_(/*descr=*/nullptr, pool),
-        suffix_encoder_(descr, pool),
-        last_value_(""),
-        empty_(static_cast<uint32_t>(kEmpty.size()),
-               reinterpret_cast<const uint8_t*>(kEmpty.data())) {}
+        suffix_encoder_(descr, pool) {}
 
   std::shared_ptr<Buffer> FlushValues() override;
 
@@ -1502,139 +1526,163 @@ class DeltaByteArrayEncoder : public EncoderImpl, virtual public TypedEncoder<DT
   }
 
  protected:
-  template <typename VisitorType>
-  void PutInternal(const T* src, int num_values, const VisitorType visitor) {
-    if (num_values == 0) {
+  static constexpr int kBatchSize = 256;
+
+  struct Batch {
+    std::array<int32_t, kBatchSize> prefix_lengths;
+    std::array<ByteArray, kBatchSize> suffixes;
+  };
+
+  void EncodeValue(std::string_view view, std::string_view& previous, Batch& batch,
+                   int index) {
+    const uint32_t prefix = CommonPrefixLength(previous, view);
+    batch.prefix_lengths[index] = static_cast<int32_t>(prefix);
+    batch.suffixes[index] = ByteArray{view.substr(prefix)};
+    unencoded_byte_array_data_bytes_ += view.size();
+    previous = view;
+  }
+
+  void PutBatch(const Batch& batch, int count) {
+    suffix_encoder_.Put(batch.suffixes.data(), count);
+    prefix_length_encoder_.Put(batch.prefix_lengths.data(), count);
+  }
+
+  // Size and commit the batch here so each input path can specialize its fill loop.
+  template <typename FillBatch>
+  void PutBatches(int64_t num_values, FillBatch&& fill_batch) {
+    Batch batch;
+    std::string_view previous = last_value_;
+    for (int64_t offset = 0; offset < num_values;) {
+      const int count =
+          static_cast<int>(std::min<int64_t>(kBatchSize, num_values - offset));
+      fill_batch(offset, count, batch, previous);
+      PutBatch(batch, count);
+      offset += count;
+    }
+    if (previous.empty()) {
+      last_value_.clear();
+    } else {
+      last_value_.assign(previous);
+    }
+  }
+
+  template <typename ValueAt>
+  void PutArrayValues(const ::arrow::Array& array, ValueAt&& value_at) {
+    const int64_t null_count = array.null_count();
+    const int64_t num_valid = array.length() - null_count;
+    if (null_count == 0) {
+      // Contiguous input needs only one counted loop to fill each batch.
+      PutBatches(num_valid, [&](int64_t offset, int count, Batch& batch,
+                                std::string_view& previous) {
+        for (int i = 0; i < count; ++i) {
+          EncodeValue(value_at(offset + i), previous, batch, i);
+        }
+      });
+      return;
+    }
+    if (num_valid == 0) {
       return;
     }
 
-    std::string_view last_value_view = last_value_;
-    constexpr int kBatchSize = 256;
-    std::array<int32_t, kBatchSize> prefix_lengths;
-    std::array<ByteArray, kBatchSize> suffixes;
-
-    for (int i = 0; i < num_values; i += kBatchSize) {
-      const int batch_size = std::min(kBatchSize, num_values - i);
-
-      for (int j = 0; j < batch_size; ++j) {
-        const int idx = i + j;
-        const auto view = visitor[idx];
-        const auto len = static_cast<const uint32_t>(view.length());
-
-        uint32_t common_prefix_length = 0;
-        const uint32_t maximum_common_prefix_length =
-            std::min(len, static_cast<uint32_t>(last_value_view.length()));
-        while (common_prefix_length < maximum_common_prefix_length) {
-          if (last_value_view[common_prefix_length] != view[common_prefix_length]) {
-            break;
-          }
-          common_prefix_length++;
-        }
-
-        last_value_view = view;
-        prefix_lengths[j] = common_prefix_length;
-        const uint32_t suffix_length = len - common_prefix_length;
-        const uint8_t* suffix_ptr = src[idx].ptr + common_prefix_length;
-
-        // Convert to ByteArray, so it can be passed to the suffix_encoder_.
-        const ByteArray suffix(suffix_length, suffix_ptr);
-        suffixes[j] = suffix;
-
-        unencoded_byte_array_data_bytes_ += len;
-      }
-      suffix_encoder_.Put(suffixes.data(), batch_size);
-      prefix_length_encoder_.Put(prefix_lengths.data(), batch_size);
-    }
-    last_value_ = last_value_view;
+    ::arrow::internal::SetBitRunReader reader(array.null_bitmap_data(), array.offset(),
+                                              array.length());
+    ::arrow::internal::SetBitRun run{.position = 0, .length = 0};
+    PutBatches(num_valid,
+               [&](int64_t, int count, Batch& batch, std::string_view& previous) {
+                 if (run.length == 0) {
+                   run = reader.NextRun();
+                   DCHECK_GT(run.length, 0);
+                 }
+                 int filled = 0;
+                 // Consume whole runs first. Only the last run can spill into the
+                 // next batch.
+                 while (run.length < count - filled) {
+                   const int take = static_cast<int>(run.length);
+                   for (int i = 0; i < take; ++i) {
+                     EncodeValue(value_at(run.position + i), previous, batch, filled + i);
+                   }
+                   filled += take;
+                   run = reader.NextRun();
+                   DCHECK_GT(run.length, 0);
+                 }
+                 const int take = count - filled;
+                 for (int i = 0; i < take; ++i) {
+                   EncodeValue(value_at(run.position + i), previous, batch, filled + i);
+                 }
+                 run.position += take;
+                 run.length -= take;
+               });
   }
 
   template <typename ArrayType>
   void PutBinaryArray(const ArrayType& array) {
-    auto previous_len = static_cast<uint32_t>(last_value_.length());
-    std::string_view last_value_view = last_value_;
-
-    PARQUET_THROW_NOT_OK(::arrow::VisitArraySpanInline<typename ArrayType::TypeClass>(
-        *array.data(),
-        [&](::std::string_view view) {
-          if (ARROW_PREDICT_FALSE(view.size() >= kMaxByteArraySize)) {
-            return Status::Invalid(
-                "Parquet cannot store strings with size 2GB or more, got: ", view.size());
-          }
-          const ByteArray src{view};
-
-          uint32_t common_prefix_length = 0;
-          const uint32_t len = src.len;
-          const uint32_t maximum_common_prefix_length = std::min(previous_len, len);
-          while (common_prefix_length < maximum_common_prefix_length) {
-            if (last_value_view[common_prefix_length] != view[common_prefix_length]) {
-              break;
-            }
-            common_prefix_length++;
-          }
-          previous_len = len;
-          prefix_length_encoder_.Put({static_cast<int32_t>(common_prefix_length)}, 1);
-
-          last_value_view = view;
-          const auto suffix_length = static_cast<uint32_t>(len - common_prefix_length);
-          if (suffix_length == 0) {
-            suffix_encoder_.Put(&empty_, 1);
-            return Status::OK();
-          }
-          const uint8_t* suffix_ptr = src.ptr + common_prefix_length;
-          // Convert to ByteArray, so it can be passed to the suffix_encoder_.
-          const ByteArray suffix(suffix_length, suffix_ptr);
-          suffix_encoder_.Put(&suffix, 1);
-
-          unencoded_byte_array_data_bytes_ += len;
-          return Status::OK();
-        },
-        []() { return Status::OK(); }));
-    last_value_ = last_value_view;
+    auto check_length = [](std::string_view view) {
+      if (ARROW_PREDICT_FALSE(view.size() >= kMaxByteArraySize)) {
+        throw ParquetStatusException(Status::Invalid(
+            "Parquet cannot store strings with size 2GB or more, got: ", view.size()));
+      }
+      return view;
+    };
+    if constexpr (std::is_same_v<ArrayType, ::arrow::BinaryViewArray>) {
+      const auto* values = array.raw_values();
+      const auto* buffers = array.data()->buffers.data() + 2;
+      PutArrayValues(array, [&](int64_t i) {
+        return check_length(::arrow::util::FromBinaryView(values[i], buffers));
+      });
+    } else {
+      PutArrayValues(array, [&](int64_t i) { return check_length(array.GetView(i)); });
+    }
   }
 
   ::arrow::BufferBuilder sink_;
   DeltaBitPackEncoder<Int32Type> prefix_length_encoder_;
   DeltaLengthByteArrayEncoder suffix_encoder_;
   std::string last_value_;
-  const ByteArray empty_;
   std::unique_ptr<ResizableBuffer> buffer_;
-};
-
-struct ByteArrayVisitor {
-  const ByteArray* src;
-
-  std::string_view operator[](int i) const {
-    if (ARROW_PREDICT_FALSE(src[i].len >= kMaxByteArraySize)) {
-      throw ParquetException("Parquet cannot store strings with size 2GB or more, got: ",
-                             src[i].len);
-    }
-    return std::string_view{src[i]};
-  }
-
-  uint32_t len(int i) const { return src[i].len; }
-};
-
-struct FLBAVisitor {
-  const FLBA* src;
-  const uint32_t type_length;
-
-  std::string_view operator[](int i) const {
-    return std::string_view{reinterpret_cast<const char*>(src[i].ptr), type_length};
-  }
-
-  uint32_t len(int i) const { return type_length; }
 };
 
 template <>
 void DeltaByteArrayEncoder<ByteArrayType>::Put(const ByteArray* src, int num_values) {
-  auto visitor = ByteArrayVisitor{src};
-  PutInternal<ByteArrayVisitor>(src, num_values, visitor);
+  if (num_values == 0) {
+    return;
+  }
+
+  // Each ByteArray already has a pointer and length. Use the bounded prefix
+  // length to construct the suffix directly from those fields.
+  std::string_view previous = last_value_;
+  Batch batch;
+  for (int offset = 0; offset < num_values;) {
+    const int count = std::min(kBatchSize, num_values - offset);
+    for (int i = 0; i < count; ++i) {
+      const auto& value = src[offset + i];
+      const uint32_t len = value.len;
+      if (ARROW_PREDICT_FALSE(len >= kMaxByteArraySize)) {
+        throw ParquetException(
+            "Parquet cannot store strings with size 2GB or more, got: ", len);
+      }
+      const std::string_view view{value};
+      const uint32_t prefix = CommonPrefixLength(previous, view);
+      previous = view;
+      batch.prefix_lengths[i] = static_cast<int32_t>(prefix);
+      batch.suffixes[i] = ByteArray{len - prefix, value.ptr + prefix};
+      unencoded_byte_array_data_bytes_ += len;
+    }
+    PutBatch(batch, count);
+    offset += count;
+  }
+  last_value_ = previous;
 }
 
 template <>
 void DeltaByteArrayEncoder<FLBAType>::Put(const FLBA* src, int num_values) {
-  auto visitor = FLBAVisitor{src, static_cast<uint32_t>(descr_->type_length())};
-  PutInternal<FLBAVisitor>(src, num_values, visitor);
+  const auto width = static_cast<size_t>(descr_->type_length());
+  PutBatches(num_values,
+             [&](int64_t offset, int count, Batch& batch, std::string_view& previous) {
+               for (int i = 0; i < count; ++i) {
+                 EncodeValue({reinterpret_cast<const char*>(src[offset + i].ptr), width},
+                             previous, batch, i);
+               }
+             });
 }
 
 template <typename DType>
