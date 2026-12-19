@@ -746,6 +746,21 @@ bool ArraySpan::DictionaryMayHaveLogicalNulls() const {
 
 namespace {
 
+const DataType& ViewStorageType(const DataType& type) {
+  if (type.id() == Type::EXTENSION) {
+    return *checked_cast<const ExtensionType&>(type).storage_type();
+  }
+  return type;
+}
+
+int32_t ListViewChildWidth(const DataType& list_view_type) {
+  const auto& child =
+      ViewStorageType(*checked_cast<const BaseListType&>(list_view_type).value_type());
+  return child.id() == Type::FIXED_SIZE_LIST
+             ? checked_cast<const FixedSizeListType&>(child).list_size()
+             : 1;
+}
+
 void AccumulateLayouts(const std::shared_ptr<DataType>& type,
                        std::vector<DataTypeLayout>* layouts) {
   layouts->push_back(type->layout());
@@ -833,6 +848,7 @@ struct ViewDataImpl {
                       std::shared_ptr<ArrayData>* out) {
     const auto& out_type = out_field->type();
     const auto out_layout = out_type->layout();
+    const auto& out_storage_type = ViewStorageType(*out_type);
 
     AdjustInputPointer();
     int64_t out_length = in_data_length;
@@ -902,6 +918,13 @@ struct ViewDataImpl {
       }
       // Copy input buffer
       const auto& in_data_item = in_data[in_layout_idx];
+      if (out_buffer_idx == 1 && is_list_view(out_storage_type)) {
+        const auto& in_storage_type = ViewStorageType(*in_data_item->type);
+        if (is_list_view(in_storage_type) &&
+            ListViewChildWidth(in_storage_type) != ListViewChildWidth(out_storage_type)) {
+          return InvalidView("list view offsets require matching child widths");
+        }
+      }
       out_length = in_data_item->length;
       out_offset = in_data_item->offset;
       DCHECK_GT(in_data_item->buffers.size(), in_buffer_idx);
@@ -926,14 +949,8 @@ struct ViewDataImpl {
         out_type, out_length, std::move(out_buffers), out_null_count, out_offset);
     out_data->dictionary = dictionary;
 
-    const DataType* type_for_children = out_type.get();
-    if (out_type->id() == Type::EXTENSION) {
-      const auto& ext_type = checked_cast<const ExtensionType&>(*out_type);
-      type_for_children = ext_type.storage_type().get();
-    }
-
     // Process children recursively, depth-first
-    for (const auto& child_field : type_for_children->fields()) {
+    for (const auto& child_field : out_storage_type.fields()) {
       std::shared_ptr<ArrayData> child_data;
       RETURN_NOT_OK(MakeDataView(child_field, &child_data));
       out_data->child_data.push_back(std::move(child_data));
