@@ -226,6 +226,27 @@ TEST(TestTensor, MakeZeroDim) {
   EXPECT_EQ(values[0], tensor->Value<DoubleType>({}));
 }
 
+TEST(TestTensor, MakeEmptyWithoutData) {
+  const std::vector<int64_t> shape = {2, 0};
+  const std::vector<int64_t> strides = {16, 8};
+  const std::vector<std::string> names = {"rows", "columns"};
+  ASSERT_OK_AND_ASSIGN(auto tensor,
+                       Tensor::Make(int64(), nullptr, shape, strides, names));
+  ASSERT_OK(tensor->Validate());
+  EXPECT_EQ(shape, tensor->shape());
+  EXPECT_EQ(strides, tensor->strides());
+  EXPECT_EQ(names, tensor->dim_names());
+  EXPECT_EQ(0, tensor->size());
+  ASSERT_NE(nullptr, tensor->data());
+  EXPECT_EQ(0, tensor->data()->size());
+  ASSERT_NE(nullptr, tensor->raw_data());
+  EXPECT_FALSE(tensor->is_mutable());
+
+  auto data = Buffer::FromString("");
+  ASSERT_OK_AND_ASSIGN(auto with_data, Tensor::Make(int64(), data, shape));
+  EXPECT_EQ(data, with_data->data());
+}
+
 TEST(TestTensor, MakeFailureCases) {
   std::vector<int64_t> shape = {3, 6};
   std::vector<double> values = {1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9};
@@ -239,9 +260,11 @@ TEST(TestTensor, MakeFailureCases) {
 
   // null data
   ASSERT_RAISES(Invalid, Tensor::Make(float64(), nullptr, shape));
+  ASSERT_RAISES(Invalid, Tensor::Make(float64(), nullptr, {}));
 
   // negative items in shape
   ASSERT_RAISES(Invalid, Tensor::Make(float64(), data, {-3, 6}));
+  ASSERT_RAISES(Invalid, Tensor::Make(int64(), nullptr, {-1, 0}));
 
   // overflow in positive strides computation
   constexpr uint64_t total_length =
@@ -258,6 +281,7 @@ TEST(TestTensor, MakeFailureCases) {
       Tensor::Make(float64(), data, {18}, {-(int)sizeof(double)}));
 
   // invalid stride length
+  ASSERT_RAISES(Invalid, Tensor::Make(int64(), nullptr, {2, 0}, {8}));
   ASSERT_RAISES(Invalid, Tensor::Make(float64(), data, shape, {sizeof(double)}));
   ASSERT_RAISES(Invalid, Tensor::Make(float64(), data, shape,
                                       {sizeof(double), sizeof(double), sizeof(double)}));

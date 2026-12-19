@@ -80,14 +80,18 @@ TEST(TestPrimitiveArray, ToTensorSliced) {
 
 TEST(TestPrimitiveArray, ZeroLength) {
   Int64Builder builder;
-  ASSERT_OK_AND_ASSIGN(auto array, builder.Finish());
+  ASSERT_OK_AND_ASSIGN(auto from_builder, builder.Finish());
+  std::shared_ptr<Array> without_buffer = std::make_shared<Int64Array>(0, nullptr);
 
-  ASSERT_OK_AND_ASSIGN(auto tensor, array->ToTensor());
-  ASSERT_OK(tensor->Validate());
+  for (const auto& array : {from_builder, without_buffer}) {
+    ASSERT_OK(array->ValidateFull());
+    ASSERT_OK_AND_ASSIGN(auto tensor, array->ToTensor());
+    ASSERT_OK(tensor->Validate());
 
-  EXPECT_EQ(int64(), tensor->type());
-  EXPECT_EQ(std::vector<int64_t>{0}, tensor->shape());
-  EXPECT_EQ(std::vector<int64_t>{sizeof(int64_t)}, tensor->strides());
+    EXPECT_EQ(int64(), tensor->type());
+    EXPECT_EQ(std::vector<int64_t>{0}, tensor->shape());
+    EXPECT_EQ(std::vector<int64_t>{sizeof(int64_t)}, tensor->strides());
+  }
 }
 
 TEST(TestPrimitiveArray, ToTensorNulls) {

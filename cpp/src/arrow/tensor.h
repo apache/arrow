@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -105,7 +106,8 @@ class ARROW_EXPORT Tensor {
   /// inconsistent
   ///
   /// \param[in] type The data type of the tensor values
-  /// \param[in] data The buffer of the tensor content
+  /// \param[in] data The tensor data. If any dimension is zero, a null buffer
+  ///                 is replaced with an empty buffer.
   /// \param[in] shape The shape of the tensor
   /// \param[in] strides The strides of the tensor
   ///            (if this is empty, the data assumed to be row-major)
@@ -114,6 +116,9 @@ class ARROW_EXPORT Tensor {
       const std::shared_ptr<DataType>& type, const std::shared_ptr<Buffer>& data,
       const std::vector<int64_t>& shape, const std::vector<int64_t>& strides = {},
       const std::vector<std::string>& dim_names = {}) {
+    if (!data && std::find(shape.begin(), shape.end(), 0) != shape.end()) {
+      return Make(type, Buffer::FromString(""), shape, strides, dim_names);
+    }
     ARROW_RETURN_NOT_OK(
         internal::ValidateTensorParameters(type, data, shape, strides, dim_names));
     return std::make_shared<Tensor>(type, data, shape, strides, dim_names);
