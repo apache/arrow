@@ -99,7 +99,8 @@ class RowGroupSerializer : public RowGroupWriter::Contents {
       int16_t row_group_ordinal, const WriterProperties* properties,
       bool buffered_row_group, InternalFileEncryptor* file_encryptor,
       PageIndexBuilder* page_index_builder, BloomFilterBuilder* bloom_filter_builder,
-      std::vector<internal::ContentDefinedChunker>& content_defined_chunkers)
+      std::vector<internal::ContentDefinedChunker>& content_defined_chunkers,
+      bool* close_failed)
       : sink_(std::move(sink)),
         metadata_(metadata),
         properties_(properties),
@@ -113,7 +114,8 @@ class RowGroupSerializer : public RowGroupWriter::Contents {
         file_encryptor_(file_encryptor),
         page_index_builder_(page_index_builder),
         bloom_filter_builder_(bloom_filter_builder),
-        content_defined_chunkers_(content_defined_chunkers) {
+        content_defined_chunkers_(content_defined_chunkers),
+        close_failed_(close_failed) {
     if (buffered_row_group) {
       InitColumns();
     } else {
@@ -225,6 +227,8 @@ class RowGroupSerializer : public RowGroupWriter::Contents {
   void Close() override {
     if (!closed_) {
       closed_ = true;
+      // Stays set if anything below throws
+      *close_failed_ = true;
       CheckRowsWritten();
 
       // Avoid invalid state if ColumnWriter::Close() throws internally.
@@ -241,12 +245,9 @@ class RowGroupSerializer : public RowGroupWriter::Contents {
       metadata_->Finish(total_bytes_written_, row_group_ordinal_);
       // Counted only once the row group is complete, as the file writer counts it
       metadata_->set_num_rows(num_rows_);
-      finished_ = true;
+      *close_failed_ = false;
     }
   }
-
-  // Whether Close() was called and failed
-  bool close_failed() const { return closed_ && !finished_; }
 
  private:
   std::shared_ptr<ArrowOutputStream> sink_;
@@ -255,7 +256,6 @@ class RowGroupSerializer : public RowGroupWriter::Contents {
   int64_t total_bytes_written_;
   int64_t total_compressed_bytes_written_;
   bool closed_;
-  bool finished_ = false;
   int16_t row_group_ordinal_;
   int next_column_index_;
   mutable int64_t num_rows_;
@@ -264,6 +264,8 @@ class RowGroupSerializer : public RowGroupWriter::Contents {
   PageIndexBuilder* page_index_builder_;
   BloomFilterBuilder* bloom_filter_builder_;
   std::vector<internal::ContentDefinedChunker>& content_defined_chunkers_;
+  // Owned by the file writer
+  bool* close_failed_;
 
   void CheckRowsWritten() const {
     // verify when only one column is written at a time
@@ -368,11 +370,14 @@ class FileSerializer : public ParquetFileWriter::Contents {
       // so that this does not get called again (possibly causing segfault)
       is_open_ = false;
       if (row_group_writer_) {
-        num_rows_ += row_group_writer_->num_rows();
+        const int64_t num_rows = row_group_writer_->num_rows();
         row_group_writer_->Close();
+        // Closing does nothing if the row group was closed before, which can have failed
+        if (!row_group_close_failed_) {
+          num_rows_ += num_rows;
+        }
       }
       row_group_writer_.reset();
-      row_group_serializer_ = nullptr;
       previous_row_group_writer_.reset();
 
       // Per the Parquet spec, Bloom filter data can be stored either:
@@ -408,8 +413,7 @@ class FileSerializer : public ParquetFileWriter::Contents {
   RowGroupWriter* AppendRowGroup(bool buffered_row_group) {
     // A row group that failed to close or to be appended can stay in the file metadata,
     // incomplete, and point to where the data of a later row group would go
-    if (row_group_failed_ ||
-        (row_group_writer_ && row_group_serializer_->close_failed())) {
+    if (row_group_failed_ || row_group_close_failed_) {
       throw ParquetException(
           "Cannot append a row group after closing or appending the previous one failed");
     }
@@ -431,7 +435,6 @@ class FileSerializer : public ParquetFileWriter::Contents {
       // Stop using the writer as the current one before its metadata builder is
       // replaced below, even if closing it fails, and count its rows only if it closes
       previous_row_group_writer_ = std::move(row_group_writer_);
-      row_group_serializer_ = nullptr;
       previous_row_group_writer_->Close();
       num_rows_ += num_rows;
     }
@@ -443,14 +446,12 @@ class FileSerializer : public ParquetFileWriter::Contents {
     if (bloom_filter_builder_) {
       bloom_filter_builder_->AppendRowGroup();
     }
-    auto contents = std::make_unique<RowGroupSerializer>(
+    std::unique_ptr<RowGroupWriter::Contents> contents(new RowGroupSerializer(
         sink_, rg_metadata, row_group_ordinal, properties_.get(), buffered_row_group,
         file_encryptor_.get(), page_index_builder_.get(), bloom_filter_builder_.get(),
-        content_defined_chunkers_);
-    RowGroupSerializer* row_group_serializer = contents.get();
+        content_defined_chunkers_, &row_group_close_failed_));
     row_group_writer_ = std::make_unique<RowGroupWriter>(std::move(contents));
     previous_row_group_writer_.reset();
-    row_group_serializer_ = row_group_serializer;
     row_group_failed_ = false;
     return row_group_writer_.get();
   }
@@ -564,12 +565,12 @@ class FileSerializer : public ParquetFileWriter::Contents {
   std::unique_ptr<FileMetaDataBuilder> metadata_;
   // Only one of the row group writers is active at a time
   std::unique_ptr<RowGroupWriter> row_group_writer_;
-  // The contents of row_group_writer_
-  RowGroupSerializer* row_group_serializer_ = nullptr;
   // The row group writer that AppendRowGroup() closes. It stays allocated until the next
   // one is created, or until Close() if that fails, because callers may still hold it.
   std::unique_ptr<RowGroupWriter> previous_row_group_writer_;
   bool row_group_failed_ = false;
+  // Set by the RowGroupSerializer of the current row group if closing it fails
+  bool row_group_close_failed_ = false;
   std::unique_ptr<PageIndexBuilder> page_index_builder_;
   std::unique_ptr<InternalFileEncryptor> file_encryptor_;
   std::unique_ptr<BloomFilterBuilder> bloom_filter_builder_;

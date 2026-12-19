@@ -19,6 +19,7 @@
 #include <gtest/gtest.h>
 
 #include "arrow/testing/gtest_compat.h"
+#include "arrow/testing/gtest_util.h"
 #include "arrow/util/config.h"
 
 #include "parquet/column_reader.h"
@@ -602,7 +603,7 @@ TEST(TestBufferedRowGroupWriter, FailedAppendKeepsPreviousWriter) {
 
 TEST(TestRowGroupWriter, FailedCloseCountsNoRows) {
   // GH-56244: the rows of a row group that failed to close are counted neither by the
-  // file writer nor in the file metadata
+  // file writer nor in the file metadata, whichever call closed it
   schema::NodeVector fields;
   fields.push_back(
       PrimitiveNode::Make("a", parquet::Repetition::REQUIRED, parquet::Type::INT32));
@@ -610,16 +611,37 @@ TEST(TestRowGroupWriter, FailedCloseCountsNoRows) {
       PrimitiveNode::Make("b", parquet::Repetition::REQUIRED, parquet::Type::INT32));
   auto schema = std::static_pointer_cast<GroupNode>(
       GroupNode::Make("schema", Repetition::REQUIRED, fields));
-  auto file_writer = ParquetFileWriter::Open(CreateOutputStream(), schema);
-  RowGroupWriter* rg_writer = file_writer->AppendRowGroup();
-  const int32_t value = 42;
-  static_cast<Int32Writer*>(rg_writer->NextColumn())
-      ->WriteBatch(1, nullptr, nullptr, &value);
-  // Closing the row group fails, because its second column was not written
-  ASSERT_THROW(file_writer->AppendRowGroup(), ParquetException);
-  ASSERT_EQ(0, file_writer->num_rows());
-  file_writer->Close();
-  ASSERT_EQ(0, file_writer->metadata()->num_rows());
+  enum class ClosedBy { kAppendRowGroup, kRowGroupWriter, kFileWriter };
+  for (const auto closed_by :
+       {ClosedBy::kAppendRowGroup, ClosedBy::kRowGroupWriter, ClosedBy::kFileWriter}) {
+    auto sink = CreateOutputStream();
+    auto file_writer = ParquetFileWriter::Open(sink, schema);
+    RowGroupWriter* rg_writer = file_writer->AppendRowGroup();
+    const int32_t value = 42;
+    static_cast<Int32Writer*>(rg_writer->NextColumn())
+        ->WriteBatch(1, nullptr, nullptr, &value);
+    // Closing the row group fails, because its second column was not written
+    switch (closed_by) {
+      case ClosedBy::kAppendRowGroup:
+        ASSERT_THROW(file_writer->AppendRowGroup(), ParquetException);
+        ASSERT_EQ(0, file_writer->num_rows());
+        file_writer->Close();
+        ASSERT_EQ(0, file_writer->metadata()->num_rows());
+        break;
+      case ClosedBy::kRowGroupWriter:
+        ASSERT_THROW(rg_writer->Close(), ParquetException);
+        // Closing the file writer fails after it counts rows, when it writes to the
+        // closed sink, so its row count can still be read
+        ASSERT_OK(sink->Close());
+        ASSERT_THROW(file_writer->Close(), ParquetException);
+        EXPECT_EQ(0, file_writer->num_rows());
+        break;
+      case ClosedBy::kFileWriter:
+        ASSERT_THROW(file_writer->Close(), ParquetException);
+        EXPECT_EQ(0, file_writer->num_rows());
+        break;
+    }
+  }
 }
 
 TEST(ParquetRoundtrip, AllNulls) {
