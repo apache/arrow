@@ -2634,7 +2634,7 @@ const std::vector<std::shared_ptr<DataType>>& IntervalTypes();
 /// \brief Duration types for each unit
 ARROW_EXPORT
 const std::vector<std::shared_ptr<DataType>>& DurationTypes();
-/// \brief Numeric, base binary, date, boolean and null types
+/// \brief Numeric, base binary, binary view, date, interval, boolean and null types
 ARROW_EXPORT
 const std::vector<std::shared_ptr<DataType>>& PrimitiveTypes();
 

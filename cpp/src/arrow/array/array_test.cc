@@ -1090,8 +1090,6 @@ TEST_F(TestBuilderAppendArraySlice, Primitives) {
 
 TEST_F(TestBuilderAppendArraySlice, Temporals) { CheckAppendArraySlice(TemporalTypes()); }
 
-TEST_F(TestBuilderAppendArraySlice, Intervals) { CheckAppendArraySlice(IntervalTypes()); }
-
 TEST_F(TestBuilderAppendArraySlice, Durations) { CheckAppendArraySlice(DurationTypes()); }
 
 TEST_F(TestBuilderAppendArraySlice, Decimals) {

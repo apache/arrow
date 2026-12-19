@@ -179,9 +179,6 @@ TEST(TestScalar, IdentityCast) {
   for (auto& type : DurationTypes()) {
     test_identity_cast_for_type(type);
   }
-  for (auto& type : IntervalTypes()) {
-    test_identity_cast_for_type(type);
-  }
   for (auto& type : {
            arrow::fixed_size_list(arrow::int32(), 20), arrow::list(arrow::int32()),
            arrow::large_list(arrow::int32()),
