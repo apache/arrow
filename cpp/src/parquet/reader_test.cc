@@ -17,12 +17,15 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <numeric>
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -32,11 +35,15 @@
 #include "arrow/array/builder_binary.h"
 #include "arrow/buffer.h"
 #include "arrow/io/file.h"
+#include "arrow/io/memory.h"
+#include "arrow/io/test_common.h"
 #include "arrow/testing/future_util.h"
 #include "arrow/testing/gtest_util.h"
 #include "arrow/testing/random.h"
 #include "arrow/util/checked_cast.h"
 #include "arrow/util/config.h"
+#include "arrow/util/endian.h"
+#include "arrow/util/key_value_metadata.h"
 #include "arrow/util/range.h"
 #include "arrow/util/simdjson_internal.h"
 
@@ -1825,6 +1832,179 @@ TEST(TestFileReader, TestOpenErrors) {
 }
 
 #undef EXPECT_THROW_THAT
+
+// ----------------------------------------------------------------------
+// Number and size of reads issued while opening a file (footer reading)
+
+namespace {
+
+using ReadRanges = std::vector<std::pair<int64_t, int64_t>>;
+
+// Write a file with one INT32 column holding about `data_size` bytes of values
+// (PLAIN, uncompressed) and, if `kv_value_size` > 0, a key-value metadata entry
+// with a value of that many bytes, which makes the serialized FileMetaData larger.
+std::shared_ptr<Buffer> WriteFileForFooterReads(int64_t data_size,
+                                                int64_t kv_value_size) {
+  const auto num_rows = static_cast<int64_t>(data_size / sizeof(int32_t));
+  auto schema = std::static_pointer_cast<GroupNode>(GroupNode::Make(
+      "schema", Repetition::REQUIRED,
+      schema::NodeVector{PrimitiveNode::Make("a", Repetition::REQUIRED, Type::INT32)}));
+  auto writer_props = WriterProperties::Builder().disable_dictionary()->build();
+  std::shared_ptr<const KeyValueMetadata> kv_metadata;
+  if (kv_value_size > 0) {
+    kv_metadata =
+        ::arrow::key_value_metadata({"padding"}, {std::string(kv_value_size, 'x')});
+  }
+
+  auto sink = CreateOutputStream();
+  auto file_writer = ParquetFileWriter::Open(sink, schema, writer_props, kv_metadata);
+  auto column_writer =
+      static_cast<Int32Writer*>(file_writer->AppendRowGroup()->NextColumn());
+  std::vector<int32_t> values(num_rows);
+  std::iota(values.begin(), values.end(), 0);
+  column_writer->WriteBatch(num_rows, nullptr, nullptr, values.data());
+  file_writer->Close();
+  PARQUET_ASSIGN_OR_THROW(auto buffer, sink->Finish());
+  return buffer;
+}
+
+// The length of the serialized FileMetaData, as stored in the last 8 bytes.
+int64_t FileMetaDataLength(const Buffer& file) {
+  uint32_t metadata_len;
+  std::memcpy(&metadata_len, file.data() + file.size() - 8, sizeof(metadata_len));
+  return ::arrow::bit_util::FromLittleEndian(metadata_len);
+}
+
+}  // namespace
+
+class TestFooterReads : public ::testing::TestWithParam<bool> {
+ protected:
+  // The footer read size used by most tests. The file shapes below are derived
+  // from it, so they do not depend on kDefaultFooterReadSize.
+  static constexpr int64_t kFooterReadSize = 4096;
+
+  bool use_async() const { return GetParam(); }
+
+  static ReaderProperties PropertiesWithFooterReadSize(int64_t footer_read_size) {
+    ReaderProperties props;
+    props.set_footer_read_size(footer_read_size);
+    return props;
+  }
+
+  // Open `file` through a source that records every read, and return the
+  // (offset, length) of each read.
+  void OpenAndGetReadRanges(const std::shared_ptr<Buffer>& file,
+                            const ReaderProperties& props, ReadRanges* out) {
+    auto source = std::make_shared<::arrow::io::BufferReader>(file);
+    std::shared_ptr<::arrow::io::TrackedRandomAccessFile> tracked =
+        ::arrow::io::TrackedRandomAccessFile::Make(source.get());
+    std::unique_ptr<ParquetFileReader> reader;
+    if (use_async()) {
+      auto future = ParquetFileReader::OpenAsync(tracked, props);
+      ASSERT_FINISHES_OK(future);
+      ASSERT_OK_AND_ASSIGN(reader, future.MoveResult());
+    } else {
+      reader = ParquetFileReader::Open(tracked, props);
+    }
+    ASSERT_EQ(1, reader->metadata()->num_row_groups());
+    out->clear();
+    for (const auto& range : tracked->get_read_ranges()) {
+      out->emplace_back(range.offset, range.length);
+    }
+  }
+};
+
+TEST_P(TestFooterReads, FooterFitsInFooterReadSize) {
+  // Data of about twice the footer read size, and a small footer.
+  auto file = WriteFileForFooterReads(/*data_size=*/2 * kFooterReadSize,
+                                      /*kv_value_size=*/0);
+  const int64_t file_size = file->size();
+  const int64_t metadata_len = FileMetaDataLength(*file);
+  ASSERT_GT(file_size, kFooterReadSize);
+  ASSERT_LE(metadata_len + 8, kFooterReadSize);
+
+  // A single read of the file's tail holds both the metadata and the footer.
+  ReadRanges ranges;
+  ASSERT_NO_FATAL_FAILURE(
+      OpenAndGetReadRanges(file, PropertiesWithFooterReadSize(kFooterReadSize), &ranges));
+  EXPECT_EQ(ranges, (ReadRanges{{file_size - kFooterReadSize, kFooterReadSize}}));
+}
+
+TEST_P(TestFooterReads, FooterLargerThanFooterReadSize) {
+  // Metadata padded to about twice the footer read size.
+  auto file = WriteFileForFooterReads(/*data_size=*/40,
+                                      /*kv_value_size=*/2 * kFooterReadSize);
+  const int64_t file_size = file->size();
+  const int64_t metadata_len = FileMetaDataLength(*file);
+  ASSERT_GT(metadata_len + 8, kFooterReadSize);
+
+  // The first read of the tail gives the metadata length; the metadata is then
+  // read again as a whole with a second read of exactly its range.
+  ReadRanges ranges;
+  ASSERT_NO_FATAL_FAILURE(
+      OpenAndGetReadRanges(file, PropertiesWithFooterReadSize(kFooterReadSize), &ranges));
+  EXPECT_EQ(ranges, (ReadRanges{{file_size - kFooterReadSize, kFooterReadSize},
+                                {file_size - 8 - metadata_len, metadata_len}}));
+}
+
+TEST_P(TestFooterReads, FileSmallerThanFooterReadSize) {
+  auto file = WriteFileForFooterReads(/*data_size=*/40, /*kv_value_size=*/0);
+  const int64_t file_size = file->size();
+  ASSERT_LT(file_size, kFooterReadSize);
+
+  // The first read is capped at the file size: the whole file is read once.
+  ReadRanges ranges;
+  ASSERT_NO_FATAL_FAILURE(
+      OpenAndGetReadRanges(file, PropertiesWithFooterReadSize(kFooterReadSize), &ranges));
+  EXPECT_EQ(ranges, (ReadRanges{{0, file_size}}));
+}
+
+TEST_P(TestFooterReads, DefaultFooterReadSize) {
+  // With the default properties, the first read is kDefaultFooterReadSize long.
+  auto file = WriteFileForFooterReads(/*data_size=*/2 * kDefaultFooterReadSize,
+                                      /*kv_value_size=*/0);
+  const int64_t file_size = file->size();
+  const int64_t metadata_len = FileMetaDataLength(*file);
+  ASSERT_GT(file_size, kDefaultFooterReadSize);
+  ASSERT_LE(metadata_len + 8, kDefaultFooterReadSize);
+
+  ReadRanges ranges;
+  ASSERT_NO_FATAL_FAILURE(
+      OpenAndGetReadRanges(file, default_reader_properties(), &ranges));
+  EXPECT_EQ(ranges,
+            (ReadRanges{{file_size - kDefaultFooterReadSize, kDefaultFooterReadSize}}));
+}
+
+TEST_P(TestFooterReads, CustomFooterReadSize) {
+  auto file = WriteFileForFooterReads(/*data_size=*/40, /*kv_value_size=*/0);
+  const int64_t file_size = file->size();
+  const int64_t metadata_len = FileMetaDataLength(*file);
+  ReaderProperties props;
+  ReadRanges ranges;
+
+  // Exactly the metadata plus the 8-byte footer: one read.
+  props.set_footer_read_size(metadata_len + 8);
+  ASSERT_NO_FATAL_FAILURE(OpenAndGetReadRanges(file, props, &ranges));
+  EXPECT_EQ(ranges, (ReadRanges{{file_size - metadata_len - 8, metadata_len + 8}}));
+
+  // One byte less: the first read has the configured length, and the metadata
+  // is read again.
+  props.set_footer_read_size(metadata_len + 7);
+  ASSERT_NO_FATAL_FAILURE(OpenAndGetReadRanges(file, props, &ranges));
+  EXPECT_EQ(ranges, (ReadRanges{{file_size - metadata_len - 7, metadata_len + 7},
+                                {file_size - 8 - metadata_len, metadata_len}}));
+
+  // Only the 8-byte footer: the first read holds no metadata at all.
+  props.set_footer_read_size(8);
+  ASSERT_NO_FATAL_FAILURE(OpenAndGetReadRanges(file, props, &ranges));
+  EXPECT_EQ(ranges, (ReadRanges{{file_size - 8, 8},
+                                {file_size - 8 - metadata_len, metadata_len}}));
+}
+
+INSTANTIATE_TEST_SUITE_P(SyncAndAsync, TestFooterReads, ::testing::Bool(),
+                         [](const ::testing::TestParamInfo<bool>& info) {
+                           return info.param ? "Async" : "Sync";
+                         });
 
 #ifdef ARROW_WITH_LZ4
 struct TestCodecParam {
