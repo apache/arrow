@@ -53,7 +53,9 @@ void ConnectionStringParser::ParseConnectionString(const char* str, size_t len,
     else
       ++attr_begin;
 
-    size_t attr_eq_pos = connect_str.rfind('=');
+    // Find the first `=` in the current segment after `attr_begin`,
+    // do not search earlier segments.
+    size_t attr_eq_pos = connect_str.find('=', attr_begin);
 
     if (attr_eq_pos == std::string::npos) attr_eq_pos = 0;
 
