@@ -26,8 +26,14 @@
 pyarrow\._stubs_typing
 pyarrow\.__lib\.[a-z]+\.__all__
 
+# Test modules have no stubs, except pyarrow.tests.util, which the tests import.
+pyarrow\.tests\.(?!util\b).+
+
 # from_paths defaults schema, format and filesystem to None but rejects all three defaults.
 pyarrow\._dataset\.FileSystemDataset\.from_paths
+
+# "and"/"or" are registry aliases of and_/or_ and can't be stubbed
+pyarrow\.compute\.(and|or)
 
 # The __init__ of Cython extension types takes (*args, **kwargs) at runtime.
 pyarrow\.__lib\.[a-z]+\.[A-Za-z_]+\.__init__
@@ -45,3 +51,20 @@ pyarrow\._orc\.ORCReader\.__init__
 pyarrow\._parquet\.(ColumnChunkMetaData|ColumnSchema|FileMetaData|GeoStatistics|ParquetLogicalType|ParquetReader|ParquetSchema|ParquetWriter|RowGroupMetaData|Statistics)\.__init__
 pyarrow\._parquet_encryption\.(DecryptionConfiguration|KmsClient|KmsConnectionConfig)\.__init__
 pyarrow\._s3fs\.S3FileSystem\.__init__
+
+# Cython adds these to every extension module and type.
+pyarrow\..*\.(__reduce_cython__|__setstate_cython__|__test__|__pyx_capi__)
+
+# Month, DayTime and MonthDayNano get these from their tuple base class.
+pyarrow\.lib\.(Month|DayTime|MonthDayNano)\.(n_fields|n_sequence_fields|n_unnamed_fields|__match_args__|__replace__)
+
+# Internal helpers, which aren't stubbed.
+pyarrow\.lib\.(Transcoder|table_to_blocks|benchmark_PandasObjectIsNull)
+pyarrow\._compute\.(RegisterUdf|SUPPORTED_INPUT_ARR_TYPES)
+
+# Modules that aren't part of the API.
+pyarrow\.(benchmark|conftest|jvm|vendored)(\..+)?
+
+# Python adds reflected operator slots for __add__ etc., but they raise
+# TypeError at runtime.
+pyarrow\.(__lib\.(array\.Array|scalar\.Scalar)|_compute\.Expression)\.__r[a-z]+__
