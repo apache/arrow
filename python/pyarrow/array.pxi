@@ -2529,7 +2529,12 @@ cdef _array_like_to_pandas(obj, options, types_mapper):
 
     arr = wrap_array_output(out)
 
-    if (isinstance(original_type, TimestampType) and
+    # Run-end encoded arrays are decoded to their value type
+    value_type = original_type
+    if isinstance(original_type, RunEndEncodedType):
+        value_type = original_type.value_type
+
+    if (isinstance(value_type, TimestampType) and
             options["timestamp_as_object"]):
         # ARROW-5359 - need to specify object dtype to avoid pandas to
         # coerce back to ns resolution
@@ -2541,12 +2546,12 @@ cdef _array_like_to_pandas(obj, options, types_mapper):
 
     result = pandas_api.series(arr, dtype=dtype, name=name, copy=False)
 
-    if (isinstance(original_type, TimestampType) and
-            original_type.tz is not None and
+    if (isinstance(value_type, TimestampType) and
+            value_type.tz is not None and
             # can be object dtype for non-ns and timestamp_as_object=True
             result.dtype.kind == "M"):
         from pyarrow.pandas_compat import make_tz_aware
-        result = make_tz_aware(result, original_type.tz)
+        result = make_tz_aware(result, value_type.tz)
 
     return result
 
