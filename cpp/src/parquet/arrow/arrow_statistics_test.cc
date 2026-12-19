@@ -15,9 +15,12 @@
 // specific language governing permissions and limitations
 // under the License.
 
+#include <vector>
+
 #include "gtest/gtest.h"
 
 #include "arrow/array.h"
+#include "arrow/array/builder_binary.h"
 #include "arrow/array/builder_primitive.h"
 #include "arrow/array/builder_time.h"
 #include "arrow/compute/api.h"
@@ -31,6 +34,7 @@
 #include "parquet/arrow/schema.h"
 #include "parquet/arrow/writer.h"
 #include "parquet/file_writer.h"
+#include "parquet/page_index.h"
 #include "parquet/test_util.h"
 
 using arrow::ArrayFromJSON;
@@ -42,6 +46,141 @@ using arrow::Table;
 using arrow::io::BufferReader;
 
 namespace parquet::arrow {
+
+struct GeospatialStatisticsTestParam {
+  ParquetDataPageVersion page_version;
+  bool dictionary_enabled;
+  bool page_index_enabled;
+  bool statistics_enabled;
+};
+
+// Define a custom print since the default Googletest print trips Valgrind
+void PrintTo(const GeospatialStatisticsTestParam& param, std::ostream* os) {
+  (*os) << "GeospatialStatisticsTestParam{page_version="
+        << (param.page_version == ParquetDataPageVersion::V1 ? "V1" : "V2")
+        << ", dictionary_enabled=" << param.dictionary_enabled
+        << ", page_index_enabled=" << param.page_index_enabled
+        << ", statistics_enabled=" << param.statistics_enabled << "}";
+}
+
+class GeospatialStatisticsTest
+    : public ::testing::TestWithParam<GeospatialStatisticsTestParam> {};
+
+// GH-46205
+TEST_P(GeospatialStatisticsTest, NullCounts) {
+  const auto& param = GetParam();
+  ::arrow::BinaryBuilder builder;
+  const auto point = test::MakeWKBPoint({1, 2}, /*has_z=*/false, /*has_m=*/false);
+  // Three row groups: no nulls, mixed values, and all nulls, with two pages each.
+  for (int i = 0; i < 12; ++i) {
+    if (i >= 8 || i == 4 || i == 6) {
+      ASSERT_OK(builder.AppendNull());
+    } else {
+      ASSERT_OK(builder.Append(point));
+    }
+  }
+  ASSERT_OK_AND_ASSIGN(auto storage, builder.Finish());
+  const auto geometry = test::geoarrow_wkb_lonlat();
+  const auto geography =
+      test::geoarrow_wkb(R"({"crs": "OGC:CRS84", "edges": "spherical"})");
+  auto table = Table::Make(::arrow::schema({::arrow::field("geometry", geometry),
+                                            ::arrow::field("geography", geography)}),
+                           {::arrow::ExtensionType::WrapArray(geometry, storage),
+                            ::arrow::ExtensionType::WrapArray(geography, storage)});
+  ASSERT_OK(table->ValidateFull());
+
+  WriterProperties::Builder properties;
+  properties.data_page_version(param.page_version)
+      ->max_rows_per_page(2)
+      ->write_batch_size(2);
+  if (!param.dictionary_enabled) properties.disable_dictionary();
+  if (param.page_index_enabled) {
+    properties.enable_write_page_index();
+  } else {
+    properties.disable_write_page_index();
+  }
+  if (!param.statistics_enabled) properties.disable_statistics();
+  ASSERT_OK_AND_ASSIGN(auto sink, ::arrow::io::BufferOutputStream::Create());
+  ASSERT_OK(WriteTable(*table, default_memory_pool(), sink, /*chunk_size=*/4,
+                       properties.build()));
+  ASSERT_OK_AND_ASSIGN(auto buffer, sink->Finish());
+  auto reader = ParquetFileReader::Open(std::make_shared<BufferReader>(buffer));
+  auto metadata = reader->metadata();
+  ASSERT_TRUE(metadata->schema()->Column(0)->logical_type()->is_geometry());
+  ASSERT_TRUE(metadata->schema()->Column(1)->logical_type()->is_geography());
+  ASSERT_EQ(metadata->num_row_groups(), 3);
+  for (int row_group = 0; row_group < 3; ++row_group) {
+    for (int column = 0; column < 2; ++column) {
+      ARROW_SCOPED_TRACE("row_group = ", row_group, ", column = ", column);
+      auto chunk = metadata->RowGroup(row_group)->ColumnChunk(column);
+      ASSERT_EQ(chunk->is_stats_set(), param.statistics_enabled);
+      if (param.statistics_enabled) {
+        auto stats = chunk->statistics();
+        ASSERT_NE(stats, nullptr);
+        ASSERT_TRUE(stats->HasNullCount());
+        EXPECT_EQ(stats->null_count(), row_group * 2);
+        EXPECT_EQ(stats->num_values(), 4 - row_group * 2);
+        EXPECT_FALSE(stats->HasMinMax());
+        auto encoded = chunk->encoded_statistics();
+        ASSERT_NE(encoded, nullptr);
+        EXPECT_FALSE(encoded->has_min);
+        EXPECT_FALSE(encoded->has_max);
+      }
+
+      auto pages = reader->RowGroup(row_group)->GetColumnPageReader(column);
+      int num_pages = 0;
+      while (auto page = pages->NextPage()) {
+        if (page->type() == PageType::DICTIONARY_PAGE) continue;
+        auto data_page = std::static_pointer_cast<DataPage>(page);
+        EXPECT_EQ(data_page->num_values(), 2);
+        const auto& stats = data_page->statistics();
+        EXPECT_EQ(stats.has_null_count,
+                  param.statistics_enabled && !param.page_index_enabled);
+        if (stats.has_null_count) {
+          EXPECT_EQ(stats.null_count, row_group);
+        }
+        EXPECT_FALSE(stats.has_min);
+        EXPECT_FALSE(stats.has_max);
+        ++num_pages;
+      }
+      EXPECT_EQ(num_pages, 2);
+
+      // Non-null pages without min/max cannot be represented in a column index.
+      const bool has_column_index =
+          param.page_index_enabled && param.statistics_enabled && row_group == 2;
+      EXPECT_EQ(chunk->GetColumnIndexLocation().has_value(), has_column_index);
+      EXPECT_EQ(chunk->GetOffsetIndexLocation().has_value(), param.page_index_enabled);
+      if (has_column_index) {
+        auto index =
+            reader->GetPageIndexReader()->RowGroup(row_group)->GetColumnIndex(column);
+        ASSERT_NE(index, nullptr);
+        EXPECT_EQ(index->null_pages(), std::vector<bool>({true, true}));
+        ASSERT_TRUE(index->has_null_counts());
+        EXPECT_EQ(index->null_counts(), std::vector<int64_t>({2, 2}));
+      }
+    }
+  }
+}
+
+std::vector<GeospatialStatisticsTestParam> GeospatialStatisticsTestParams() {
+  std::vector<GeospatialStatisticsTestParam> params;
+  for (auto page_version : {ParquetDataPageVersion::V1, ParquetDataPageVersion::V2}) {
+    for (bool dictionary_enabled : {false, true}) {
+      for (bool page_index_enabled : {false, true}) {
+        for (bool statistics_enabled : {false, true}) {
+          params.push_back({.page_version = page_version,
+                            .dictionary_enabled = dictionary_enabled,
+                            .page_index_enabled = page_index_enabled,
+                            .statistics_enabled = statistics_enabled});
+        }
+      }
+    }
+  }
+  return params;
+}
+
+INSTANTIATE_TEST_SUITE_P(Geospatial, GeospatialStatisticsTest,
+                         ::testing::ValuesIn(GeospatialStatisticsTestParams()));
 
 struct StatisticsTestParam {
   std::shared_ptr<::arrow::Table> table;
