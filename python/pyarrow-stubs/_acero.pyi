@@ -18,11 +18,8 @@
 from collections.abc import Collection, Iterable, Sequence
 from typing import TypeAlias
 
-# Placeholder (Any) until ipc.pyi is annotated; mypy rejects it as a type
-# when imported through pyarrow.lib.
-from pyarrow.__lib.ipc import RecordBatchReader
 from pyarrow._stubs_typing import AggregationName, JoinType, NullPlacement
-from pyarrow.lib import Table, _Weakrefable
+from pyarrow.lib import RecordBatchReader, Table, _Weakrefable
 
 from pyarrow._compute import Expression, _AggregateOptions, _FieldRef, _SortKey
 

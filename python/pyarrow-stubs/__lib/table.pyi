@@ -33,9 +33,6 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
-# Placeholder (Any) until ipc.pyi is annotated; mypy rejects it as a type
-# when imported through pyarrow.lib.
-from pyarrow.__lib.ipc import RecordBatchReader
 from pyarrow._compute import CastOptions, _AggregateOptions
 from pyarrow._stubs_typing import (
     AggregationName,
@@ -65,6 +62,7 @@ from pyarrow.lib import (
     Int64Scalar,
     MemoryManager,
     MemoryPool,
+    RecordBatchReader,
     Scalar,
     Schema,
     StructArray,
