@@ -79,8 +79,6 @@ class ARROW_EXPORT AlpCompression {
                          std::span<EncodedUnsigned> integer_scratch);
 
  private:
-  static std::vector<T> CreateSample(std::span<const T> inputs);
-
   static AlpExponentAndFactor FindBestExponentAndFactor(
       std::span<const T> inputs, const std::vector<AlpExponentAndFactor>& combinations);
 
@@ -106,14 +104,6 @@ class ARROW_EXPORT AlpCompression {
   static void BitUnpackIntegers(std::span<const uint8_t> packed_integers,
                                 const AlpForInfo<T>& for_info,
                                 std::span<EncodedUnsigned> outputs);
-
-  /// Overwrites outputs at exception_positions with the original exception values.
-  template <typename TargetType>
-    requires AlpDecodeTarget<T, TargetType>
-  static void PatchExceptions(
-      std::span<const T> exceptions,
-      std::span<const AlpFormatConstants::PositionType> exception_positions,
-      std::span<TargetType> outputs);
 };
 
 // The marker on a class template does not reach its member templates: each is

@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
 
@@ -229,6 +230,18 @@ class ARROW_EXPORT BufferBuilder {
     return reinterpret_cast<T*>(data_);
   }
 
+  /// \brief Return the builder's data as a span
+  template <typename T>
+  std::span<const T> span_as() const {
+    return std::span(data_as<T>(), static_cast<size_t>(length() / sizeof(T)));
+  }
+
+  /// \brief Return the builder's mutable data as a span
+  template <typename T>
+  std::span<T> mutable_span_as() {
+    return std::span(mutable_data_as<T>(), static_cast<size_t>(length() / sizeof(T)));
+  }
+
  private:
   std::shared_ptr<ResizableBuffer> buffer_;
   MemoryPool* pool_;
@@ -349,6 +362,8 @@ class TypedBufferBuilder<
   int64_t capacity() const { return bytes_builder_.capacity() / sizeof(T); }
   const T* data() const { return reinterpret_cast<const T*>(bytes_builder_.data()); }
   T* mutable_data() { return reinterpret_cast<T*>(bytes_builder_.mutable_data()); }
+  std::span<const T> span() const { return bytes_builder_.span_as<T>(); }
+  std::span<T> mutable_span() { return bytes_builder_.mutable_span_as<T>(); }
 
  private:
   // Convert a number of elements to a number of bytes, erroring out on
