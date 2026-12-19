@@ -2404,9 +2404,11 @@ class ConsolidatedBlockCreator : public PandasBlockCreator {
 
   Status CreateBlocks() {
     for (int i = 0; i < num_columns_; ++i) {
-      const DataType& type = *arrays_[i]->type();
       PandasWriter::type output_type;
       RETURN_NOT_OK(GetBlockType(i, &output_type));
+      // GetBlockType may replace the column (extension storage, decoded
+      // run-end encoding), so take the type afterwards.
+      const DataType& type = *arrays_[i]->type();
 
       int block_placement = 0;
       std::shared_ptr<PandasWriter> writer;
