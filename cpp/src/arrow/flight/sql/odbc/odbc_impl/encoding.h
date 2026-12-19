@@ -72,11 +72,22 @@ template <typename CHAR_TYPE>
 inline void Utf8ToWcs(const char* utf8_string, size_t length,
                       std::vector<uint8_t>* result) {
   std::basic_string<CHAR_TYPE> string;
+
+  // Replaces unreadable characters with `U+FFFD`.
+  std::string sanitized;
+  const char* begin = utf8_string;
+  const char* end = utf8_string + length;
+  if (!::utf8::is_valid(begin, end)) {
+    ::utf8::replace_invalid(begin, end, std::back_inserter(sanitized));
+    begin = sanitized.data();
+    end = begin + sanitized.size();
+  }
+
   if constexpr (sizeof(CHAR_TYPE) == sizeof(char16_t)) {
-    ::utf8::utf8to16(utf8_string, utf8_string + length, std::back_inserter(string));
+    ::utf8::utf8to16(begin, end, std::back_inserter(string));
   } else {
     static_assert(sizeof(CHAR_TYPE) == sizeof(char32_t));
-    ::utf8::utf8to32(utf8_string, utf8_string + length, std::back_inserter(string));
+    ::utf8::utf8to32(begin, end, std::back_inserter(string));
   }
 
   auto length_in_bytes = static_cast<uint32_t>(string.size() * sizeof(CHAR_TYPE));
