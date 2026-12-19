@@ -159,6 +159,7 @@ arrow_components = {
             'visitor.cc',
             'c/bridge.cc',
             'c/dlpack.cc',
+            'testing/random.cc',
         ],
     },
 }
@@ -311,7 +312,6 @@ arrow_testing_srcs = [
     'testing/gtest_util.cc',
     'testing/math.cc',
     'testing/process.cc',
-    'testing/random.cc',
     'testing/util.cc',
 ]
 

@@ -23,7 +23,7 @@ except ImportError:
     np = None
 
 import pyarrow as pa
-from pyarrow.tests import util
+import pyarrow.testing as pat
 
 
 def _write_table(table, path, **kwargs):
@@ -82,51 +82,50 @@ def _roundtrip_pandas_dataframe(df, write_kwargs):
     return result.to_pandas()
 
 
-def _random_integers(size, dtype):
-    # We do not generate integers outside the int64 range
-    platform_int_info = np.iinfo('int_')
-    iinfo = np.iinfo(dtype)
-    return np.random.randint(max(iinfo.min, platform_int_info.min),
-                             min(iinfo.max, platform_int_info.max),
-                             size=size, dtype=dtype)
-
-
 def _range_integers(size, dtype):
     return pa.array(np.arange(size, dtype=dtype))
 
 
-def _test_dict(size=10000, seed=0):
-    np.random.seed(seed)
-    return {
-        'uint8': _random_integers(size, np.uint8),
-        'uint16': _random_integers(size, np.uint16),
-        'uint32': _random_integers(size, np.uint32),
-        'uint64': _random_integers(size, np.uint64),
-        'int8': _random_integers(size, np.int8),
-        'int16': _random_integers(size, np.int16),
-        'int32': _random_integers(size, np.int32),
-        'int64': _random_integers(size, np.int64),
-        'float32': np.random.randn(size).astype(np.float32),
-        'float64': np.arange(size, dtype=np.float64),
-        'bool': np.random.randn(size) > 0,
-        'strings': [util.rands(10) for i in range(size)],
-        'all_none': [None] * size,
-        'all_none_category': [None] * size
-    }
-
-
 def _test_dataframe(size=10000, seed=0):
-    import pandas as pd
-
-    df = pd.DataFrame(_test_dict(size, seed))
-
-    # TODO(PARQUET-1015)
-    # df['all_none_category'] = df['all_none_category'].astype('category')
-    return df
+    return _test_table(size, seed).to_pandas()
 
 
 def _test_table(size=10000, seed=0):
-    return pa.Table.from_pydict(_test_dict(size, seed))
+    fields = [
+        pa.field('uint8', pa.uint8(), nullable=False),
+        pa.field('uint16', pa.uint16(), nullable=False),
+        pa.field('uint32', pa.uint32(), nullable=False),
+        pa.field(
+            'uint64',
+            pa.uint64(),
+            nullable=False,
+            metadata={'max': str(2**63 - 1)},
+        ),
+        pa.field('int8', pa.int8(), nullable=False),
+        pa.field('int16', pa.int16(), nullable=False),
+        pa.field('int32', pa.int32(), nullable=False),
+        pa.field('int64', pa.int64(), nullable=False),
+        pa.field(
+            'float32',
+            pa.float32(),
+            nullable=False,
+            metadata={'min': '-1000.0', 'max': '1000.0'},
+        ),
+        pa.field('bool', pa.bool_(), nullable=False,
+                 metadata={'true_probability': '0.5'}),
+        pa.field(
+            'strings',
+            pa.utf8(),
+            nullable=False,
+            metadata={'min_length': '10', 'max_length': '10'},
+        ),
+        pa.field('all_none', pa.null()),
+        pa.field('all_none_category', pa.null()),
+    ]
+    table = pat.RandomArrayGenerator(seed).table_of(fields, size)
+    float64_col = pa.arange(0, size).cast(pa.float64())
+    table = table.add_column(9, 'float64', float64_col)
+    return pa.Table.from_arrays(table.columns, names=table.column_names)
 
 
 def make_sample_file(table_or_df):
