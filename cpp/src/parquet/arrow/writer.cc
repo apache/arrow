@@ -423,6 +423,7 @@ class FileWriterImpl : public FileWriter {
 
   Status WriteTable(const Table& table, int64_t chunk_size) override {
     RETURN_NOT_OK(CheckClosed());
+    RETURN_NOT_OK(CheckRowGroupFailed());
     RETURN_NOT_OK(table.Validate());
 
     if (chunk_size <= 0 && table.num_rows() > 0) {

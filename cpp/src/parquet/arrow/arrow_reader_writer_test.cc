@@ -6698,6 +6698,10 @@ TEST(TestArrowReadWrite, WriteColumnChunkWithoutRowGroup) {
   EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid,
                                   ::testing::HasSubstr("Cannot start a row group"),
                                   writer->NewBufferedRowGroup());
+  // Rejecting a table leaves the file open
+  ASSERT_RAISES(Invalid, writer->WriteTable(*table, 1));
+  ASSERT_OK(writer->AddKeyValueMetadata(::arrow::key_value_metadata({{"key", "value"}})));
+  ASSERT_OK(writer->Close());
 }
 
 TEST(TestArrowReadWrite, AllNulls) {
