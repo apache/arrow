@@ -201,6 +201,225 @@ def test_read_column_invalid_index():
             f.reader.read_column(index)
 
 
+@pytest.mark.parametrize('literal_first', [True, False])
+def test_dotted_top_level_column_takes_precedence(literal_first):
+    table = pa.table({
+        'a.b': [10, 20],
+        'a': pa.array([{'b': 1}, {'b': 2}]),
+        'other': [3, 4],
+    })
+    if not literal_first:
+        table = table.select(['a', 'a.b', 'other'])
+    sink = pa.BufferOutputStream()
+    pq.write_table(table, sink)
+    data = sink.getvalue()
+    file_ = pq.ParquetFile(data)
+    expected = table.select(['a.b'])
+
+    for cols in (['a.b'], [('a.b',)], ['a.b', 'a.b']):
+        assert file_.read(columns=cols).equals(expected)
+        assert file_.read_row_group(0, columns=cols).equals(expected)
+        assert file_.read_row_groups([0], columns=cols).equals(expected)
+        assert pa.Table.from_batches(
+            list(file_.iter_batches(columns=cols))).equals(expected)
+    assert pq.read_table(
+        pa.BufferReader(data), columns=['a.b']).equals(expected)
+    assert file_.read(columns=[('a', 'b')]).equals(table.select(['a']))
+    assert file_.read().equals(table)
+    for columns in (['a.b', 'a'], ['a', 'a.b']):
+        expected_both = table.select(columns)
+        assert file_.read(columns=columns).equals(expected_both)
+        assert file_.read_row_group(0, columns=columns).equals(expected_both)
+        assert file_.read_row_groups([0], columns=columns).equals(expected_both)
+        assert pa.Table.from_batches(
+            list(file_.iter_batches(columns=columns))).equals(expected_both)
+
+
+def test_nested_column_selection_without_collision():
+    table = pa.table({
+        'a': pa.array([
+            {'b': {'c': 1, 'd': 2}, 'x': 3},
+            {'b': {'c': 4, 'd': 5}, 'x': 6},
+        ]),
+        'other': [5, 6],
+    })
+    sink = pa.BufferOutputStream()
+    pq.write_table(table, sink)
+    file_ = pq.ParquetFile(sink.getvalue())
+
+    assert file_.read(columns=['a']).equals(table.select(['a']))
+    expected_ab = {'a': [{'b': {'c': 1, 'd': 2}}, {'b': {'c': 4, 'd': 5}}]}
+    assert file_.read(columns=['a.b']).to_pydict() == expected_ab
+    assert file_.read(columns=[('a', 'b')]).to_pydict() == expected_ab
+    expected_abc = {'a': [{'b': {'c': 1}}, {'b': {'c': 4}}]}
+    assert file_.read(columns=['a.b.c']).to_pydict() == expected_abc
+    assert file_.read(columns=[('a', 'b', 'c')]).to_pydict() == expected_abc
+
+
+def test_non_conflicting_dotted_column_names():
+    table = pa.table({
+        'metric.value': [10, 20],
+        'a': pa.array([{'b': 1}, {'b': 2}]),
+    })
+    sink = pa.BufferOutputStream()
+    pq.write_table(table, sink)
+    file_ = pq.ParquetFile(sink.getvalue())
+
+    assert file_.read(columns=['metric.value']).equals(
+        table.select(['metric.value']))
+    assert file_.read(columns=['a.b']).to_pydict() == {
+        'a': [{'b': 1}, {'b': 2}],
+    }
+
+
+@pytest.mark.parametrize('dotted_first', [True, False])
+def test_deeper_dotted_path_ambiguity_and_tuple_selectors(dotted_first):
+    table = pa.table({
+        'a.b': pa.array([{'c': 1, 'x': 2}, {'c': 3, 'x': 4}]),
+        'a': pa.array([
+            {'b': {'c': 10, 'd': 20}},
+            {'b': {'c': 30, 'd': 40}},
+        ]),
+        'other': [100, 200],
+    })
+    if not dotted_first:
+        table = table.select(['a', 'a.b', 'other'])
+    sink = pa.BufferOutputStream()
+    pq.write_table(table, sink)
+    file_ = pq.ParquetFile(sink.getvalue())
+
+    def _read_all_apis(cols):
+        t_read = file_.read(columns=cols)
+        t_rg = file_.read_row_group(0, columns=cols)
+        t_rgs = file_.read_row_groups([0], columns=cols)
+        t_iter = pa.Table.from_batches(list(file_.iter_batches(columns=cols)))
+        assert t_read.equals(t_rg)
+        assert t_read.equals(t_rgs)
+        assert t_read.equals(t_iter)
+        return t_read
+
+    for reader_fn in (
+        lambda cols: file_.read(columns=cols),
+        lambda cols: file_.read_row_group(0, columns=cols),
+        lambda cols: file_.read_row_groups([0], columns=cols),
+        lambda cols: list(file_.iter_batches(columns=cols)),
+    ):
+        with pytest.raises(ValueError, match='ambiguous.*tuple'):
+            reader_fn(['a.b.c'])
+
+    # Exact top-level struct 'a.b' still takes precedence over 'a' -> 'b'.
+    assert _read_all_apis(['a.b']).equals(table.select(['a.b']))
+
+    assert _read_all_apis([('a.b', 'c')]).to_pydict() == {
+        'a.b': [{'c': 1}, {'c': 3}],
+    }
+    assert _read_all_apis([('a', 'b', 'c')]).to_pydict() == {
+        'a': [{'b': {'c': 10}}, {'b': {'c': 30}}],
+    }
+    assert _read_all_apis([('a', 'b')]).to_pydict() == {
+        'a': [{'b': {'c': 10, 'd': 20}}, {'b': {'c': 30, 'd': 40}}],
+    }
+
+    # Mixed string and tuple selectors, plus duplicates, empty, and unknown.
+    assert _read_all_apis(['other', ('a.b', 'c')]).to_pydict() == {
+        'other': [100, 200],
+        'a.b': [{'c': 1}, {'c': 3}],
+    }
+    assert _read_all_apis([('a', 'b', 'c'), 'other']).to_pydict() == {
+        'a': [{'b': {'c': 10}}, {'b': {'c': 30}}],
+        'other': [100, 200],
+    }
+    assert _read_all_apis([('a.b', 'c'), ('a.b', 'c')]).to_pydict() == {
+        'a.b': [{'c': 1}, {'c': 3}],
+    }
+    assert _read_all_apis([]).num_columns == 0
+    assert _read_all_apis(['missing', ('missing',)]).num_columns == 0
+
+    with pytest.raises(ValueError, match='empty'):
+        file_.read(columns=[()])
+    with pytest.raises(TypeError, match='strings'):
+        file_.read(columns=[(1,)])
+
+
+def test_deep_multi_level_dotted_path_collisions():
+    table = pa.table({
+        'a': pa.array([
+            {'b.c': {'d': 1}, 'b': {'c': {'d': 2}}},
+        ]),
+        'a.b': pa.array([{'c': {'d': 3}}]),
+    })
+    sink = pa.BufferOutputStream()
+    pq.write_table(table, sink)
+    file_ = pq.ParquetFile(sink.getvalue())
+
+    with pytest.raises(ValueError, match='ambiguous'):
+        file_.read(columns=['a.b.c.d'])
+    with pytest.raises(ValueError, match='ambiguous'):
+        file_.read(columns=['a.b.c'])
+
+    assert file_.read(columns=[('a', 'b.c', 'd')]).to_pydict() == {
+        'a': [{'b.c': {'d': 1}}],
+    }
+    assert file_.read(columns=[('a.b', 'c', 'd')]).to_pydict() == {
+        'a.b': [{'c': {'d': 3}}],
+    }
+    assert file_.read(columns=[('a', 'b', 'c', 'd')]).to_pydict() == {
+        'a': [{'b': {'c': {'d': 2}}}],
+    }
+
+
+def test_tuple_projection_with_list_and_map():
+    table = pa.table({
+        'items': pa.array(
+            [[{'a.b': 1, 'a': {'b': 2}}]],
+            type=pa.list_(
+                pa.struct([('a.b', pa.int64()),
+                           ('a', pa.struct([('b', pa.int64())]))])
+            ),
+        ),
+        'm': pa.array(
+            [[('k', {'v': 3})]],
+            type=pa.map_(pa.string(), pa.struct([('v', pa.int64())])),
+        ),
+    })
+    sink = pa.BufferOutputStream()
+    pq.write_table(table, sink)
+    file_ = pq.ParquetFile(sink.getvalue())
+
+    with pytest.raises(ValueError, match='ambiguous'):
+        file_.read(columns=['items.list.element.a.b'])
+
+    assert file_.read(columns=[('items', 'list', 'element', 'a.b')]).to_pydict() == {
+        'items': [[{'a.b': 1}]],
+    }
+    assert file_.read(columns=[('items', 'list', 'element', 'a', 'b')]).to_pydict() == {
+        'items': [[{'a': {'b': 2}}]],
+    }
+    assert file_.read(columns=[('m', 'key_value', 'value', 'v')]).to_pydict() == {
+        'm': [[{'value': {'v': 3}}]],
+    }
+
+
+@pytest.mark.pandas
+def test_dotted_top_level_column_with_pandas_metadata():
+    df = pd.DataFrame(
+        {'a.b': [10, 20], 'a': [{'b': 1}, {'b': 2}]},
+        index=pd.Index([7, 8], name='row_id'))
+    table = pa.Table.from_pandas(df, preserve_index=True)
+    sink = pa.BufferOutputStream()
+    pq.write_table(table, sink)
+    file_ = pq.ParquetFile(sink.getvalue())
+
+    for cols in (['a.b'], [('a.b',)]):
+        result = file_.read(columns=cols, use_pandas_metadata=True)
+        assert result.column_names == ['a.b', 'row_id']
+        tm.assert_frame_equal(result.to_pandas(), df[['a.b']])
+
+    nested = file_.read(columns=[('a', 'b')], use_pandas_metadata=True)
+    assert nested.column_names == ['a', 'row_id']
+    assert nested['a'].to_pylist() == [{'b': 1}, {'b': 2}]
+
+
 @pytest.mark.pandas
 @pytest.mark.parametrize('batch_size', [300, 1000, 1300])
 def test_iter_batches_columns_reader(tempdir, batch_size):

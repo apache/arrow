@@ -351,7 +351,8 @@ class ParquetFile:
             arrow_extensions_enabled=arrow_extensions_enabled,
         )
         self.common_metadata = common_metadata
-        self._nested_paths_by_prefix = self._build_nested_paths()
+        (self._indices_by_path,
+         self._paths_by_dotted_name) = self._build_nested_paths()
 
     def __enter__(self):
         return self
@@ -362,21 +363,18 @@ class ParquetFile:
     def _build_nested_paths(self):
         paths = self.reader.column_paths
 
-        result = defaultdict(list)
+        indices_by_path = defaultdict(list)
+        paths_by_dotted_name = defaultdict(list)
 
         for i, path in enumerate(paths):
-            key = path[0]
-            rest = path[1:]
-            while True:
-                result[key].append(i)
+            path_tuple = tuple(path)
+            for length in range(1, len(path_tuple) + 1):
+                prefix = path_tuple[:length]
+                if prefix not in indices_by_path:
+                    paths_by_dotted_name['.'.join(prefix)].append(prefix)
+                indices_by_path[prefix].append(i)
 
-                if not rest:
-                    break
-
-                key = '.'.join((key, rest[0]))
-                rest = rest[1:]
-
-        return result
+        return indices_by_path, paths_by_dotted_name
 
     @property
     def metadata(self):
@@ -456,9 +454,15 @@ class ParquetFile:
         i : int
             Index of the individual row group that we want to read.
         columns : list
-            If not None, only these columns will be read from the row group. A
-            column name may be a prefix of a nested field, e.g. 'a' will select
-            'a.b', 'a.c', and 'a.d.e'.
+            If not None, only these columns will be read from the row group.
+            A column selector may be a string or a tuple of exact field-name
+            segments. A string selector matches an exact top-level column name
+            first; otherwise it is matched as a dotted nested path (e.g. 'a'
+            selects 'a.b', 'a.c', and 'a.d.e'), raising a ValueError if
+            multiple distinct paths share that dotted name. Use a tuple of
+            path segments (e.g. ``('a.b', 'c')`` vs ``('a', 'b', 'c')``) to
+            select nested fields whose names contain dots without splitting on
+            dots.
         use_threads : bool, default True
             Perform multi-threaded column reads.
         use_pandas_metadata : bool, default False
@@ -503,9 +507,15 @@ class ParquetFile:
         row_groups : list
             Only these row groups will be read from the file.
         columns : list
-            If not None, only these columns will be read from the row group. A
-            column name may be a prefix of a nested field, e.g. 'a' will select
-            'a.b', 'a.c', and 'a.d.e'.
+            If not None, only these columns will be read from the row group.
+            A column selector may be a string or a tuple of exact field-name
+            segments. A string selector matches an exact top-level column name
+            first; otherwise it is matched as a dotted nested path (e.g. 'a'
+            selects 'a.b', 'a.c', and 'a.d.e'), raising a ValueError if
+            multiple distinct paths share that dotted name. Use a tuple of
+            path segments (e.g. ``('a.b', 'c')`` vs ``('a', 'b', 'c')``) to
+            select nested fields whose names contain dots without splitting on
+            dots.
         use_threads : bool, default True
             Perform multi-threaded column reads.
         use_pandas_metadata : bool, default False
@@ -555,8 +565,14 @@ class ParquetFile:
             Only these row groups will be read from the file.
         columns : list
             If not None, only these columns will be read from the file. A
-            column name may be a prefix of a nested field, e.g. 'a' will select
-            'a.b', 'a.c', and 'a.d.e'.
+            column selector may be a string or a tuple of exact field-name
+            segments. A string selector matches an exact top-level column name
+            first; otherwise it is matched as a dotted nested path (e.g. 'a'
+            selects 'a.b', 'a.c', and 'a.d.e'), raising a ValueError if
+            multiple distinct paths share that dotted name. Use a tuple of
+            path segments (e.g. ``('a.b', 'c')`` vs ``('a', 'b', 'c')``) to
+            select nested fields whose names contain dots without splitting on
+            dots.
         use_threads : boolean, default True
             Perform multi-threaded column reads.
         use_pandas_metadata : boolean, default False
@@ -614,8 +630,14 @@ class ParquetFile:
         ----------
         columns : list
             If not None, only these columns will be read from the file. A
-            column name may be a prefix of a nested field, e.g. 'a' will select
-            'a.b', 'a.c', and 'a.d.e'.
+            column selector may be a string or a tuple of exact field-name
+            segments. A string selector matches an exact top-level column name
+            first; otherwise it is matched as a dotted nested path (e.g. 'a'
+            selects 'a.b', 'a.c', and 'a.d.e'), raising a ValueError if
+            multiple distinct paths share that dotted name. Use a tuple of
+            path segments (e.g. ``('a.b', 'c')`` vs ``('a', 'b', 'c')``) to
+            select nested fields whose names contain dots without splitting on
+            dots.
         use_threads : bool, default True
             Perform multi-threaded column reads.
         use_pandas_metadata : bool, default False
@@ -697,8 +719,27 @@ class ParquetFile:
         indices = []
 
         for name in column_names:
-            if name in self._nested_paths_by_prefix:
-                indices.extend(self._nested_paths_by_prefix[name])
+            if isinstance(name, tuple):
+                if not name:
+                    raise ValueError("Column path tuple must not be empty")
+                if not all(isinstance(part, str) for part in name):
+                    raise TypeError(
+                        "Column path tuple elements must be strings"
+                    )
+                if name in self._indices_by_path:
+                    indices.extend(self._indices_by_path[name])
+            elif (name,) in self._indices_by_path:
+                indices.extend(self._indices_by_path[(name,)])
+            elif name in self._paths_by_dotted_name:
+                matching_paths = self._paths_by_dotted_name[name]
+                if len(matching_paths) > 1:
+                    paths_str = ', '.join(repr(p) for p in matching_paths)
+                    raise ValueError(
+                        f"Column selector {name!r} is ambiguous; it matches "
+                        f"multiple distinct Parquet paths: {paths_str}. Use a "
+                        "tuple of exact path segments instead."
+                    )
+                indices.extend(self._indices_by_path[matching_paths[0]])
 
         if use_pandas_metadata:
             file_keyvalues = self.metadata.metadata
