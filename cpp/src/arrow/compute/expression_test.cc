@@ -2035,6 +2035,18 @@ TEST(Expression, SimplifyWithGuarantee) {
 }
 
 TEST(Expression, SimplifyWithValidityGuarantee) {
+  auto f64 = field_ref("f64");
+  Simplify{is_null(f64, /*nan_is_null=*/true)}
+      .WithGuarantee(is_valid(f64))
+      .ExpectUnchanged();
+  Simplify{is_null(field_ref("i32"), /*nan_is_null=*/true)}
+      .WithGuarantee(is_valid(field_ref("i32")))
+      .Expect(false);
+  Simplify{call("is_null", {f64})}.WithGuarantee(is_valid(f64)).Expect(false);
+  Simplify{call("random", {}, RandomOptions::FromSeed(7))}
+      .WithGuarantee(is_valid(f64))
+      .ExpectUnchanged();
+
   Simplify{is_null(field_ref("i32"))}
       .WithGuarantee(is_null(field_ref("i32")))
       .Expect(literal(true));
