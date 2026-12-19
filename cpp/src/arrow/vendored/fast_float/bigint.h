@@ -43,7 +43,10 @@ template <uint16_t size> struct stackvec {
   // we never need more than 150 limbs
   uint16_t length{0};
 
-  stackvec() = default;
+  // user-provided, so that value-initialization (stackvec()) does not zero
+  // data: only the first length limbs are ever read.
+  FASTFLOAT_CONSTEXPR20 stackvec() noexcept {}
+
   stackvec(stackvec const &) = delete;
   stackvec &operator=(stackvec const &) = delete;
   stackvec(stackvec &&) = delete;
@@ -340,7 +343,7 @@ large_add_from(stackvec<size> &x, limb_span y) noexcept {
 template <uint16_t size>
 FASTFLOAT_CONSTEXPR20 bool long_mul(stackvec<size> &x, limb_span y) noexcept {
   limb_span xs = limb_span(x.data, x.len());
-  stackvec<size> z(xs);
+  FASTFLOAT_INDETERMINATE stackvec<size> z(xs);
   limb_span zs = limb_span(z.data, z.len());
 
   if (y.len() != 0) {
@@ -348,7 +351,7 @@ FASTFLOAT_CONSTEXPR20 bool long_mul(stackvec<size> &x, limb_span y) noexcept {
     FASTFLOAT_TRY(small_mul(x, y0));
     for (size_t index = 1; index < y.len(); index++) {
       limb yi = y[index];
-      stackvec<size> zi;
+      FASTFLOAT_INDETERMINATE stackvec<size> zi;
       if (yi != 0) {
         // re-use the same buffer throughout
         zi.set_len(0);
@@ -620,8 +623,8 @@ struct bigint : pow5_tables<> {
       // Work around clang bug https://godbolt.org/z/zedh7rrhc
       // This is similar to https://github.com/llvm/llvm-project/issues/47746,
       // except the workaround described there don't work here
-      FASTFLOAT_TRY(small_mul(
-          vec, limb(((void)small_power_of_5[0], small_power_of_5[exp]))));
+      FASTFLOAT_TRY(small_mul(vec, limb((static_cast<void>(small_power_of_5[0]),
+                                         small_power_of_5[exp]))));
     }
 
     return true;

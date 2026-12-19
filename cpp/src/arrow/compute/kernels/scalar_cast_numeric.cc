@@ -307,7 +307,7 @@ template <typename OutType>
 struct ParseString {
   template <typename OutValue, typename Arg0Value>
   OutValue Call(KernelContext* ctx, Arg0Value val, Status* st) const {
-    OutValue result = OutValue(0);
+    OutValue result{};
     if (ARROW_PREDICT_FALSE(!ParseValue<OutType>(val.data(), val.size(), &result))) {
       *st = Status::Invalid("Failed to parse string: '", val, "' as a scalar of type ",
                             TypeTraits<OutType>::type_singleton()->ToString());

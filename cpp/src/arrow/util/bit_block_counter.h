@@ -453,8 +453,8 @@ Status VisitBitBlocks(const uint8_t* bitmap, int64_t offset, int64_t length,
 }
 
 template <typename VisitNotNull, typename VisitNull>
-void VisitBitBlocksVoid(const uint8_t* bitmap, int64_t offset, int64_t length,
-                        VisitNotNull&& visit_not_null, VisitNull&& visit_null) {
+static void VisitBitBlocksVoid(const uint8_t* bitmap, int64_t offset, int64_t length,
+                               VisitNotNull&& visit_not_null, VisitNull&& visit_null) {
   internal::OptionalBitBlockCounter bit_counter(bitmap, offset, length);
   int64_t position = 0;
   while (position < length) {
