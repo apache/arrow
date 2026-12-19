@@ -293,6 +293,12 @@ TYPED_TEST(TestNthToIndicesForIntegral, Integral) {
   this->AssertNthToIndicesJson("[null, 1, 3, null, 2, 5]", 6);
 }
 
+TYPED_TEST(TestNthToIndicesForIntegral, ChunkedArrayUnsupported) {
+  auto input = ChunkedArrayFromJSON(this->GetType(), {"[5, 4, 3]", "[2, 1, 0]"});
+  PartitionNthOptions options(/*pivot=*/1);
+  ASSERT_RAISES(Invalid, CallFunction("partition_nth_indices", {input}, &options));
+}
+
 TYPED_TEST(TestNthToIndicesForBool, Bool) {
   this->AssertNthToIndicesJson("[null, false, true, null, false, true]", 0);
   this->AssertNthToIndicesJson("[null, false, true, null, false, true]", 2);
