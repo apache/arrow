@@ -51,16 +51,16 @@ std::shared_ptr<FileSystemKeyMaterialStore> FileSystemKeyMaterialStore::Make(
   }
 
   ::arrow::fs::FileInfo file_info(std::move(parquet_file_path));
-  std::stringstream key_material_file_name;
+  std::string key_material_file_name;
   if (use_tmp_prefix) {
-    key_material_file_name << FileSystemKeyMaterialStore::kTempFilePrefix;
+    key_material_file_name += FileSystemKeyMaterialStore::kTempFilePrefix;
   }
-  key_material_file_name << FileSystemKeyMaterialStore::kKeyMaterialFilePrefix
-                         << file_info.base_name()
-                         << FileSystemKeyMaterialStore::kKeyMaterialFileSuffix;
+  key_material_file_name += FileSystemKeyMaterialStore::kKeyMaterialFilePrefix;
+  key_material_file_name += file_info.base_name();
+  key_material_file_name += FileSystemKeyMaterialStore::kKeyMaterialFileSuffix;
 
   std::string key_material_file_path = ::arrow::fs::internal::ConcatAbstractPath(
-      file_info.dir_name(), key_material_file_name.str());
+      file_info.dir_name(), key_material_file_name);
   return std::make_shared<FileSystemKeyMaterialStore>(std::move(key_material_file_path),
                                                       std::move(file_system));
 }

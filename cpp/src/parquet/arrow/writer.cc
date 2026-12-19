@@ -346,10 +346,16 @@ class FileWriterImpl : public FileWriter {
 
   Status NewRowGroup() override {
     RETURN_NOT_OK(CheckClosed());
-    if (row_group_writer_ != nullptr) {
-      PARQUET_CATCH_NOT_OK(row_group_writer_->Close());
+    RETURN_NOT_OK(CheckRowGroupFailed());
+    // Cleared once the next row group starts
+    row_group_failed_ = true;
+    // The row group can't be written to once closing it starts, and
+    // AppendRowGroup() invalidates its writer even if it throws
+    if (auto row_group_writer = std::exchange(row_group_writer_, nullptr)) {
+      PARQUET_CATCH_NOT_OK(row_group_writer->Close());
     }
     PARQUET_CATCH_NOT_OK(row_group_writer_ = writer_->AppendRowGroup());
+    row_group_failed_ = false;
     return Status::OK();
   }
 
@@ -372,6 +378,15 @@ class FileWriterImpl : public FileWriter {
     return Status::OK();
   }
 
+  // A row group that failed to close or to be appended can stay incomplete in the file,
+  // so no row group may follow it, whichever ParquetFileWriter writes the file
+  Status CheckRowGroupFailed() const {
+    if (row_group_failed_) {
+      return Status::Invalid("Cannot start a row group after starting one failed");
+    }
+    return Status::OK();
+  }
+
   Status WriteColumnChunk(const Array& data) override {
     // A bit awkward here since cannot instantiate ChunkedArray from const Array&
     auto chunk = ::arrow::MakeArray(data.data());
@@ -382,6 +397,9 @@ class FileWriterImpl : public FileWriter {
   Status WriteColumnChunk(const std::shared_ptr<ChunkedArray>& data, int64_t offset,
                           int64_t size) override {
     RETURN_NOT_OK(CheckClosed());
+    if (row_group_writer_ == nullptr) {
+      return Status::Invalid("No row group to write the column chunk to");
+    }
     if (arrow_properties_->engine_version() == ArrowWriterProperties::V2 ||
         arrow_properties_->engine_version() == ArrowWriterProperties::V1) {
       if (row_group_writer_->buffered()) {
@@ -405,6 +423,7 @@ class FileWriterImpl : public FileWriter {
 
   Status WriteTable(const Table& table, int64_t chunk_size) override {
     RETURN_NOT_OK(CheckClosed());
+    RETURN_NOT_OK(CheckRowGroupFailed());
     RETURN_NOT_OK(table.Validate());
 
     if (chunk_size <= 0 && table.num_rows() > 0) {
@@ -441,10 +460,16 @@ class FileWriterImpl : public FileWriter {
 
   Status NewBufferedRowGroup() override {
     RETURN_NOT_OK(CheckClosed());
-    if (row_group_writer_ != nullptr) {
-      PARQUET_CATCH_NOT_OK(row_group_writer_->Close());
+    RETURN_NOT_OK(CheckRowGroupFailed());
+    // Cleared once the next row group starts
+    row_group_failed_ = true;
+    // The row group can't be written to once closing it starts, and
+    // AppendBufferedRowGroup() invalidates its writer even if it throws
+    if (auto row_group_writer = std::exchange(row_group_writer_, nullptr)) {
+      PARQUET_CATCH_NOT_OK(row_group_writer->Close());
     }
     PARQUET_CATCH_NOT_OK(row_group_writer_ = writer_->AppendBufferedRowGroup());
+    row_group_failed_ = false;
     return Status::OK();
   }
 
@@ -540,6 +565,8 @@ class FileWriterImpl : public FileWriter {
   ArrowWriteContext column_write_context_;
   std::shared_ptr<ArrowWriterProperties> arrow_properties_;
   bool closed_;
+  // Whether closing a row group or appending the next one failed
+  bool row_group_failed_ = false;
 
   /// If arrow_properties_.use_threads() is true, the vector size is equal to
   /// schema_->num_fields() to make it thread-safe. Otherwise, the vector is
@@ -554,8 +581,9 @@ Status FileWriter::Make(::arrow::MemoryPool* pool,
                         std::shared_ptr<::arrow::Schema> schema,
                         std::shared_ptr<ArrowWriterProperties> arrow_properties,
                         std::unique_ptr<FileWriter>* out) {
-  std::unique_ptr<FileWriterImpl> impl(new FileWriterImpl(
-      std::move(schema), pool, std::move(writer), std::move(arrow_properties)));
+  std::unique_ptr<FileWriterImpl> impl;
+  PARQUET_CATCH_NOT_OK(impl.reset(new FileWriterImpl(
+      std::move(schema), pool, std::move(writer), std::move(arrow_properties))));
   RETURN_NOT_OK(impl->Init());
   *out = std::move(impl);
   return Status::OK();

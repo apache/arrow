@@ -19,6 +19,7 @@
 
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -207,8 +208,27 @@ struct DictionaryBuilderCase {
         internal::DictionaryBuilderBase<TypeErasedIntBuilder, ValueType>;
     const bool unsigned_index = is_unsigned_integer(index_type->id());
     if (dictionary != nullptr) {
-      out->reset(new AdaptiveBuilderType(dictionary, pool, kDefaultBufferAlignment,
-                                         ordered, unsigned_index));
+      if constexpr (std::is_same_v<ValueType, NullType>) {
+        out->reset(new AdaptiveBuilderType(dictionary, pool, kDefaultBufferAlignment,
+                                           ordered, unsigned_index));
+      } else {
+        // Checked before the builder allocates a memo table for the value type
+        if (!dictionary->type()->Equals(*value_type)) {
+          return Status::Invalid("Dictionary type ", *dictionary->type(),
+                                 " does not match value type ", *value_type);
+        }
+        if (dictionary->null_count() > 0) {
+          return Status::Invalid("Cannot insert dictionary values containing nulls");
+        }
+        // Insert the dictionary after construction, so that a failure is returned
+        // instead of aborting in the constructor that takes a dictionary. The
+        // indices start at the width that constructor uses.
+        auto builder = std::make_unique<AdaptiveBuilderType>(uint8_t{1}, value_type, pool,
+                                                             kDefaultBufferAlignment,
+                                                             ordered, unsigned_index);
+        RETURN_NOT_OK(builder->InsertMemoValues(*dictionary));
+        *out = std::move(builder);
+      }
     } else if (exact_index_type) {
       if (!is_integer(index_type->id())) {
         return Status::TypeError("MakeBuilder: invalid index type ", *index_type);

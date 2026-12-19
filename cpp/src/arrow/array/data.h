@@ -150,7 +150,7 @@ struct ARROW_EXPORT ArrayData {
         statistics(std::move(other.statistics)) {}
 
   // Copy constructor
-  ArrayData(const ArrayData& other) noexcept
+  ArrayData(const ArrayData& other)
       : type(other.type),
         length(other.length),
         null_count(other.null_count.load()),

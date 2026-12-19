@@ -22,7 +22,10 @@
 
 #include <cstring>
 
+#include "arrow/util/config.h"  // for PARQUET_REQUIRE_ENCRYPTION
 #include "arrow/util/key_value_metadata.h"
+#include "parquet/encryption/encryption_internal.h"
+#include "parquet/encryption/internal_file_encryptor.h"
 #include "parquet/exception.h"
 #include "parquet/file_reader.h"
 #include "parquet/file_writer.h"
@@ -583,6 +586,52 @@ TEST(Metadata, TestSortingColumns) {
   ASSERT_NE(nullptr, row_group_read_metadata);
   EXPECT_EQ(sorting_columns, row_group_read_metadata->sorting_columns());
 }
+
+#ifdef PARQUET_REQUIRE_ENCRYPTION
+TEST(Metadata, EncryptionFailureLeavesNoUnredactedMetadata) {
+  // GH-56244: a failure while encrypting the metadata of a column must not leave its
+  // statistics, unredacted, for a plaintext footer
+  const ::arrow::util::SecureString key("0123456789012345");
+  SchemaDescriptor schema;
+  schema.Init(schema::GroupNode::Make(
+      "schema", Repetition::REQUIRED,
+      {schema::PrimitiveNode::Make("a", Repetition::REQUIRED, Type::INT32)}));
+  auto properties =
+      WriterProperties::Builder()
+          .encryption(
+              FileEncryptionProperties::Builder(key).set_plaintext_footer()->build())
+          ->build();
+  auto file_metadata = FileMetaDataBuilder::Make(&schema, properties);
+  auto column_metadata = file_metadata->AppendRowGroup()->NextColumnChunk();
+  const auto* column_chunk =
+      static_cast<const format::ColumnChunk*>(column_metadata->contents());
+  EncodedStatistics statistics;
+  statistics.set_min("min").set_max("max");
+
+  auto aes_encryptor = encryption::AesEncryptor::Make(ParquetCipher::AES_GCM_V1,
+                                                      /*key_len=*/16, /*metadata=*/true);
+  // Encrypting with a key whose length differs from the cipher's fails
+  auto failing_aes_encryptor = encryption::AesEncryptor::Make(
+      ParquetCipher::AES_GCM_V1, /*key_len=*/32, /*metadata=*/true);
+  auto finish = [&](encryption::AesEncryptor* aes) {
+    column_metadata->SetStatistics(statistics);
+    column_metadata->Finish(
+        /*num_values=*/1, /*dictionary_page_offset=*/0, /*index_page_offset=*/-1,
+        /*data_page_offset=*/4, /*compressed_size=*/10, /*uncompressed_size=*/10,
+        /*has_dictionary=*/false, /*dictionary_fallback=*/false,
+        /*dict_encoding_stats_=*/{}, /*data_encoding_stats_=*/{},
+        std::make_shared<Encryptor>(aes, key, /*file_aad=*/"", /*aad=*/"",
+                                    ::arrow::default_memory_pool()));
+  };
+  EXPECT_THROW(finish(failing_aes_encryptor.get()), ParquetException);
+  EXPECT_FALSE(column_chunk->__isset.meta_data);
+  // Also when an earlier Finish() marked the metadata as present
+  finish(aes_encryptor.get());
+  ASSERT_TRUE(column_chunk->__isset.meta_data);
+  EXPECT_THROW(finish(failing_aes_encryptor.get()), ParquetException);
+  EXPECT_FALSE(column_chunk->__isset.meta_data);
+}
+#endif
 
 TEST(ApplicationVersion, Basics) {
   ApplicationVersion version("parquet-mr version 1.7.9");

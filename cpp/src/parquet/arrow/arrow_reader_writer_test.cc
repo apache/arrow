@@ -4184,6 +4184,53 @@ TEST(TestArrowWrite, InvalidSchema) {
       R"([{"a": null}, {"a": []}, {"a": [42, null]}])");
 }
 
+TEST(TestArrowWrite, AllocationFailure) {
+  // GH-56244: the RLE encoder buffers booleans in a std::vector that allocates from
+  // the memory pool, and throws std::bad_alloc when the pool fails
+#if defined(_ITERATOR_DEBUG_LEVEL) && _ITERATOR_DEBUG_LEVEL > 0
+  GTEST_SKIP() << "With MSVC iterator debugging, std::vector allocates from its "
+                  "allocator in noexcept constructors, so a failure there terminates";
+#endif
+  auto schema = ::arrow::schema({::arrow::field("b", ::arrow::boolean())});
+  ::arrow::random::RandomArrayGenerator rag(/*seed=*/42);
+  auto values = rag.Boolean(/*size=*/2500, /*true_probability=*/0.5);
+  auto batch = ::arrow::RecordBatch::Make(schema, values->length(), {values});
+  test::FailingMemoryPool pool;
+
+  for (bool content_defined_chunking : {false, true}) {
+    ARROW_SCOPED_TRACE("content_defined_chunking = ", content_defined_chunking);
+    WriterProperties::Builder builder;
+    builder.memory_pool(&pool)
+        ->data_page_version(ParquetDataPageVersion::V2)
+        ->max_row_group_length(1000);
+    if (content_defined_chunking) {
+      builder.enable_content_defined_chunking();
+    }
+    auto properties = builder.build();
+
+    for (int64_t allocations = 0;; ++allocations) {
+      ARROW_SCOPED_TRACE("allocations = ", allocations);
+      pool.FailAfter(allocations);
+      auto write = [&]() -> Status {
+        ARROW_ASSIGN_OR_RAISE(
+            auto writer,
+            FileWriter::Open(*schema, &pool, CreateOutputStream(), properties));
+        // A failure can occur while appending a buffered row group, which the writer
+        // must not use when it is closed
+        Status status = writer->WriteRecordBatch(*batch);
+        Status close_status = writer->Close();
+        return status.ok() ? close_status : status;
+      };
+      Status status = write();
+      if (!pool.failed()) {
+        ASSERT_OK(status);
+        break;
+      }
+      ASSERT_RAISES(OutOfMemory, status);
+    }
+  }
+}
+
 void DoNestedValidate(const std::shared_ptr<::arrow::DataType>& inner_type,
                       const std::shared_ptr<::arrow::Field>& outer_field,
                       const std::shared_ptr<Buffer>& buffer,
@@ -6627,6 +6674,34 @@ TEST(TestArrowReadWrite, OperationsOnClosedWriter) {
   ASSERT_OK_AND_ASSIGN(auto record_batch, table->CombineChunksToBatch());
   ASSERT_RAISES(Invalid, writer->WriteRecordBatch(*record_batch));
   ASSERT_RAISES(Invalid, writer->WriteTable(*table, 1));
+}
+
+TEST(TestArrowReadWrite, WriteColumnChunkWithoutRowGroup) {
+  // No row group is open before NewRowGroup() or after it fails
+  auto schema = ::arrow::schema({::arrow::field("letter", ::arrow::utf8())});
+  auto table = ::arrow::Table::Make(
+      schema, {::arrow::ArrayFromJSON(::arrow::utf8(), R"(["a", "b", "c"])")});
+
+  ASSERT_OK_AND_ASSIGN(
+      auto writer, parquet::arrow::FileWriter::Open(
+                       *schema, ::arrow::default_memory_pool(), CreateOutputStream()));
+  ASSERT_RAISES(Invalid, writer->WriteColumnChunk(table->column(0), 0, 1));
+  ASSERT_OK(writer->NewRowGroup());
+  // Closing a row group whose column was not written fails
+  EXPECT_RAISES_WITH_MESSAGE_THAT(
+      IOError, ::testing::HasSubstr("Only 0 out of 1 columns are initialized"),
+      writer->NewRowGroup());
+  ASSERT_RAISES(Invalid, writer->WriteColumnChunk(table->column(0), 0, 1));
+  // The file now has an incomplete row group, so the writer starts no other
+  EXPECT_RAISES_WITH_MESSAGE_THAT(
+      Invalid, ::testing::HasSubstr("Cannot start a row group"), writer->NewRowGroup());
+  EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid,
+                                  ::testing::HasSubstr("Cannot start a row group"),
+                                  writer->NewBufferedRowGroup());
+  // Rejecting a table leaves the file open
+  ASSERT_RAISES(Invalid, writer->WriteTable(*table, 1));
+  ASSERT_OK(writer->AddKeyValueMetadata(::arrow::key_value_metadata({{"key", "value"}})));
+  ASSERT_OK(writer->Close());
 }
 
 TEST(TestArrowReadWrite, AllNulls) {

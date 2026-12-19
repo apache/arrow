@@ -178,16 +178,19 @@ class PARQUET_EXPORT StreamWriter {
 
   /// \brief Terminate the current row and advance to next one.
   /// \throws ParquetException if all columns in the row were not
-  /// written or skipped.
+  /// written or skipped, or if a previous EndRowGroup() failed while closing the row
+  /// group or creating the next one.
   void EndRow();
 
   /// \brief Terminate the current row group and create new one.
+  /// If closing the row group or creating the next one fails, later writes, EndRow()
+  /// and EndRowGroup() calls throw.
   void EndRowGroup();
 
  protected:
   template <typename WriterType, typename T>
   StreamWriter& Write(const T v) {
-    auto writer = static_cast<WriterType*>(row_group_writer_->column(column_index_++));
+    auto writer = static_cast<WriterType*>(row_group_writer()->column(column_index_++));
 
     writer->WriteBatch(kBatchSizeOne, &kDefLevelOne, &kRepLevelZero, &v);
 
@@ -211,6 +214,10 @@ class PARQUET_EXPORT StreamWriter {
   void SkipOptionalColumn();
 
   void WriteNullValue(ColumnWriter* writer);
+
+  /// \brief Return the writer of the current row group. Throws if EndRowGroup() failed
+  /// to replace the previous one.
+  RowGroupWriter* row_group_writer();
 
  private:
   using node_ptr_type = std::shared_ptr<schema::PrimitiveNode>;

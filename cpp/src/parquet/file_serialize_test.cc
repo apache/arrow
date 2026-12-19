@@ -19,6 +19,7 @@
 #include <gtest/gtest.h>
 
 #include "arrow/testing/gtest_compat.h"
+#include "arrow/testing/gtest_util.h"
 #include "arrow/util/config.h"
 
 #include "parquet/column_reader.h"
@@ -456,6 +457,191 @@ TEST(TestBufferedRowGroupWriter, MultiPage) {
   builder.enable_dictionary();
   ASSERT_NO_FATAL_FAILURE(CheckMultiPageRoundTrip(builder.build()));
 #endif
+}
+
+TEST(TestBufferedRowGroupWriter, FailedAppendCountsRowsOnce) {
+  // GH-56244: a failure while appending the next row group counts the rows of the
+  // previous row group only if closing it succeeded, and no row group can be appended
+  // after it
+  schema::NodeVector fields;
+  fields.push_back(
+      PrimitiveNode::Make("col", parquet::Repetition::REQUIRED, parquet::Type::INT32));
+  auto schema = std::static_pointer_cast<GroupNode>(
+      GroupNode::Make("schema", Repetition::REQUIRED, fields));
+  FailingMemoryPool pool;
+  // Dictionary encoding uses a memo table, whose allocation failures GH-56242 covers
+  auto writer_props =
+      WriterProperties::Builder().memory_pool(&pool)->disable_dictionary()->build();
+  constexpr int kNumRows = 10;
+  const std::vector<int32_t> values(kNumRows, 42);
+
+  for (int64_t allocations = 0;; ++allocations) {
+    SCOPED_TRACE("allocations = " + std::to_string(allocations));
+    auto file_writer =
+        ParquetFileWriter::Open(CreateOutputStream(), schema, writer_props);
+    auto rg_writer = file_writer->AppendBufferedRowGroup();
+    static_cast<Int32Writer*>(rg_writer->column(0))
+        ->WriteBatch(kNumRows, nullptr, nullptr, values.data());
+    pool.FailAfter(allocations);
+    ::arrow::Status status;
+    try {
+      file_writer->AppendBufferedRowGroup();
+    } catch (const ParquetStatusException& e) {
+      status = e.status();
+    }
+    if (!pool.failed()) {
+      ASSERT_TRUE(status.ok()) << status.ToString();
+      ASSERT_EQ(kNumRows, file_writer->num_rows());
+      // The earlier iterations failed an allocation in AppendBufferedRowGroup()
+      ASSERT_GT(allocations, 0);
+      break;
+    }
+    ASSERT_TRUE(status.IsOutOfMemory()) << status.ToString();
+    // The next row group is added only after closing the first one succeeds, which is
+    // also when the rows of the first one are counted
+    const int64_t expected_num_rows = file_writer->num_row_groups() == 2 ? kNumRows : 0;
+    ASSERT_EQ(expected_num_rows, file_writer->num_rows());
+    ASSERT_THROW(file_writer->AppendBufferedRowGroup(), ParquetException);
+    ASSERT_EQ(expected_num_rows, file_writer->num_rows());
+  }
+}
+
+TEST(TestBufferedRowGroupWriter, FailedCloseStopsAppends) {
+  // GH-56244: a row group whose Close() failed can have column chunk metadata for data
+  // that was never written, so no row group can be appended after it
+  schema::NodeVector fields;
+  fields.push_back(
+      PrimitiveNode::Make("col", parquet::Repetition::REQUIRED, parquet::Type::INT32));
+  auto schema = std::static_pointer_cast<GroupNode>(
+      GroupNode::Make("schema", Repetition::REQUIRED, fields));
+  FailingMemoryPool pool;
+  // Dictionary encoding uses a memo table, whose allocation failures GH-56242 covers
+  auto writer_props =
+      WriterProperties::Builder().memory_pool(&pool)->disable_dictionary()->build();
+  constexpr int kNumRows = 10;
+  const std::vector<int32_t> values(kNumRows, 42);
+
+  for (int64_t allocations = 0;; ++allocations) {
+    SCOPED_TRACE("allocations = " + std::to_string(allocations));
+    auto file_writer =
+        ParquetFileWriter::Open(CreateOutputStream(), schema, writer_props);
+    auto rg_writer = file_writer->AppendBufferedRowGroup();
+    static_cast<Int32Writer*>(rg_writer->column(0))
+        ->WriteBatch(kNumRows, nullptr, nullptr, values.data());
+    pool.FailAfter(allocations);
+    ::arrow::Status status;
+    try {
+      rg_writer->Close();
+    } catch (const ParquetStatusException& e) {
+      status = e.status();
+    }
+    if (!pool.failed()) {
+      ASSERT_TRUE(status.ok()) << status.ToString();
+      // The earlier iterations failed an allocation in Close()
+      ASSERT_GT(allocations, 0);
+      break;
+    }
+    ASSERT_TRUE(status.IsOutOfMemory()) << status.ToString();
+    ASSERT_THROW(file_writer->AppendBufferedRowGroup(), ParquetException);
+  }
+}
+
+TEST(TestBufferedRowGroupWriter, FailedAppendKeepsPreviousWriter) {
+  // GH-56244: after a failed AppendRowGroup() or AppendBufferedRowGroup(), the writer of
+  // the previous row group stays allocated until the file writer closes, so closing it
+  // again does nothing
+  schema::NodeVector fields;
+  fields.push_back(
+      PrimitiveNode::Make("col", parquet::Repetition::REQUIRED, parquet::Type::INT32));
+  auto schema = std::static_pointer_cast<GroupNode>(
+      GroupNode::Make("schema", Repetition::REQUIRED, fields));
+  constexpr int kNumRows = 10;
+  const std::vector<int32_t> values(kNumRows, 42);
+
+  // Both calls can fail while closing the previous row group. Once it is closed, only
+  // AppendBufferedRowGroup() allocates from the pool, for the next column writers.
+  for (const auto& [buffered, close_first] :
+       {std::pair{false, false}, std::pair{true, false}, std::pair{true, true}}) {
+    SCOPED_TRACE(std::string(buffered ? "AppendBufferedRowGroup" : "AppendRowGroup") +
+                 (close_first ? " after closing the row group" : ""));
+    FailingMemoryPool pool;
+    // Dictionary encoding uses a memo table, whose allocation failures GH-56242 covers
+    auto writer_props =
+        WriterProperties::Builder().memory_pool(&pool)->disable_dictionary()->build();
+    for (int64_t allocations = 0;; ++allocations) {
+      SCOPED_TRACE("allocations = " + std::to_string(allocations));
+      auto file_writer =
+          ParquetFileWriter::Open(CreateOutputStream(), schema, writer_props);
+      RowGroupWriter* rg_writer = file_writer->AppendBufferedRowGroup();
+      static_cast<Int32Writer*>(rg_writer->column(0))
+          ->WriteBatch(kNumRows, nullptr, nullptr, values.data());
+      if (close_first) {
+        rg_writer->Close();
+      }
+      pool.FailAfter(allocations);
+      ::arrow::Status status;
+      try {
+        if (buffered) {
+          file_writer->AppendBufferedRowGroup();
+        } else {
+          file_writer->AppendRowGroup();
+        }
+      } catch (const ParquetStatusException& e) {
+        status = e.status();
+      }
+      if (!pool.failed()) {
+        ASSERT_TRUE(status.ok()) << status.ToString();
+        // The earlier iterations failed an allocation in the append
+        ASSERT_GT(allocations, 0);
+        break;
+      }
+      ASSERT_TRUE(status.IsOutOfMemory()) << status.ToString();
+      ASSERT_NO_THROW(rg_writer->Close());
+    }
+  }
+}
+
+TEST(TestRowGroupWriter, FailedCloseCountsNoRows) {
+  // GH-56244: the rows of a row group that failed to close are counted neither by the
+  // file writer nor in the file metadata, whichever call closed it
+  schema::NodeVector fields;
+  fields.push_back(
+      PrimitiveNode::Make("a", parquet::Repetition::REQUIRED, parquet::Type::INT32));
+  fields.push_back(
+      PrimitiveNode::Make("b", parquet::Repetition::REQUIRED, parquet::Type::INT32));
+  auto schema = std::static_pointer_cast<GroupNode>(
+      GroupNode::Make("schema", Repetition::REQUIRED, fields));
+  enum class ClosedBy { kAppendRowGroup, kRowGroupWriter, kFileWriter };
+  for (const auto closed_by :
+       {ClosedBy::kAppendRowGroup, ClosedBy::kRowGroupWriter, ClosedBy::kFileWriter}) {
+    auto sink = CreateOutputStream();
+    auto file_writer = ParquetFileWriter::Open(sink, schema);
+    RowGroupWriter* rg_writer = file_writer->AppendRowGroup();
+    const int32_t value = 42;
+    static_cast<Int32Writer*>(rg_writer->NextColumn())
+        ->WriteBatch(1, nullptr, nullptr, &value);
+    // Closing the row group fails, because its second column was not written
+    switch (closed_by) {
+      case ClosedBy::kAppendRowGroup:
+        ASSERT_THROW(file_writer->AppendRowGroup(), ParquetException);
+        ASSERT_EQ(0, file_writer->num_rows());
+        file_writer->Close();
+        ASSERT_EQ(0, file_writer->metadata()->num_rows());
+        break;
+      case ClosedBy::kRowGroupWriter:
+        ASSERT_THROW(rg_writer->Close(), ParquetException);
+        // Closing the sink makes closing the file writer fail after the point where it
+        // counts rows, so its row count can still be read
+        ASSERT_OK(sink->Close());
+        ASSERT_THROW(file_writer->Close(), ParquetException);
+        EXPECT_EQ(0, file_writer->num_rows());
+        break;
+      case ClosedBy::kFileWriter:
+        ASSERT_THROW(file_writer->Close(), ParquetException);
+        EXPECT_EQ(0, file_writer->num_rows());
+        break;
+    }
+  }
 }
 
 TEST(ParquetRoundtrip, AllNulls) {
