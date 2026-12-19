@@ -22,6 +22,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -672,6 +673,9 @@ inline Status ConvertAsPyObjects(const PandasOptions& options, const ChunkedArra
   }
 }
 
+Status DecodeDictionaries(MemoryPool* pool, const std::shared_ptr<DataType>& dense_type,
+                          ArrayVector* arrays);
+
 Status ConvertStruct(PandasOptions options, const ChunkedArray& data,
                      PyObject** out_values) {
   if (data.num_chunks() == 0) {
@@ -683,6 +687,8 @@ Status ConvertStruct(PandasOptions options, const ChunkedArray& data,
   int32_t num_fields = arr->num_fields();
   auto array_type = arr->type();
   std::vector<OwnedRef> fields_data(num_fields * data.num_chunks());
+  // The converted field arrays, for their null checks
+  ArrayVector fields(num_fields);
   OwnedRef dict_item;
 
   // See notes in MakeInnerOptions.
@@ -701,6 +707,24 @@ Status ConvertStruct(PandasOptions options, const ChunkedArray& data,
         const ExtensionArray& arr_ext = checked_cast<const ExtensionArray&>(*field);
         field = arr_ext.storage();
       }
+      // Decode dictionaries other than string/binary, also as an extension type's
+      // storage, so that their null entries are nulls of the field: they would
+      // convert to NaN or NaT otherwise
+      if (field->type()->id() == Type::EXTENSION &&
+          checked_cast<const ExtensionType&>(*field->type()).storage_type()->id() ==
+              Type::DICTIONARY) {
+        field = checked_cast<const ExtensionArray&>(*field).storage();
+      }
+      if (field->type()->id() == Type::DICTIONARY) {
+        const auto& dense_type =
+            checked_cast<const DictionaryType&>(*field->type()).value_type();
+        if (!is_base_binary_like(dense_type->id())) {
+          ArrayVector decoded{field};
+          RETURN_NOT_OK(DecodeDictionaries(options.pool, dense_type, &decoded));
+          field = decoded[0];
+        }
+      }
+      fields[i] = field;
       RETURN_NOT_OK(ConvertArrayToPandas(options, field, nullptr,
                                          fields_data[i + fields_data_offset].ref()));
       ARROW_DCHECK(PyArray_Check(fields_data[i + fields_data_offset].obj()));
@@ -719,7 +743,7 @@ Status ConvertStruct(PandasOptions options, const ChunkedArray& data,
         for (int32_t field_idx = 0; field_idx < num_fields; ++field_idx) {
           OwnedRef field_value;
           auto name = array_type->field(static_cast<int>(field_idx))->name();
-          if (!arr->field(static_cast<int>(field_idx))->IsNull(i)) {
+          if (!fields[field_idx]->IsNull(i)) {
             // Value exists in child array, obtain it
             auto array = reinterpret_cast<PyArrayObject*>(
                 fields_data[field_idx + fields_data_offset].obj());
@@ -989,17 +1013,26 @@ Status ConvertMap(PandasOptions options, const ChunkedArray& data,
   auto key_type = map_type.key_type();
   auto item_type = map_type.item_type();
 
-  // ARROW-6899: Convert dictionary-encoded children to dense instead of
-  // failing below. A more efficient conversion than this could be done later
-  if (key_type->id() == Type::DICTIONARY) {
-    auto dense_type = checked_cast<const DictionaryType&>(*key_type).value_type();
-    RETURN_NOT_OK(DecodeDictionaries(options.pool, dense_type, &key_arrays));
-    key_type = dense_type;
+  // ConvertMapHelper writes None for the nulls of item_arrays. Decode dictionaries
+  // other than string/binary so that their null entries are nulls there: they
+  // would convert to NaN or NaT otherwise. An extension type over a dictionary
+  // is converted as its storage, for the same reason
+  if (item_type->id() == Type::EXTENSION) {
+    const auto& storage_type =
+        checked_cast<const ExtensionType&>(*item_type).storage_type();
+    if (storage_type->id() == Type::DICTIONARY) {
+      for (auto& item_array : item_arrays) {
+        item_array = checked_cast<const ExtensionArray&>(*item_array).storage();
+      }
+      item_type = storage_type;
+    }
   }
   if (item_type->id() == Type::DICTIONARY) {
     auto dense_type = checked_cast<const DictionaryType&>(*item_type).value_type();
-    RETURN_NOT_OK(DecodeDictionaries(options.pool, dense_type, &item_arrays));
-    item_type = dense_type;
+    if (!is_base_binary_like(dense_type->id())) {
+      RETURN_NOT_OK(DecodeDictionaries(options.pool, dense_type, &item_arrays));
+      item_type = dense_type;
+    }
   }
 
   // See notes in MakeInnerOptions.
@@ -1151,6 +1184,113 @@ class TypedPandasWriter : public PandasWriter {
 
  protected:
   Status Allocate() override { return AllocateNDArray(NPY_TYPE); }
+};
+
+// One Python object for each distinct binary value
+class BinaryObjectMemo {
+ public:
+  explicit BinaryObjectMemo(MemoryPool* pool) : memo_table_(pool) {}
+
+  // Sets *out to a new reference to the object of `value`, made by `wrap` when
+  // the value is new
+  template <typename WrapFunction>
+  Status GetOrWrap(std::string_view value, WrapFunction&& wrap, PyObject** out) {
+    int32_t memo_index;
+    RETURN_NOT_OK(memo_table_.GetOrInsert(value, &memo_index));
+    if (memo_index == static_cast<int32_t>(objects_.size())) {
+      RETURN_NOT_OK(wrap(value, out));
+      objects_.emplace_back(*out);  // the memo keeps the new reference
+    } else {
+      *out = objects_[memo_index].obj();
+    }
+    Py_INCREF(*out);  // a new reference for the caller
+    return Status::OK();
+  }
+
+ private:
+  ::arrow::internal::ScalarMemoTable<std::string_view> memo_table_;
+  std::vector<OwnedRef> objects_;
+};
+
+// A string/binary dictionary entry as a Python object, shared by equal values
+// when a memo is given
+template <typename Type>
+Status WrapDictionaryEntry(const typename TypeTraits<Type>::ArrayType& values,
+                           bool has_nulls, int64_t index, BinaryObjectMemo* memo,
+                           PyObject** out) {
+  if (has_nulls && values.IsNull(index)) {
+    Py_INCREF(Py_None);
+    *out = Py_None;
+    return Status::OK();
+  }
+  auto wrap = [](std::string_view view, PyObject** out) {
+    *out = WrapBytes<Type>::Wrap(view.data(), view.length());
+    if (*out == nullptr) {
+      PyErr_Clear();
+      return Status::UnknownError("Wrapping ", view, " failed");
+    }
+    return Status::OK();
+  };
+  const std::string_view view = values.GetView(index);
+  return memo != nullptr ? memo->GetOrWrap(view, wrap, out) : wrap(view, out);
+}
+
+// The Python objects of a dictionary's entries, each set on its first reference.
+// The table is allocated zeroed, so that pages of entries never referenced are
+// not touched, and only the entries set are released. It must be used and
+// destroyed with the GIL held.
+class DictionaryEntryTable {
+ public:
+  ~DictionaryEntryTable() { Clear(); }
+
+  // Makes the table hold `length` entries, all null
+  Status Reset(int64_t length) {
+    Clear();
+    if (length > capacity_) {
+      table_.reset();
+      capacity_ = 0;
+      table_.reset(static_cast<PyObject**>(
+          std::calloc(static_cast<size_t>(length), sizeof(PyObject*))));
+      if (table_ == nullptr) {
+        return Status::OutOfMemory("Failed to allocate a dictionary entry table");
+      }
+      capacity_ = length;
+    }
+    return Status::OK();
+  }
+
+  // The entry at `index`, or null if it is not converted yet
+  PyObject* Get(int64_t index) const { return table_.get()[index]; }
+
+  // Converts the entry at `index`, which is not converted yet, stores it and sets
+  // *out to it
+  template <typename ValueType>
+  Status Wrap(const typename TypeTraits<ValueType>::ArrayType& values,
+              bool has_value_nulls, int64_t index, BinaryObjectMemo* memo,
+              PyObject** out) {
+    PyObject*& entry = table_.get()[index];
+    ARROW_DCHECK(entry == nullptr);
+    RETURN_NOT_OK(
+        WrapDictionaryEntry<ValueType>(values, has_value_nulls, index, memo, &entry));
+    set_.push_back(index);
+    *out = entry;
+    return Status::OK();
+  }
+
+ private:
+  void Clear() {
+    for (int64_t index : set_) {
+      Py_CLEAR(table_.get()[index]);
+    }
+    set_.clear();
+  }
+
+  struct FreeDeleter {
+    void operator()(PyObject** p) const { std::free(p); }
+  };
+  std::unique_ptr<PyObject*[], FreeDeleter> table_;
+  int64_t capacity_ = 0;
+  std::vector<int64_t> set_;
 };
 
 struct ObjectWriterVisitor {
@@ -1380,6 +1520,102 @@ struct ObjectWriterVisitor {
     return ConvertStruct(options, data, out_values);
   }
 
+  // Writes a reference to the entry of each index, converting the entry on its
+  // first reference. The indices must be within the dictionary's bounds.
+  template <typename ValueType, typename IndexType>
+  Status WriteDictionaryIndices(const DictionaryArray& arr, BinaryObjectMemo* memo,
+                                DictionaryEntryTable* table) {
+    const auto& indices = checked_cast<const NumericArray<IndexType>&>(*arr.indices());
+    const auto* index_values = indices.raw_values();
+    const bool has_index_nulls = indices.null_count() > 0;
+    const auto& values =
+        checked_cast<const typename TypeTraits<ValueType>::ArrayType&>(*arr.dictionary());
+    const bool has_value_nulls = values.null_count() > 0;
+    for (int64_t i = 0; i < arr.length(); ++i) {
+      PyObject* value = Py_None;
+      if (!has_index_nulls || indices.IsValid(i)) {
+        const int64_t index = static_cast<int64_t>(index_values[i]);
+        value = table->Get(index);
+        if (value == nullptr) {
+          RETURN_NOT_OK(
+              table->Wrap<ValueType>(values, has_value_nulls, index, memo, &value));
+        }
+      }
+      Py_INCREF(value);
+      *out_values++ = value;
+    }
+    return Status::OK();
+  }
+
+  template <typename ValueType>
+  Status VisitDictionary() {
+    std::unique_ptr<BinaryObjectMemo> memo;
+    if (options.deduplicate_objects) {
+      memo = std::make_unique<BinaryObjectMemo>(options.pool);
+    }
+    DictionaryEntryTable table;
+    const ArrayData* entries_dictionary = nullptr;
+    for (int c = 0; c < data.num_chunks(); c++) {
+      const auto& arr = checked_cast<const DictionaryArray&>(*data.chunk(c));
+      if (arr.length() == 0) {
+        continue;
+      }
+      const int64_t dictionary_length = arr.dictionary()->length();
+      RETURN_NOT_OK(CheckIndexBounds(*arr.indices()->data(), dictionary_length));
+      // Chunks that share a dictionary share its ArrayData, while
+      // DictionaryArray::dictionary() is a new Array for each chunk
+      if (arr.data()->dictionary.get() != entries_dictionary) {
+        RETURN_NOT_OK(table.Reset(dictionary_length));
+        entries_dictionary = arr.data()->dictionary.get();
+      }
+
+#define DICTIONARY_INDEX_CASE(TYPE)                                                    \
+  case TYPE::type_id:                                                                  \
+    RETURN_NOT_OK((WriteDictionaryIndices<ValueType, TYPE>(arr, memo.get(), &table))); \
+    break;
+
+      switch (arr.indices()->type_id()) {
+        DICTIONARY_INDEX_CASE(Int8Type);
+        DICTIONARY_INDEX_CASE(Int16Type);
+        DICTIONARY_INDEX_CASE(Int32Type);
+        DICTIONARY_INDEX_CASE(Int64Type);
+        DICTIONARY_INDEX_CASE(UInt8Type);
+        DICTIONARY_INDEX_CASE(UInt16Type);
+        DICTIONARY_INDEX_CASE(UInt32Type);
+        DICTIONARY_INDEX_CASE(UInt64Type);
+        default:
+          // Unreachable
+          ARROW_DCHECK(false);
+          break;
+      }
+
+#undef DICTIONARY_INDEX_CASE
+    }
+    return Status::OK();
+  }
+
+  // String/binary dictionaries are converted to objects from the dictionary,
+  // without decoding: each entry is converted on its first reference, and the
+  // converted entries are kept while consecutive chunks share the dictionary.
+  // With deduplicate_objects, equal entries of all the dictionaries share one
+  // object.
+  Status Visit(const DictionaryType& type) {
+    switch (type.value_type()->id()) {
+      case Type::STRING:
+        return VisitDictionary<StringType>();
+      case Type::BINARY:
+        return VisitDictionary<BinaryType>();
+      case Type::LARGE_STRING:
+        return VisitDictionary<LargeStringType>();
+      case Type::LARGE_BINARY:
+        return VisitDictionary<LargeBinaryType>();
+      default:
+        // ConvertChunkedArrayToPandas decodes the other dictionaries
+        return Status::NotImplemented("No implemented conversion to object dtype: ",
+                                      type.ToString());
+    }
+  }
+
   Status Visit(const ExtensionType& type) {
     if (!IsUuidExtension(type)) {
       return Status::NotImplemented("No implemented conversion to object dtype: ",
@@ -1403,9 +1639,7 @@ struct ObjectWriterVisitor {
   }
 
   template <typename Type>
-  enable_if_t<is_floating_type<Type>::value ||
-                  std::is_same<DictionaryType, Type>::value ||
-                  std::is_same<DurationType, Type>::value ||
+  enable_if_t<is_floating_type<Type>::value || std::is_same<DurationType, Type>::value ||
                   std::is_same<RunEndEncodedType, Type>::value ||
                   std::is_same<ExtensionType, Type>::value ||
                   (std::is_base_of<IntervalType, Type>::value &&
@@ -2276,7 +2510,8 @@ static Status GetPandasWriterType(const ChunkedArray& data, const PandasOptions&
       *output_type = PandasWriter::OBJECT;
     } break;
     case Type::DICTIONARY:
-      *output_type = PandasWriter::CATEGORICAL;
+      *output_type =
+          options.decode_dictionaries ? PandasWriter::OBJECT : PandasWriter::CATEGORICAL;
       break;
     case Type::EXTENSION:
       // UUID has a native object conversion to uuid.UUID. Other extension
@@ -2595,20 +2830,6 @@ Status ConvertArrayToPandas(const PandasOptions& options, std::shared_ptr<Array>
 Status ConvertChunkedArrayToPandas(const PandasOptions& options,
                                    std::shared_ptr<ChunkedArray> arr, PyObject* py_ref,
                                    PyObject** out) {
-  if (options.decode_dictionaries && arr->type()->id() == Type::DICTIONARY) {
-    // XXX we should return an error as below if options.zero_copy_only
-    // is true, but that would break compatibility with existing tests.
-    const auto& dense_type =
-        checked_cast<const DictionaryType&>(*arr->type()).value_type();
-    RETURN_NOT_OK(DecodeDictionaries(options.pool, dense_type, &arr));
-    ARROW_DCHECK_NE(arr->type()->id(), Type::DICTIONARY);
-
-    // The original Python DictionaryArray won't own the memory anymore
-    // as we actually built a new array when we decoded the DictionaryArray
-    // thus let the final resulting numpy array own the memory through a Capsule
-    py_ref = nullptr;
-  }
-
   if (options.strings_to_categorical && (is_base_binary_like(arr->type()->id()) ||
                                          is_binary_view_like(arr->type()->id()))) {
     if (options.zero_copy_only) {
@@ -2647,6 +2868,30 @@ Status ConvertChunkedArrayToPandas(const PandasOptions& options,
     // Because we built a new array when we decoded the RunEndEncodedArray
     // the final resulting numpy array should own the memory through a Capsule
     py_ref = nullptr;
+  }
+
+  // String/binary dictionaries are converted to objects from the dictionary,
+  // see ObjectWriterVisitor::Visit(const DictionaryType&)
+  if (options.decode_dictionaries && arr->type()->id() == Type::DICTIONARY &&
+      !is_base_binary_like(
+          checked_cast<const DictionaryType&>(*arr->type()).value_type()->id())) {
+    // XXX we should return an error as above if options.zero_copy_only
+    // is true, but that would break compatibility with existing tests.
+    const auto& dense_type =
+        checked_cast<const DictionaryType&>(*arr->type()).value_type();
+    RETURN_NOT_OK(DecodeDictionaries(options.pool, dense_type, &arr));
+    ARROW_DCHECK_NE(arr->type()->id(), Type::DICTIONARY);
+
+    // The original Python DictionaryArray won't own the memory anymore
+    // as we actually built a new array when we decoded the DictionaryArray
+    // thus let the final resulting numpy array own the memory through a Capsule
+    py_ref = nullptr;
+
+    // The dictionary's values may be of an extension type, see above
+    if (arr->type()->id() == Type::EXTENSION &&
+        (options.to_numpy || !IsUuidExtension(*arr->type()))) {
+      arr = GetStorageChunkedArray(arr);
+    }
   }
 
   PandasWriter::type output_type;
