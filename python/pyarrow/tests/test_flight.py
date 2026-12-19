@@ -1100,6 +1100,8 @@ def test_eq():
         assert rhs1 == rhs2
         assert rhs2 == rhs1
         assert lhs1 != rhs1
+        assert lhs1 != None  # noqa: E711
+        assert not (lhs1 == None)  # noqa: E711
 
 
 def test_flight_info_defaults():
