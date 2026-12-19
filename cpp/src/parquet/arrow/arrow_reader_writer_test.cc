@@ -6692,9 +6692,12 @@ TEST(TestArrowReadWrite, WriteColumnChunkWithoutRowGroup) {
       IOError, ::testing::HasSubstr("Only 0 out of 1 columns are initialized"),
       writer->NewRowGroup());
   ASSERT_RAISES(Invalid, writer->WriteColumnChunk(table->column(0), 0, 1));
-  // The file now has an incomplete row group
+  // The file now has an incomplete row group, so the writer starts no other
   EXPECT_RAISES_WITH_MESSAGE_THAT(
-      IOError, ::testing::HasSubstr("Cannot append a row group"), writer->NewRowGroup());
+      Invalid, ::testing::HasSubstr("Cannot start a row group"), writer->NewRowGroup());
+  EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid,
+                                  ::testing::HasSubstr("Cannot start a row group"),
+                                  writer->NewBufferedRowGroup());
 }
 
 TEST(TestArrowReadWrite, AllNulls) {

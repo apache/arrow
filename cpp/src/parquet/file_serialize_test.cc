@@ -630,8 +630,8 @@ TEST(TestRowGroupWriter, FailedCloseCountsNoRows) {
         break;
       case ClosedBy::kRowGroupWriter:
         ASSERT_THROW(rg_writer->Close(), ParquetException);
-        // Closing the file writer fails after it counts rows, when it writes to the
-        // closed sink, so its row count can still be read
+        // Closing the sink makes closing the file writer fail after the point where it
+        // counts rows, so its row count can still be read
         ASSERT_OK(sink->Close());
         ASSERT_THROW(file_writer->Close(), ParquetException);
         EXPECT_EQ(0, file_writer->num_rows());

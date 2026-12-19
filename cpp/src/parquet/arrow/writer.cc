@@ -346,12 +346,16 @@ class FileWriterImpl : public FileWriter {
 
   Status NewRowGroup() override {
     RETURN_NOT_OK(CheckClosed());
+    RETURN_NOT_OK(CheckRowGroupFailed());
+    // Cleared once the next row group starts
+    row_group_failed_ = true;
     // The row group can't be written to once closing it starts, and
     // AppendRowGroup() invalidates its writer even if it throws
     if (auto row_group_writer = std::exchange(row_group_writer_, nullptr)) {
       PARQUET_CATCH_NOT_OK(row_group_writer->Close());
     }
     PARQUET_CATCH_NOT_OK(row_group_writer_ = writer_->AppendRowGroup());
+    row_group_failed_ = false;
     return Status::OK();
   }
 
@@ -370,6 +374,15 @@ class FileWriterImpl : public FileWriter {
   Status CheckClosed() const {
     if (closed_) {
       return Status::Invalid("Operation on closed file");
+    }
+    return Status::OK();
+  }
+
+  // A row group that failed to close or to be appended can stay incomplete in the file,
+  // so no row group may follow it, whichever ParquetFileWriter writes the file
+  Status CheckRowGroupFailed() const {
+    if (row_group_failed_) {
+      return Status::Invalid("Cannot start a row group after starting one failed");
     }
     return Status::OK();
   }
@@ -446,12 +459,16 @@ class FileWriterImpl : public FileWriter {
 
   Status NewBufferedRowGroup() override {
     RETURN_NOT_OK(CheckClosed());
+    RETURN_NOT_OK(CheckRowGroupFailed());
+    // Cleared once the next row group starts
+    row_group_failed_ = true;
     // The row group can't be written to once closing it starts, and
     // AppendBufferedRowGroup() invalidates its writer even if it throws
     if (auto row_group_writer = std::exchange(row_group_writer_, nullptr)) {
       PARQUET_CATCH_NOT_OK(row_group_writer->Close());
     }
     PARQUET_CATCH_NOT_OK(row_group_writer_ = writer_->AppendBufferedRowGroup());
+    row_group_failed_ = false;
     return Status::OK();
   }
 
@@ -547,6 +564,8 @@ class FileWriterImpl : public FileWriter {
   ArrowWriteContext column_write_context_;
   std::shared_ptr<ArrowWriterProperties> arrow_properties_;
   bool closed_;
+  // Whether closing a row group or appending the next one failed
+  bool row_group_failed_ = false;
 
   /// If arrow_properties_.use_threads() is true, the vector size is equal to
   /// schema_->num_fields() to make it thread-safe. Otherwise, the vector is
