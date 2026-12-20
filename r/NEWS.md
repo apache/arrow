@@ -26,6 +26,8 @@
   (#38217).
 - Fix a crash that could occur when garbage collection ran while string
   columns were being converted to R (#51198).
+- `strptime()` now supports formats such as `%a`, `%b` and `%p` on Windows
+  (@pearu, #54641).
 
 ## Installation
 
