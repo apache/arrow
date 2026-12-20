@@ -19,6 +19,24 @@
 
 # arrow 26.0.1.9000
 
+## Minor improvements and fixes
+
+- `write_dataset()` now accepts `format = "text"`, matching `open_dataset()`.
+  `format = "txt"` is deprecated in both; use `format = "csv"` instead
+  (#38217).
+- Fix a crash that could occur when garbage collection ran while string
+  columns were being converted to R (#51198).
+
+## Installation
+
+- arrow can now be installed on Windows on ARM (arm64) (#50612).
+
+# arrow 26.0.1.1
+
+- Third party dependency source is now included in the package to produce a
+  more fully-featured build of arrow even in circumstances where the
+  installation is offline.
+
 # arrow 26.0.1
 
 ## Minor improvements and fixes
