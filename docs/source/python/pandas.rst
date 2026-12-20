@@ -445,11 +445,11 @@ dictionary becomes:
 
 
 When using the pandas API for reading Parquet files (``pd.read_parquet(..)``),
-this can also be achieved by passing ``use_nullable_dtypes``:
+this can also be achieved by passing ``dtype_backend="numpy_nullable"``:
 
 .. code-block:: python
 
-   >>> df = pd.read_parquet(path, use_nullable_dtypes=True)  # doctest: +SKIP
+   >>> df = pd.read_parquet(path, dtype_backend="numpy_nullable")  # doctest: +SKIP
 
 
 Memory Usage and Zero Copy
