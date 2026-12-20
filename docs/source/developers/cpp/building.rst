@@ -163,11 +163,11 @@ using ``cmake --list-presets``:
       [ etc. ]
 
 You can inspect the specific options enabled by a given preset using
-``cmake -N --preset <preset name>``:
+``cmake --preset <preset name> -N --log-level=VERBOSE``:
 
 .. code-block::
 
-   $ cmake --preset -N ninja-debug-minimal
+   $ cmake --preset ninja-debug-minimal -N --log-level=VERBOSE
    Preset CMake variables:
 
      ARROW_BUILD_INTEGRATION="OFF"
