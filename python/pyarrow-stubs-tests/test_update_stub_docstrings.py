@@ -270,6 +270,12 @@ def test_unbuilt_optional_extension(
     assert mod._unbuilt_optional_extension(exc_info.value, tmp_path) is None
 
 
+def test_unbuilt_optional_extension_explicit_cause(tmp_path: Path) -> None:
+    exc = ImportError()
+    exc.__cause__ = ModuleNotFoundError(name="pyarrow._acero")
+    assert _load_script()._unbuilt_optional_extension(exc, tmp_path) == "pyarrow._acero"
+
+
 def test_docstrings_without_cffi(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
