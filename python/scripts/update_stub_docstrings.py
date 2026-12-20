@@ -305,6 +305,10 @@ def add_docstrings_to_stubs(stubs_dir):
             continue
 
         rel = stub_file.relative_to(stubs_dir)
+        # Importing pyarrow.tests.util would require pytest at build time.
+        if rel.parts[0] == "tests":
+            continue
+
         module_name = _module_name_for_stub(stub_file, stubs_dir)
         try:
             runtime_module = importlib.import_module(module_name)
