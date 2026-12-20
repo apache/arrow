@@ -128,6 +128,102 @@ TEST(TestScalarNested, ListElementInvalid) {
               Raises(StatusCode::Invalid));
 }
 
+// GH-55909: list_element must use the sizes buffer for list-view arrays
+TEST(TestScalarNested, ListElementListViewOutOfOrder) {
+  // Views: [[3, 4], [1, 2], [2]] — offsets are non-monotonic, so
+  // offsets[i+1]-offsets[i] disagrees with sizes[i]
+  ASSERT_OK_AND_ASSIGN(
+      auto input, ListViewArray::FromArrays(*ArrayFromJSON(int32(), "[2, 0, 1]"),
+                                            *ArrayFromJSON(int32(), "[2, 2, 1]"),
+                                            *ArrayFromJSON(int32(), "[1, 2, 3, 4]")));
+  ASSERT_OK(input->ValidateFull());
+  CheckScalar("list_element", {input, ScalarFromJSON(int32(), "0")},
+              ArrayFromJSON(int32(), "[3, 1, 2]"));
+  // Index 1 is valid only for the first two views
+  CheckScalar("list_element", {input->Slice(0, 2), ScalarFromJSON(int32(), "1")},
+              ArrayFromJSON(int32(), "[4, 2]"));
+  EXPECT_THAT(CallFunction("list_element", {input, ScalarFromJSON(int32(), "1")}),
+              Raises(StatusCode::Invalid));
+
+  // Same out-of-order layout with LargeListView
+  ASSERT_OK_AND_ASSIGN(
+      auto large_input,
+      LargeListViewArray::FromArrays(*ArrayFromJSON(int64(), "[2, 0, 1]"),
+                                     *ArrayFromJSON(int64(), "[2, 2, 1]"),
+                                     *ArrayFromJSON(int32(), "[1, 2, 3, 4]")));
+  ASSERT_OK(large_input->ValidateFull());
+  CheckScalar("list_element", {large_input, ScalarFromJSON(int32(), "0")},
+              ArrayFromJSON(int32(), "[3, 1, 2]"));
+  CheckScalar("list_element", {large_input->Slice(0, 2), ScalarFromJSON(int64(), "1")},
+              ArrayFromJSON(int32(), "[4, 2]"));
+
+  // Overlapping views: [[10, 20, 30], [10, 20]]
+  ASSERT_OK_AND_ASSIGN(
+      input, ListViewArray::FromArrays(*ArrayFromJSON(int32(), "[0, 0]"),
+                                       *ArrayFromJSON(int32(), "[3, 2]"),
+                                       *ArrayFromJSON(int32(), "[10, 20, 30]")));
+  CheckScalar("list_element", {input, ScalarFromJSON(int32(), "0")},
+              ArrayFromJSON(int32(), "[10, 10]"));
+  CheckScalar("list_element", {input, ScalarFromJSON(int32(), "1")},
+              ArrayFromJSON(int32(), "[20, 20]"));
+
+  // Gapped views: [[10], [40, 50]] (child values 20 and 30 are unused)
+  ASSERT_OK_AND_ASSIGN(
+      input, ListViewArray::FromArrays(*ArrayFromJSON(int32(), "[0, 3]"),
+                                       *ArrayFromJSON(int32(), "[1, 2]"),
+                                       *ArrayFromJSON(int32(), "[10, 20, 30, 40, 50]")));
+  CheckScalar("list_element", {input, ScalarFromJSON(int32(), "0")},
+              ArrayFromJSON(int32(), "[10, 40]"));
+  CheckScalar("list_element", {input->Slice(1, 1), ScalarFromJSON(int32(), "1")},
+              ArrayFromJSON(int32(), "[50]"));
+  EXPECT_THAT(CallFunction("list_element", {input, ScalarFromJSON(int32(), "1")}),
+              Raises(StatusCode::Invalid));
+
+  // Null list-view (null size) and empty list-view
+  ASSERT_OK_AND_ASSIGN(
+      input, ListViewArray::FromArrays(*ArrayFromJSON(int32(), "[0, 2, 2, 3]"),
+                                       *ArrayFromJSON(int32(), "[2, null, 0, 1]"),
+                                       *ArrayFromJSON(int32(), "[1, 2, 3, 4]")));
+  // Views: [[1, 2], null, [], [4]]
+  CheckScalar("list_element", {input->Slice(0, 2), ScalarFromJSON(int32(), "0")},
+              ArrayFromJSON(int32(), "[1, null]"));
+  CheckScalar("list_element", {input->Slice(0, 2), ScalarFromJSON(int32(), "1")},
+              ArrayFromJSON(int32(), "[2, null]"));
+  CheckScalar("list_element", {input->Slice(3, 1), ScalarFromJSON(int32(), "0")},
+              ArrayFromJSON(int32(), "[4]"));
+  // Empty list makes index 0 invalid for the whole batch
+  EXPECT_THAT(CallFunction("list_element", {input, ScalarFromJSON(int32(), "0")}),
+              Raises(StatusCode::Invalid));
+  EXPECT_THAT(
+      CallFunction("list_element", {input->Slice(2, 1), ScalarFromJSON(int32(), "0")}),
+      Raises(StatusCode::Invalid));
+
+  // Sliced array: without sizes, offsets[i+1]-offsets[i] would incorrectly allow
+  // out-of-range indices (GH-55909)
+  ASSERT_OK_AND_ASSIGN(
+      input, ListViewArray::FromArrays(*ArrayFromJSON(int32(), "[0, 3]"),
+                                       *ArrayFromJSON(int32(), "[1, 2]"),
+                                       *ArrayFromJSON(int32(), "[10, 20, 30, 40, 50]")));
+  auto sliced = input->Slice(0, 1);  // [[10]]
+  CheckScalar("list_element", {sliced, ScalarFromJSON(int32(), "0")},
+              ArrayFromJSON(int32(), "[10]"));
+  EXPECT_THAT(CallFunction("list_element", {sliced, ScalarFromJSON(int32(), "2")}),
+              Raises(StatusCode::Invalid));
+  EXPECT_THAT(CallFunction("list_element", {sliced, ScalarFromJSON(int32(), "-1")}),
+              Raises(StatusCode::Invalid));
+
+  ASSERT_OK_AND_ASSIGN(
+      large_input,
+      LargeListViewArray::FromArrays(*ArrayFromJSON(int64(), "[0, 3]"),
+                                     *ArrayFromJSON(int64(), "[1, 2]"),
+                                     *ArrayFromJSON(int32(), "[10, 20, 30, 40, 50]")));
+  auto large_sliced = large_input->Slice(0, 1);
+  CheckScalar("list_element", {large_sliced, ScalarFromJSON(int64(), "0")},
+              ArrayFromJSON(int32(), "[10]"));
+  EXPECT_THAT(CallFunction("list_element", {large_sliced, ScalarFromJSON(int64(), "2")}),
+              Raises(StatusCode::Invalid));
+}
+
 void CheckListContains(Datum lists, Datum value, const std::string& expected) {
   CheckScalar("list_contains", {std::move(lists), std::move(value)},
               ArrayFromJSON(boolean(), expected));

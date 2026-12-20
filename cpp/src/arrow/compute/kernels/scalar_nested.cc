@@ -440,9 +440,14 @@ struct ListElement {
   using offset_type = typename Type::offset_type;
 
   static Status Exec(KernelContext* ctx, const ExecSpan& batch, ExecResult* out) {
+    constexpr bool kIsListView = is_list_view(Type::type_id);
     const ArraySpan& list = batch[0].array;
     const ArraySpan& list_values = list.child_data[0];
     const offset_type* offsets = list.GetValues<offset_type>(1);
+    const offset_type* sizes = nullptr;
+    if constexpr (kIsListView) {
+      sizes = list.GetValues<offset_type>(2);
+    }
 
     IndexValueType index = 0;
     RETURN_NOT_OK(GetListElementIndex<IndexScalarType>(batch[1], &index));
@@ -459,7 +464,8 @@ struct ListElement {
       }
 
       const offset_type value_offset = offsets[i];
-      const offset_type value_length = offsets[i + 1] - offsets[i];
+      const offset_type value_length =
+          kIsListView ? sizes[i] : offsets[i + 1] - offsets[i];
       if (ARROW_PREDICT_FALSE(index >=
                               static_cast<typename IndexType::c_type>(value_length))) {
         return Status::Invalid("Index ", index, " is out of bounds: should be in [0, ",
