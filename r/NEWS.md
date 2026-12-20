@@ -19,6 +19,13 @@
 
 # arrow 26.0.1.9000
 
+## Breaking changes
+
+- `write_dataset()` now URI-encodes partition values when `hive_style = FALSE`,
+  and partition column names when `hive_style = TRUE`, so values such as `x/y`
+  round-trip and `..` can no longer write outside the dataset directory
+  (@adamreeve, @pitrou, #55446, #56032).
+
 ## Minor improvements and fixes
 
 - `write_dataset()` now accepts `format = "text"`, matching `open_dataset()`.
@@ -28,6 +35,9 @@
   columns were being converted to R (#51198).
 - `strptime()` now supports formats such as `%a`, `%b` and `%p` on Windows
   (@pearu, #54641).
+- `strptime()` and lubridate parsers such as `ymd()` now return `NA` for
+  impossible dates like 30 February and for leap seconds, instead of rolling
+  over to the next valid time (@pearu, #54643, #54647).
 
 ## Installation
 
