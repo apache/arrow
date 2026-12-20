@@ -513,7 +513,12 @@ ParquetFileWriter$create <- function(
 #' `s` (a struct with children `x` and `y`) and `b`, the leaf columns are `a`
 #' (0), `s.x` (1), `s.y` (2) and `b` (3). Selecting only some of a nested
 #' field's leaves returns that field with only those children.
-#'
+#' When the file contains nested columns, Parquet stores each one as several
+#' leaf columns, one per innermost child, and `column_indices` and
+#' `$num_columns` count leaf columns. For example, in a file with columns `a`,
+#' `s` (a struct with children `x` and `y`) and `b`, the leaf columns are `a`
+#' (0), `s.x` (1), `s.y` (2) and `b` (3). Selecting only some of a struct's
+#' leaves returns that struct with only those children.
 #' @export
 #' @examplesIf arrow_with_parquet()
 #' f <- system.file("v0.7.1.parquet", package = "arrow")
