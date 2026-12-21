@@ -382,7 +382,7 @@ add_parquet_test(internals-test
                  statistics_test.cc
                  types_test.cc)
 
-add_parquet_test(encoding-test SOURCES encoding_test.cc)
+add_parquet_test(encoding-test SOURCES encoding_test.cc pfor_golden_test.cc)
 
 add_parquet_test(reader-test
                  SOURCES
@@ -403,6 +403,7 @@ add_parquet_test(chunker-test SOURCES chunker_internal_test.cc)
 add_parquet_test(arrow-reader-writer-test
                  SOURCES
                  arrow/arrow_encoding_test.cc
+                 arrow/arrow_pfor_test.cc
                  arrow/arrow_reader_writer_test.cc
                  arrow/arrow_statistics_test.cc
                  arrow/variant_test.cc)

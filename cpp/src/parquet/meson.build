@@ -193,6 +193,7 @@ parquet_tests = {
             'bloom_filter_reader_writer_test.cc',
             'bloom_filter_test.cc',
             'encoding_test.cc',
+            'pfor_golden_test.cc',
             'geospatial/statistics_test.cc',
             'geospatial/util_internal_test.cc',
             'geospatial/util_json_internal_test.cc',
@@ -225,6 +226,7 @@ parquet_tests = {
     'arrow-reader-writer-test': {
         'sources': files(
             'arrow/arrow_encoding_test.cc',
+            'arrow/arrow_pfor_test.cc',
             'arrow/arrow_reader_writer_test.cc',
             'arrow/arrow_statistics_test.cc',
             'arrow/variant_test.cc',
