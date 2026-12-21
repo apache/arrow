@@ -25,7 +25,7 @@ from collections.abc import Sequence, Mapping
 try:
     import numpy as np
 except ImportError:
-    np = None
+    np = None  # type: ignore[assignment]
 
 import pyarrow as pa
 import pyarrow.compute as pc

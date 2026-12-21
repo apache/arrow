@@ -419,7 +419,7 @@ def test_tzinfo_to_string_errors():
 if tzst:
     timezones = tzst.timezones()
 else:
-    timezones = st.none()  # type: ignore[assignment]
+    timezones = st.none()
 
 
 @h.given(timezones)

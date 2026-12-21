@@ -125,6 +125,11 @@ warn_unused_ignores = true
 module = ["fsspec", "numba.*", "sparse"]
 ignore_missing_imports = true
 
+# The tests often reuse a variable name for a value of another type.
+[[tool.mypy.overrides]]
+module = ["pyarrow.tests.*"]
+allow_redefinition = true
+
 [tool.pyright]
 pythonPlatform = "All"
 pythonVersion = "3.11"

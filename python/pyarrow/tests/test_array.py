@@ -1388,7 +1388,7 @@ def test_map_from_arrays():
 
     # raise on invalid offsets
     with pytest.raises(ValueError):
-        pa.MapArray.from_arrays(offsets + [6], keys, items)  # type: ignore[arg-type]
+        pa.MapArray.from_arrays(offsets + [6], keys, items)
 
     # raise on length of keys != items
     with pytest.raises(ValueError):

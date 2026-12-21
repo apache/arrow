@@ -23,7 +23,7 @@ import io
 try:
     import numpy as np
 except ImportError:
-    np = None
+    np = None  # type: ignore[assignment]
 import pytest
 
 import pyarrow as pa
@@ -35,7 +35,7 @@ try:
     import pyarrow.parquet as pq
     from pyarrow.tests.parquet.common import _write_table
 except ImportError:
-    pq = None
+    pq = None  # type: ignore[assignment]
 
 
 try:
@@ -44,7 +44,7 @@ try:
 
     from pyarrow.tests.parquet.common import alltypes_sample
 except ImportError:
-    pd = tm = None
+    pd = tm = None  # type: ignore[assignment]
 
 
 # Marks all of the tests in this module
@@ -499,14 +499,15 @@ def test_multi_dataset_metadata(tempdir):
             _meta = meta[0]
         else:
             _meta.append_row_groups(meta[0])
+    assert _meta is not None
 
     # Write merged metadata-only file
     with open(metapath, "wb") as f:
         _meta.write_metadata_file(f)
 
     # Read back the metadata
-    meta = pq.read_metadata(metapath)
-    md = meta.to_dict()
+    file_meta = pq.read_metadata(metapath)
+    md = file_meta.to_dict()
     _md = _meta.to_dict()
     for key in _md:
         if key != 'serialized_size':

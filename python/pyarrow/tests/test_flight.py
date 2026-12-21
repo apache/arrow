@@ -32,12 +32,13 @@ import tempfile
 import threading
 import time
 import traceback
+from typing import Any
 import weakref
 
 try:
     import numpy as np
 except ImportError:
-    np = None
+    np = None  # type: ignore[assignment]
 import pytest
 import pyarrow as pa
 
@@ -55,7 +56,7 @@ try:
         FlightCallOptions,
     )
 except ImportError:
-    flight = None
+    flight = None  # type: ignore[assignment]
     FlightClient, FlightServerBase = object, object
     ServerAuthHandler, ClientAuthHandler = object, object
     ServerMiddleware, ServerMiddlewareFactory = object, object
@@ -218,7 +219,7 @@ class EchoFlightServer(FlightServerBase):
 
     def __init__(self, location=None, expected_schema=None, **kwargs):
         super().__init__(location, **kwargs)
-        self.last_message = None
+        self.last_message: Any = None
         self.expected_schema = expected_schema
 
     def do_get(self, context, ticket):

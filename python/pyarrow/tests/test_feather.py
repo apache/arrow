@@ -27,7 +27,7 @@ import hypothesis.strategies as st
 try:
     import numpy as np
 except ImportError:
-    np = None
+    np = None  # type: ignore[assignment]
 
 import pyarrow as pa
 import pyarrow.tests.strategies as past
@@ -70,7 +70,7 @@ def compression(request):
     yield request.param
 
 
-TEST_FILES = None
+TEST_FILES: list[str] = []
 
 
 def setup_module(module):

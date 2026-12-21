@@ -16,6 +16,7 @@
 # under the License.
 
 import ctypes
+from typing import Any
 
 import pytest
 import pyarrow as pa
@@ -31,7 +32,7 @@ nb_cuda = pytest.importorskip("numba.cuda")
 from numba.cuda.cudadrv.devicearray import DeviceNDArray  # noqa: E402
 
 
-context_choices = None
+context_choices: Any = None
 context_choice_ids = ['pyarrow.cuda', 'numba.cuda']
 
 

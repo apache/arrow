@@ -40,7 +40,7 @@ try:
     import pyarrow.dataset as ds
     from pyarrow.acero import ScanNodeOptions
 except ImportError:
-    ds = None
+    ds = None  # type: ignore[assignment]
 
 pytestmark = pytest.mark.acero
 
