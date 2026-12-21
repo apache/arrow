@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import (
     Any,
     ClassVar,
@@ -198,7 +198,7 @@ class FileSystemDataset(Dataset):
     @classmethod
     def from_paths(
         cls,
-        paths: list[str],
+        paths: list[str] | tuple[str, ...],
         schema: Schema,
         format: FileFormat,
         filesystem: FileSystem,
@@ -430,7 +430,7 @@ class KeyValuePartitioning(Partitioning):
 class DirectoryPartitioning(KeyValuePartitioning):
     @staticmethod
     def discover(
-        field_names: list[str] | None = None,
+        field_names: list[str] | tuple[str, ...] | None = None,
         infer_dictionary: bool = False,
         max_partition_dictionary_size: int | None = 0,
         schema: Schema | None = None,
@@ -439,7 +439,7 @@ class DirectoryPartitioning(KeyValuePartitioning):
     def __init__(
         self,
         schema: Schema,
-        dictionaries: dict[str, Array] | None = None,
+        dictionaries: Mapping[str, Array] | None = None,
         segment_encoding: Literal["uri", "none"] = "uri",
     ) -> None: ...
 
@@ -447,7 +447,7 @@ class HivePartitioning(KeyValuePartitioning):
     def __init__(
         self,
         schema: Schema,
-        dictionaries: dict[str, Array] | None = None,
+        dictionaries: Mapping[str, Array] | None = None,
         null_fallback: str = "__HIVE_DEFAULT_PARTITION__",
         segment_encoding: Literal["uri", "none"] = "uri",
     ) -> None: ...
@@ -464,12 +464,12 @@ class FilenamePartitioning(KeyValuePartitioning):
     def __init__(
         self,
         schema: Schema,
-        dictionaries: dict[str, Array] | None = None,
+        dictionaries: Mapping[str, Array] | None = None,
         segment_encoding: Literal["uri", "none"] = "uri",
     ) -> None: ...
     @staticmethod
     def discover(
-        field_names: list[str] | None = None,
+        field_names: list[str] | tuple[str, ...] | None = None,
         infer_dictionary: bool = False,
         schema: Schema | None = None,
         segment_encoding: Literal["uri", "none"] = "uri",
