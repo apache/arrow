@@ -48,37 +48,20 @@ class AlpInlines {
   using EncodedUnsigned = typename Constants::EncodedUnsigned;
   using EncodedSigned = typename Constants::EncodedSigned;
 
-  // Encodes one value using the exponent/factor pair.
-  static EncodedSigned EncodeValue(const T value,
-                                   const AlpExponentAndFactor exponent_and_factor) {
-    const T tmp_encoded_value =
-        value * Constants::GetPowerOfTen(exponent_and_factor.exponent) *
-        Constants::GetInversePowerOfTen(exponent_and_factor.factor);
-    return NumberToInt(tmp_encoded_value);
-  }
-
-  // Decodes one encoded integer using the exponent/factor pair.
-  static T DecodeValue(const EncodedSigned encoded_value,
-                       const AlpExponentAndFactor exponent_and_factor) {
-    // The cast to T is needed to prevent a signed integer overflow.
-    return static_cast<T>(encoded_value) *
-           Constants::GetPowerOfTen(exponent_and_factor.factor) *
-           Constants::GetInversePowerOfTen(exponent_and_factor.exponent);
-  }
-
   struct Multipliers {
-    T encode_exponent;
-    T encode_factor;
-    T decode_factor;
-    T decode_exponent;
-  };
+    T power_of_ten;
+    T inverse_power_of_ten;
 
-  static Multipliers GetMultipliers(const AlpExponentAndFactor exponent_and_factor) {
-    return {Constants::GetPowerOfTen(exponent_and_factor.exponent),
-            Constants::GetInversePowerOfTen(exponent_and_factor.factor),
-            Constants::GetPowerOfTen(exponent_and_factor.factor),
-            Constants::GetInversePowerOfTen(exponent_and_factor.exponent)};
-  }
+    static Multipliers ForEncoding(AlpExponentAndFactor exponent_and_factor) {
+      return {Constants::GetPowerOfTen(exponent_and_factor.exponent),
+              Constants::GetInversePowerOfTen(exponent_and_factor.factor)};
+    }
+
+    static Multipliers ForDecoding(AlpExponentAndFactor exponent_and_factor) {
+      return {Constants::GetPowerOfTen(exponent_and_factor.factor),
+              Constants::GetInversePowerOfTen(exponent_and_factor.exponent)};
+    }
+  };
 
   // Returns true when the scaled value cannot be encoded.
   static bool IsImpossibleToEncode(const T n) {
@@ -112,14 +95,15 @@ class AlpInlines {
   }
 
   static EncodedSigned EncodeValue(const T value, const Multipliers& multipliers) {
-    return NumberToInt(value * multipliers.encode_exponent * multipliers.encode_factor);
+    return NumberToInt(value * multipliers.power_of_ten *
+                       multipliers.inverse_power_of_ten);
   }
 
   static T DecodeValue(const EncodedSigned encoded_value,
                        const Multipliers& multipliers) {
     // The cast to T is needed to prevent a signed integer overflow.
-    return static_cast<T>(encoded_value) * multipliers.decode_factor *
-           multipliers.decode_exponent;
+    return static_cast<T>(encoded_value) * multipliers.power_of_ten *
+           multipliers.inverse_power_of_ten;
   }
 };
 
@@ -150,6 +134,7 @@ std::optional<int64_t> EstimateCompressedSizeBits(
     std::span<const T> inputs, const AlpExponentAndFactor exponent_and_factor,
     bool penalize_exceptions) {
   using Constants = AlpTypedConstants<T>;
+  using Multipliers = typename AlpInlines<T>::Multipliers;
   using EncodedSigned = typename Constants::EncodedSigned;
   using EncodedUnsigned = typename Constants::EncodedUnsigned;
   constexpr uint8_t kEncodedBitSize = sizeof(EncodedUnsigned) * 8;
@@ -161,6 +146,7 @@ std::optional<int64_t> EstimateCompressedSizeBits(
 
   // Split encode/decode/compare into separate passes over small batches so the
   // compiler can vectorize the encode and decode passes independently.
+  // Leave multiplier hoisting to the compiler for these short sampling loops.
   static constexpr int kBatchSize = 8;
   const size_t n = inputs.size();
   int64_t num_exceptions = 0;
@@ -172,12 +158,13 @@ std::optional<int64_t> EstimateCompressedSizeBits(
 
     // Pass 1: Encode (vectorizable: multiply + magic-number round)
     for (int j = 0; j < kBatchSize; j++) {
-      encoded_values[j] = AlpInlines<T>::EncodeValue(inputs[i + j], exponent_and_factor);
+      encoded_values[j] = AlpInlines<T>::EncodeValue(
+          inputs[i + j], Multipliers::ForEncoding(exponent_and_factor));
     }
     // Pass 2: Decode (vectorizable: int->float cast + multiply)
     for (int j = 0; j < kBatchSize; j++) {
-      decoded_values[j] =
-          AlpInlines<T>::DecodeValue(encoded_values[j], exponent_and_factor);
+      decoded_values[j] = AlpInlines<T>::DecodeValue(
+          encoded_values[j], Multipliers::ForDecoding(exponent_and_factor));
     }
     // Pass 3: Compare and accumulate min/max/exceptions
     for (int j = 0; j < kBatchSize; j++) {
@@ -191,10 +178,10 @@ std::optional<int64_t> EstimateCompressedSizeBits(
   }
   // Scalar tail for remaining elements
   for (; i < n; i++) {
-    const EncodedSigned encoded_value =
-        AlpInlines<T>::EncodeValue(inputs[i], exponent_and_factor);
-    const T decoded_value =
-        AlpInlines<T>::DecodeValue(encoded_value, exponent_and_factor);
+    const EncodedSigned encoded_value = AlpInlines<T>::EncodeValue(
+        inputs[i], Multipliers::ForEncoding(exponent_and_factor));
+    const T decoded_value = AlpInlines<T>::DecodeValue(
+        encoded_value, Multipliers::ForDecoding(exponent_and_factor));
     if (decoded_value == inputs[i]) {
       max_encoded_value = std::max(encoded_value, max_encoded_value);
       min_encoded_value = std::min(encoded_value, min_encoded_value);
@@ -378,6 +365,7 @@ AlpExponentAndFactor AlpCompression<T>::FindBestExponentAndFactor(
 template <AlpFloatingType T>
 typename AlpCompression<T>::EncodingResult AlpCompression<T>::EncodeVector(
     std::span<const T> inputs, AlpExponentAndFactor exponent_and_factor) {
+  using Multipliers = typename AlpInlines<T>::Multipliers;
   if (inputs.empty()) {
     return EncodingResult{};
   }
@@ -386,7 +374,8 @@ typename AlpCompression<T>::EncodingResult AlpCompression<T>::EncodeVector(
   for_deltas.reserve(inputs.size());
   std::vector<T> exceptions;
   std::vector<AlpFormatConstants::PositionType> exception_positions;
-  const auto multipliers = AlpInlines<T>::GetMultipliers(exponent_and_factor);
+  const auto encode_multipliers = Multipliers::ForEncoding(exponent_and_factor);
+  const auto decode_multipliers = Multipliers::ForDecoding(exponent_and_factor);
 
   EncodedSigned min_encoded_value = std::numeric_limits<EncodedSigned>::max();
   EncodedSigned max_encoded_value = std::numeric_limits<EncodedSigned>::min();
@@ -395,8 +384,9 @@ typename AlpCompression<T>::EncodingResult AlpCompression<T>::EncodeVector(
   // while the remaining values define the FOR range.
   int64_t input_offset = 0;
   for (const T input : inputs) {
-    const EncodedSigned encoded_value = AlpInlines<T>::EncodeValue(input, multipliers);
-    const T decoded_value = AlpInlines<T>::DecodeValue(encoded_value, multipliers);
+    const EncodedSigned encoded_value =
+        AlpInlines<T>::EncodeValue(input, encode_multipliers);
+    const T decoded_value = AlpInlines<T>::DecodeValue(encoded_value, decode_multipliers);
     for_deltas.push_back(static_cast<EncodedUnsigned>(encoded_value));
 
     if (decoded_value != input) {
@@ -551,10 +541,9 @@ void AlpCompression<T>::Decompress(const AlpEncodedVectorView<T>& encoded_view,
   // Fused unFOR + decode loop: undo FOR in unsigned arithmetic, reinterpret the
   // result as signed encoded integers, then apply the normative decimal decode.
   const EncodedUnsigned frame_of_ref = for_info.frame_of_reference();
-  // Read the exponent/factor once. AlpInfo stores them as uint8_t, which may
-  // alias the output stores, so reading them inside the loop blocks vectorization.
-  const AlpExponentAndFactor exponent_and_factor = alp_info.GetExponentAndFactor();
-  const auto multipliers = AlpInlines<T>::GetMultipliers(exponent_and_factor);
+  // Keep the multiplier lookups outside the loop so it can be vectorized.
+  const auto multipliers =
+      AlpInlines<T>::Multipliers::ForDecoding(alp_info.GetExponentAndFactor());
   for (size_t i = 0; i < output.size(); ++i) {
     const EncodedUnsigned unfored_value = scratch[i] + frame_of_ref;
     const EncodedSigned signed_value = util::SafeCopy<EncodedSigned>(unfored_value);

@@ -25,6 +25,7 @@
 #include "arrow/util/bit_util.h"
 #include "arrow/util/logging.h"
 #include "arrow/util/thread_pool.h"
+#include "parquet/encoding.h"
 
 namespace parquet {
 
@@ -60,6 +61,11 @@ std::shared_ptr<ArrowWriterProperties> default_arrow_writer_properties() {
   static std::shared_ptr<ArrowWriterProperties> default_writer_properties =
       ArrowWriterProperties::Builder().build();
   return default_writer_properties;
+}
+
+const EncodingOptions& default_encoding_options() {
+  static const EncodingOptions kDefaultOptions{};
+  return kDefaultOptions;
 }
 
 void AlpOptions::Validate() const {

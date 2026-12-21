@@ -26,7 +26,7 @@
 
 #include "parquet/exception.h"
 #include "parquet/platform.h"
-#include "parquet/properties.h"
+#include "parquet/type_fwd.h"
 #include "parquet/types.h"
 
 namespace arrow {
@@ -430,19 +430,23 @@ class FLBADecoder : virtual public TypedDecoder<FLBAType> {
   virtual int Decode(uint8_t* buffer, int max_values) = 0;
 };
 
+/// \brief Return the default encoding options.
+PARQUET_EXPORT
+const EncodingOptions& default_encoding_options();
+
 PARQUET_EXPORT
 std::unique_ptr<Encoder> MakeEncoder(
     Type::type type_num, Encoding::type encoding, bool use_dictionary = false,
     const ColumnDescriptor* descr = NULLPTR,
     ::arrow::MemoryPool* pool = ::arrow::default_memory_pool(),
-    const EncodingOptions& options = {});
+    const EncodingOptions& options = default_encoding_options());
 
 template <typename DType>
 std::unique_ptr<typename EncodingTraits<DType>::Encoder> MakeTypedEncoder(
     Encoding::type encoding, bool use_dictionary = false,
     const ColumnDescriptor* descr = NULLPTR,
     ::arrow::MemoryPool* pool = ::arrow::default_memory_pool(),
-    const EncodingOptions& options = {}) {
+    const EncodingOptions& options = default_encoding_options()) {
   using OutType = typename EncodingTraits<DType>::Encoder;
   std::unique_ptr<Encoder> base =
       MakeEncoder(DType::type_num, encoding, use_dictionary, descr, pool, options);

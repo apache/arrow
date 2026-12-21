@@ -76,13 +76,28 @@ TEST(TestWriterProperties, AlpOptions) {
   const AlpOptions alp_options{/*vector_size=*/4096};
   EncodingOptions options;
   options.options.emplace(Encoding::ALP, alp_options);
+  const auto column_a = ColumnPath::FromDotString("a");
+  const auto column_b = ColumnPath::FromDotString("b");
+  EncodingOptions column_options;
+  column_options.options.emplace(Encoding::ALP, AlpOptions{/*vector_size=*/8});
+  builder.encoding_options(column_a, column_options);
+  builder.encoding(column_b, Encoding::ALP);
   auto properties = builder.encoding_options(options)->build();
   const auto& stored = properties->encoding_options().Get<AlpOptions>(Encoding::ALP);
   EXPECT_EQ(alp_options.vector_size, stored.vector_size);
+  EXPECT_EQ(column_options.options, properties->encoding_options(column_a).options);
+  EXPECT_EQ(options.options, properties->encoding_options(column_b).options);
 
   auto copy = WriterProperties::Builder(*properties).build();
   const auto& copied = copy->encoding_options().Get<AlpOptions>(Encoding::ALP);
   EXPECT_EQ(alp_options.vector_size, copied.vector_size);
+
+  // Column b overrides the encoding but inherits the vector size.
+  options.options[Encoding::ALP] = AlpOptions{/*vector_size=*/2048};
+  auto updated =
+      WriterProperties::Builder(*properties).encoding_options(options)->build();
+  EXPECT_EQ(column_options.options, updated->encoding_options(column_a).options);
+  EXPECT_EQ(options.options, updated->encoding_options(column_b).options);
 
   for (int32_t invalid_size : {0, 7, 1000, 65536}) {
     EncodingOptions invalid_options;
