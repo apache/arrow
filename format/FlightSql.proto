@@ -987,8 +987,12 @@ enum SqlSupportsConvert {
 }
 
 /**
- * The JDBC/ODBC-defined type of any object.
- * All the values here are generally the same as in the JDBC and ODBC specs; the names and values below generally align more with ODBC.
+ * An identifier for the SQL data type of a column.
+ *
+ * Due to trying to reflect SQL, and the proliferation of vendor-specific SQL dialects, the data types here are not complete, nor will all vendors support all types here. The names and values here are generally the same as the corresponding definitions in the JDBC and ODBC specifications (java.sql.Types, and ODBC's data type codes). They align with ODBC where available, and JDBC otherwise. Types defined in neither specification use codes starting at -16384 and decreasing, to reduce chance of conflicts with those specifications.
+ *
+ * Clients should accept unknown values, as this enum will be extended.
+ * Servers should try to use the closest available type, e.g. in place of BSON, JSON (the semantic equivalent) or VARBINARY (the physical representation) could make sense. XDBC_UNKNOWN_TYPE should be used only as a last resort.
  */
 enum XdbcDataType {
   XDBC_UNKNOWN_TYPE = 0;
@@ -1006,12 +1010,14 @@ enum XdbcDataType {
   XDBC_INTERVAL = 10;
   XDBC_VARCHAR = 12;
   XDBC_BOOLEAN = 16;
-  /** Composite types with named fields. ODBC SQL_UDT(17); JDBC STRUCT(2000). */
+  /** A named composite type. ODBC SQL_UDT(17); JDBC STRUCT(2002). */
   XDBC_STRUCT = 17;
-  /** Composite types with unnamed fields. ODBC SQL_ROW(19); no equivalent in JDBC. */
+  /** An unnamed/anonymous composite type. ODBC SQL_ROW(19); no equivalent in JDBC. */
   XDBC_ROW = 19;
   /** Ordered collection of elements. ODBC SQL_ARRAY(50); JDBC ARRAY(2003). */
   XDBC_ARRAY = 50;
+  /** Unordered collection of elements, permitting duplicates. ODBC SQL_MULTISET(55); no equivalent in JDBC. */
+  XDBC_MULTISET = 55;
   XDBC_DATE = 91;
   XDBC_TIME = 92;
   XDBC_TIMESTAMP = 93;
@@ -1036,6 +1042,11 @@ enum XdbcDataType {
   XDBC_UUID = -11;
   /** LONGNVARCHAR(-16) in JDBC. */
   XDBC_WLONGVARCHAR = -10;
+
+  /** Data types that are from neither JDBC nor ODBC. */
+
+  /** Unordered collection of key-value pairs, generally with unique keys. */
+  XDBC_MAP = -16384;
 }
 
 /**
