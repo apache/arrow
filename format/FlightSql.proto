@@ -1109,7 +1109,9 @@ enum Searchable {
  * The returned schema will be:
  * <
  *   type_name: utf8 not null (The name of the data type, for example: VARCHAR, INTEGER, etc),
- *   data_type: int32 not null (A source-specific identifier for the data type.),
+ *   data_type: int32 not null (A source-specific identifier for the data type, e.g. a vendor
+                                data type ID or other standard ID like PostgreSQL oid or ODBC
+                                concise data type.),
  *   column_size: int32 (The maximum size supported by that column.
  *                       In case of exact numeric types, this represents the maximum precision.
  *                       In case of string types, this represents the character length.
@@ -1152,14 +1154,19 @@ enum Searchable {
  *                              of the interval leading precision. Otherwise, this column is NULL. This fields
  *                              is only relevant to be used by ODBC).
  * >
- * The returned data should be ordered by data_type and then by type_name.
+ * The returned data should be ordered by sql_data_type and then by type_name.
  */
 message CommandGetXdbcTypeInfo {
 
   /*
-   * Specifies the data type to search for the info.
+   * Specifies the data_type to search for the info.
    */
   optional int32 data_type = 1;
+
+  /*
+   * Specifies the sql_data_type to search for the info.
+   */
+  optional int32 sql_data_type = 2;
 }
 
 /*
