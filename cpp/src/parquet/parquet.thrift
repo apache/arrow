@@ -657,6 +657,13 @@ enum Encoding {
       exceptions. See Encodings.md for the detailed specification.
    */
   ALP = 10;
+
+  /** Patched Frame of Reference (PFOR) encoding for INT32 and INT64.
+      Subtracts a frame of reference from each vector of values and bit-packs
+      the residuals at a chosen width; values that do not fit are stored as
+      exceptions. See Encodings.md for the detailed specification.
+   */
+  PFOR = 11;
 }
 
 /**
