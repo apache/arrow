@@ -276,8 +276,12 @@ class PlainEncoder : public EncoderImpl, virtual public TypedEncoder<DType> {
  protected:
   template <typename ArrayType>
   void PutBinaryArray(const ArrayType& array) {
+    const int64_t num_valid = array.length() - array.null_count();
+    if (num_valid == 0) {
+      return;
+    }
     const int64_t total_bytes = GetBinaryDataSize(array);
-    PARQUET_THROW_NOT_OK(sink_.Reserve(total_bytes + array.length() * sizeof(uint32_t)));
+    PARQUET_THROW_NOT_OK(sink_.Reserve(total_bytes + num_valid * sizeof(uint32_t)));
 
     PARQUET_THROW_NOT_OK(::arrow::VisitArraySpanInline<typename ArrayType::TypeClass>(
         *array.data(),
