@@ -465,17 +465,6 @@ inline void ByteStreamSplitEncodeScalarDynamic(const uint8_t* raw_values, int wi
   }
 }
 
-template <int kNumStreams>
-void ByteStreamSplitDecodeScalar(const uint8_t* data, int width, int64_t num_values,
-                                 int64_t stride, uint8_t* out) {
-  assert(width == kNumStreams);
-  std::array<const uint8_t*, kNumStreams> src_streams;
-  for (int stream = 0; stream < kNumStreams; ++stream) {
-    src_streams[stream] = &data[stream * stride];
-  }
-  DoMergeStreams(src_streams.data(), kNumStreams, num_values, out);
-}
-
 inline constexpr int kByteStreamSplitMaxShortRunLength = 8;
 
 template <int kRunLength = 1>
@@ -495,6 +484,20 @@ inline void ByteStreamSplitMergeDirect(const uint8_t* data, int width, int64_t n
       out[stream + i * width] = src_stream[i];
     }
   }
+}
+
+template <int kNumStreams>
+void ByteStreamSplitDecodeScalar(const uint8_t* data, int width, int64_t num_values,
+                                 int64_t stride, uint8_t* out) {
+  assert(width == kNumStreams);
+  if (num_values <= kByteStreamSplitMaxShortRunLength) {
+    return ByteStreamSplitMergeDirect(data, kNumStreams, num_values, stride, out);
+  }
+  std::array<const uint8_t*, kNumStreams> src_streams;
+  for (int stream = 0; stream < kNumStreams; ++stream) {
+    src_streams[stream] = &data[stream * stride];
+  }
+  DoMergeStreams(src_streams.data(), kNumStreams, num_values, out);
 }
 
 inline void ByteStreamSplitDecodeScalarDynamic(const uint8_t* data, int width,
@@ -569,9 +572,6 @@ inline void ByteStreamSplitDecode(const uint8_t* data, int width, int64_t num_va
     case 8:
       return ByteStreamSplitDecodeSimdDispatch<8>(data, width, num_values, stride, out);
     case 16:
-      if (num_values <= kByteStreamSplitMaxShortRunLength) {
-        return ByteStreamSplitMergeDirect(data, 16, num_values, stride, out);
-      }
       return ByteStreamSplitDecodeScalar<16>(data, width, num_values, stride, out);
   }
   return ByteStreamSplitDecodeScalarDynamic(data, width, num_values, stride, out);

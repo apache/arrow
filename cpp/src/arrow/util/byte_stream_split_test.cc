@@ -137,15 +137,12 @@ class TestByteStreamSplitSpecialized : public ::testing::Test {
     return input;
   }
 
+  template <bool kSimdImplemented = (kWidth == 2 || kWidth == 4 || kWidth == 8)>
   static std::vector<DecodeFunc> MakeDecodeFuncs() {
     std::vector<DecodeFunc> funcs;
-    if constexpr (kWidth == 16) {
-      funcs.push_back({"dispatch", &ByteStreamSplitDecode});
-    }
     funcs.push_back({"scalar_dynamic", &ByteStreamSplitDecodeScalarDynamic});
     funcs.push_back({"scalar", &ByteStreamSplitDecodeScalar<kWidth>});
 #if defined(ARROW_HAVE_SIMD_SPLIT)
-    constexpr bool kSimdImplemented = (kWidth == 2 || kWidth == 4 || kWidth == 8);
     if constexpr (kSimdImplemented) {
       funcs.push_back({"simd_dispatch", &ByteStreamSplitDecodeSimdDispatch<kWidth>});
 #  if defined(ARROW_HAVE_NEON)
@@ -163,13 +160,13 @@ class TestByteStreamSplitSpecialized : public ::testing::Test {
     return funcs;
   }
 
+  template <bool kSimdImplemented = (kWidth == 2 || kWidth == 4 || kWidth == 8)>
   static std::vector<EncodeFunc> MakeEncodeFuncs() {
     std::vector<EncodeFunc> funcs;
     funcs.push_back({"reference", &ReferenceByteStreamSplitEncode});
     funcs.push_back({"scalar_dynamic", &ByteStreamSplitEncodeScalarDynamic});
     funcs.push_back({"scalar", &ByteStreamSplitEncodeScalar<kWidth>});
 #if defined(ARROW_HAVE_SIMD_SPLIT)
-    constexpr bool kSimdImplemented = (kWidth == 2 || kWidth == 4 || kWidth == 8);
     if constexpr (kSimdImplemented) {
       funcs.push_back({"simd_dispatch", &ByteStreamSplitEncodeSimdDispatch<kWidth>});
 #  if defined(ARROW_HAVE_NEON)
