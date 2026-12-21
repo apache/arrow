@@ -172,10 +172,12 @@ std::pair<int, const uint8_t*> OffsetPointerOfFixedBitWidthValues(
   auto get_list_size = [](auto pair) { return pair.second; };
   ::arrow::internal::SmallVector<OffsetAndListSize, 1> stack;
 
-  int64_t list_size = 1;
   auto* array = &source;
   while (array->type->id() == Type::FIXED_SIZE_LIST) {
-    list_size *= checked_cast<const FixedSizeListType*>(array->type)->list_size();
+    // Push the list size of this level only: the offset of a level counts lists of
+    // this level, each of which spans list_size values of the next level.
+    const int64_t list_size =
+        checked_cast<const FixedSizeListType*>(array->type)->list_size();
     stack.emplace_back(array->offset, list_size);
     array = &array->child_data[0];
   }
