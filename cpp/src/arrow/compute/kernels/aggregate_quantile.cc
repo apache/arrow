@@ -246,7 +246,7 @@ struct SortQuantiler {
     const double higher_value = DataPointToDouble(in[higher_index], in_type);
 
     if (std::isinf(lower_value) && std::isinf(higher_value)) {
-      return std::nan("");
+      return lower_value == higher_value ? lower_value : std::nan("");
     } else if (std::isinf(lower_value)) {
       return lower_value;
     } else if (std::isinf(higher_value)) {

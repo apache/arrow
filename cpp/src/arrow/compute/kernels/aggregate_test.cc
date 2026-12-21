@@ -4024,6 +4024,10 @@ TYPED_TEST(TestFloatingQuantileKernel, Floats) {
   this->AssertQuantilesAre("[-9, 7, Inf, -Inf, 2, 11]", {0.3, 0.6},
                            {O(-3.5, -9, 2, 2, -3.5), O(7, 7, 7, 7, 7)});
   this->AssertQuantileIs("[-Inf, Inf]", 0.2, O(NAN, -INFINITY, INFINITY, -INFINITY, NAN));
+  this->AssertQuantileIs("[-Inf, -Inf]", 0.2,
+                         O(-INFINITY, -INFINITY, -INFINITY, -INFINITY, -INFINITY));
+  this->AssertQuantileIs("[Inf, Inf]", 0.2,
+                         O(INFINITY, INFINITY, INFINITY, INFINITY, INFINITY));
 
   this->AssertQuantileIs("[NaN, -9, 7, Inf, null, null, -Inf, NaN, 2, 11]", 0.5,
                          O(4.5, 2, 7, 2, 4.5));
