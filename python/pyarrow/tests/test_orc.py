@@ -758,14 +758,10 @@ def test_iter_batches_projection(batch_file, stripes, columns):
     expected_rows = reader.nrows if stripes is None else 2 * 16384
     assert sum(batch.num_rows for batch in batches) == expected_rows
     assert all(0 < batch.num_rows <= 1000 for batch in batches)
-    names = reader._select_names(columns)
-    if columns == []:
-        assert all(batch.num_columns == 0 for batch in batches)
-    else:
-        expected = pa.Table.from_batches([
-            reader.read_stripe(i, columns=names)
-            for i in (range(reader.nstripes) if stripes is None else stripes)])
-        assert pa.Table.from_batches(batches).equals(expected)
+    expected = pa.Table.from_batches([
+        reader.read_stripe(i, columns=columns)
+        for i in (range(reader.nstripes) if stripes is None else stripes)])
+    assert pa.Table.from_batches(batches).equals(expected)
 
 
 def test_iter_batches_nested_and_nulls():
@@ -899,7 +895,7 @@ def test_empty_projection_read_error(batch_file):
     source = BatchTrackingFile(batch_file[0].to_pybytes())
     reader = orc.ORCFile(source)
     source.fail = True
-    with pytest.raises((OSError, pa.ArrowException), match='injected ORC read failure'):
+    with pytest.raises(OSError, match='injected ORC read failure'):
         reader.read_stripe(0, columns=[])
 
 
