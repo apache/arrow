@@ -499,6 +499,8 @@ TEST(TestAdapterRead, RecordBatchReaderByIndices) {
          {Selection{{1}, {1}}, {{0}, {0}}, {{2, 1, 1}, {1, 2}}, {{}, {0, 1, 2}}}) {
       check(reader->GetRecordBatchReaderByIndices(2, indices), columns);
     }
+    check(reader->GetRecordBatchReaderByIndices(std::numeric_limits<int64_t>::max(), {1}),
+          {1});
     ASSERT_RAISES(Invalid, reader->GetRecordBatchReaderByIndices(2, {-1}));
     ASSERT_RAISES(IOError, reader->GetRecordBatchReaderByIndices(2, {3}));
     ASSERT_RAISES(Invalid, reader->GetRecordBatchReaderByIndices(0, {1}));

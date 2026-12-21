@@ -569,6 +569,7 @@ class ORCFileReader::Impl {
     if (!include_indices.empty()) {
       RETURN_NOT_OK(SelectIndices(&opts, include_indices));
     }
+    batch_size = std::max<int64_t>(1, std::min(batch_size, NumberOfRows()));
     return MakeRecordBatchReader(batch_size, opts);
   }
 
