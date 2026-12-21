@@ -78,6 +78,14 @@ def main(argv):
             cuda_allowlist = Path(tmpdir) / "cuda_allowlist.txt"
             cuda_allowlist.write_text(r"pyarrow\._?cuda" "\n")
             allowlists += ["--allowlist", str(cuda_allowlist)]
+        else:
+            # The __init__ of Cython extension types takes (*args, **kwargs)
+            # at runtime.
+            cuda_allowlist = Path(tmpdir) / "cuda_allowlist.txt"
+            cuda_allowlist.write_text(
+                r"pyarrow\._cuda\.(BufferReader|BufferWriter|Context)\.__init__"
+                "\n")
+            allowlists += ["--allowlist", str(cuda_allowlist)]
         options = stubtest.parse_options([
             "pyarrow",
             "--ignore-missing-stub",

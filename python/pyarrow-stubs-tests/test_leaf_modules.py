@@ -79,6 +79,8 @@ def test_flight() -> None:
           flight.Result)
     auth = flight.BasicAuth("user", "password")
     check(assert_type(auth.serialize(), bytes), bytes)
+    check(assert_type(flight.BasicAuth.deserialize(auth.serialize()), flight.BasicAuth),
+          flight.BasicAuth)
 
     descriptor = flight.FlightDescriptor.for_command("command")
     check(assert_type(flight.FlightDescriptor.deserialize(descriptor.serialize()),
@@ -170,6 +172,7 @@ def test_flight() -> None:
         flight.CertKeyPair(cert=None, key=b"key")  # type: ignore[arg-type]
         flight.FlightError("message", extra_info=None)  # type: ignore[arg-type]
         flight.Action("type", None)  # type: ignore[arg-type]
+        flight.BasicAuth.deserialize("serialized")  # type: ignore[arg-type]
         _: Hashable = flight.Ticket(b"ticket")  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
         flight.RecordBatchStream(None)  # type: ignore[arg-type]
 
@@ -272,6 +275,8 @@ def test_substrait() -> None:
             ["a"],
             schema,
         )
+        substrait.serialize_expressions(
+            {pc.field("a")}, ["a"], schema)  # type: ignore[arg-type]
         substrait.BoundExpressions.from_substrait("plan")  # type: ignore[arg-type]
 
 

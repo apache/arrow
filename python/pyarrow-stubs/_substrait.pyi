@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from pyarrow._compute import Expression
@@ -40,8 +40,8 @@ def deserialize_schema(
     buf: Buffer | bytes | memoryview | SubstraitSchema,
 ) -> Schema: ...
 def serialize_expressions(
-    exprs: Collection[Expression],
-    names: Collection[str],
+    exprs: Sequence[Expression],
+    names: Sequence[str],
     schema: Schema,
     *,
     allow_arrow_extensions: bool = False,
