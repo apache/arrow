@@ -38,6 +38,7 @@ pyarrow\._dataset_orc\.OrcFileFormat\.__init__
 pyarrow\._dataset_parquet\.ParquetFragmentScanOptions\.__init__
 pyarrow\._dataset_parquet_encryption\.(ParquetDecryptionConfig|ParquetEncryptionConfig)\.__init__
 pyarrow\._feather\.FeatherReader\.__init__
+pyarrow\._flight\.FlightDescriptor\.__init__
 pyarrow\._fs\.(FileSystem|LocalFileSystem)\.__init__
 pyarrow\._gcsfs\.GcsFileSystem\.__init__
 pyarrow\._json\.JSONStreamingReader\.__init__
@@ -45,3 +46,5 @@ pyarrow\._orc\.ORCReader\.__init__
 pyarrow\._parquet\.(ColumnChunkMetaData|ColumnSchema|FileMetaData|GeoStatistics|ParquetLogicalType|ParquetReader|ParquetSchema|ParquetWriter|RowGroupMetaData|Statistics)\.__init__
 pyarrow\._parquet_encryption\.(DecryptionConfiguration|KmsClient|KmsConnectionConfig)\.__init__
 pyarrow\._s3fs\.S3FileSystem\.__init__
+pyarrow\._substrait\.BoundExpressions\.__init__
+pyarrow\.gandiva\.(Condition|Configuration|Filter|FunctionSignature|Node|Projector|SelectionVector)\.__init__

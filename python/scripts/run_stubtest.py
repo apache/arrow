@@ -28,6 +28,7 @@ Pass --generate-allowlist to print the entries for the current mismatches.
 """
 
 import contextlib
+import importlib
 import os
 import sys
 import tempfile
@@ -69,6 +70,22 @@ def main(argv):
             version_allowlist.write_text(
                 r"pyarrow\.__lib\.[a-z]+\.[A-Za-z0-9_]+\.__buffer__" "\n")
             allowlists += ["--allowlist", str(version_allowlist)]
+        try:
+            importlib.import_module("pyarrow._cuda")
+        except ImportError:
+            # pyarrow is usually built without CUDA. Unused entries fail
+            # stubtest, so this can't be in the allowlist file either.
+            cuda_allowlist = Path(tmpdir) / "cuda_allowlist.txt"
+            cuda_allowlist.write_text(r"pyarrow\._?cuda" "\n")
+            allowlists += ["--allowlist", str(cuda_allowlist)]
+        else:
+            # The __init__ of Cython extension types takes (*args, **kwargs)
+            # at runtime.
+            cuda_allowlist = Path(tmpdir) / "cuda_allowlist.txt"
+            cuda_allowlist.write_text(
+                r"pyarrow\._cuda\.(BufferReader|BufferWriter|Context)\.__init__"
+                "\n")
+            allowlists += ["--allowlist", str(cuda_allowlist)]
         options = stubtest.parse_options([
             "pyarrow",
             "--ignore-missing-stub",
