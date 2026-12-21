@@ -109,7 +109,7 @@ root = '..'
 version_file = 'pyarrow/_generated_version.py'
 version_scheme = 'guess-next-dev'
 git_describe_command = 'git describe --dirty --tags --long --match "apache-arrow-[0-9]*.*"'
-fallback_version = '27.0.0a0'
+fallback_version = '28.0.0a0'
 
 [tool.mypy]
 # With an editable install, mypy finds pyarrow-stubs on the path added by the
