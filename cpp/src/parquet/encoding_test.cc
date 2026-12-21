@@ -710,6 +710,23 @@ TEST(PlainEncodingAdHoc, ArrowBinaryDirectPut) {
   }
 }
 
+TEST(PlainEncodingAdHoc, DecodeFLBAToDictionary) {
+  auto descr = ExampleDescr<FLBAType>();
+  auto decoder = MakeTypedDecoder<FLBAType>(Encoding::PLAIN, descr.get());
+  auto data = Buffer::FromString("aaaaaaaabbbbbbbbcccccccc");
+  decoder->SetData(4, data->data(), static_cast<int>(data->size()));
+
+  auto type = ::arrow::fixed_size_binary(descr->type_length());
+  auto expected = ::arrow::DictArrayFromJSON(::arrow::dictionary(::arrow::int32(), type),
+                                             "[0, 1, null, 2]",
+                                             R"(["aaaaaaaa", "bbbbbbbb", "cccccccc"])");
+  EncodingTraits<FLBAType>::DictAccumulator builder(type);
+  ASSERT_EQ(3, decoder->DecodeArrow(4, 1, expected->null_bitmap_data(), 0, &builder));
+  ASSERT_OK_AND_ASSIGN(auto actual, builder.Finish());
+  ASSERT_OK(actual->ValidateFull());
+  ASSERT_ARRAYS_EQUAL(*expected, *actual);
+}
+
 // Check that one can put several Arrow arrays into a given encoder
 // and decode to the right values (see GH-36939)
 TEST(BooleanArrayEncoding, AdHocRoundTrip) {

@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 from numpy.typing import DTypeLike
 from pyarrow._stubs_typing import (
+    ArrayOrChunkedArray,
     BinaryType,
     BinaryViewType,
     BoolType,
@@ -37,6 +38,7 @@ from pyarrow._stubs_typing import (
     Int32Type,
     Int64Type,
     IntegerType,
+    KeyValueMetadataInput,
     LargeBinaryType,
     LargeStringType,
     MonthDayNanoIntervalType,
@@ -52,7 +54,6 @@ from pyarrow._stubs_typing import (
     UInt64Type,
 )
 from pyarrow.lib import (
-    Array,
     Buffer,
     ChunkedArray,
     ExtensionArray,
@@ -243,7 +244,7 @@ class BaseExtensionType(DataType):
     @property
     def storage_type(self) -> DataType: ...
     def wrap_array(
-        self, storage: Array | ChunkedArray
+        self, storage: ArrayOrChunkedArray
     ) -> ExtensionArray | ChunkedArray: ...
 
 class ExtensionType(BaseExtensionType):
@@ -282,15 +283,7 @@ def register_extension_type(ext_type: BaseExtensionType) -> None: ...
 def unregister_extension_type(type_name: str) -> None: ...
 
 _FieldName: TypeAlias = str | bytes
-_StrOrBytes: TypeAlias = str | bytes
-_MetadataMapping: TypeAlias = (
-    Mapping[bytes, bytes]
-    | Mapping[str, str]
-    | Mapping[bytes, str]
-    | Mapping[str, bytes]
-)
-_MetadataIterable: TypeAlias = Iterable[tuple[_StrOrBytes, _StrOrBytes]]
-_KeyValueMetadataInput: TypeAlias = _MetadataMapping | _MetadataIterable
+_KeyValueMetadataInput: TypeAlias = KeyValueMetadataInput
 _DataTypeAlias: TypeAlias = Literal[
     "null",
     "bool",
@@ -411,7 +404,10 @@ _FieldTuple: TypeAlias = (
     ]
 )
 _StructFieldsInput: TypeAlias = (
-    Iterable[Field | _FieldTuple] | Mapping[_FieldName, _DataTypeLike]
+    Iterable[Field | _FieldTuple]
+    | Mapping[str, _DataTypeLike]
+    | Mapping[bytes, _DataTypeLike]
+    | Mapping[_FieldName, _DataTypeLike]
 )
 _SchemaFieldsInput: TypeAlias = _StructFieldsInput
 

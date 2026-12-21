@@ -21,14 +21,14 @@
 # when they aren't found on the system. This script downloads those source
 # tarballs ahead of time so that they can be shipped in the R package, which
 # lets building without network access (e.g. on CRAN) still include features
-# like Parquet. nixlibs.R uses them when the dependencies are not found on the
+# like Parquet. get-libarrow.R uses them when the dependencies are not found on the
 # system, and turns off the features whose dependencies aren't vendored.
 #
 # To keep the package small, each tarball is trimmed down to what the libarrow
 # build uses (no tests, docs, other language bindings, ...). Trimmed tarballs
 # no longer match the checksums pinned in versions.txt, so this script records
 # the upstream and trimmed checksums of each tarball in DESTDIR/checksums.txt.
-# nixlibs.R uses the tarballs whose upstream checksum matches the versions.txt
+# get-libarrow.R uses the tarballs whose upstream checksum matches the versions.txt
 # of the libarrow source it builds (tools/cpp, or ../cpp in a git checkout) and
 # replaces it with the trimmed one for the duration of the build.
 #
@@ -60,7 +60,7 @@ DOWNLOAD_DIR="${ARROW_VENDOR_DOWNLOAD_DIR:-${SOURCE_DIR}/vendored-downloads}"
 VERSIONS_TXT="${SOURCE_DIR}/cpp/thirdparty/versions.txt"
 
 # If you change this list, you also need to edit
-# `vendored_dependencies` (and `vendored_features`) in nixlibs.R
+# `vendored_dependencies` (and `vendored_features`) in get-libarrow.R
 VENDORED_DEPENDENCIES=(
   # Required even for a minimal build
   ARROW_URIPARSER_URL
@@ -314,14 +314,14 @@ for vendored_url_var in "${VENDORED_DEPENDENCIES[@]}"; do
 done
 
 # Replace the tarballs and checksums.txt together. Remove checksums.txt first:
-# without it nixlibs.R uses none of the tarballs, so being interrupted part way
+# without it get-libarrow.R uses none of the tarballs, so being interrupted part way
 # through can't leave tarballs that don't match their recorded checksums.
 rm -f "${MANIFEST}"
 for file in "${STAGING_DIR}"/*; do
   [ -e "${file}" ] || continue
   mv "${file}" "${DESTDIR}/"
 done
-# See read_vendored_checksums() in nixlibs.R
+# See read_vendored_checksums() in get-libarrow.R
 printf "%s" "${sums}" > "${TRIM_DIR}/checksums.txt"
 mv "${TRIM_DIR}/checksums.txt" "${MANIFEST}"
 

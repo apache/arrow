@@ -79,9 +79,13 @@ jobs:
       {{ macros.github_change_r_pkg_version(is_fork, '${{ needs.source.outputs.pkg_version }}')|indent }}
       - name: Install Deps
         run: |
-          brew install sccache ninja
+          if [ "$(uname -m)" = "x86_64" ]; then
+            # Homebrew 7 has no macOS x86_64 bottles; sccache would build rust and llvm from source.
+            sudo arrow/ci/scripts/install_sccache.sh apple-darwin /usr/local/bin
+          else
+            brew install sccache
+          fi
           brew install openssl@3.0
-          brew install libxml2
       {{ macros.github_configure_aws_credentials()|indent }}
       - name: Build libarrow
         shell: bash
@@ -171,20 +175,22 @@ jobs:
             {{ '${{ env.PKG_FILE }}' }}.sha512
 
   windows-cpp:
-    name: C++ Binary Windows RTools {{ '${{ matrix.config.rtools }}' }}
+    name: C++ Binary Windows {{ '${{ matrix.config.arch }}' }} RTools {{ '${{ matrix.config.rtools }}' }}
     needs: source
-    runs-on: windows-latest
+    runs-on: {{ '${{ matrix.config.runs_on }}' }}
     strategy:
       fail-fast: false
       matrix:
         config:
           # R is not used, but setup-r picks Rtools from r-version: R 4.1 was
           # the last R to use Rtools40. The Rtools40 binary is for R < 4.4.
-          - { rtools: 40, r: "4.1", script: r_windows_build_rtools40.sh }
-          - { rtools: 45, r: "4.5", script: r_windows_build.sh }
+          # On windows-11-arm setup-r installs the aarch64 Rtools45.
+          - { rtools: 40, arch: x86_64, r: "4.1", script: r_windows_build_rtools40.sh, runs_on: windows-latest }
+          - { rtools: 45, arch: x86_64, r: "4.6", script: r_windows_build.sh, runs_on: windows-latest }
+          - { rtools: 45, arch: arm64, r: "4.6", script: r_windows_build.sh, runs_on: windows-11-arm }
     env:
-      PKG_ID: r-libarrow-windows-x86_64-rtools{{ '${{ matrix.config.rtools }}' }}
-      PKG_FILE: r-libarrow-windows-x86_64-rtools{{ '${{ matrix.config.rtools }}' }}-{{ '${{ needs.source.outputs.pkg_version }}' }}.zip
+      PKG_ID: r-libarrow-windows-{{ '${{ matrix.config.arch }}' }}-rtools{{ '${{ matrix.config.rtools }}' }}
+      PKG_FILE: r-libarrow-windows-{{ '${{ matrix.config.arch }}' }}-rtools{{ '${{ matrix.config.rtools }}' }}-{{ '${{ needs.source.outputs.pkg_version }}' }}.zip
     steps:
       - run: git config --global core.autocrlf false
       {{ macros.github_checkout_arrow()|indent }}
@@ -202,6 +208,7 @@ jobs:
         env:
           ARROW_HOME: "arrow"
           MINGW_ARCH: "ucrt64"
+          LIBARROW_ARCH: {{ '${{ matrix.config.arch }}' }}
         {{ macros.github_set_sccache_envvars()|indent(8) }}
         run: arrow/ci/scripts/{{ '${{ matrix.config.script }}' }}
       - name: Create Checksum
@@ -231,9 +238,9 @@ jobs:
           - { runs_on: macos-26, name: "macOS arm64" }
         r_version: [oldrel, release]
         include:
-          # Tests the Rtools40 libarrow binary, which R < 4.4 downloads. The
-          # R package built here is not uploaded.
+          # Tests the Rtools40 libarrow binary for R < 4.4; R package not uploaded.
           - { platform: { runs_on: 'windows-latest', name: "Windows"}, r_version: "4.3" }
+          - { platform: { runs_on: 'windows-11-arm', name: "Windows aarch64"}, r_version: "release" }
     steps:
       - uses: r-lib/actions/setup-r@v2
         with:
@@ -398,7 +405,13 @@ jobs:
         run: sudo apt-get install -y libcurl4-openssl-dev libssl-dev libuv1-dev
       - name: Install R package system dependencies (macOS)
         if: matrix.platform.name == 'macOS'
-        run: brew install sccache openssl curl libuv
+        run: |
+          # Homebrew 7 has no macOS x86_64 bottles; sccache would build rust and llvm from source.
+          sudo arrow/ci/scripts/install_sccache.sh apple-darwin /usr/local/bin
+          # OpenSSL and curl are preinstalled on the runner image. libuv
+          # would need python@3.15 built from source; let fs build its
+          # vendored libuv if it is ever installed from source.
+          echo "USE_BUNDLED_LIBUV=1" >> $GITHUB_ENV
       - name: Remove arrow/
         run: |
           rm -rf arrow/

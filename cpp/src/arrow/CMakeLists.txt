@@ -1497,9 +1497,11 @@ add_arrow_test(array_test
                SOURCES
                array/array_test.cc
                array/array_binary_test.cc
+               array/array_decimal_test.cc
                array/array_dict_test.cc
                array/array_list_test.cc
                array/array_list_view_test.cc
+               array/array_primitive_test.cc
                array/array_run_end_test.cc
                array/array_struct_test.cc
                array/array_union_test.cc

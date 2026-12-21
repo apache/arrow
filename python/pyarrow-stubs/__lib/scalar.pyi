@@ -18,12 +18,17 @@
 import datetime as dt
 from collections.abc import Iterator, Mapping, Sequence
 from decimal import Decimal
-from typing import Any, SupportsIndex, TypeAlias, overload
+from typing import Any, SupportsIndex, overload
 from uuid import UUID
 
 from numpy.typing import NDArray
 from pyarrow._compute import CastOptions
-from pyarrow._stubs_typing import MapsAsPydicts, NumericLiteral, TemporalLiteral
+from pyarrow._stubs_typing import (
+    IntegerScalar,
+    MapsAsPydicts,
+    NumericLiteral,
+    TemporalLiteral,
+)
 from pyarrow.lib import (
     Array,
     BaseExtensionType,
@@ -133,17 +138,6 @@ class UInt64Scalar(Scalar):
 class Int64Scalar(Scalar):
     def as_py(self, *, maps_as_pydicts: MapsAsPydicts | None = None) -> int | None: ...
     def __index__(self) -> int: ...
-
-_IntegerScalar: TypeAlias = (
-    UInt8Scalar
-    | Int8Scalar
-    | UInt16Scalar
-    | Int16Scalar
-    | UInt32Scalar
-    | Int32Scalar
-    | UInt64Scalar
-    | Int64Scalar
-)
 
 class HalfFloatScalar(Scalar):
     def as_py(
@@ -282,7 +276,7 @@ class ListScalar(Scalar, Sequence[Scalar]):
     def values(self) -> Array | None: ...
     def __len__(self) -> int: ...
     # Only integer indices, unlike Sequence, which also takes slices.
-    def __getitem__(self, i: SupportsIndex) -> Scalar: ...  # type: ignore[override]
+    def __getitem__(self, i: SupportsIndex, /) -> Scalar: ...  # type: ignore[override]
     def __iter__(self) -> Iterator[Scalar]: ...
     def as_py(
         self, *, maps_as_pydicts: MapsAsPydicts | None = None
@@ -298,7 +292,7 @@ class StructScalar(Scalar, Mapping[str, Scalar]):
     def __iter__(self) -> Iterator[str]: ...
     def __contains__(self, key: object, /) -> bool: ...
     # Look up a field by name or position.
-    def __getitem__(self, key: str | bytes | int) -> Scalar: ...
+    def __getitem__(self, key: str | bytes | int, /) -> Scalar: ...
     # The runtime yields a generator instead of a Mapping view
     def items(self) -> Iterator[tuple[str, Scalar]]: ...  # type: ignore[override]
     def as_py(
@@ -310,9 +304,9 @@ class StructScalar(Scalar, Mapping[str, Scalar]):
 # methods are omitted (see GH-55866).
 class MapScalar(ListScalar):
     @overload  # type: ignore[override]
-    def __getitem__(self, i: SupportsIndex) -> tuple[Scalar, Scalar]: ...
+    def __getitem__(self, i: SupportsIndex, /) -> tuple[Scalar, Scalar]: ...
     @overload
-    def __getitem__(self, i: str | bytes) -> Scalar: ...
+    def __getitem__(self, i: str | bytes, /) -> Scalar: ...
     def __iter__(self) -> Iterator[tuple[Any, Any]]: ...  # type: ignore[override]
     def keys(self) -> list[Any]: ...
     # A list of (key, item) tuples, or a dict if maps_as_pydicts is given.
@@ -325,7 +319,7 @@ class MapScalar(ListScalar):
 
 class DictionaryScalar(Scalar):
     @property
-    def index(self) -> _IntegerScalar: ...
+    def index(self) -> IntegerScalar: ...
     @property
     def value(self) -> Scalar: ...
     @property
