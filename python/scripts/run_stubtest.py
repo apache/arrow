@@ -122,7 +122,8 @@ def main(argv):
         # file either.
         optional_modules = [
             ("pyarrow._cuda", r"pyarrow\._?cuda",
-             r"pyarrow\._cuda\.(BufferReader|BufferWriter|Context)\.__init__"),
+             r"pyarrow\._cuda\."
+             r"(BufferReader|BufferWriter|CudaBuffer|HostBuffer)\.__init__"
             ("pyarrow.gandiva", r"pyarrow\.gandiva",
              r"pyarrow\.gandiva\.(Condition|Configuration|Filter|"
              r"FunctionSignature|Node|Projector|SelectionVector)\.__init__"),
