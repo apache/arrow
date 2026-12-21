@@ -908,7 +908,7 @@ jobs:
           }
       - name: Check ODBC DLL installation
         run: |
-          $dirs = Get-ChildItem "C:\Program Files" -Directory -Filter "Apache-Arrow-Flight-SQL-ODBC*"
+          $dirs = Get-ChildItem "C:\Program Files" -Directory -Filter "Apache Arrow Flight SQL ODBC*"
 
           foreach ($dir in $dirs) {
             $bin = Join-Path $dir.FullName "bin"

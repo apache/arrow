@@ -161,6 +161,12 @@ if(ARROW_FLIGHT_SQL_ODBC_INSTALLER)
   set(CPACK_PACKAGE_CONTACT "dev@arrow.apache.org")
 
   if(WIN32)
+    # Replace spaces with hyphens in installer name
+    string(REPLACE " "
+                   "-"
+                   CPACK_PACKAGE_FILE_NAME
+                   "${ODBC_PACKAGE_NAME}-${ODBC_PACKAGE_VERSION_MAJOR}.${ODBC_PACKAGE_VERSION_MINOR}.${ODBC_PACKAGE_VERSION_PATCH}-win64"
+    )
     install(PROGRAMS ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS}
             DESTINATION bin
             COMPONENT ArrowFlightSQLODBC)
