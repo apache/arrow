@@ -3396,14 +3396,15 @@ TEST(TestArrowReadWrite, ManySmallLists) {
 }
 
 static void AssertNoEmptyDataPages(const std::shared_ptr<Buffer>& buffer) {
-  auto file_reader = ParquetFileReader::Open(
-      std::make_shared<BufferReader>(buffer), default_reader_properties());
+  auto file_reader = ParquetFileReader::Open(std::make_shared<BufferReader>(buffer),
+                                             default_reader_properties());
   for (int rg = 0; rg < file_reader->metadata()->num_row_groups(); ++rg) {
     auto row_group = file_reader->RowGroup(rg);
     for (int col = 0; col < row_group->metadata()->num_columns(); ++col) {
       auto page_reader = row_group->GetColumnPageReader(col);
       while (auto page = page_reader->NextPage()) {
-        if (page->type() == PageType::DATA_PAGE || page->type() == PageType::DATA_PAGE_V2) {
+        if (page->type() == PageType::DATA_PAGE ||
+            page->type() == PageType::DATA_PAGE_V2) {
           auto data_page = std::static_pointer_cast<DataPage>(page);
           EXPECT_GT(data_page->num_values(), 0);
         }
