@@ -17,23 +17,40 @@
 
 import argparse
 import ast
+from itertools import pairwise
 from pathlib import Path
 import re
 import zipfile
 
 
-def _count_docstrings(source):
-    """Count docstrings in module, function, and class bodies."""
-    tree = ast.parse(source)
+def _validate_stub_docstrings(filename, source):
+    tree = ast.parse(source, filename=filename)
     count = 0
     for node in ast.walk(tree):
         if isinstance(node, (ast.Module, ast.FunctionDef,
                              ast.AsyncFunctionDef, ast.ClassDef)):
-            if (node.body
-                    and isinstance(node.body[0], ast.Expr)
-                    and isinstance(node.body[0].value, ast.Constant)
-                    and isinstance(node.body[0].value.value, str)):
-                count += 1
+            doc = ast.get_docstring(node)
+            if doc is None:
+                continue
+            assert doc != "None", (
+                f"Literal 'None' docstring in {filename}:{node.body[0].lineno}"
+            )
+            if isinstance(node, ast.ClassDef):
+                assert not doc.startswith(f"{node.name}("), (
+                    f"Embedded constructor signature for {node.name} in {filename}"
+                )
+            count += 1
+
+    # Module-level instances must not inherit their class docstrings.
+    for stmt, following in pairwise(tree.body):
+        if (isinstance(stmt, ast.AnnAssign) and isinstance(stmt.annotation, ast.Name)
+                and isinstance(following, ast.Expr)
+                and isinstance(following.value, ast.Constant)
+                and isinstance(following.value.value, str)):
+            doc = following.value.value.strip()
+            assert doc != "None" and not doc.startswith(f"{stmt.annotation.id}("), (
+                f"Invalid attribute docstring in {filename}:{following.lineno}"
+            )
     return count
 
 
@@ -83,17 +100,12 @@ def validate_wheel(path):
             f"Unexpected in wheel: {sorted(wheel_stub_files - expected_stub_files)}"
         )
 
-        wheel_docstring_count = sum(
-            _count_docstrings(wheel_zip.read(wsf).decode("utf-8"))
-            for wsf in wheel_stub_files
-        )
-
-        print(f"Found {wheel_docstring_count} docstring(s) in wheel stubs.")
-        assert wheel_docstring_count, "No docstrings found in wheel stub files."
-        lib_docstring_count = _count_docstrings(
-            wheel_zip.read("pyarrow/lib.pyi").decode("utf-8")
-        )
-        assert lib_docstring_count, "No docstrings found in wheel pyarrow/lib.pyi."
+        counts = {
+            name: _validate_stub_docstrings(name, wheel_zip.read(name).decode("utf-8"))
+            for name in wheel_stub_files
+        }
+        print(f"Found {sum(counts.values())} docstring(s) in wheel stubs.")
+        assert counts["pyarrow/lib.pyi"], "No docstrings found in wheel pyarrow/lib.pyi"
 
     print(f"The wheel: {wheels[0]} seems valid.")
 

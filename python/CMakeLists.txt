@@ -1174,21 +1174,8 @@ file(COPY "${_stubs_dir}/"
      PATTERN "include" EXCLUDE)
 
 execute_process(
-  COMMAND "${PYTHON_EXECUTABLE}" -c
-          "import ast, pathlib, sys, add_docstrings
-sys.path.insert(0, sys.argv[1])
-import pyarrow.lib
-print(f'Adding docstrings to the stubs in {sys.argv[2]} from {pyarrow.lib.__file__}')
-try:
-    add_docstrings._main(['--packages', sys.argv[2]])
-except SystemExit as e:
-    if e.code:
-        raise
-tree = ast.parse((pathlib.Path(sys.argv[2]) / 'lib.pyi').read_text(encoding='utf-8'))
-if not any(isinstance(n, ast.ClassDef) and n.name == 'Array' and ast.get_docstring(n) for n in tree.body):
-    raise RuntimeError('docstring-adder did not add docstrings to lib.pyi')"
-          "${_import_root}"
-          "${_stubs_dir}"
+  COMMAND "${PYTHON_EXECUTABLE}" "${SOURCE_DIR}/scripts/update_stub_docstrings.py"
+          "${_import_root}" "${_stubs_dir}"
   RESULT_VARIABLE _res)
 file(REMOVE_RECURSE "${_import_root}")
 if(NOT _res EQUAL 0)
