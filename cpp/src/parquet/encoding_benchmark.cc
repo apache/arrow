@@ -1494,6 +1494,42 @@ static void BM_DictDecodingByteArray(benchmark::State& state) {
 
 BENCHMARK(BM_DictDecodingByteArray)->Apply(ByteArrayCustomArguments);
 
+static void BM_DictDecodingFLBAArray(benchmark::State& state) {
+  constexpr int kDictSize = 128;
+  constexpr int kBatchSize = 4096;
+  const int type_length = static_cast<int>(state.range(0));
+  auto node =
+      PrimitiveNode::Make("flba", Repetition::REQUIRED, Type::FIXED_LEN_BYTE_ARRAY,
+                          ConvertedType::NONE, type_length);
+  ColumnDescriptor descr(node, 0, 0);
+
+  ::arrow::random::RandomArrayGenerator rng(/*seed=*/42);
+  auto dict = ::arrow::internal::checked_pointer_cast<::arrow::FixedSizeBinaryArray>(
+      rng.FixedSizeBinary(kDictSize, type_length));
+  auto encoder =
+      MakeTypedEncoder<FLBAType>(Encoding::PLAIN, /*use_dictionary=*/true, &descr);
+  auto* dict_encoder = dynamic_cast<DictEncoder<FLBAType>*>(encoder.get());
+  dict_encoder->PutDictionary(*dict);
+  dict_encoder->PutIndices(*rng.Int32(kBatchSize, 0, kDictSize - 1));
+  auto indices = encoder->FlushValues();
+
+  auto plain_decoder = MakeTypedDecoder<FLBAType>(Encoding::PLAIN, &descr);
+  plain_decoder->SetData(kDictSize, dict->raw_values(), kDictSize * type_length);
+  auto decoder = MakeDictDecoder<FLBAType>(&descr);
+  decoder->SetDict(plain_decoder.get());
+  auto* flba_decoder = dynamic_cast<FLBADecoder*>(decoder.get());
+  std::vector<uint8_t> decoded(kBatchSize * type_length);
+  for (auto _ : state) {
+    decoder->SetData(kBatchSize, indices->data(), static_cast<int>(indices->size()));
+    flba_decoder->Decode(decoded.data(), kBatchSize);
+    ::benchmark::DoNotOptimize(decoded);
+  }
+  state.SetItemsProcessed(state.iterations() * kBatchSize);
+  state.SetBytesProcessed(state.iterations() * kBatchSize * type_length);
+}
+
+BENCHMARK(BM_DictDecodingFLBAArray)->ArgName("type-length")->Arg(8)->Arg(16);
+
 // ----------------------------------------------------------------------
 // Shared benchmarks for decoding using arrow builders
 
