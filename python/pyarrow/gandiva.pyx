@@ -358,7 +358,7 @@ cdef class TreeExprBuilder(_Weakrefable):
         Parameters
         ----------
         name : str
-        children : pyarrow.gandiva.NodeVector
+        children : list[pyarrow.gandiva.Node]
         return_type : DataType
 
         Returns

@@ -43,6 +43,7 @@ from pyarrow.lib import (
 Compression: TypeAlias = Literal[
     "gzip", "bz2", "brotli", "lz4", "lz4_frame", "lz4_raw", "zstd", "snappy"
 ]
+FilterTuple: TypeAlias = tuple[str, str, Any]
 Order: TypeAlias = Literal["ascending", "descending"]
 MapsAsPydicts: TypeAlias = Literal["lossy", "strict"]
 NullEncoding: TypeAlias = Literal["mask", "encode"]
@@ -180,6 +181,10 @@ ArrayConstructorInput: TypeAlias = (
 
 class SupportsArrowSchema(Protocol):
     def __arrow_c_schema__(self) -> Any: ...
+
+# Substrait protobuf message, e.g. from the substrait package
+class SubstraitMessage(Protocol):
+    def SerializeToString(self) -> bytes: ...
 
 # Data types without a class of their own at runtime: their factories, e.g.
 # pyarrow.int32(), return plain DataType instances. These classes only exist

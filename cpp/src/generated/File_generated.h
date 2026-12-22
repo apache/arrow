@@ -8,9 +8,9 @@
 
 // Ensure the included flatbuffers.h is the same version as when this file was
 // generated, otherwise it may not be compatible.
-static_assert(FLATBUFFERS_VERSION_MAJOR == 24 &&
-              FLATBUFFERS_VERSION_MINOR == 3 &&
-              FLATBUFFERS_VERSION_REVISION == 6,
+static_assert(FLATBUFFERS_VERSION_MAJOR == 26 &&
+              FLATBUFFERS_VERSION_MINOR == 12 &&
+              FLATBUFFERS_VERSION_REVISION == 11,
              "Non-compatible flatbuffers version included");
 
 #include "Schema_generated.h"
@@ -33,6 +33,7 @@ FLATBUFFERS_MANUALLY_ALIGNED_STRUCT(8) Block FLATBUFFERS_FINAL_CLASS {
   int64_t bodyLength_;
 
  public:
+  struct Traits;
   Block()
       : offset_(0),
         metaDataLength_(0),
@@ -47,7 +48,7 @@ FLATBUFFERS_MANUALLY_ALIGNED_STRUCT(8) Block FLATBUFFERS_FINAL_CLASS {
         bodyLength_(::flatbuffers::EndianScalar(_bodyLength)) {
     (void)padding0__;
   }
-  /// Index to the start of the RecordBlock (note this is past the Message header)
+  /// Index to the start of the RecordBatch (note this is past the Message header)
   int64_t offset() const {
     return ::flatbuffers::EndianScalar(offset_);
   }
@@ -63,11 +64,16 @@ FLATBUFFERS_MANUALLY_ALIGNED_STRUCT(8) Block FLATBUFFERS_FINAL_CLASS {
 };
 FLATBUFFERS_STRUCT_END(Block, 24);
 
+struct Block::Traits {
+  using type = Block;
+};
+
 /// ----------------------------------------------------------------------
 /// Arrow File metadata
 ///
 struct Footer FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   typedef FooterBuilder Builder;
+  struct Traits;
   enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
     VT_VERSION = 4,
     VT_SCHEMA = 6,
@@ -91,7 +97,8 @@ struct Footer FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   const ::flatbuffers::Vector<::flatbuffers::Offset<org::apache::arrow::flatbuf::KeyValue>> *custom_metadata() const {
     return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<org::apache::arrow::flatbuf::KeyValue>> *>(VT_CUSTOM_METADATA);
   }
-  bool Verify(::flatbuffers::Verifier &verifier) const {
+  template <bool B = false>
+  bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<int16_t>(verifier, VT_VERSION, 2) &&
            VerifyOffset(verifier, VT_SCHEMA) &&
@@ -139,7 +146,7 @@ struct FooterBuilder {
 
 inline ::flatbuffers::Offset<Footer> CreateFooter(
     ::flatbuffers::FlatBufferBuilder &_fbb,
-    org::apache::arrow::flatbuf::MetadataVersion version = org::apache::arrow::flatbuf::MetadataVersion_V1,
+    org::apache::arrow::flatbuf::MetadataVersion version = org::apache::arrow::flatbuf::MetadataVersion::V1,
     ::flatbuffers::Offset<org::apache::arrow::flatbuf::Schema> schema = 0,
     ::flatbuffers::Offset<::flatbuffers::Vector<const org::apache::arrow::flatbuf::Block *>> dictionaries = 0,
     ::flatbuffers::Offset<::flatbuffers::Vector<const org::apache::arrow::flatbuf::Block *>> recordBatches = 0,
@@ -153,9 +160,14 @@ inline ::flatbuffers::Offset<Footer> CreateFooter(
   return builder_.Finish();
 }
 
+struct Footer::Traits {
+  using type = Footer;
+  static auto constexpr Create = CreateFooter;
+};
+
 inline ::flatbuffers::Offset<Footer> CreateFooterDirect(
     ::flatbuffers::FlatBufferBuilder &_fbb,
-    org::apache::arrow::flatbuf::MetadataVersion version = org::apache::arrow::flatbuf::MetadataVersion_V1,
+    org::apache::arrow::flatbuf::MetadataVersion version = org::apache::arrow::flatbuf::MetadataVersion::V1,
     ::flatbuffers::Offset<org::apache::arrow::flatbuf::Schema> schema = 0,
     const std::vector<org::apache::arrow::flatbuf::Block> *dictionaries = nullptr,
     const std::vector<org::apache::arrow::flatbuf::Block> *recordBatches = nullptr,
@@ -180,14 +192,16 @@ inline const org::apache::arrow::flatbuf::Footer *GetSizePrefixedFooter(const vo
   return ::flatbuffers::GetSizePrefixedRoot<org::apache::arrow::flatbuf::Footer>(buf);
 }
 
+template <bool B = false>
 inline bool VerifyFooterBuffer(
-    ::flatbuffers::Verifier &verifier) {
-  return verifier.VerifyBuffer<org::apache::arrow::flatbuf::Footer>(nullptr);
+    ::flatbuffers::VerifierTemplate<B> &verifier) {
+  return verifier.template VerifyBuffer<org::apache::arrow::flatbuf::Footer>(nullptr);
 }
 
+template <bool B = false>
 inline bool VerifySizePrefixedFooterBuffer(
-    ::flatbuffers::Verifier &verifier) {
-  return verifier.VerifySizePrefixedBuffer<org::apache::arrow::flatbuf::Footer>(nullptr);
+    ::flatbuffers::VerifierTemplate<B> &verifier) {
+  return verifier.template VerifySizePrefixedBuffer<org::apache::arrow::flatbuf::Footer>(nullptr);
 }
 
 inline void FinishFooterBuffer(

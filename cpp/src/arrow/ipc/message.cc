@@ -95,7 +95,7 @@ class Message::MessageImpl {
       return Status::Invalid("Old metadata version not supported");
     }
 
-    if (message_->version() > flatbuf::MetadataVersion::MetadataVersion_MAX) {
+    if (message_->version() > flatbuf::MetadataVersion::MAX) {
       return Status::Invalid("Unsupported future MetadataVersion: ",
                              static_cast<int16_t>(message_->version()));
     }
@@ -111,15 +111,15 @@ class Message::MessageImpl {
 
   MessageType type() const {
     switch (message_->header_type()) {
-      case flatbuf::MessageHeader::MessageHeader_Schema:
+      case flatbuf::MessageHeader::Schema:
         return MessageType::SCHEMA;
-      case flatbuf::MessageHeader::MessageHeader_DictionaryBatch:
+      case flatbuf::MessageHeader::DictionaryBatch:
         return MessageType::DICTIONARY_BATCH;
-      case flatbuf::MessageHeader::MessageHeader_RecordBatch:
+      case flatbuf::MessageHeader::RecordBatch:
         return MessageType::RECORD_BATCH;
-      case flatbuf::MessageHeader::MessageHeader_Tensor:
+      case flatbuf::MessageHeader::Tensor:
         return MessageType::TENSOR;
-      case flatbuf::MessageHeader::MessageHeader_SparseTensor:
+      case flatbuf::MessageHeader::SparseTensor:
         return MessageType::SPARSE_TENSOR;
       default:
         return MessageType::NONE;

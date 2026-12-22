@@ -1008,6 +1008,9 @@ Documentation for Apache Parquet GLib.
 %endif
 
 %changelog
+* Tue Dec 15 2026 Raúl Cumplido <raulcd@apache.org> - 27.0.0-1
+- New upstream release.
+
 * Fri Oct 30 2026 Raúl Cumplido <raulcd@apache.org> - 26.0.1-1
 - New upstream release.
 
