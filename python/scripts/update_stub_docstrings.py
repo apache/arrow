@@ -19,6 +19,7 @@
 
 import ast
 from importlib.machinery import PathFinder
+from itertools import pairwise
 from pathlib import Path
 import re
 import sys
@@ -53,6 +54,26 @@ def _strip_signature(obj, doc):
         # Cython spells __float__ as float(self), for example.
         names.add(name.strip("_"))
     return (body or None) if match[1] in names else doc
+
+
+def _add_compute_alias_docstrings(source, quote):
+    # docstring-adder skips functions assigned to names. Compute aliases
+    # share a signature, but each has its own runtime documentation.
+    import pyarrow.compute as pc
+
+    lines = source.split("\n")
+    for stmt, following in pairwise([*ast.parse(source).body, None]):
+        match stmt, following:
+            case _, ast.Expr(value=ast.Constant(value=str())):
+                continue
+            case ast.Assign(
+                targets=[ast.Name(id=name)],
+                value=ast.Call(func=ast.Name(id="_clone_signature")),
+            ), _:
+                func = getattr(pc, name, None)
+                if func is not None and func.__doc__:
+                    lines[stmt.end_lineno - 1] += "\n" + quote(func.__doc__)
+    return "\n".join(lines)
 
 
 def main(import_root, stubs_dir):
@@ -90,6 +111,14 @@ def main(import_root, stubs_dir):
         except SystemExit as exc:
             if exc.code:
                 raise
+
+    compute = Path(stubs_dir) / "compute.pyi"
+    source = compute.read_text(encoding="utf-8")
+    updated = _add_compute_alias_docstrings(
+        source, add_docstrings.triple_quoted_docstring
+    )
+    add_docstrings.check_no_destructive_changes(compute, source, updated)
+    compute.write_text(updated, encoding="utf-8")
 
     tree = ast.parse((Path(stubs_dir) / "lib.pyi").read_text(encoding="utf-8"))
     if not any(

@@ -41,16 +41,21 @@ def _validate_stub_docstrings(filename, source):
                 )
             count += 1
 
-    # Module-level instances must not inherit their class docstrings.
-    for stmt, following in pairwise(tree.body):
-        if (isinstance(stmt, ast.AnnAssign) and isinstance(stmt.annotation, ast.Name)
-                and isinstance(following, ast.Expr)
-                and isinstance(following.value, ast.Constant)
+    # Attribute docstrings are string literals following an assignment.
+    for stmt, following in pairwise([*tree.body, None]):
+        doc = None
+        if (isinstance(following, ast.Expr) and isinstance(following.value, ast.Constant)
                 and isinstance(following.value.value, str)):
             doc = following.value.value.strip()
-            assert doc != "None" and not doc.startswith(f"{stmt.annotation.id}("), (
-                f"Invalid attribute docstring in {filename}:{following.lineno}"
-            )
+        match stmt:
+            case ast.Assign(value=ast.Call(func=ast.Name(id="_clone_signature"))):
+                assert doc and doc != "None", (
+                    f"Missing compute alias docstring in {filename}:{stmt.lineno}"
+                )
+            case ast.AnnAssign(annotation=ast.Name(id=name)) if doc is not None:
+                assert doc != "None" and not doc.startswith(f"{name}("), (
+                    f"Invalid attribute docstring in {filename}:{following.lineno}"
+                )
     return count
 
 

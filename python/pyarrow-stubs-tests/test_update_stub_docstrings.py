@@ -19,10 +19,21 @@ from pathlib import Path
 import runpy
 
 import pyarrow as pa
+import pyarrow.compute as pc
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "update_stub_docstrings.py"
-_strip_signature = runpy.run_path(str(SCRIPT))["_strip_signature"]
+_script = runpy.run_path(str(SCRIPT))
+_strip_signature = _script["_strip_signature"]
+
+
+def test_compute_alias_docstrings() -> None:
+    add_docs = _script["_add_compute_alias_docstrings"]
+    source = "sin = _clone_signature(ln)\ncos = _clone_signature(ln)\n"
+    expected = (f"sin = _clone_signature(ln)\n{pc.sin.__doc__!r}\n"
+                f"cos = _clone_signature(ln)\n{pc.cos.__doc__!r}\n")
+    assert add_docs(source, repr) == expected
+    assert add_docs(expected, repr) == expected
 
 
 def test_cython_constructor_signature() -> None:
