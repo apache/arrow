@@ -1,11 +1,11 @@
 {
   "name": "arrow-glib",
-  "version-string": "26.0.0-SNAPSHOT",
+  "version-string": "28.0.0-SNAPSHOT",
   "$comment:dependencies": "We can enable gobject-introspection again once it's updated",
   "dependencies": [
     "glib",
     "pkgconf"
   ],
   "$comment": "We can update builtin-baseline by 'vcpkg x-update-baseline'",
-  "builtin-baseline": "9b965a116838c6cdcd36bca60d1b81b030c8ab8d"
+  "builtin-baseline": "8235a7aece54307d71f711944d6339dd6dccd50c"
 }

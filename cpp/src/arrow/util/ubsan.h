@@ -22,13 +22,17 @@
 #include <cstring>
 #include <memory>
 #include <type_traits>
+#include <version>
 
-#include "arrow/util/aligned_storage.h"
 #include "arrow/util/macros.h"
 
-namespace arrow {
-namespace util {
+#if __cpp_lib_bit_cast
+#  include <bit>
+#else
+#  include "arrow/util/aligned_storage.h"
+#endif
 
+namespace arrow::util {
 namespace internal {
 
 constexpr uint8_t kNonNullFiller = 0;
@@ -54,46 +58,64 @@ inline T* MakeNonNull(T* maybe_null = NULLPTR) {
 }
 
 template <typename T>
-ARROW_FORCE_INLINE std::enable_if_t<std::is_trivially_copyable_v<T>, T> SafeLoadAs(
-    const uint8_t* unaligned) {
+ARROW_FORCE_INLINE T SafeLoadAs(const uint8_t* unaligned)
+  requires std::is_trivially_copyable_v<T>
+{
+#if __cpp_lib_bit_cast
+  alignas(T) uint8_t raw_data[sizeof(T)];
+  std::memcpy(raw_data, unaligned, sizeof(T));
+  return std::bit_cast<T>(raw_data);
+#else
+  // Compatibility fallback, potentially less optimization-friendly (GH-55763)
   using Type = std::remove_const_t<T>;
   arrow::internal::AlignedStorage<Type> raw_data;
   std::memcpy(raw_data.get(), unaligned, sizeof(T));
   auto data = *raw_data.get();
   raw_data.destroy();
   return data;
+#endif
 }
 
 template <typename T>
-ARROW_FORCE_INLINE std::enable_if_t<std::is_trivially_copyable_v<T>, T> SafeLoad(
-    const T* unaligned) {
+ARROW_FORCE_INLINE T SafeLoad(const T* unaligned)
+  requires std::is_trivially_copyable_v<T>
+{
+#if __cpp_lib_bit_cast
+  alignas(T) uint8_t raw_data[sizeof(T)];
+  std::memcpy(raw_data, static_cast<const void*>(unaligned), sizeof(T));
+  return std::bit_cast<T>(raw_data);
+#else
   using Type = std::remove_const_t<T>;
   arrow::internal::AlignedStorage<Type> raw_data;
   std::memcpy(raw_data.get(), static_cast<const void*>(unaligned), sizeof(T));
   auto data = *raw_data.get();
   raw_data.destroy();
   return data;
+#endif
 }
 
 template <typename U, typename T>
-ARROW_FORCE_INLINE
-    std::enable_if_t<std::is_trivially_copyable_v<T> && std::is_trivially_copyable_v<U> &&
-                         sizeof(T) == sizeof(U),
-                     U>
-    SafeCopy(T value) {
+ARROW_FORCE_INLINE U SafeCopy(T value)
+  requires(std::is_trivially_copyable_v<T> && std::is_trivially_copyable_v<U> &&
+           sizeof(T) == sizeof(U))
+{
   using TypeU = std::remove_const_t<U>;
+#if __cpp_lib_bit_cast
+  return std::bit_cast<TypeU>(value);
+#else
   arrow::internal::AlignedStorage<TypeU> raw_data;
   std::memcpy(raw_data.get(), static_cast<const void*>(&value), sizeof(T));
   auto data = *raw_data.get();
   raw_data.destroy();
   return data;
+#endif
 }
 
 template <typename T>
-ARROW_FORCE_INLINE std::enable_if_t<std::is_trivially_copyable_v<T>, void> SafeStore(
-    void* unaligned, T value) {
+ARROW_FORCE_INLINE void SafeStore(void* unaligned, T value)
+  requires std::is_trivially_copyable_v<T>
+{
   std::memcpy(unaligned, &value, sizeof(T));
 }
 
-}  // namespace util
-}  // namespace arrow
+}  // namespace arrow::util

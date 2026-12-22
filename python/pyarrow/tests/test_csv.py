@@ -236,7 +236,8 @@ def test_parse_options(pickle_module):
                         double_quote=[True, False],
                         newlines_in_values=[False, True],
                         ignore_empty_lines=[True, False],
-                        invalid_row_handler=[None, skip_handler])
+                        invalid_row_handler=[None, skip_handler],
+                        pad_short_rows=[False, True])
 
     check_options_class_pickling(cls, pickler=pickle_module,
                                  delimiter='x',
@@ -245,7 +246,8 @@ def test_parse_options(pickle_module):
                                  double_quote=False,
                                  newlines_in_values=True,
                                  ignore_empty_lines=False,
-                                 invalid_row_handler=skip_handler)
+                                 invalid_row_handler=skip_handler,
+                                 pad_short_rows=True)
 
     cls().validate()
     opts = cls()
@@ -292,10 +294,15 @@ def test_parse_options(pickle_module):
     escape_char='\r',
     newlines_in_values=False,
     ignore_empty_lines=True,
-    invalid_row_handler=None"""
+    invalid_row_handler=None,
+    pad_short_rows=False"""
 
     assert repr(opts) == f"<pyarrow.csv.ParseOptions>({expected_repr_inner})"
     assert str(opts) == f"ParseOptions({expected_repr_inner})"
+
+    # Verify equality differentiation
+    assert ParseOptions() != ParseOptions(pad_short_rows=True)
+    assert ParseOptions() == ParseOptions(pad_short_rows=False)
 
 
 def test_convert_options(pickle_module):
@@ -764,6 +771,20 @@ class BaseTestCSV(abc.ABC):
         assert table.to_pydict() == {
             'a': ["d", "i"],
             'b': ["e", "j"],
+        }
+
+    def test_pad_short_rows(self):
+        rows = b"1,2\n3,4,5,6\n"
+        table = self.read_bytes(
+            rows,
+            read_options=ReadOptions(column_names=["w", "x", "y", "z"]),
+            parse_options=ParseOptions(pad_short_rows=True),
+        )
+        assert table.to_pydict() == {
+            "w": [1, 3],
+            "x": [2, 4],
+            "y": [None, 5],
+            "z": [None, 6],
         }
 
     def test_chunker_out_of_sync(self):
@@ -2202,6 +2223,7 @@ def test_write_csv_decimal(tmpdir, type_factory):
     assert out.column('col').cast(type) == table.column('col')
 
 
+@pytest.mark.threading
 def test_read_csv_gil_deadlock():
     # GH-38676
     # This test depends on several preconditions:

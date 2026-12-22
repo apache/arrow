@@ -165,6 +165,10 @@ arrow_components = {
 
 arrow_util_srcs = [
     'util/align_util.cc',
+    'util/alp/alp_metadata.cc',
+    'util/alp/alp_compression.cc',
+    'util/alp/alp_sampler.cc',
+    'util/alp/alp_codec.cc',
     'util/async_util.cc',
     'util/atfork_internal.cc',
     'util/basic_decimal.cc',
@@ -812,9 +816,11 @@ arrow_tests = {
         'sources': [
             'array/array_test.cc',
             'array/array_binary_test.cc',
+            'array/array_decimal_test.cc',
             'array/array_dict_test.cc',
             'array/array_list_test.cc',
             'array/array_list_view_test.cc',
+            'array/array_primitive_test.cc',
             'array/array_run_end_test.cc',
             'array/array_struct_test.cc',
             'array/array_union_test.cc',

@@ -1019,6 +1019,8 @@ String transforms
 +-------------------------+--------+-----------------------------------------+------------------------+-----------------------------------+-------+
 | utf8_lower              | Unary  | String-like                             | String-like            |                                   | \(9)  |
 +-------------------------+--------+-----------------------------------------+------------------------+-----------------------------------+-------+
+| utf8_normalize          | Unary  | String-like                             | String-like            | :struct:`Utf8NormalizeOptions`    | \(12) |
++-------------------------+--------+-----------------------------------------+------------------------+-----------------------------------+-------+
 | utf8_replace_slice      | Unary  | String-like                             | String-like            | :struct:`ReplaceSliceOptions`     | \(7)  |
 +-------------------------+--------+-----------------------------------------+------------------------+-----------------------------------+-------+
 | utf8_reverse            | Unary  | String-like                             | String-like            |                                   | \(11) |
@@ -1072,6 +1074,9 @@ String transforms
 * \(11) Each UTF8-encoded code unit is written in reverse order to the output.
   If the input is not valid UTF8, then the output is undefined (but the size of output
   buffers will be preserved).
+
+* \(12) Normalize each UTF8-encoded string to the Unicode normalization form
+  as specified in the required :struct:`Utf8NormalizeOptions`.
 
 String padding
 ~~~~~~~~~~~~~~
@@ -1632,7 +1637,7 @@ For timestamps inputs with non-empty timezone, localized timestamp components wi
   used to set the starting day of the week using ISO convention (Monday=1, Sunday=7).
   :member:`DayOfWeekOptions::week_start` parameter is not affected by :member:`DayOfWeekOptions::count_from_zero`.
 
-* \(2) First ISO week has the majority (4 or more) of it's days in January. ISO year
+* \(2) First ISO week has the majority (4 or more) of its days in January. ISO year
   starts with the first ISO week. ISO week starts on Monday.
   See `ISO 8601 week date definition`_ for more details.
 
@@ -1803,18 +1808,27 @@ Statistical functions
 Associative transforms
 ~~~~~~~~~~~~~~~~~~~~~~
 
-+-------------------+-------+-----------------------------------+-------------+-------+
-| Function name     | Arity | Input types                       | Output type | Notes |
-+===================+=======+===================================+=============+=======+
-| dictionary_encode | Unary | Boolean, Null, Numeric,           | Dictionary  | \(1)  |
-|                   |       | Temporal, Binary- and String-like |             |       |
-+-------------------+-------+-----------------------------------+-------------+-------+
-| unique            | Unary | Boolean, Null, Numeric,           | Input type  | \(2)  |
-|                   |       | Temporal, Binary- and String-like |             |       |
-+-------------------+-------+-----------------------------------+-------------+-------+
-| value_counts      | Unary | Boolean, Null, Numeric,           | Input type  | \(3)  |
-|                   |       | Temporal, Binary- and String-like |             |       |
-+-------------------+-------+-----------------------------------+-------------+-------+
++-------------------+-------+--------------------------------------+-----------------------+-----------------------------------+-------+
+| Function name     | Arity | Input types                          | Output type           | Options class                     | Notes |
++===================+=======+======================================+=======================+===================================+=======+
+| dictionary_encode | Unary | Boolean, Null, Numeric,              | Dictionary            | :struct:`DictionaryEncodeOptions` | \(1)  |
+|                   |       | Temporal, Binary- and String-like    |                       |                                   |       |
++-------------------+-------+--------------------------------------+-----------------------+-----------------------------------+-------+
+| dictionary_decode | Unary | Dictionary                           | Dictionary value type |                                   | \(4)  |
++-------------------+-------+--------------------------------------+-----------------------+-----------------------------------+-------+
+| run_end_encode    | Unary | Boolean, Null, Numeric,              | Run-end encoded       | :struct:`RunEndEncodeOptions`     |       |
+|                   |       | Temporal, Binary- and String-like,   |                       |                                   |       |
+|                   |       | FixedSizeList, List, LargeList,      |                       |                                   |       |
+|                   |       | ListView, LargeListView, Map, Struct |                       |                                   |       |
++-------------------+-------+--------------------------------------+-----------------------+-----------------------------------+-------+
+| run_end_decode    | Unary | Run-end encoded                      | Encoded value type    |                                   |       |
++-------------------+-------+--------------------------------------+-----------------------+-----------------------------------+-------+
+| unique            | Unary | Boolean, Null, Numeric,              | Input type            |                                   | \(2)  |
+|                   |       | Temporal, Binary- and String-like    |                       |                                   |       |
++-------------------+-------+--------------------------------------+-----------------------+-----------------------------------+-------+
+| value_counts      | Unary | Boolean, Null, Numeric,              | Input type            |                                   | \(3)  |
+|                   |       | Temporal, Binary- and String-like    |                       |                                   |       |
++-------------------+-------+--------------------------------------+-----------------------+-----------------------------------+-------+
 
 * \(1) Output is ``Dictionary(Int32, input type)``. It is a no-op if input is
   already a Dictionary array.
@@ -1825,6 +1839,9 @@ Associative transforms
 * \(3) Output is a ``{"values": input type, "counts": Int64}`` Struct.
   Each output element corresponds to a unique value in the input, along
   with the number of times this value has appeared.
+
+* \(4) Dictionary-encoded arrays and chunked arrays are decoded to their
+  value type. Non-dictionary inputs are returned unchanged.
 
 Selections
 ~~~~~~~~~~
@@ -1842,7 +1859,7 @@ These functions select and return a subset of their input.
 +---------------------+--------+----------------+--------------+---------------------+-------------------------------------+-------+
 | filter              | Binary | Any            | Boolean      | Input type 1        | :struct:`FilterOptions`             | \(2)  |
 +---------------------+--------+----------------+--------------+---------------------+-------------------------------------+-------+
-| inverse_permutation | Unary  | Signed Integer |              | Signed Integer \(4) | :struct:`InversePermutationOptions` | \(5)  |
+| inverse_permutation | Unary  | Integer        |              | Integer \(4)        | :struct:`InversePermutationOptions` | \(5)  |
 +---------------------+--------+----------------+--------------+---------------------+-------------------------------------+-------+
 | scatter             | Binary | Any            | Integer      | Input type 1        | :struct:`ScatterOptions`            | \(6)  |
 +---------------------+--------+----------------+--------------+---------------------+-------------------------------------+-------+
@@ -1958,6 +1975,8 @@ Structural transforms
 +---------------------+------------+-------------------------------------+------------------+------------------------------+--------+
 | Function name       | Arity      | Input types                         | Output type      | Options class                | Notes  |
 +=====================+============+=====================================+==================+==============================+========+
+| list_contains       | Binary     | List-like (Arg 0), Any (Arg 1)      | Boolean          |                              | \(7)   |
++---------------------+------------+-------------------------------------+------------------+------------------------------+--------+
 | list_element        | Binary     | List-like (Arg 0), Integral (Arg 1) | List value type  |                              | \(1)   |
 +---------------------+------------+-------------------------------------+------------------+------------------------------+--------+
 | list_flatten        | Unary      | List-like                           | List value type  |                              | \(2)   |
@@ -2015,6 +2034,14 @@ Structural transforms
     at an index *n* if and only if the child array ``a`` is valid at
     index *n* and the type code at index *n* is 2.
   * The indices ``2`` and ``7`` are invalid.
+
+* \(7) Output is true for each list containing a value equal to the second
+  argument. If the second argument is an array, each list is searched for the
+  value at the same index, and a scalar list is searched for each value: the
+  list ``[1, 2]`` and the array ``[2, 3]`` give ``[true, false]``. Unlike
+  ``equal``, a null second argument matches null list values and a NaN second
+  argument matches NaN list values; otherwise null list values never match.
+  Null lists emit a null in the output.
 
 .. _cpp-compute-vector-replace-functions:
 

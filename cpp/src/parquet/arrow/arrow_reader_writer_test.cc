@@ -24,8 +24,10 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <set>
 #include <sstream>
 #include <type_traits>
@@ -2843,6 +2845,233 @@ TEST(TestArrowReadWrite, GetRecordBatchReaderNoColumns) {
   ASSERT_EQ(actual_batch->num_rows(), num_rows);
 }
 
+// GH-39808: bytes cached by PreBuffer() for a decoded row group must be
+// releasable, else Dataset.to_batches accumulates memory over the reader's life.
+TEST(TestArrowReadWrite, EvictPreBufferedDataBefore) {
+  ArrowReaderProperties properties = default_arrow_reader_properties();
+  // Control pre-buffering explicitly so row-group reads preserve the cache.
+  properties.set_pre_buffer(false);
+  const int num_rows = 1024;
+  const int row_group_size = 256;
+  const int num_columns = 3;
+  const std::vector<int> row_groups = {0, 1, 2, 3};
+  const std::vector<int> column_indices = {0, 1, 2};
+
+  std::shared_ptr<Table> table;
+  ASSERT_NO_FATAL_FAILURE(MakeDoubleTable(num_columns, num_rows, 1, &table));
+
+  std::shared_ptr<Buffer> buffer;
+  ASSERT_NO_FATAL_FAILURE(WriteTableToBuffer(table, row_group_size,
+                                             default_arrow_writer_properties(), &buffer));
+
+  std::unique_ptr<FileReader> reader;
+  FileReaderBuilder builder;
+  ASSERT_OK(builder.Open(std::make_shared<BufferReader>(buffer)));
+  ASSERT_OK(builder.properties(properties)->Build(&reader));
+  ASSERT_EQ(reader->num_row_groups(), static_cast<int>(row_groups.size()));
+
+  auto options = ::arrow::io::CacheOptions::LazyDefaults();
+  options.hole_size_limit = 0;
+  options.range_size_limit = 1;
+  reader->parquet_reader()->PreBuffer(row_groups, column_indices,
+                                      ::arrow::io::IOContext(), options);
+  ASSERT_OK(reader->parquet_reader()->WhenBuffered(row_groups, column_indices).status());
+
+  std::shared_ptr<Table> rg_table;
+  ASSERT_OK(reader->ReadRowGroup(/*i=*/0, column_indices, &rg_table));
+  AssertTablesEqual(*table->Slice(0, row_group_size), *rg_table,
+                    /*same_chunk_layout=*/false);
+  ASSERT_OK(reader->parquet_reader()->WhenBuffered(row_groups, column_indices).status());
+
+  const int64_t rg1_min =
+      reader->parquet_reader()->metadata()->RowGroup(1)->file_offset();
+
+  reader->parquet_reader()->EvictPreBufferedDataBefore(rg1_min);
+  ASSERT_RAISES(Invalid,
+                reader->parquet_reader()->WhenBuffered({0}, column_indices).status());
+  ASSERT_OK(reader->parquet_reader()->WhenBuffered({1, 2, 3}, column_indices).status());
+  ASSERT_OK(reader->ReadRowGroup(/*i=*/1, column_indices, &rg_table));
+  AssertTablesEqual(*table->Slice(row_group_size, row_group_size), *rg_table,
+                    /*same_chunk_layout=*/false);
+
+  reader->parquet_reader()->EvictPreBufferedDataBefore(
+      std::numeric_limits<int64_t>::max());
+  ASSERT_RAISES(Invalid,
+                reader->parquet_reader()->WhenBuffered({1}, column_indices).status());
+  std::shared_ptr<ChunkedArray> reread_column;
+  ASSERT_OK(reader->RowGroup(1)->Column(0)->Read(&reread_column));
+  ::arrow::AssertChunkedEquivalent(
+      *table->column(0)->Slice(row_group_size, row_group_size), *reread_column);
+
+  // Re-evicting the same window frees nothing more.
+  reader->parquet_reader()->EvictPreBufferedDataBefore(rg1_min);
+
+  // A reader that never called PreBuffer is a no-op.
+  std::unique_ptr<FileReader> no_prebuffer_reader;
+  FileReaderBuilder no_prebuffer_builder;
+  ASSERT_OK(no_prebuffer_builder.Open(std::make_shared<BufferReader>(buffer)));
+  ASSERT_OK(no_prebuffer_builder.Build(&no_prebuffer_reader));
+  no_prebuffer_reader->parquet_reader()->EvictPreBufferedDataBefore(rg1_min);
+}
+
+// GH-39808: with coalescing a single cache entry can span adjacent row groups.
+// Offset-based eviction frees such an entry once end_offset passes its end.
+TEST(TestArrowReadWrite, EvictPreBufferedDataBeforeReleasesCrossRowGroupEntry) {
+  ArrowReaderProperties properties = default_arrow_reader_properties();
+  properties.set_pre_buffer(true);
+  const int num_rows = 1024;
+  const int row_group_size = 256;  // 4 row groups
+  const int num_columns = 2;
+  const std::vector<int> row_groups = {0, 1, 2, 3};
+  const std::vector<int> column_indices = {0, 1};
+
+  std::shared_ptr<Table> table;
+  ASSERT_NO_FATAL_FAILURE(MakeDoubleTable(num_columns, num_rows, 1, &table));
+
+  std::shared_ptr<Buffer> buffer;
+  ASSERT_NO_FATAL_FAILURE(WriteTableToBuffer(table, row_group_size,
+                                             default_arrow_writer_properties(), &buffer));
+
+  std::unique_ptr<FileReader> reader;
+  FileReaderBuilder builder;
+  ASSERT_OK(builder.Open(std::make_shared<BufferReader>(buffer)));
+  ASSERT_OK(builder.properties(properties)->Build(&reader));
+
+  // Huge limits coalesce every column chunk of every row group into ONE entry
+  // spanning all row-group boundaries.
+  ::arrow::io::CacheOptions options = ::arrow::io::CacheOptions::LazyDefaults();
+  options.hole_size_limit = static_cast<int64_t>(buffer->size());
+  options.range_size_limit = static_cast<int64_t>(buffer->size()) + 1;
+  reader->parquet_reader()->PreBuffer(row_groups, column_indices,
+                                      ::arrow::io::IOContext(), options);
+  ASSERT_OK(reader->parquet_reader()->WhenBuffered(row_groups, column_indices).status());
+
+  // Any offset short of the spanning entry's end frees nothing.
+  ASSERT_OK_AND_ASSIGN(auto rg3_ranges,
+                       reader->parquet_reader()->GetReadRanges({3}, column_indices));
+  int64_t rg3_min = std::numeric_limits<int64_t>::max();
+  for (const auto& r : rg3_ranges) rg3_min = std::min(rg3_min, r.offset);
+  reader->parquet_reader()->EvictPreBufferedDataBefore(rg3_min);
+  ASSERT_OK(reader->parquet_reader()->WhenBuffered(row_groups, column_indices).status());
+
+  // An offset past the whole file frees the spanning entry.
+  reader->parquet_reader()->EvictPreBufferedDataBefore(
+      static_cast<int64_t>(buffer->size()));
+  ASSERT_RAISES(
+      Invalid,
+      reader->parquet_reader()->WhenBuffered(row_groups, column_indices).status());
+}
+
+TEST(TestArrowReadWrite, GetRecordBatchGeneratorReleasesPreBufferedRowGroups) {
+  ArrowReaderProperties properties = default_arrow_reader_properties();
+  properties.set_pre_buffer(true);
+  properties.set_batch_size(256);
+
+  const int num_rows = 1024;
+  const int row_group_size = 256;
+  const int num_columns = 2;
+
+  std::shared_ptr<Table> table;
+  ASSERT_NO_FATAL_FAILURE(MakeDoubleTable(num_columns, num_rows, 1, &table));
+
+  std::shared_ptr<Buffer> buffer;
+  ASSERT_NO_FATAL_FAILURE(WriteTableToBuffer(table, row_group_size,
+                                             default_arrow_writer_properties(), &buffer));
+
+  // General FileReaders retain their cache because callers may create another
+  // generator for the same row group.
+  ASSERT_FALSE(properties.auto_evict_read_cache());
+  std::shared_ptr<FileReader> retaining_reader;
+  {
+    std::unique_ptr<FileReader> unique_reader;
+    FileReaderBuilder builder;
+    ASSERT_OK(builder.Open(std::make_shared<BufferReader>(buffer)));
+    ASSERT_OK(builder.properties(properties)->Build(&unique_reader));
+    retaining_reader = std::move(unique_reader);
+  }
+  ASSERT_OK_AND_ASSIGN(
+      auto retaining_generator,
+      retaining_reader->GetRecordBatchGenerator(retaining_reader, {0}, {0}));
+  auto retained_fut = retaining_generator();
+  ASSERT_OK_AND_ASSIGN(auto retained_batch, retained_fut.result());
+  ASSERT_NE(retained_batch, nullptr);
+  auto retained_end_fut = retaining_generator();
+  ASSERT_OK_AND_ASSIGN(auto retained_end, retained_end_fut.result());
+  ASSERT_EQ(retained_end, nullptr);
+  ASSERT_OK(retaining_reader->parquet_reader()->WhenBuffered({0}, {0}).status());
+
+  properties.set_auto_evict_read_cache(true);
+  properties.set_batch_size(row_group_size / 2);
+  auto options = ::arrow::io::CacheOptions::Defaults();
+  options.hole_size_limit = 0;
+  options.range_size_limit = 1;
+  properties.set_cache_options(options);
+
+  struct EvictionCase {
+    std::vector<int> row_groups;
+    int64_t rows_to_readahead;
+    // After each delivered row group, the first row group that is still cached.
+    std::vector<int> first_cached;
+  };
+  const std::vector<EvictionCase> cases = {
+      {{0, 1, 2, 3}, 2 * row_group_size, {1, 2, 3, 4}},
+      // Row group 1 is read last, so it must outlive row groups 0 and 3.
+      {{2, 0, 3, 1}, 0, {0, 1, 1, 4}},
+  };
+  for (const auto& [row_groups, rows_to_readahead, first_cached] : cases) {
+    ARROW_SCOPED_TRACE("row_groups = ", ::testing::PrintToString(row_groups));
+    std::shared_ptr<FileReader> reader;
+    {
+      std::unique_ptr<FileReader> unique_reader;
+      FileReaderBuilder builder;
+      ASSERT_OK(builder.Open(std::make_shared<BufferReader>(buffer)));
+      ASSERT_OK(builder.properties(properties)->Build(&unique_reader));
+      reader = std::move(unique_reader);
+    }
+    ASSERT_EQ(reader->num_row_groups(), num_rows / row_group_size);
+
+    ASSERT_OK_AND_ASSIGN(
+        auto batch_generator,
+        reader->GetRecordBatchGenerator(reader, row_groups, {0, 1},
+                                        /*cpu_executor=*/nullptr, rows_to_readahead));
+    std::vector<std::shared_ptr<::arrow::RecordBatch>> batches;
+    for (int i = 0; i < 2 * reader->num_row_groups(); ++i) {
+      auto fut = batch_generator();
+      ASSERT_OK_AND_ASSIGN(auto batch, fut.result());
+      ASSERT_NE(batch, nullptr);
+      ASSERT_EQ(batch->num_rows(), row_group_size / 2);
+      batches.push_back(std::move(batch));
+      // Inspect before the queued batch can advance to the next row group.
+      if (i % 2 == 0) {
+        for (int row_group = 0; row_group < reader->num_row_groups(); ++row_group) {
+          for (int column : {0, 1}) {
+            auto status =
+                reader->parquet_reader()->WhenBuffered({row_group}, {column}).status();
+            if (row_group < first_cached[i / 2]) {
+              ASSERT_RAISES(Invalid, status);
+            } else {
+              ASSERT_OK(status);
+            }
+          }
+        }
+      }
+    }
+    // Generator is drained.
+    auto fut_end = batch_generator();
+    ASSERT_OK_AND_ASSIGN(auto end_batch, fut_end.result());
+    ASSERT_EQ(end_batch, nullptr);
+
+    std::vector<std::shared_ptr<Table>> expected_tables;
+    for (int row_group : row_groups) {
+      expected_tables.push_back(table->Slice(row_group * row_group_size, row_group_size));
+    }
+    ASSERT_OK_AND_ASSIGN(auto expected, ::arrow::ConcatenateTables(expected_tables));
+    ASSERT_OK_AND_ASSIGN(
+        auto actual, ::arrow::Table::FromRecordBatches(batches[0]->schema(), batches));
+    AssertTablesEqual(*expected, *actual, /*same_chunk_layout=*/false);
+  }
+}
+
 TEST(TestArrowReadWrite, GetRecordBatchGenerator) {
   ArrowReaderProperties properties = default_arrow_reader_properties();
   const int num_rows = 1024;
@@ -2987,6 +3216,28 @@ TEST(TestArrowReadWrite, ReadCoalescedColumnSubset) {
     auto expected = Table::Make(ex_schema, ex_columns);
     ASSERT_NO_FATAL_FAILURE(::arrow::AssertTablesEqual(*expected, *result));
   }
+}
+
+TEST(TestArrowReadWrite, CloseReleasesPreBufferedData) {
+  std::shared_ptr<Table> table;
+  ASSERT_NO_FATAL_FAILURE(MakeDoubleTable(1, 100, 1, &table));
+  std::shared_ptr<Buffer> buffer;
+  ASSERT_NO_FATAL_FAILURE(
+      WriteTableToBuffer(table, 100, default_arrow_writer_properties(), &buffer));
+
+  FileReaderBuilder builder;
+  ASSERT_OK(builder.Open(std::make_shared<BufferReader>(buffer)));
+  ArrowReaderProperties properties;
+  properties.set_pre_buffer(true);
+  std::unique_ptr<FileReader> reader;
+  ASSERT_OK(builder.properties(properties)->Build(&reader));
+  const auto use_count = buffer.use_count();
+
+  // Pre-buffered data refers to the buffer because BufferReader is zero-copy.
+  ASSERT_OK(reader->ReadTable());
+  ASSERT_GT(buffer.use_count(), use_count);
+  reader->parquet_reader()->Close();
+  ASSERT_EQ(use_count, buffer.use_count());
 }
 
 TEST(TestArrowReadWrite, ListLargeRecords) {
@@ -3144,6 +3395,136 @@ TEST(TestArrowReadWrite, ManySmallLists) {
                        default_arrow_writer_properties());
 }
 
+static void AssertNoEmptyDataPages(const std::shared_ptr<Buffer>& buffer) {
+  auto file_reader = ParquetFileReader::Open(std::make_shared<BufferReader>(buffer),
+                                             default_reader_properties());
+  for (int rg = 0; rg < file_reader->metadata()->num_row_groups(); ++rg) {
+    auto row_group = file_reader->RowGroup(rg);
+    for (int col = 0; col < row_group->metadata()->num_columns(); ++col) {
+      auto page_reader = row_group->GetColumnPageReader(col);
+      while (auto page = page_reader->NextPage()) {
+        if (page->type() == PageType::DATA_PAGE ||
+            page->type() == PageType::DATA_PAGE_V2) {
+          auto data_page = std::static_pointer_cast<DataPage>(page);
+          EXPECT_GT(data_page->num_values(), 0);
+        }
+      }
+    }
+  }
+}
+
+TEST(TestArrowReadWrite, WriterDoesNotEmitEmptyDataPages) {
+  // GH-54533: Ensure writer never emits data pages with zero values when writing
+  // repeated types with small data page sizes.
+  auto list_type = ::arrow::list(::arrow::boolean());
+  auto array = ArrayFromJSON(list_type, "[[true]]");
+  auto field = ::arrow::field("c0", list_type);
+  auto schema = ::arrow::schema({field});
+  auto table = Table::Make(schema, {std::make_shared<ChunkedArray>(array)});
+
+  auto writer_props = WriterProperties::Builder()
+                          .data_pagesize(64)
+                          ->data_page_version(ParquetDataPageVersion::V2)
+                          ->build();
+
+  auto sink = CreateOutputStream();
+  ASSERT_OK_NO_THROW(WriteTable(*table, ::arrow::default_memory_pool(), sink,
+                                table->num_rows(), writer_props,
+                                default_arrow_writer_properties()));
+  ASSERT_OK_AND_ASSIGN(auto buffer, sink->Finish());
+
+  AssertNoEmptyDataPages(buffer);
+}
+
+TEST(TestArrowReadWrite, SingleRowRepeatedSmallPageSize) {
+  // GH-54533: When writing a repeated column with a single row / small page size,
+  // the writer must not emit an empty leading data page, and the reader must
+  // handle data pages without prematurely terminating the column chunk.
+  auto list_type = ::arrow::list(::arrow::boolean());
+  auto array = ArrayFromJSON(list_type, "[[true]]");
+  auto field = ::arrow::field("c0", list_type);
+  auto schema = ::arrow::schema({field});
+  auto table = Table::Make(schema, {std::make_shared<ChunkedArray>(array)});
+
+  auto writer_props = WriterProperties::Builder()
+                          .data_pagesize(64)
+                          ->data_page_version(ParquetDataPageVersion::V2)
+                          ->build();
+  CheckConfiguredRoundtrip(table, table, writer_props);
+}
+
+TEST(TestArrowReadWrite, LastRowGroupSingleRowRepeatedSmallPageSize) {
+  // GH-54533: Last row group holding a single repeated record.
+  auto list_type = ::arrow::list(::arrow::boolean());
+  auto array = ArrayFromJSON(list_type, "[[true], [false], [true]]");
+  auto field = ::arrow::field("c0", list_type);
+  auto schema = ::arrow::schema({field});
+  auto table = Table::Make(schema, {std::make_shared<ChunkedArray>(array)});
+
+  auto writer_props = WriterProperties::Builder()
+                          .data_pagesize(64)
+                          ->data_page_version(ParquetDataPageVersion::V2)
+                          ->build();
+  std::shared_ptr<Table> actual_table;
+  DoRoundtrip(table, /*row_group_size=*/2, &actual_table, writer_props);
+  ::arrow::AssertTablesEqual(*table, *actual_table);
+}
+
+TEST(TestArrowReadWrite, ListDictionarySmallPageSize) {
+  // GH-54533: Dictionary encoding with very small data page size.
+  auto list_type = ::arrow::list(::arrow::int32());
+  auto array = ArrayFromJSON(list_type, "[[1], [2], [3]]");
+  auto field = ::arrow::field("c0", list_type);
+  auto schema = ::arrow::schema({field});
+  auto table = Table::Make(schema, {std::make_shared<ChunkedArray>(array)});
+
+  auto writer_props = WriterProperties::Builder().data_pagesize(4)->build();
+  std::shared_ptr<Table> actual_table;
+  DoRoundtrip(table, /*row_group_size=*/2, &actual_table, writer_props);
+  ::arrow::AssertTablesEqual(*table, *actual_table);
+}
+
+TEST(TestArrowReadWrite, MultiColumnRepeatedSmallPageSize) {
+  // GH-54533: Two columns where one is repeated and page size is small.
+  auto list_type = ::arrow::list(::arrow::boolean());
+  auto f0 = ::arrow::field("id", ::arrow::int64());
+  auto f1 = ::arrow::field("c0", list_type);
+  auto schema = ::arrow::schema({f0, f1});
+
+  auto a0 = ArrayFromJSON(::arrow::int64(), "[1]");
+  auto a1 = ArrayFromJSON(list_type, "[[true]]");
+  auto table = Table::Make(
+      schema, {std::make_shared<ChunkedArray>(a0), std::make_shared<ChunkedArray>(a1)});
+
+  auto writer_props = WriterProperties::Builder()
+                          .data_pagesize(64)
+                          ->data_page_version(ParquetDataPageVersion::V2)
+                          ->build();
+  CheckConfiguredRoundtrip(table, table, writer_props);
+}
+
+TEST(TestArrowReadWrite, ReadEmptyDataPages) {
+  // GH-54533: Data pages without values (num_values == 0) must be skipped rather
+  // than terminating the column chunk; both V1 and V2 fixtures start with an
+  // empty page and include another in the middle.
+  auto schema =
+      ::arrow::schema({::arrow::field("int64", ::arrow::int64(), /*nullable=*/false)});
+  auto array = ArrayFromJSON(::arrow::int64(), "[1, 2, 3]");
+  auto expected = Table::Make(schema, {std::make_shared<ChunkedArray>(array)});
+
+  for (const char* filename :
+       {"empty_data_pages_v1.parquet", "empty_data_pages_v2.parquet"}) {
+    ARROW_SCOPED_TRACE("filename = ", filename);
+    ASSERT_OK_AND_ASSIGN(auto reader,
+                         FileReader::Make(::arrow::default_memory_pool(),
+                                          ParquetFileReader::OpenFile(
+                                              test::get_data_file(filename), false)));
+    ASSERT_OK_AND_ASSIGN(auto actual, reader->ReadTable());
+    ASSERT_OK(actual->ValidateFull());
+    ::arrow::AssertTablesEqual(*expected, *actual, /*same_chunk_layout=*/false);
+  }
+}
+
 TEST(TestArrowReadWrite, TableWithDuplicateColumns) {
   // See ARROW-1974
   using ::arrow::ArrayFromVector;
@@ -3260,6 +3641,47 @@ TEST(ArrowReadWrite, NestedRequiredField) {
   CheckSimpleRoundtrip(::arrow::Table::Make(::arrow::schema({struct_field}),
                                             {::arrow::MakeArray(struct_data)}),
                        /*row_group_size=*/8);
+}
+
+TEST(ArrowReadWrite, NestedRequiredFieldWithMaskedNulls) {
+  // A required child null is valid when its parent is null.
+  // Reuse the child's bitmap to construct this case explicitly.
+  auto type =
+      ::arrow::struct_({::arrow::field("inner", ::arrow::int32(), /*nullable=*/false)});
+  auto inner = ::arrow::ArrayFromJSON(::arrow::int32(), "[42, 42, null, 42]");
+  ASSERT_OK_AND_ASSIGN(auto array, ::arrow::StructArray::Make({inner}, type->fields(),
+                                                              inner->null_bitmap()));
+  ASSERT_EQ(array->null_count(), 1);
+  ASSERT_EQ(array->field(0)->null_count(), 1);
+
+  auto table = ::arrow::Table::Make(
+      ::arrow::schema({::arrow::field("outer", type, /*nullable=*/true)}), {array});
+  ASSERT_OK(table->ValidateFull());
+  CheckSimpleRoundtrip(table, /*row_group_size=*/4);
+
+  // Also test masked child nulls after null/empty lists in the same row group.
+  // Null/empty lists add definition levels without corresponding child values.
+  auto offsets = ::arrow::ArrayFromJSON(::arrow::int32(), "[null, 0, 0, 4]");
+  ASSERT_OK_AND_ASSIGN(auto list_array, ::arrow::ListArray::FromArrays(*offsets, *array));
+  auto list_type = list_array->type();
+  auto list_table = ::arrow::Table::Make(
+      ::arrow::schema({::arrow::field("outer", std::move(list_type))}),
+      {std::move(list_array)});
+  ASSERT_OK(list_table->ValidateFull());
+  CheckSimpleRoundtrip(list_table, /*row_group_size=*/3);
+
+  // Exposing the same child null under a valid parent must fail.
+  ASSERT_OK_AND_ASSIGN(auto unmasked,
+                       ::arrow::StructArray::Make({std::move(inner)}, type->fields()));
+  auto invalid_table = ::arrow::Table::Make(table->schema(), {std::move(unmasked)});
+  // Test partially null and all-null child arrays.
+  for (const auto& invalid_slice : {invalid_table, invalid_table->Slice(2, 1)}) {
+    ARROW_SCOPED_TRACE("num_rows = ", invalid_slice->num_rows());
+    auto sink = CreateOutputStream();
+    EXPECT_RAISES_WITH_MESSAGE_THAT(
+        Invalid, ::testing::HasSubstr("is declared non-nullable but contains nulls"),
+        WriteTable(*invalid_slice, ::arrow::default_memory_pool(), sink));
+  }
 }
 
 TEST(ArrowReadWrite, Decimal) {
@@ -3410,6 +3832,49 @@ TEST(ArrowReadWrite, ListWithNoValues) {
   auto table = ::arrow::Table::Make(::arrow::schema({field("root", type)}), {array});
   auto props_store_schema = ArrowWriterProperties::Builder().store_schema()->build();
   CheckSimpleRoundtrip(table, 2, props_store_schema);
+}
+
+TEST(ArrowReadWrite, NestedDictionaryMultipleRowGroups) {
+  // GH-45087: reading several row groups at once yields one chunk per row group
+  // for a nested dictionary leaf, and the chunks have different dictionaries.
+  using ::arrow::field;
+
+  auto dict_type = ::arrow::dictionary(::arrow::int32(), ::arrow::utf8());
+  for (const auto& type : {list(dict_type), ::arrow::large_list(dict_type)}) {
+    ARROW_SCOPED_TRACE("type = ", type->ToString());
+    auto array =
+        ::arrow::ArrayFromJSON(type, R"([["a"], ["b", "a"], ["c", "a"], ["b"]])");
+    auto table = ::arrow::Table::Make(::arrow::schema({field("root", type)}), {array});
+    auto props_store_schema = ArrowWriterProperties::Builder().store_schema()->build();
+    CheckSimpleRoundtrip(table, /*row_group_size=*/2, props_store_schema);
+  }
+}
+
+TEST(ArrowReadWrite, NestedDictionaryDifferentDictionariesPerRowGroup) {
+  using ::arrow::field;
+
+  auto type = list(::arrow::dictionary(::arrow::int32(), ::arrow::utf8()));
+  // One input chunk per row group, each with its own dictionary.
+  auto chunk1 = ::arrow::ArrayFromJSON(type, R"([["a"], ["b", "a"]])");
+  auto chunk2 = ::arrow::ArrayFromJSON(type, R"([["c", "a"], ["b"]])");
+  auto schema = ::arrow::schema({field("root", type)});
+  auto input = Table::Make(
+      schema, {std::make_shared<::arrow::ChunkedArray>(ArrayVector{chunk1, chunk2})});
+
+  auto props_store_schema = ArrowWriterProperties::Builder().store_schema()->build();
+  std::shared_ptr<Table> result;
+  ASSERT_NO_FATAL_FAILURE(DoSimpleRoundtrip(input, /*use_threads=*/false,
+                                            /*row_group_size=*/2, {}, &result,
+                                            props_store_schema));
+  ASSERT_OK(result->ValidateFull());
+  ::arrow::AssertSchemaEqual(*schema, *result->schema(), /*check_metadata=*/false);
+
+  // Compare the decoded strings, so the order of the merged dictionary does not matter.
+  auto expected = ::arrow::ChunkedArrayFromJSON(
+      list(::arrow::utf8()), {R"([["a"], ["b", "a"], ["c", "a"], ["b"]])"});
+  ASSERT_OK_AND_ASSIGN(auto decoded,
+                       ::arrow::compute::Cast(result->column(0), list(::arrow::utf8())));
+  ::arrow::AssertChunkedEqual(*expected, *decoded.chunked_array());
 }
 
 TEST(ArrowReadWrite, Map) {
@@ -3843,6 +4308,10 @@ TEST(TestArrowWrite, InvalidSchema) {
   CheckWritingNonNullableColumnWithNulls(
       ::arrow::field("a", ::arrow::utf8(), /*nullable=*/false),
       R"([{"a": "foo"}, {"a": null}])");
+  CheckWritingNonNullableColumnWithNulls(
+      ::arrow::field("a", ::arrow::list(::arrow::field("item", ::arrow::int32(),
+                                                       /*nullable=*/false))),
+      R"([{"a": null}, {"a": []}, {"a": [42, null]}])");
 }
 
 void DoNestedValidate(const std::shared_ptr<::arrow::DataType>& inner_type,
@@ -4603,8 +5072,7 @@ TEST(TestArrowReaderAdHoc, OldDataPageV2) {
     GTEST_SKIP() << "ARROW_TEST_DATA not set.";
   }
   std::stringstream ss;
-  ss << c_root << "/"
-     << "parquet/ARROW-17100.parquet";
+  ss << c_root << "/" << "parquet/ARROW-17100.parquet";
   std::string path = ss.str();
   TryReadDataFile(path);
 }
@@ -5135,6 +5603,130 @@ TEST_P(TestArrowWriteDictionary, StatisticsUnifiedDictionary) {
     EXPECT_EQ("c", stats.max());
   }
   ASSERT_EQ(rg1_page_reader->NextPage(), nullptr);
+}
+
+TEST_P(TestArrowWriteDictionary, StatisticsWithNullsMatchingDictLength) {
+  // Check that dict-encoded inputs produce correct statistics (GH-55272)
+  auto dict_type = ::arrow::dictionary(::arrow::int32(), ::arrow::utf8());
+  auto schema = ::arrow::schema({::arrow::field("values", dict_type)});
+
+  struct DictionaryCase {
+    std::string dictionary_json;
+    std::string indices_json;
+    int expected_null_count;
+    std::string expected_min;
+    std::string expected_max;
+  };
+  const auto dict_cases = std::vector<DictionaryCase>{
+      {R"(["a", "b"])", R"([0, 0])", 0, "a", "a"},
+      {R"(["a", "b"])", R"([0, null, 0])", 1, "a", "a"},
+      {R"(["a", "b"])", R"([1, 0])", 0, "a", "b"},
+      {R"(["a", "b"])", R"([1, null, 0])", 1, "a", "b"},
+  };
+
+  for (const auto& dict_case : dict_cases) {
+    auto dictionary = ArrayFromJSON(::arrow::utf8(), dict_case.dictionary_json);
+    auto indices = ArrayFromJSON(::arrow::int32(), dict_case.indices_json);
+    ASSERT_OK_AND_ASSIGN(auto dict_array, ::arrow::DictionaryArray::FromArrays(
+                                              dict_type, indices, dictionary));
+    auto table = ::arrow::Table::Make(schema, {dict_array});
+
+    std::shared_ptr<::arrow::ResizableBuffer> serialized_data = AllocateBuffer();
+    auto out_stream = std::make_shared<::arrow::io::BufferOutputStream>(serialized_data);
+
+    std::shared_ptr<WriterProperties> writer_properties =
+        WriterProperties::Builder()
+            .data_page_version(this->GetParquetDataPageVersion())
+            ->build();
+    std::unique_ptr<FileWriter> writer;
+    ASSERT_OK_AND_ASSIGN(
+        writer, FileWriter::Open(*schema, ::arrow::default_memory_pool(), out_stream,
+                                 writer_properties, default_arrow_writer_properties()));
+    ASSERT_OK(writer->WriteTable(*table, std::numeric_limits<int64_t>::max()));
+    ASSERT_OK(writer->Close());
+    ASSERT_OK(out_stream->Close());
+
+    auto buffer_reader = std::make_shared<::arrow::io::BufferReader>(serialized_data);
+    std::unique_ptr<ParquetFileReader> parquet_reader =
+        ParquetFileReader::Open(std::move(buffer_reader));
+
+    std::shared_ptr<FileMetaData> metadata = parquet_reader->metadata();
+    ASSERT_EQ(metadata->num_row_groups(), 1);
+    auto stats = metadata->RowGroup(0)->ColumnChunk(0)->statistics();
+    ASSERT_NE(stats, nullptr);
+    EXPECT_EQ(stats->num_values(), 2);
+    EXPECT_EQ(stats->null_count(), dict_case.expected_null_count);
+    EXPECT_EQ(stats->EncodeMin(), dict_case.expected_min);
+    EXPECT_EQ(stats->EncodeMax(), dict_case.expected_max);
+  }
+}
+
+TEST_P(TestArrowWriteDictionary, NestedDictionaryParentNullStatistics) {
+  // Ensure statistics accurately reflect parent nulls for nested dictionary columns.
+  auto dict_type = ::arrow::dictionary(::arrow::int32(), ::arrow::utf8());
+  auto inner_field = ::arrow::field("inner", dict_type, /*nullable=*/false);
+  auto struct_type = ::arrow::struct_({inner_field});
+  auto schema = ::arrow::schema({::arrow::field("root", struct_type, /*nullable=*/true)});
+
+  auto dictionary = ArrayFromJSON(::arrow::utf8(), R"(["a", "b"])");
+  auto indices = ArrayFromJSON(::arrow::int32(), R"([0, 0, 1])");
+  ASSERT_OK_AND_ASSIGN(auto inner_dict, ::arrow::DictionaryArray::FromArrays(
+                                            dict_type, indices, dictionary));
+
+  // Parent struct validity bitmap: [valid, null, valid]
+  ::arrow::TypedBufferBuilder<bool> bitmap_builder;
+  ASSERT_OK(bitmap_builder.Append(true));
+  ASSERT_OK(bitmap_builder.Append(false));
+  ASSERT_OK(bitmap_builder.Append(true));
+  ASSERT_OK_AND_ASSIGN(auto null_bitmap, bitmap_builder.Finish());
+
+  ASSERT_OK_AND_ASSIGN(auto struct_array, ::arrow::StructArray::Make(
+                                              {inner_dict}, {inner_field}, null_bitmap));
+  auto table = ::arrow::Table::Make(schema, {struct_array});
+
+  std::shared_ptr<::arrow::ResizableBuffer> serialized_data = AllocateBuffer();
+  auto out_stream = std::make_shared<::arrow::io::BufferOutputStream>(serialized_data);
+
+  std::shared_ptr<WriterProperties> writer_properties =
+      WriterProperties::Builder()
+          .data_page_version(this->GetParquetDataPageVersion())
+          ->build();
+  std::unique_ptr<FileWriter> writer;
+  ASSERT_OK_AND_ASSIGN(
+      writer, FileWriter::Open(*schema, ::arrow::default_memory_pool(), out_stream,
+                               writer_properties, default_arrow_writer_properties()));
+  ASSERT_OK(writer->WriteTable(*table, std::numeric_limits<int64_t>::max()));
+  ASSERT_OK(writer->Close());
+  ASSERT_OK(out_stream->Close());
+
+  auto buffer_reader = std::make_shared<::arrow::io::BufferReader>(serialized_data);
+  std::unique_ptr<ParquetFileReader> parquet_reader =
+      ParquetFileReader::Open(std::move(buffer_reader));
+
+  std::shared_ptr<FileMetaData> metadata = parquet_reader->metadata();
+  ASSERT_EQ(metadata->num_row_groups(), 1);
+  auto stats = metadata->RowGroup(0)->ColumnChunk(0)->statistics();
+  ASSERT_NE(stats, nullptr);
+  // There are 2 valid inner values and 1 null (from the parent struct)
+  EXPECT_EQ(stats->num_values(), 2);
+  EXPECT_EQ(stats->null_count(), 1);
+  EXPECT_EQ(stats->EncodeMin(), "a");
+  EXPECT_EQ(stats->EncodeMax(), "b");
+
+  // In V2, verify that the data page header num_nulls matches page statistics
+  if (this->GetParquetDataPageVersion() == ParquetDataPageVersion::V2) {
+    auto rg_reader = parquet_reader->RowGroup(0)->GetColumnPageReader(0);
+    auto dict_page = rg_reader->NextPage();
+    ASSERT_NE(dict_page, nullptr);
+    ASSERT_EQ(dict_page->type(), PageType::DICTIONARY_PAGE);
+    auto page = rg_reader->NextPage();
+    ASSERT_NE(page, nullptr);
+    ASSERT_EQ(page->type(), PageType::DATA_PAGE_V2);
+    auto data_page_v2 = std::static_pointer_cast<DataPageV2>(page);
+    EXPECT_EQ(data_page_v2->num_nulls(), 1);
+    EXPECT_EQ(data_page_v2->num_rows(), 3);
+    EXPECT_EQ(data_page_v2->num_values(), 3);
+  }
 }
 
 // ----------------------------------------------------------------------
