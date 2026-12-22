@@ -832,9 +832,11 @@ def test_copy_to():
     for dest in [mm_cuda, mm_cuda.device]:
         arr = pa.array([0, 1, 2])
         arr_cuda = arr.copy_to(dest)
-        assert not arr_cuda.buffers()[1].is_cpu
-        assert arr_cuda.buffers()[1].device_type == pa.DeviceAllocationType.CUDA
-        assert arr_cuda.buffers()[1].device == mm_cuda.device
+        arr_cuda_buf = arr_cuda.buffers()[1]
+        assert arr_cuda_buf is not None
+        assert not arr_cuda_buf.is_cpu
+        assert arr_cuda_buf.device_type == pa.DeviceAllocationType.CUDA
+        assert arr_cuda_buf.device == mm_cuda.device
 
         arr_roundtrip = arr_cuda.copy_to(pa.default_cpu_memory_manager())
         assert arr_roundtrip.equals(arr)
@@ -842,6 +844,7 @@ def test_copy_to():
         batch = pa.record_batch({"col": arr})
         batch_cuda = batch.copy_to(dest)
         buf_cuda = batch_cuda["col"].buffers()[1]
+        assert buf_cuda is not None
         assert not buf_cuda.is_cpu
         assert buf_cuda.device_type == pa.DeviceAllocationType.CUDA
         assert buf_cuda.device == mm_cuda.device

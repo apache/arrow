@@ -484,12 +484,20 @@ def test_chunked_array_unify_dictionaries():
         pa.array(["foo", "bar", None, "foo"]).dictionary_encode(),
         pa.array(["quux", None, "foo"]).dictionary_encode(),
     ])
-    assert arr.chunk(0).dictionary.equals(pa.array(["foo", "bar"]))
-    assert arr.chunk(1).dictionary.equals(pa.array(["quux", "foo"]))
+    chunk0 = arr.chunk(0)
+    chunk1 = arr.chunk(1)
+    assert isinstance(chunk0, pa.DictionaryArray)
+    assert isinstance(chunk1, pa.DictionaryArray)
+    assert chunk0.dictionary.equals(pa.array(["foo", "bar"]))
+    assert chunk1.dictionary.equals(pa.array(["quux", "foo"]))
     arr = arr.unify_dictionaries()
     expected_dict = pa.array(["foo", "bar", "quux"])
-    assert arr.chunk(0).dictionary.equals(expected_dict)
-    assert arr.chunk(1).dictionary.equals(expected_dict)
+    chunk0 = arr.chunk(0)
+    chunk1 = arr.chunk(1)
+    assert isinstance(chunk0, pa.DictionaryArray)
+    assert isinstance(chunk1, pa.DictionaryArray)
+    assert chunk0.dictionary.equals(expected_dict)
+    assert chunk1.dictionary.equals(expected_dict)
     assert arr.to_pylist() == ["foo", "bar", None, "foo", "quux", None, "foo"]
 
 
@@ -850,6 +858,7 @@ def test_recordbatch_select():
     # preserve metadata
     batch2 = batch.replace_schema_metadata({"a": "test"})
     result = batch2.select(["f1", "f2"])
+    assert result.schema.metadata is not None
     assert b"a" in result.schema.metadata
 
     # selecting non-existing column raises
@@ -884,6 +893,7 @@ def test_recordbatch_from_struct_array():
         [{"ints": 1}, {"floats": 1.0}],
         type=pa.struct([("ints", pa.int32()), ("floats", pa.float32())]),
     )
+    assert isinstance(struct_array, pa.StructArray)
     result = pa.RecordBatch.from_struct_array(struct_array)
     assert result.equals(pa.RecordBatch.from_arrays(
         [
@@ -903,6 +913,8 @@ def test_recordbatch_from_struct_array_with_list_offsets():
     arr = pa.array([list0, list1, list2], type=pa.list_(struct_type))
 
     elem0 = arr[0]
+    assert isinstance(elem0, pa.ListScalar)
+    assert isinstance(elem0.values, pa.StructArray)
     batch = pa.RecordBatch.from_struct_array(elem0.values)
 
     assert len(batch) == 2
@@ -939,6 +951,7 @@ def test_table_from_struct_array():
         [{"ints": 1}, {"floats": 1.0}],
         type=pa.struct([("ints", pa.int32()), ("floats", pa.float32())]),
     )
+    assert isinstance(struct_array, pa.StructArray)
     result = pa.Table.from_struct_array(struct_array)
     assert result.equals(pa.Table.from_arrays(
         [
@@ -1624,7 +1637,9 @@ def test_table_from_arrays_preserves_column_metadata():
     field1 = pa.field('field2', pa.int64(), nullable=False)
     table = pa.Table.from_arrays([arr0, arr1],
                                  schema=pa.schema([field0, field1]))
-    assert b"a" in table.field(0).metadata
+    field0_metadata = table.field(0).metadata
+    assert field0_metadata is not None
+    assert b"a" in field0_metadata
     assert table.field(1).nullable is False
 
 
@@ -2003,22 +2018,34 @@ def test_table_unify_dictionaries():
 
     table = pa.Table.from_batches([batch1, batch2])
     table = table.replace_schema_metadata({b"key1": b"value1"})
-    assert table.column(0).chunk(0).dictionary.equals(
-        pa.array(["foo", "bar"]))
-    assert table.column(0).chunk(1).dictionary.equals(
-        pa.array(["quux", "foo"]))
-    assert table.column(1).chunk(0).dictionary.equals(
-        pa.array([123, 456, 789]))
-    assert table.column(1).chunk(1).dictionary.equals(
-        pa.array([456, 789]))
+    col0_chunk0 = table.column(0).chunk(0)
+    col0_chunk1 = table.column(0).chunk(1)
+    col1_chunk0 = table.column(1).chunk(0)
+    col1_chunk1 = table.column(1).chunk(1)
+    assert isinstance(col0_chunk0, pa.DictionaryArray)
+    assert isinstance(col0_chunk1, pa.DictionaryArray)
+    assert isinstance(col1_chunk0, pa.DictionaryArray)
+    assert isinstance(col1_chunk1, pa.DictionaryArray)
+    assert col0_chunk0.dictionary.equals(pa.array(["foo", "bar"]))
+    assert col0_chunk1.dictionary.equals(pa.array(["quux", "foo"]))
+    assert col1_chunk0.dictionary.equals(pa.array([123, 456, 789]))
+    assert col1_chunk1.dictionary.equals(pa.array([456, 789]))
 
     table = table.unify_dictionaries(pa.default_memory_pool())
     expected_dict_0 = pa.array(["foo", "bar", "quux"])
     expected_dict_1 = pa.array([123, 456, 789])
-    assert table.column(0).chunk(0).dictionary.equals(expected_dict_0)
-    assert table.column(0).chunk(1).dictionary.equals(expected_dict_0)
-    assert table.column(1).chunk(0).dictionary.equals(expected_dict_1)
-    assert table.column(1).chunk(1).dictionary.equals(expected_dict_1)
+    col0_chunk0 = table.column(0).chunk(0)
+    col0_chunk1 = table.column(0).chunk(1)
+    col1_chunk0 = table.column(1).chunk(0)
+    col1_chunk1 = table.column(1).chunk(1)
+    assert isinstance(col0_chunk0, pa.DictionaryArray)
+    assert isinstance(col0_chunk1, pa.DictionaryArray)
+    assert isinstance(col1_chunk0, pa.DictionaryArray)
+    assert isinstance(col1_chunk1, pa.DictionaryArray)
+    assert col0_chunk0.dictionary.equals(expected_dict_0)
+    assert col0_chunk1.dictionary.equals(expected_dict_0)
+    assert col1_chunk0.dictionary.equals(expected_dict_1)
+    assert col1_chunk1.dictionary.equals(expected_dict_1)
 
     assert table.to_pydict() == {
         'a': ["foo", "bar", None, "foo", "quux", "foo", None, "quux"],
@@ -2908,6 +2935,7 @@ def test_table_select():
     # preserve metadata
     table2 = table.replace_schema_metadata({"a": "test"})
     result = table2.select(["f1", "f2"])
+    assert result.schema.metadata is not None
     assert b"a" in result.schema.metadata
 
     # selecting non-existing column raises

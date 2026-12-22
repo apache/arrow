@@ -804,6 +804,7 @@ def test_partitioning():
         schema, dictionaries={"key": pa.array(["first", "second", "third"])}
     )
     assert partitioning.dictionaries[0] is None
+    assert partitioning.dictionaries[1] is not None
     assert partitioning.dictionaries[1].to_pylist() == [
         "first", "second", "third"]
     assert partitioning != ds.DirectoryPartitioning(schema, dictionaries=None)
@@ -817,6 +818,7 @@ def test_partitioning():
             "key": pa.array(["first", "second", "third"]),
         })
     assert partitioning.dictionaries[0] is None
+    assert partitioning.dictionaries[1] is not None
     assert partitioning.dictionaries[1].to_pylist() == [
         "first", "second", "third"]
 
@@ -1573,9 +1575,12 @@ def test_fragments_parquet_num_row_groups(tempdir):
     original_fragment = list(dataset.get_fragments())[0]
 
     # create fragment with subset of row groups
-    fragment = original_fragment.format.make_fragment(
+    file_format = original_fragment.format
+    assert isinstance(file_format, ds.ParquetFileFormat)
+    fragment = file_format.make_fragment(
         original_fragment.path, original_fragment.filesystem,
         row_groups=[1, 3])
+    assert isinstance(fragment, ds.ParquetFileFragment)
     assert fragment.num_row_groups == 2
     # ensure that parsing metadata preserves correct number of row groups
     fragment.ensure_complete_metadata()
@@ -1763,7 +1768,9 @@ def test_parquet_fragment_statistics_nulls(tempdir):
     pq.write_table(table, tempdir / "test.parquet", row_group_size=2)
 
     dataset = ds.dataset(tempdir / "test.parquet", format="parquet")
-    fragments = list(dataset.get_fragments())[0].split_by_row_group()
+    fragment = list(dataset.get_fragments())[0]
+    assert isinstance(fragment, ds.ParquetFileFragment)
+    fragments = fragment.split_by_row_group()
     # second row group has all nulls -> no statistics
     assert fragments[1].row_groups[0].statistics == {}
 
@@ -1775,7 +1782,9 @@ def test_parquet_empty_row_group_statistics(tempdir):
     df.to_parquet(tempdir / "test.parquet", engine="pyarrow")
 
     dataset = ds.dataset(tempdir / "test.parquet", format="parquet")
-    fragments = list(dataset.get_fragments())[0].split_by_row_group()
+    fragment = list(dataset.get_fragments())[0]
+    assert isinstance(fragment, ds.ParquetFileFragment)
+    fragments = fragment.split_by_row_group()
     # Only row group is empty
     assert fragments[0].row_groups[0].statistics == {}
 
@@ -1931,6 +1940,7 @@ def test_fragments_parquet_subset_with_nested_fields(tempdir):
 
     dataset = ds.dataset(tempdir / "data_struct.parquet", format="parquet")
     fragment = list(dataset.get_fragments())[0]
+    assert isinstance(fragment, ds.ParquetFileFragment)
     assert fragment.num_row_groups == 2
 
     subfrag = fragment.subset(ds.field("col", "f1") > 2)
@@ -2382,6 +2392,7 @@ def test_directory_partitioning_dictionary_key(mockfs):
     dataset = ds.dataset(
         "subdir", format="parquet", filesystem=mockfs, partitioning=part
     )
+    assert dataset.partitioning is not None
     assert dataset.partitioning.schema == schema
     table = dataset.to_table()
 
@@ -2402,6 +2413,7 @@ def test_hive_partitioning_dictionary_key(multisourcefs):
     dataset = ds.dataset(
         "hive", format="parquet", filesystem=multisourcefs, partitioning=part
     )
+    assert dataset.partitioning is not None
     assert dataset.partitioning.schema == schema
     table = dataset.to_table()
 
@@ -2409,11 +2421,13 @@ def test_hive_partitioning_dictionary_key(multisourcefs):
     month_dictionary = list(range(1, 13))
     assert table.column('year').type.equals(schema.types[0])
     for chunk in table.column('year').chunks:
+        assert isinstance(chunk, pa.DictionaryArray)
         actual = chunk.dictionary.to_pylist()
         actual.sort()
         assert actual == year_dictionary
     assert table.column('month').type.equals(schema.types[1])
     for chunk in table.column('month').chunks:
+        assert isinstance(chunk, pa.DictionaryArray)
         actual = chunk.dictionary.to_pylist()
         actual.sort()
         assert actual == month_dictionary
@@ -2614,6 +2628,7 @@ def test_construct_from_mixed_child_datasets(mockfs):
 
     assert len(dataset.children) == 2
     for child in dataset.children:
+        assert isinstance(child, ds.FileSystemDataset)
         assert child.files == ['subdir/1/xxx/file0.parquet',
                                'subdir/2/yyy/file1.parquet']
 
@@ -4087,9 +4102,11 @@ def test_parquet_dataset_factory_metadata(tempdir):
 
     dataset = ds.parquet_dataset(metadata_path, partitioning="hive")
     assert dataset.schema.equals(table.schema)
+    assert dataset.schema.metadata is not None
     assert b"key" in dataset.schema.metadata
 
     fragments = list(dataset.get_fragments())
+    assert fragments[0].physical_schema.metadata is not None
     assert b"key" in fragments[0].physical_schema.metadata
 
 
@@ -4119,6 +4136,7 @@ def test_parquet_dataset_lazy_filtering(tempdir, open_logging_fs):
     with assert_opens([]):
         list(dataset.get_fragments(ds.field("f1") > 15))
 
+    assert isinstance(fragments[0], ds.ParquetFileFragment)
     # splitting by row group should still not open any file
     with assert_opens([]):
         fragments[0].split_by_row_group(ds.field("f1") > 15)
@@ -4288,6 +4306,7 @@ def test_dataset_preserved_partitioning(tempdir):
     assert len(part.dictionaries) == 1
     # will be fixed by ARROW-13153 (order is not preserved at the moment)
     # assert part.dictionaries[0] == pa.array(["a", "b"], pa.string())
+    assert part.dictionaries[0] is not None
     assert set(part.dictionaries[0].to_pylist()) == {"a", "b"}
 
 
@@ -5212,10 +5231,12 @@ def test_write_dataset_arrow_schema_metadata(tempdir):
     # ensure we serialize ARROW schema in the parquet metadata, to have a
     # correct roundtrip (e.g. preserve non-UTC timezone)
     table = pa.table({"a": [pd.Timestamp("2012-01-01", tz="Europe/Brussels")]})
+    assert isinstance(table["a"].type, pa.TimestampType)
     assert table["a"].type.tz == "Europe/Brussels"
 
     ds.write_dataset(table, tempdir, format="parquet")
     result = pq.read_table(tempdir / "part-0.parquet")
+    assert isinstance(result["a"].type, pa.TimestampType)
     assert result["a"].type.tz == "Europe/Brussels"
 
 

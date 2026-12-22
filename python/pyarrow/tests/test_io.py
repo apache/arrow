@@ -689,6 +689,7 @@ def test_non_cpu_buffer(pickle_module):
     cuda_buf = ctx.buffer_from_data(data)
     arr = pa.FixedSizeBinaryArray.from_buffers(pa.binary(7), 1, [None, cuda_buf])
     buf_on_gpu = arr.buffers()[1]
+    assert buf_on_gpu is not None
 
     assert buf_on_gpu.size == cuda_buf.size
     assert buf_on_gpu.address == cuda_buf.address
@@ -726,6 +727,7 @@ def test_non_cpu_buffer(pickle_module):
         pa.binary(5), 1, [None, cuda_buf_short]
     )
     buf_on_gpu_short = arr_short.buffers()[1]
+    assert buf_on_gpu_short is not None
     with pytest.raises(NotImplementedError, match=msg):
         buf_on_gpu_sliced.equals(buf_on_gpu_short)
 
@@ -927,6 +929,7 @@ def test_compression_level(compression):
     values = rng.integers(0, 100, 1000)
     arr = pa.array(values)
     hard_to_compress_buffer = arr.buffers()[1]
+    assert hard_to_compress_buffer is not None
 
     weak_codec = Codec(compression, min_level)
     weakly_compressed_buf = weak_codec.compress(hard_to_compress_buffer)

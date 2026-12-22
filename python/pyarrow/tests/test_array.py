@@ -171,6 +171,8 @@ def test_binary_total_values_length():
     large_arr = pa.array([b'0000', None, b'11111', b'222222', b'3333333'],
                          type='large_binary')
 
+    assert isinstance(arr, pa.BinaryArray)
+    assert isinstance(large_arr, pa.LargeBinaryArray)
     assert arr.total_values_length == 22
     assert arr.slice(1, 3).total_values_length == 11
     assert large_arr.total_values_length == 22
@@ -185,6 +187,7 @@ def test_to_numpy_zero_copy():
 
     # check for zero copy (both arrays using same memory)
     arrow_buf = arr.buffers()[1]
+    assert arrow_buf is not None
     assert arrow_buf.address == np_arr.ctypes.data
 
     arr = None
@@ -791,6 +794,8 @@ def test_string_binary_from_buffers():
     array = pa.array(["a", None, "b", "c"])
 
     buffers = array.buffers()
+    assert buffers[1] is not None
+    assert buffers[2] is not None
     copied = pa.StringArray.from_buffers(
         len(array), buffers[1], buffers[2], buffers[0], array.null_count,
         array.offset)
@@ -807,6 +812,8 @@ def test_string_binary_from_buffers():
 
     sliced = array[1:]
     buffers = sliced.buffers()
+    assert buffers[1] is not None
+    assert buffers[2] is not None
     copied = pa.StringArray.from_buffers(
         len(sliced), buffers[1], buffers[2], buffers[0], -1, sliced.offset)
     assert copied.to_pylist() == [None, "b", "c"]
@@ -816,6 +823,8 @@ def test_string_binary_from_buffers():
     # the null bitmap.
     sliced = array[2:]
     buffers = sliced.buffers()
+    assert buffers[1] is not None
+    assert buffers[2] is not None
     copied = pa.StringArray.from_buffers(
         len(sliced), buffers[1], buffers[2], None, -1, sliced.offset)
     assert copied.to_pylist() == ["b", "c"]
@@ -1212,6 +1221,7 @@ def test_list_array_types_from_arrays(
     list_array_type, list_type_factory, arr
 ):
     arr = pa.array(arr, list_type_factory(pa.int8()))
+    assert isinstance(arr, (pa.ListArray, pa.LargeListArray))
     reconstructed_arr = list_array_type.from_arrays(
         arr.offsets, arr.values, mask=arr.is_null())
     assert arr == reconstructed_arr
@@ -1229,6 +1239,7 @@ def test_list_array_types_from_arrays_fail(list_array_type, list_type_factory):
     arr = pa.array([[0], None, [0, None], [0]], list_type_factory(pa.int8()))
     offsets = pa.array([0, None, 1, 3, 4])
 
+    assert isinstance(arr, (pa.ListArray, pa.LargeListArray))
     # Using array's offset has no nulls; gives empty lists on top level
     reconstructed_arr = list_array_type.from_arrays(arr.offsets, arr.values)
     assert reconstructed_arr.to_pylist() == [[0], [], [0, None], [0]]
@@ -1269,6 +1280,7 @@ def test_map_labelled():
     #  ARROW-13735
     t = pa.map_(pa.field("name", "string", nullable=False), "int64")
     arr = pa.array([[('a', 1), ('b', 2)], [('c', 3)]], type=t)
+    assert isinstance(arr.type, pa.MapType)
     assert arr.type.key_field == pa.field("name", pa.utf8(), nullable=False)
     assert arr.type.item_field == pa.field("value", pa.int64())
     assert len(arr) == 2
@@ -1435,6 +1447,7 @@ def test_fixed_size_list_from_arrays():
     result = pa.FixedSizeListArray.from_arrays(values, type=typ)
     assert result.to_pylist() == [[0, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10, 11]]
     assert result.type.equals(typ)
+    assert isinstance(result.type, pa.FixedSizeListType)
     assert result.type.value_field.name == "name"
 
     result = pa.FixedSizeListArray.from_arrays(values,
@@ -2739,6 +2752,7 @@ def test_array_from_list_of_timestamps(unit):
     a2 = pa.array([n, x, y], type=pa.timestamp(unit))
 
     assert a1.type == a2.type
+    assert isinstance(a1.type, pa.TimestampType)
     assert a1.type.unit == unit
     assert a1[0] == a2[0]
 
@@ -3218,6 +3232,7 @@ def test_array_from_strided():
 def test_boolean_true_count_false_count():
     # ARROW-9145
     arr = pa.array([True, True, None, False, None, True] * 1000)
+    assert isinstance(arr, pa.BooleanArray)
     assert arr.true_count == 3000
     assert arr.false_count == 1000
 
@@ -3227,6 +3242,7 @@ def test_buffers_primitive():
     a = pa.array([1, 2, None, 4], type=pa.int16())
     buffers = a.buffers()
     assert len(buffers) == 2
+    assert buffers[0] is not None
     null_bitmap = buffers[0].to_pybytes()
     assert 1 <= len(null_bitmap) <= 64  # XXX this is varying
     assert bytearray(null_bitmap)[0] == 0b00001011
@@ -3236,10 +3252,12 @@ def test_buffers_primitive():
     buffers = a_sliced.buffers()
     assert a_sliced.offset == 1
     assert len(buffers) == 2
+    assert buffers[0] is not None
     null_bitmap = buffers[0].to_pybytes()
     assert 1 <= len(null_bitmap) <= 64  # XXX this is varying
     assert bytearray(null_bitmap)[0] == 0b00001011
 
+    assert buffers[1] is not None
     assert struct.unpack('hhxxh', buffers[1].to_pybytes()) == (1, 2, 4)
 
     a = pa.array(np.int8([4, 5, 6]))
@@ -3247,15 +3265,19 @@ def test_buffers_primitive():
     assert len(buffers) == 2
     # No null bitmap from Numpy int array
     assert buffers[0] is None
+    assert buffers[1] is not None
     assert struct.unpack('3b', buffers[1].to_pybytes()) == (4, 5, 6)
 
     a = pa.array([b'foo!', None, b'bar!!'])
     buffers = a.buffers()
     assert len(buffers) == 3
+    assert buffers[0] is not None
     null_bitmap = buffers[0].to_pybytes()
     assert bytearray(null_bitmap)[0] == 0b00000101
+    assert buffers[1] is not None
     offsets = buffers[1].to_pybytes()
     assert struct.unpack('4i', offsets) == (0, 4, 4, 9)
+    assert buffers[2] is not None
     values = buffers[2].to_pybytes()
     assert values == b'foo!bar!!'
 
@@ -3265,13 +3287,17 @@ def test_buffers_nested():
     buffers = a.buffers()
     assert len(buffers) == 4
     # The parent buffers
+    assert buffers[0] is not None
     null_bitmap = buffers[0].to_pybytes()
     assert bytearray(null_bitmap)[0] == 0b00000101
+    assert buffers[1] is not None
     offsets = buffers[1].to_pybytes()
     assert struct.unpack('4i', offsets) == (0, 2, 2, 6)
     # The child buffers
+    assert buffers[2] is not None
     null_bitmap = buffers[2].to_pybytes()
     assert bytearray(null_bitmap)[0] == 0b00110111
+    assert buffers[3] is not None
     values = buffers[3].to_pybytes()
     assert struct.unpack('qqq8xqq', values) == (1, 2, 3, 4, 5)
 
@@ -3281,16 +3307,21 @@ def test_buffers_nested():
     buffers = a.buffers()
     assert len(buffers) == 5
     # The parent buffer
+    assert buffers[0] is not None
     null_bitmap = buffers[0].to_pybytes()
     assert bytearray(null_bitmap)[0] == 0b00000101
     # The child buffers: 'a'
+    assert buffers[1] is not None
     null_bitmap = buffers[1].to_pybytes()
     assert bytearray(null_bitmap)[0] == 0b00000011
+    assert buffers[2] is not None
     values = buffers[2].to_pybytes()
     assert struct.unpack('bxx', values) == (42,)
     # The child buffers: 'b'
+    assert buffers[3] is not None
     null_bitmap = buffers[3].to_pybytes()
     assert bytearray(null_bitmap)[0] == 0b00000110
+    assert buffers[4] is not None
     values = buffers[4].to_pybytes()
     assert struct.unpack('4xh', values) == (43,)
 
@@ -3382,13 +3413,18 @@ def test_list_array_flatten(offset_type, list_type_factory):
         7, 8
     ], type=pa.int64())
 
+    assert isinstance(arr2, (pa.ListArray, pa.LargeListArray))
+    assert isinstance(arr1, (pa.ListArray, pa.LargeListArray))
     assert arr2.flatten().equals(arr1)
     assert arr2.offsets.equals(offsets2)
     assert arr2.values.equals(arr1)
     assert arr1.flatten().equals(arr0)
     assert arr1.offsets.equals(offsets1)
     assert arr1.values.equals(arr0)
-    assert arr2.flatten().flatten().equals(arr0)
+    arr2_flat = arr2.flatten()
+    assert isinstance(arr2_flat, (pa.ListArray, pa.LargeListArray))
+    assert arr2_flat.flatten().equals(arr0)
+    assert isinstance(arr2.values, (pa.ListArray, pa.LargeListArray))
     assert arr2.values.values.equals(arr0)
     assert arr2.flatten(True).equals(arr0)
 
@@ -3406,6 +3442,7 @@ def test_list_value_parent_indices(list_type):
             [3, 4]
         ], type=list_type)
     expected = pa.array([0, 0, 2, 2, 3, 3], type=pa.int64())
+    assert isinstance(arr, pa.lib.BaseListArray)
     assert arr.value_parent_indices().equals(expected)
 
 
@@ -3438,6 +3475,7 @@ def test_list_value_lengths(offset_type, list_type):
                 [3, 4]
             ], type=list_type)
         expected = pa.array([3, None, 0, 2], type=offset_type)
+    assert isinstance(arr, pa.lib.BaseListArray)
     assert arr.value_lengths().equals(expected)
 
 
@@ -3448,8 +3486,10 @@ def test_list_array_flatten_non_canonical(list_type_factory):
     arr = pa.array([[1], [2, 3], [4, 5, 6]], type=typ)
     buffers = arr.buffers()[:2]
     buffers[0] = pa.py_buffer(b"\x05")  # validity bitmap
+    assert isinstance(arr, (pa.ListArray, pa.LargeListArray))
     arr = arr.from_buffers(arr.type, len(arr), buffers, children=[arr.values])
     assert arr.to_pylist() == [[1], None, [4, 5, 6]]
+    assert isinstance(arr, (pa.ListArray, pa.LargeListArray))
     assert arr.offsets.to_pylist() == [0, 1, 3, 6]
 
     flattened = arr.flatten()
@@ -3503,6 +3543,7 @@ def test_fixed_size_list_array_flatten():
         [7, None], None, [8, 9]
     ], type=typ1)
     assert arr1.type.equals(typ1)
+    assert isinstance(arr2, pa.FixedSizeListArray)
     assert arr2.flatten().equals(arr1)
 
     typ0 = pa.int64()
@@ -3510,8 +3551,11 @@ def test_fixed_size_list_array_flatten():
         1, 2, 3, 4, 5, 6, 7, None, 8, 9,
     ], type=typ0)
     assert arr0.type.equals(typ0)
+    assert isinstance(arr1, pa.FixedSizeListArray)
     assert arr1.flatten().equals(arr0)
-    assert arr2.flatten().flatten().equals(arr0)
+    arr2_flat = arr2.flatten()
+    assert isinstance(arr2_flat, pa.FixedSizeListArray)
+    assert arr2_flat.flatten().equals(arr0)
     assert arr2.flatten().equals(arr1)
     assert arr2.flatten(True).equals(arr0)
 
@@ -3519,6 +3563,7 @@ def test_fixed_size_list_array_flatten():
 def test_fixed_size_list_array_flatten_with_slice():
     array = pa.array([[1], [2], [3]],
                      type=pa.list_(pa.float64(), list_size=1))
+    assert isinstance(array, pa.FixedSizeListArray)
     assert array[2:].flatten() == pa.array([3], type=pa.float64())
 
 
@@ -3528,6 +3573,7 @@ def test_map_array_values_offsets():
                            pa.field("value", pa.int32())])
     a = pa.array([[('a', 1), ('b', 2)], [('c', 3)]], type=ty)
 
+    assert isinstance(a, pa.MapArray)
     assert a.values.type.equals(ty_values)
     assert a.values == pa.array([
         {'key': 'a', 'value': 1},
@@ -3550,6 +3596,7 @@ def test_struct_array_flatten():
     ty = pa.struct([pa.field('x', pa.int16()),
                     pa.field('y', pa.float32())])
     a = pa.array([(1, 2.5), (3, 4.5), (5, 6.5)], type=ty)
+    assert isinstance(a, pa.StructArray)
     xs, ys = a.flatten()
     assert xs.type == pa.int16()
     assert ys.type == pa.float32()
@@ -3560,6 +3607,7 @@ def test_struct_array_flatten():
     assert ys.to_pylist() == [4.5, 6.5]
 
     a = pa.array([(1, 2.5), None, (3, 4.5)], type=ty)
+    assert isinstance(a, pa.StructArray)
     xs, ys = a.flatten()
     assert xs.to_pylist() == [1, None, 3]
     assert ys.to_pylist() == [2.5, None, 4.5]
@@ -3568,6 +3616,7 @@ def test_struct_array_flatten():
     assert ys.to_pylist() == [None, 4.5]
 
     a = pa.array([(1, None), (2, 3.5), (None, 4.5)], type=ty)
+    assert isinstance(a, pa.StructArray)
     xs, ys = a.flatten()
     assert xs.to_pylist() == [1, 2, None]
     assert ys.to_pylist() == [None, 3.5, 4.5]
@@ -3576,6 +3625,7 @@ def test_struct_array_flatten():
     assert ys.to_pylist() == [3.5, 4.5]
 
     a = pa.array([(1, None), None, (None, 2.5)], type=ty)
+    assert isinstance(a, pa.StructArray)
     xs, ys = a.flatten()
     assert xs.to_pylist() == [1, None, None]
     assert ys.to_pylist() == [None, None, 2.5]
@@ -3589,6 +3639,7 @@ def test_struct_array_field():
                     pa.field('y', pa.float32())])
     a = pa.array([(1, 2.5), (3, 4.5), (5, 6.5)], type=ty)
 
+    assert isinstance(a, pa.StructArray)
     x0 = a.field(0)
     y0 = a.field(1)
     x1 = a.field(-2)
@@ -4533,6 +4584,8 @@ def test_list_view_flatten(list_array_type, list_type_factory, offset_type):
     offsets2 = pa.array([0, 0, 3, 3, 6], type=offset_type)
     sizes2 = pa.array([0, 3, 0, 3, 1], type=offset_type)
 
+    assert isinstance(arr1, (pa.ListViewArray, pa.LargeListViewArray))
+    assert isinstance(arr2, (pa.ListViewArray, pa.LargeListViewArray))
     assert arr1.flatten().equals(arr0)
     assert arr1.offsets.equals(offsets1)
     assert arr1.sizes.equals(sizes1)
@@ -4541,7 +4594,10 @@ def test_list_view_flatten(list_array_type, list_type_factory, offset_type):
     assert arr2.offsets.equals(offsets2)
     assert arr2.sizes.equals(sizes2)
     assert arr2.values.equals(arr1)
-    assert arr2.flatten().flatten().equals(arr0)
+    arr2_flat = arr2.flatten()
+    assert isinstance(arr2_flat, (pa.ListViewArray, pa.LargeListViewArray))
+    assert arr2_flat.flatten().equals(arr0)
+    assert isinstance(arr2.values, (pa.ListViewArray, pa.LargeListViewArray))
     assert arr2.values.values.equals(arr0)
     assert arr2.flatten(True).equals(arr0)
 

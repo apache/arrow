@@ -1569,6 +1569,7 @@ def test_take_dictionary(ordered):
     result.validate()
     assert result.to_pylist() == ['a', 'b', 'a']
     assert result.dictionary.to_pylist() == ['a', 'b', 'c']
+    assert isinstance(result.type, pa.DictionaryType)
     assert result.type.ordered is ordered
 
 
@@ -2756,8 +2757,12 @@ def test_extract_datetime_components(request):
 def test_offset_timezone():
     arr = pc.strptime(["2012-12-12T12:12:12"], format="%Y-%m-%dT%H:%M:%S", unit="s")
     zoned_arr = arr.cast(pa.timestamp("s", tz="+05:30"))
-    assert pc.hour(zoned_arr)[0].as_py() == 17
-    assert pc.minute(zoned_arr)[0].as_py() == 42
+    hour = pc.hour(zoned_arr)
+    assert isinstance(hour, pa.Array)
+    assert hour[0].as_py() == 17
+    minute = pc.minute(zoned_arr)
+    assert isinstance(minute, pa.Array)
+    assert minute[0].as_py() == 42
 
 
 @pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
@@ -2887,6 +2892,7 @@ def _check_temporal_rounding(ts, values, unit):
     }
     ta = pa.array(ts)
 
+    assert isinstance(ta.type, pa.TimestampType)
     for value in values:
         frequency = str(value) + unit_shorthand[unit]
         options = pc.RoundTemporalOptions(value, unit)
@@ -4698,7 +4704,9 @@ def test_pivot_wider():
                             key_names)
     assert result.as_py() == {"width": None, "height": 10}
     # check key order
-    assert list(result.as_py()) == ["width", "height"]
+    result_dict = result.as_py()
+    assert result_dict is not None
+    assert list(result_dict) == ["width", "height"]
 
     result = pc.pivot_wider(["height", "width", "depth"], [10, None, 11],
                             key_names=key_names)

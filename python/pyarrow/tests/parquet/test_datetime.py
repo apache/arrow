@@ -287,7 +287,9 @@ def test_coerce_int96_timestamp_unit(unit):
 
     # For either Parquet version, coercing to nanoseconds is allowed
     # if Int96 storage is used
-    expected = pa.Table.from_arrays([arrays.get(unit)]*4, names)
+    unit_array = arrays.get(unit)
+    assert unit_array is not None
+    expected = pa.Table.from_arrays([unit_array]*4, names)
     read_table_kwargs = {"coerce_int96_timestamp_unit": unit}
     _check_roundtrip(table, expected,
                      read_table_kwargs=read_table_kwargs,

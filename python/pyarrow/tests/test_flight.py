@@ -1845,6 +1845,7 @@ def test_flight_do_get_metadata():
         idx = 0
         for batch, metadata in reader:
             batches.append(batch)
+            assert metadata is not None
             server_idx, = struct.unpack('<i', metadata.to_pybytes())
             assert idx == server_idx
             idx += 1
@@ -1865,6 +1866,7 @@ def test_flight_metadata_record_batch_reader_iterator():
             try:
                 batch, metadata = reader.read_chunk()
                 batches1.append(batch)
+                assert metadata is not None
                 server_idx, = struct.unpack('<i', metadata.to_pybytes())
                 assert idx == server_idx
                 idx += 1
@@ -1877,6 +1879,7 @@ def test_flight_metadata_record_batch_reader_iterator():
         idx = 0
         for batch, metadata in reader:
             batches2.append(batch)
+            assert metadata is not None
             server_idx, = struct.unpack('<i', metadata.to_pybytes())
             assert idx == server_idx
             idx += 1

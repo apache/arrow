@@ -388,6 +388,7 @@ def test_dateutil_tzinfo_to_string():
     tz = dateutil.tz.UTC
     assert pa.lib.tzinfo_to_string(tz) == 'UTC'
     tz = dateutil.tz.gettz('Europe/Paris')
+    assert tz is not None
     assert pa.lib.tzinfo_to_string(tz) == 'Europe/Paris'
 
 
@@ -1278,6 +1279,7 @@ def test_field_metadata():
 
     assert f1.metadata is None
     assert f2.metadata == {}
+    assert f3.metadata is not None
     assert f3.metadata[b'bizz'] == b'bazz'
 
 

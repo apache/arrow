@@ -271,6 +271,7 @@ def test_statistics_convert_logical_types(tempdir):
         pq.write_table(t, path, version='2.6')
         pf = pq.ParquetFile(path)
         stats = pf.metadata.row_group(0).column(0).statistics
+        assert stats is not None
         assert stats.min == min_val
         assert stats.max == max_val
 
@@ -435,28 +436,39 @@ def test_field_id_metadata():
     pf = pq.ParquetFile(pa.BufferReader(contents))
     schema = pf.schema_arrow
 
+    assert schema[0].metadata is not None
     assert schema[0].metadata[field_id] == b'1'
     assert schema[0].metadata[b'other'] == b'abc'
 
     list_field = schema[1]
+    assert list_field.metadata is not None
     assert list_field.metadata[field_id] == b'11'
 
+    assert isinstance(list_field.type, pa.ListType)
     list_item_field = list_field.type.value_field
+    assert list_item_field.metadata is not None
     assert list_item_field.metadata[field_id] == b'10'
 
     struct_field = schema[2]
+    assert struct_field.metadata is not None
     assert struct_field.metadata[field_id] == b'102'
 
+    assert isinstance(struct_field.type, pa.StructType)
     struct_middle_field = struct_field.type[0]
+    assert struct_middle_field.metadata is not None
     assert struct_middle_field.metadata[field_id] == b'101'
 
+    assert isinstance(struct_middle_field.type, pa.StructType)
     struct_inner_field = struct_middle_field.type[0]
+    assert struct_inner_field.metadata is not None
     assert struct_inner_field.metadata[field_id] == b'100'
 
     assert schema[3].metadata is None
     # Invalid input is passed through (ok) but does not
     # have field_id in parquet (not tested)
+    assert schema[4].metadata is not None
     assert schema[4].metadata[field_id] == b'xyz'
+    assert schema[5].metadata is not None
     assert schema[5].metadata[field_id] == b'-1000'
 
 
@@ -643,6 +655,8 @@ def test_read_schema(tempdir):
     assert table.schema.equals(read1)
     assert table.schema.equals(read2)
 
+    assert table.schema.metadata is not None
+    assert read1.metadata is not None
     assert table.schema.metadata[b'pandas'] == read1.metadata[b'pandas']
 
 

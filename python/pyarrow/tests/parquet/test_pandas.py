@@ -57,11 +57,13 @@ def test_pandas_parquet_custom_metadata(tempdir):
 
     filename = tempdir / 'pandas_roundtrip.parquet'
     arrow_table = pa.Table.from_pandas(df)
+    assert arrow_table.schema.metadata is not None
     assert b'pandas' in arrow_table.schema.metadata
 
     _write_table(arrow_table, filename)
 
     metadata = pq.read_metadata(filename).metadata
+    assert metadata is not None
     assert b'pandas' in metadata
 
     js = json.loads(metadata[b'pandas'].decode('utf8'))
@@ -116,10 +118,12 @@ def test_attributes_metadata_persistence(tempdir):
     }
 
     table = pa.Table.from_pandas(df)
+    assert table.schema.metadata is not None
     assert b'attributes' in table.schema.metadata[b'pandas']
 
     _write_table(table, filename)
     metadata = pq.read_metadata(filename).metadata
+    assert metadata is not None
     js = json.loads(metadata[b'pandas'].decode('utf8'))
     assert 'attributes' in js
     assert js['attributes'] == df.attrs
@@ -151,6 +155,7 @@ def test_pandas_parquet_2_roundtrip_read_pandas_no_index_written(tempdir):
     filename = tempdir / 'pandas_roundtrip.parquet'
     arrow_table = pa.Table.from_pandas(df, preserve_index=False)
     js = arrow_table.schema.pandas_metadata
+    assert js is not None
     assert not js['index_columns']
     # ARROW-2170
     # While index_columns should be empty, columns needs to be filled still.
@@ -160,6 +165,7 @@ def test_pandas_parquet_2_roundtrip_read_pandas_no_index_written(tempdir):
     table_read = pq.read_pandas(filename)
 
     js = table_read.schema.pandas_metadata
+    assert js is not None
     assert not js['index_columns']
 
     read_metadata = table_read.schema.metadata

@@ -841,6 +841,7 @@ def test_buffer_contents(
     for col in table.columns:
         [chunk] = col.chunks
         buf = chunk.buffers()[1]
+        assert buf is not None
         assert buf.to_pybytes() == buf.size * b"\0"
 
 

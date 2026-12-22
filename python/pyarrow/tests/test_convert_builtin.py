@@ -868,7 +868,9 @@ def test_large_binary_value(ty):
     assert isinstance(arr, pa.Array)
     assert arr.type == ty
     assert len(arr) == 4
+    assert isinstance(arr[1], pa.BinaryScalar)
     buf = arr[1].as_buffer()
+    assert buf is not None
     assert len(buf) == len(s) * nrepeats
 
 
@@ -1550,6 +1552,7 @@ def test_sequence_duration_from_int_with_unit(unit):
     arr = pa.array(data, type=ty)
     assert len(arr) == 1
     assert arr.type == ty
+    assert isinstance(arr[0], pa.DurationScalar)
     assert arr[0].value == 5
 
 
@@ -2170,6 +2173,7 @@ def test_map_from_tuples():
 def test_dictionary_from_boolean():
     typ = pa.dictionary(pa.int8(), value_type=pa.bool_())
     a = pa.array([False, False, True, False, True], type=typ)
+    assert isinstance(a, pa.DictionaryArray)
     assert isinstance(a.type, pa.DictionaryType)
     assert a.type.equals(typ)
 
@@ -2194,6 +2198,7 @@ def test_dictionary_from_boolean():
 def test_dictionary_from_integers(value_type):
     typ = pa.dictionary(pa.int8(), value_type=value_type)
     a = pa.array([1, 2, 1, 1, 2, 3], type=typ)
+    assert isinstance(a, pa.DictionaryArray)
     assert isinstance(a.type, pa.DictionaryType)
     assert a.type.equals(typ)
 
@@ -2238,6 +2243,7 @@ def test_dictionary_from_strings():
         typ = pa.dictionary(pa.int8(), value_type)
         a = pa.array(["", "a", "bb", "a", "bb", "ccc"], type=typ)
 
+        assert isinstance(a, pa.DictionaryArray)
         assert isinstance(a.type, pa.DictionaryType)
 
         expected_indices = pa.array([0, 1, 2, 1, 2, 3], type=pa.int8())
@@ -2248,6 +2254,7 @@ def test_dictionary_from_strings():
     # fixed size binary type
     typ = pa.dictionary(pa.int8(), pa.binary(3))
     a = pa.array(["aaa", "aaa", "bbb", "ccc", "bbb"], type=typ)
+    assert isinstance(a, pa.DictionaryArray)
     assert isinstance(a.type, pa.DictionaryType)
 
     expected_indices = pa.array([0, 0, 1, 2, 1], type=pa.int8())

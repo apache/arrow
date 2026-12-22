@@ -163,6 +163,7 @@ def test_direct_read_dictionary_subfield():
                            read_dictionary=['f0.list.element'])
 
     arr = pa.array(data[0])
+    assert isinstance(arr, pa.ListArray)
     values_as_dict = arr.values.dictionary_encode()
 
     inner_indices = values_as_dict.indices.cast('int32')

@@ -430,6 +430,7 @@ def test_parquet_writer_store_schema(tempdir):
         writer.write_table(table)
 
     meta = pq.read_metadata(path1)
+    assert meta.metadata is not None
     assert b'ARROW:schema' in meta.metadata
     assert meta.metadata[b'ARROW:schema']
 
@@ -452,6 +453,7 @@ def test_parquet_writer_append_key_value_metadata(tempdir):
         writer.add_key_value_metadata({'key2': '2', 'key3': '3'})
     reader = pq.ParquetFile(path)
     metadata = reader.metadata.metadata
+    assert metadata is not None
     assert metadata[b'key1'] == b'1'
     assert metadata[b'key2'] == b'2'
     assert metadata[b'key3'] == b'3'
@@ -638,4 +640,6 @@ def test_writer_props_max_rows_per_page_file_size(tempdir):
         file_infos.append(local.get_file_info(path))
 
     # A smaller maximum rows parameter should produce a larger file
+    assert file_infos[0].size is not None
+    assert file_infos[1].size is not None
     assert file_infos[0].size > file_infos[1].size

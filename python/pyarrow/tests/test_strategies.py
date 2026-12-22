@@ -50,6 +50,7 @@ def test_timestamp_array_fixed_offset_timezones(timezone, data):
     array = data.draw(
         past.arrays(st.just(pa.timestamp('s', timezone)), size=1))
     assert isinstance(array, pa.lib.Array)
+    assert isinstance(array.type, pa.TimestampType)
     assert array.type.tz == timezone
 
 

@@ -398,6 +398,7 @@ class TestConvertMetadata:
             with pytest.warns(UserWarning):
                 t = pa.Table.from_pandas(df, preserve_index=True)
         js = t.schema.pandas_metadata
+        assert js is not None
 
         col1, col2, col3, idx0, foo = js['columns']
 
@@ -466,6 +467,7 @@ class TestConvertMetadata:
         )
         t = pa.Table.from_pandas(df, preserve_index=True)
         js = t.schema.pandas_metadata
+        assert js is not None
 
         column_indexes, = js['column_indexes']
         assert column_indexes['name'] is None
@@ -483,6 +485,7 @@ class TestConvertMetadata:
         )
         t = pa.Table.from_pandas(df, preserve_index=True)
         js = t.schema.pandas_metadata
+        assert js is not None
 
         column_indexes, = js['column_indexes']
         assert column_indexes['name'] == 'stringz'
@@ -507,6 +510,7 @@ class TestConvertMetadata:
         )
         t = pa.Table.from_pandas(df, preserve_index=True)
         js = t.schema.pandas_metadata
+        assert js is not None
 
         column_indexes, = js['column_indexes']
         assert column_indexes['name'] is None
@@ -605,6 +609,7 @@ class TestConvertMetadata:
         df = pd.DataFrame({'data': [b'some_bytes', 'some_unicode']})
         table = pa.Table.from_pandas(df)
         js = table.schema.pandas_metadata
+        assert js is not None
         assert 'mixed' not in js
         data_column = js['columns'][0]
         assert data_column['pandas_type'] == 'bytes'
@@ -626,6 +631,7 @@ class TestConvertMetadata:
         schema = pa.schema([pa.field('data', type=pa.list_(pa.int64()))])
         table = pa.Table.from_pandas(df, schema=schema)
         js = table.schema.pandas_metadata
+        assert js is not None
         assert 'mixed' not in js
         data_column = js['columns'][0]
         assert data_column['pandas_type'] == 'list[int64]'
@@ -635,6 +641,7 @@ class TestConvertMetadata:
         df = pd.DataFrame({'dicts': [{'a': 1, 'b': 2}, {'a': 3, 'b': 4}]})
         table = pa.Table.from_pandas(df)
         pandas_metadata = table.schema.pandas_metadata
+        assert pandas_metadata is not None
         assert pandas_metadata['columns'][0]['pandas_type'] == 'object'
 
     def test_decimal_metadata(self):
@@ -646,6 +653,7 @@ class TestConvertMetadata:
         })
         table = pa.Table.from_pandas(expected)
         js = table.schema.pandas_metadata
+        assert js is not None
         assert 'mixed' not in js
         data_column = js['columns'][0]
         assert data_column['pandas_type'] == 'decimal'
@@ -662,6 +670,7 @@ class TestConvertMetadata:
         df = pd.DataFrame({'a': [decimal.Decimal('3.14')]})
         schema = pa.schema([pa.field('a', type=typ(4, 2))])
         table = pa.Table.from_pandas(df, schema=schema)
+        assert table.schema.pandas_metadata is not None
         col_meta = table.schema.pandas_metadata['columns'][0]
         assert col_meta['pandas_type'] == 'decimal'
         assert col_meta['metadata'] == {'precision': 4, 'scale': 2}
@@ -721,6 +730,7 @@ class TestConvertMetadata:
         df = tbl.to_pandas()
         tbl2 = pa.Table.from_pandas(df)
         md2 = tbl2.schema.pandas_metadata
+        assert md2 is not None
 
         # Second roundtrip
         df2 = tbl2.to_pandas()
@@ -748,6 +758,7 @@ class TestConvertMetadata:
     def test_metadata_pandas_version(self):
         df = pd.DataFrame({'a': [1, 2, 3], 'b': [1, 2, 3]})
         table = pa.Table.from_pandas(df)
+        assert table.schema.pandas_metadata is not None
         assert table.schema.pandas_metadata['pandas_version'] is not None
 
     def test_mismatch_metadata_schema(self):
@@ -2896,6 +2907,7 @@ class TestConvertStructTypes:
                         pa.field('y', pa.binary())])
         arr = pa.array(data, type=ty, from_pandas=True)
         arr.validate(full=True)
+        assert isinstance(arr, pa.ChunkedArray)
         assert arr.num_chunks == 2
 
         def iter_chunked_array(arr):
@@ -2929,6 +2941,7 @@ class TestConvertStructTypes:
         mask = np.random.random_sample(n) < 0.2
         arr = pa.array(data, type=ty, mask=mask, from_pandas=True)
         arr.validate(full=True)
+        assert isinstance(arr, pa.ChunkedArray)
         assert arr.num_chunks == 2
 
         check(arr, data, mask)
@@ -3100,6 +3113,8 @@ class TestConvertMisc:
 
         arr = pa.array(cat, from_pandas=True)
 
+        assert isinstance(arr.type, pa.DictionaryType)
+        assert isinstance(arr.type.value_type, pa.TimestampType)
         assert arr.type.value_type.tz == "US/Eastern"
 
     def test_empty_arrays(self):
@@ -3781,6 +3796,7 @@ def test_table_from_pandas_schema_with_custom_metadata():
     df = pd.DataFrame()
     schema = pa.Schema.from_pandas(df).with_metadata({'meta': 'True'})
     table = pa.Table.from_pandas(df, schema=schema)
+    assert table.schema.metadata is not None
     assert table.schema.metadata.get(b'meta') == b'True'
 
 
@@ -3800,6 +3816,7 @@ def test_table_from_pandas_schema_field_order_metadata():
 
     table = pa.Table.from_pandas(df, schema=schema)
     assert table.schema.equals(schema)
+    assert table.schema.pandas_metadata is not None
     metadata_float = table.schema.pandas_metadata["columns"][0]
     assert metadata_float["name"] == "float"
     assert metadata_float["metadata"] is None
@@ -4490,6 +4507,7 @@ def _Int64Dtype__from_arrow__(self, array):
         # ChunkedArray - here only deal with a single chunk for the test
         arr = array.chunk(0)
     buflist = arr.buffers()
+    assert buflist[-1] is not None
     data = np.frombuffer(buflist[-1], dtype='int64')[
         arr.offset:arr.offset + len(arr)]
     bitmask = buflist[0]
@@ -4960,6 +4978,7 @@ def test_metadata_index_name_not_json_serializable():
     name = np.int64(6)  # not json serializable by default
     table = pa.table(pd.DataFrame(index=pd.RangeIndex(0, 4, name=name)))
     metadata = table.schema.pandas_metadata
+    assert metadata is not None
     assert metadata['index_columns'][0]['name'] == '6'
 
 
@@ -4967,6 +4986,7 @@ def test_metadata_index_name_is_json_serializable():
     name = 6  # json serializable by default
     table = pa.table(pd.DataFrame(index=pd.RangeIndex(0, 4, name=name)))
     metadata = table.schema.pandas_metadata
+    assert metadata is not None
     assert metadata['index_columns'][0]['name'] == 6
 
 
@@ -5384,6 +5404,7 @@ def test_json_unserializable_pd_df_attrs():
     ):
         df_table = pa.table(df)
 
+    assert df_table.schema.metadata is not None
     pd_metadata = json.loads(df_table.schema.metadata[b"pandas"])
 
     assert not pd_metadata["attributes"]

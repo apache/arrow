@@ -1962,9 +1962,11 @@ def test_s3_real_aws():
 
 @pytest.mark.s3
 def test_s3_real_aws_region_selection():
+    from pyarrow.fs import S3FileSystem
     # Taken from a registry of open S3-hosted datasets
     # at https://github.com/awslabs/open-data-registry
     fs, path = FileSystem.from_uri('s3://mf-nwp-models/README.txt')
+    assert isinstance(fs, S3FileSystem)
     assert fs.region == 'eu-west-1'
     with fs.open_input_stream(path) as f:
         assert b"Meteo-France Atmospheric models on AWS" in f.read(50)
@@ -1972,6 +1974,7 @@ def test_s3_real_aws_region_selection():
     # Passing an explicit region disables auto-selection
     fs, path = FileSystem.from_uri(
         's3://mf-nwp-models/README.txt?region=us-east-2')
+    assert isinstance(fs, S3FileSystem)
     assert fs.region == 'us-east-2'
     # Reading from the wrong region may still work for public buckets...
 
@@ -1982,6 +1985,7 @@ def test_s3_real_aws_region_selection():
     with pytest.raises(IOError, match="Bucket '.*' not found"):
         FileSystem.from_uri('s3://x-arrow..nonexistent-bucket')
     fs, path = FileSystem.from_uri('s3://x-arrow-nonexistent-bucket?region=us-east-3')
+    assert isinstance(fs, S3FileSystem)
     assert fs.region == 'us-east-3'
 
     # allow_delayed_open has a side-effect of delaying errors until I/O is performed.

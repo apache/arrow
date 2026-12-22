@@ -432,8 +432,12 @@ def test_ext_array_wrap_array():
     arr.validate(full=True)
     assert isinstance(arr, pa.ChunkedArray)
     assert arr.type == ty
-    assert arr.chunk(0).storage == storage.chunk(0)
-    assert arr.chunk(1).storage == storage.chunk(1)
+    chunk0 = arr.chunk(0)
+    chunk1 = arr.chunk(1)
+    assert isinstance(chunk0, pa.ExtensionArray)
+    assert isinstance(chunk1, pa.ExtensionArray)
+    assert chunk0.storage == storage.chunk(0)
+    assert chunk1.storage == storage.chunk(1)
 
     # Wrong storage type
     storage = pa.array([b"foo", b"bar", None])
@@ -850,6 +854,7 @@ def check_example_batch(batch, *, expect_extension):
     arr = batch.column(0)
     if expect_extension:
         assert isinstance(arr, pa.ExtensionArray)
+        assert isinstance(arr.type, pa.BaseExtensionType)
         assert arr.type.storage_type == pa.binary(3)
         assert arr.storage.to_pylist() == [b"foo", b"bar"]
     else:
@@ -1057,6 +1062,7 @@ def test_generic_ext_array_pickling(registered_period_type, pickle_module):
         arr.validate()
         assert isinstance(arr, pa.ExtensionArray)
         assert arr.type == period_type
+        assert isinstance(arr.type, pa.BaseExtensionType)
         assert arr.type.storage_type == pa.int64()
         assert arr.storage.type == pa.int64()
         assert arr.storage.to_pylist() == [1, 2, 3, 4]
@@ -1090,6 +1096,7 @@ def test_parquet_period(tmpdir, registered_period_type):
     # in the serialized arrow schema
     meta = pq.read_metadata(filename)
     assert meta.schema.column(0).physical_type == "INT64"
+    assert meta.metadata is not None
     assert b"ARROW:schema" in meta.metadata
 
     import base64
@@ -1317,6 +1324,7 @@ def test_extension_array_to_numpy_pandas(data, ty, into):
     list_arr = pa.ListArray.from_arrays(offsets, ext_arr)
     result = getattr(list_arr, into)(zero_copy_only=False)
 
+    assert isinstance(ext_arr.type, pa.BaseExtensionType)
     list_arr_storage_type = list_arr.cast(pa.list_(ext_arr.type.storage_type))
     expected = getattr(list_arr_storage_type, into)(zero_copy_only=False)
     if into == "to_pandas":
@@ -1484,6 +1492,8 @@ def test_uuid_scalar_from_python():
     specific_uuid = UUID("12345678-1234-5678-1234-567812345678")
     scalar = pa.scalar(specific_uuid, type=pa.uuid())
     assert scalar.as_py() == specific_uuid
+    assert isinstance(scalar, pa.UuidScalar)
+    assert scalar.value is not None
     assert scalar.value.as_py() == specific_uuid.bytes
 
     scalar = pa.scalar(None, type=pa.uuid())
@@ -1648,6 +1658,7 @@ def test_tensor_class_methods(np_type_str):
     storage = pa.array([[1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12]],
                        pa.list_(arrow_type, 6))
     arr = pa.ExtensionArray.from_storage(tensor_type, storage)
+    assert isinstance(arr, pa.FixedShapeTensorArray)
     expected = np.array(
         [[[1, 2, 3], [4, 5, 6]], [[7, 8, 9], [10, 11, 12]]],
         dtype=np.dtype(np_type_str)
@@ -1666,6 +1677,7 @@ def test_tensor_class_methods(np_type_str):
 
     tensor_type = pa.fixed_shape_tensor(arrow_type, [2, 2, 3], permutation=[0, 1, 2])
     result = pa.ExtensionArray.from_storage(tensor_type, storage)
+    assert isinstance(result, pa.FixedShapeTensorArray)
     expected = np.array(
         [[[[1, 2, 3], [4, 5, 6]], [[7, 8, 9], [10, 11, 12]]]],
         dtype=np.dtype(np_type_str)
@@ -1681,16 +1693,19 @@ def test_tensor_class_methods(np_type_str):
 
     tensor_type = pa.fixed_shape_tensor(arrow_type, [2, 2, 3], permutation=[0, 2, 1])
     result = pa.ExtensionArray.from_storage(tensor_type, storage)
+    assert isinstance(result, pa.FixedShapeTensorArray)
     expected = as_strided(flat_arr, shape=(1, 2, 3, 2),
                           strides=(bw * 12, bw * 6, bw, bw * 3))
     np.testing.assert_array_equal(result.to_numpy_ndarray(), expected)
 
     tensor_type = pa.fixed_shape_tensor(arrow_type, [2, 2, 3], permutation=[2, 0, 1])
     result = pa.ExtensionArray.from_storage(tensor_type, storage)
+    assert isinstance(result, pa.FixedShapeTensorArray)
     expected = as_strided(flat_arr, shape=(1, 3, 2, 2),
                           strides=(bw * 12, bw, bw * 6, bw * 2))
     np.testing.assert_array_equal(result.to_numpy_ndarray(), expected)
 
+    assert isinstance(result.type, pa.FixedShapeTensorType)
     assert result.type.permutation == [2, 0, 1]
     assert result.type.shape == [2, 2, 3]
     assert result.to_tensor().shape == (1, 3, 2, 2)
@@ -1698,10 +1713,12 @@ def test_tensor_class_methods(np_type_str):
 
     tensor_type = pa.fixed_shape_tensor(arrow_type, [2, 2, 3], permutation=[2, 1, 0])
     result = pa.ExtensionArray.from_storage(tensor_type, storage)
+    assert isinstance(result, pa.FixedShapeTensorArray)
     expected = as_strided(flat_arr, shape=(1, 3, 2, 2),
                           strides=(bw * 12, bw, bw * 3, bw * 6))
     np.testing.assert_array_equal(result.to_numpy_ndarray(), expected)
 
+    assert isinstance(result.type, pa.FixedShapeTensorType)
     assert result.type.permutation == [2, 1, 0]
     assert result.type.shape == [2, 2, 3]
     assert result.to_tensor().shape == (1, 3, 2, 2)
@@ -1764,6 +1781,7 @@ def test_tensor_array_from_numpy(np_type_str):
 
     arr = flat_arr.reshape(1, 3, 4)
     tensor_array_from_numpy = pa.FixedShapeTensorArray.from_numpy_ndarray(arr)
+    assert isinstance(tensor_array_from_numpy.type, pa.FixedShapeTensorType)
     assert tensor_array_from_numpy.type.shape == [3, 4]
     assert tensor_array_from_numpy.type.permutation == [0, 1]
     assert tensor_array_from_numpy.type.dim_names is None
@@ -1772,6 +1790,7 @@ def test_tensor_array_from_numpy(np_type_str):
     arr = as_strided(flat_arr, shape=(1, 2, 3, 2),
                      strides=(bw * 12, bw * 6, bw, bw * 3))
     tensor_array_from_numpy = pa.FixedShapeTensorArray.from_numpy_ndarray(arr)
+    assert isinstance(tensor_array_from_numpy.type, pa.FixedShapeTensorType)
     assert tensor_array_from_numpy.type.shape == [2, 2, 3]
     assert tensor_array_from_numpy.type.permutation == [0, 2, 1]
     assert tensor_array_from_numpy.type.dim_names is None
@@ -1815,6 +1834,7 @@ def test_tensor_array_from_numpy(np_type_str):
     dim_names = ["a", "b"]
     tensor_array_from_numpy = pa.FixedShapeTensorArray.from_numpy_ndarray(
         arr, dim_names=dim_names)
+    assert isinstance(tensor_array_from_numpy.type, pa.FixedShapeTensorType)
     assert tensor_array_from_numpy.type.value_type == arrow_type
     assert tensor_array_from_numpy.type.shape == [2, 3]
     assert tensor_array_from_numpy.type.dim_names == dim_names
@@ -1852,12 +1872,14 @@ def test_tensor_array_from_list_of_ndarrays(np_type_str):
     assert result.storage.equals(expected.storage)
 
     for scalar, original in zip(result, elements):
+        assert isinstance(scalar, pa.FixedShapeTensorScalar)
         np.testing.assert_array_equal(scalar.to_numpy(), original)
 
     tensor_3d = pa.fixed_shape_tensor(pa.from_numpy_dtype(np_dtype), (2, 2, 3))
     elements_3d = [np.arange(12, dtype=np_dtype).reshape(2, 2, 3)]
     result_3d = pa.array(elements_3d, type=tensor_3d)
     assert result_3d.type == tensor_3d
+    assert isinstance(result_3d[0], pa.FixedShapeTensorScalar)
     np.testing.assert_array_equal(result_3d[0].to_numpy(), elements_3d[0])
 
     result_with_null = pa.array([elements[0], None], type=tensor_type)
@@ -1887,6 +1909,7 @@ def test_tensor_array_from_list_mixed_layout():
     same = pa.array([c_arr, c_arr], type=tensor_type)
     mixed = pa.array([c_arr, f_arr], type=tensor_type)
     assert mixed.equals(same)
+    assert isinstance(mixed, pa.FixedShapeTensorArray)
     assert mixed.storage.to_pylist() == [[1, 2, 3, 4, 5, 6], [1, 2, 3, 4, 5, 6]]
 
 
@@ -1896,6 +1919,7 @@ def test_tensor_array_from_list_of_0d_arrays():
     result = pa.array([np.array(1, dtype=np.int64), np.array(2, dtype=np.int64)],
                       type=tensor_type)
     assert result.type == tensor_type
+    assert isinstance(result, pa.FixedShapeTensorArray)
     assert result.storage.to_pylist() == [[1], [2]]
 
 
@@ -2163,14 +2187,16 @@ def test_bool8_to_numpy_conversion():
     assert np.array_equal(arr_to_np, np_arr_no_nulls)
 
     # same underlying buffer
-    assert arr_to_np.ctypes.data == arr_no_nulls.buffers()[1].address
+    arr_no_nulls_buf = arr_no_nulls.buffers()[1]
+    assert arr_no_nulls_buf is not None
+    assert arr_to_np.ctypes.data == arr_no_nulls_buf.address
 
     # if the user requests a writable array, a copy should be performed
     arr_to_np_writable = arr_no_nulls.to_numpy(zero_copy_only=False, writable=True)
     assert np.array_equal(arr_to_np_writable, np_arr_no_nulls)
 
     # different underlying buffer
-    assert arr_to_np_writable.ctypes.data != arr_no_nulls.buffers()[1].address
+    assert arr_to_np_writable.ctypes.data != arr_no_nulls_buf.address
 
 
 @pytest.mark.numpy
@@ -2185,7 +2211,9 @@ def test_bool8_from_numpy_conversion():
     assert arr_from_np == canonical_bool8_arr_no_nulls
 
     # same underlying buffer
-    assert arr_from_np.buffers()[1].address == np_arr_no_nulls.ctypes.data
+    arr_from_np_buf = arr_from_np.buffers()[1]
+    assert arr_from_np_buf is not None
+    assert arr_from_np_buf.address == np_arr_no_nulls.ctypes.data
 
     # conversion only valid for 1-D arrays
     with pytest.raises(
