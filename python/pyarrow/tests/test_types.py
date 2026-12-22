@@ -811,17 +811,17 @@ def test_union_type():
               pa.field('y', pa.binary())]
     type_codes = [5, 9]
 
-    sparse_factories = [
+    sparse_factories = (
         partial(pa.union, mode='sparse'),
         partial(pa.union, mode=pa.lib.UnionMode_SPARSE),
         pa.sparse_union,
-    ]
+    )
 
-    dense_factories = [
+    dense_factories = (
         partial(pa.union, mode='dense'),
         partial(pa.union, mode=pa.lib.UnionMode_DENSE),
         pa.dense_union,
-    ]
+    )
 
     for factory in sparse_factories:
         ty = factory(fields)

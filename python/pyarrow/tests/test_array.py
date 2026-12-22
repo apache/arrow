@@ -2534,7 +2534,7 @@ def test_array_pickle_protocol5(data, typ, pickle_module):
 
 @pytest.mark.numpy
 def test_to_numpy_roundtrip():
-    for narr in [
+    for narr in (
         np.arange(10, dtype=np.int64),
         np.arange(10, dtype=np.int32),
         np.arange(10, dtype=np.int16),
@@ -2546,7 +2546,7 @@ def test_to_numpy_roundtrip():
         np.arange(10, dtype=np.float64),
         np.arange(10, dtype=np.float32),
         np.arange(10, dtype=np.float16),
-    ]:
+    ):
         arr = pa.array(narr)
         assert narr.dtype == arr.to_numpy().dtype
         np.testing.assert_array_equal(narr, arr.to_numpy())
@@ -3213,12 +3213,12 @@ def test_array_from_strided_bool():
 
 @pytest.mark.numpy
 def test_array_from_strided():
-    pydata = [
+    pydata = (
         ([b"ab", b"cd", b"ef"], (pa.binary(), pa.binary(2))),
         ([1, 2, 3], (pa.int8(), pa.int16(), pa.int32(), pa.int64())),
         ([1.0, 2.0, 3.0], (pa.float32(), pa.float64())),
         (["ab", "cd", "ef"], (pa.utf8(), ))
-    ]
+    )
 
     for values, dtypes in pydata:
         nparray = np.array(values)
@@ -3796,8 +3796,8 @@ def test_numpy_binary_overflow_to_chunked(large_types):
 
     binary_type = pa.large_binary() if large_types else pa.binary()
     string_type = pa.large_utf8() if large_types else pa.utf8()
-    for case, ex_type in [(values, binary_type),
-                          (unicode_values, string_type)]:
+    for case, ex_type in ((values, binary_type),
+                          (unicode_values, string_type)):
         arr = np.array(case)
         arrow_arr = pa.array(arr, ex_type)
         arr = None

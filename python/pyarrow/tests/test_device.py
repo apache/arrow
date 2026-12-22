@@ -54,7 +54,7 @@ def test_copy_to():
     arr_buf = arr.buffers()[1]
     assert arr_buf is not None
 
-    for dest in [mm, mm.device]:
+    for dest in (mm, mm.device):
         arr_copied = arr.copy_to(dest)
         assert arr_copied.equals(arr)
         arr_copied_buf = arr_copied.buffers()[1]

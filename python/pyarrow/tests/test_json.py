@@ -122,7 +122,7 @@ def test_parse_options(pickle_module):
     assert opts.explicit_schema == schema
 
     assert opts.unexpected_field_behavior == "infer"
-    for value in ["ignore", "error", "infer"]:
+    for value in ("ignore", "error", "infer"):
         opts.unexpected_field_behavior = value
         assert opts.unexpected_field_behavior == value
 

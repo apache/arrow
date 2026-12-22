@@ -352,10 +352,10 @@ def test_large_list_records():
     _check_roundtrip(table)
 
 
-list_types = [
+list_types = (
     (pa.ListType, pa.list_),
     (pa.LargeListType, pa.large_list),
-]
+)
 
 
 def test_list_types():

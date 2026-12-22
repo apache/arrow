@@ -282,7 +282,7 @@ def test_aggregate_scalar(table_source):
     assert result["a_sum"].to_pylist() == [None]
 
     # test various ways of specifying the target column
-    for target in ["a", field("a"), 0, field(0), ["a"], [field("a")], [0]]:
+    for target in ("a", field("a"), 0, field(0), ["a"], [field("a")], [0]):
         aggr_opts = AggregateNodeOptions([(target, "sum", None, "a_sum")])
         decl = Declaration.from_sequence(
             [table_source, Declaration("aggregate", aggr_opts)]
@@ -421,7 +421,7 @@ def test_hash_join():
         names=["key", "a", "key", "b"])
     assert result.equals(expected)
 
-    for keys in [field("key"), ["key"], [field("key")]]:
+    for keys in (field("key"), ["key"], [field("key")]):
         join_opts = HashJoinNodeOptions("inner", left_keys=keys, right_keys=keys)
         joined = Declaration(
             "hashjoin", options=join_opts, inputs=[left_source, right_source])
@@ -552,8 +552,8 @@ def test_asof_join():
         names=["key", "ts", "a", "b"])
     assert result == expected
 
-    for by in [field("key"), ["key"], [field("key")]]:
-        for on in [field("ts"), "ts"]:
+    for by in (field("key"), ["key"], [field("key")]):
+        for on in (field("ts"), "ts"):
             join_opts = AsofJoinNodeOptions(
                 left_on=on, left_by=by,
                 right_on=on, right_by=by,

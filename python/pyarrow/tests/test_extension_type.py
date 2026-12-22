@@ -376,7 +376,7 @@ def test_ext_array_lifetime():
     storage = pa.array([b"foo", b"bar"], type=pa.binary(3))
     arr = pa.ExtensionArray.from_storage(ty, storage)
 
-    refs = [weakref.ref(ty), weakref.ref(arr), weakref.ref(storage)]
+    refs = (weakref.ref(ty), weakref.ref(arr), weakref.ref(storage))
     del ty, storage, arr
     for ref in refs:
         assert ref() is None
@@ -1467,7 +1467,7 @@ def test_uuid_to_pandas_options():
     values = [uuid4(), uuid4()] * 2
     array = pa.array(values, type=pa.uuid())
     chunked_array = pa.chunked_array([array.slice(0, 2), array.slice(2)])
-    for obj in [array, chunked_array, pa.table({"uuid": chunked_array})]:
+    for obj in (array, chunked_array, pa.table({"uuid": chunked_array})):
         with pytest.raises(pa.ArrowInvalid):
             obj.to_pandas(zero_copy_only=True)
         result = obj.to_pandas()
@@ -1581,12 +1581,12 @@ def test_array_from_extension_scalars():
         assert result.equals(pa.array(values, type=ext_type))
 
     # One case per C++ converter: Numeric, Timestamp/Duration, Struct
-    custom_cases = [
+    custom_cases = (
         (IntegerType(), [100, 200]),
         (AnnotatedType(pa.timestamp("us"), "ts"),
          [datetime.datetime(2023, 1, 1)]),
         (MyStructType(), [{"left": 1, "right": 2}]),
-    ]
+    )
     for ext_type, values in custom_cases:
         with registered_extension_type(ext_type):
             scalars = [pa.scalar(v, type=ext_type) for v in values]

@@ -1384,10 +1384,10 @@ def test_datetime_subclassing():
 @pytest.mark.xfail(not _pandas_api.have_pandas,
                    reason="pandas required for nanosecond conversion")
 def test_sequence_timestamp_nanoseconds():
-    inputs = [
+    inputs = (
         [datetime.datetime(2007, 7, 13, 1, 23, 34, 123456)],
         [MyDatetime(2007, 7, 13, 1, 23, 34, 123456)]
-    ]
+    )
 
     for data in inputs:
         ns = pa.timestamp('ns')

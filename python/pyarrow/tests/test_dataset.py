@@ -3425,7 +3425,7 @@ def test_ipc_format(tempdir, dataset_reader):
 
     assert_dataset_fragment_convenience_methods(dataset)
 
-    for format_str in ["ipc", "arrow"]:
+    for format_str in ("ipc", "arrow"):
         dataset = ds.dataset(path, format=format_str)
         result = dataset_reader.to_table(dataset)
         assert result.equals(table)

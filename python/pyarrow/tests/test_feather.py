@@ -774,7 +774,7 @@ def test_read_column_duplicated_selection(tempdir, version):
 
     expected = pa.table([[1, 2, 3], [4, 5, 6], [1, 2, 3]],
                         names=['a', 'b', 'a'])
-    for col_selection in [['a', 'b', 'a'], [0, 1, 0]]:
+    for col_selection in (['a', 'b', 'a'], [0, 1, 0]):
         result = read_table(path, columns=col_selection)
         assert result.equals(expected)
 

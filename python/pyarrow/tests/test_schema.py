@@ -189,7 +189,7 @@ def test_time_types():
 
 @pytest.mark.numpy
 def test_from_numpy_dtype():
-    cases = [
+    cases = (
         (np.dtype('bool'), pa.bool_()),
         (np.dtype('int8'), pa.int8()),
         (np.dtype('int16'), pa.int16()),
@@ -212,7 +212,7 @@ def test_from_numpy_dtype():
         (np.dtype('timedelta64[us]'), pa.duration('us')),
         (np.dtype('timedelta64[ns]'), pa.duration('ns')),
         (np.dtypes.StringDType(), pa.string()),
-    ]
+    )
 
     for dt, pt in cases:
         result = pa.from_numpy_dtype(dt)
@@ -701,7 +701,7 @@ def test_empty_table():
 @pytest.mark.pandas
 def test_schema_from_pandas():
     import pandas as pd
-    inputs = [
+    inputs = (
         list(range(10)),
         pd.Categorical(list(range(10))),
         ['foo', 'bar', None, 'baz', 'qux'],
@@ -711,7 +711,7 @@ def test_schema_from_pandas():
             '2010-08-13T05:46:57.437699912'
         ], dtype='datetime64[ns]'),
         pd.array([1, 2, None], dtype=pd.Int32Dtype()),
-    ]
+    )
     for data in inputs:
         df = pd.DataFrame({'a': data}, index=data)
         schema = pa.Schema.from_pandas(df)

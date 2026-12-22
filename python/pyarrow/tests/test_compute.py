@@ -1702,14 +1702,14 @@ def test_filter_chunked_array():
     expected_drop = pa.chunked_array([["a"], ["e"]])
     expected_null = pa.chunked_array([["a"], [None, "e"]])
 
-    for mask in [
+    for mask in (
         # mask is array
         pa.array([True, False, None, False, True]),
         # mask is chunked array
         pa.chunked_array([[True, False, None], [False, True]]),
         # mask is python object
         [True, False, None, False, True]
-    ]:
+    ):
         result = arr.filter(mask)
         assert result.equals(expected_drop)
         result = arr.filter(mask, null_selection_behavior="emit_null")
@@ -1741,14 +1741,14 @@ def test_filter_table():
     expected_drop = pa.table([pa.array(["a", "e"])], names=["a"])
     expected_null = pa.table([pa.array(["a", None, "e"])], names=["a"])
 
-    for mask in [
+    for mask in (
         # mask is array
         pa.array([True, False, None, False, True]),
         # mask is chunked array
         pa.chunked_array([[True, False], [None, False, True]]),
         # mask is python object
         [True, False, None, False, True]
-    ]:
+    ):
         result = table.filter(mask)
         assert result.equals(expected_drop)
         result = table.filter(mask, null_selection_behavior="emit_null")
@@ -1761,7 +1761,7 @@ def test_filter_errors():
         [pa.array(["a", None, "c", "d", "e"])], names=["a'"])
     table = pa.table([pa.array(["a", None, "c", "d", "e"])], names=["a"])
 
-    for obj in [arr, batch, table]:
+    for obj in (arr, batch, table):
         # non-boolean dtype
         mask = pa.array([0, 1, 0, 1, 0])
         with pytest.raises(NotImplementedError):
@@ -1936,11 +1936,11 @@ def test_compare_chunked_array_mixed():
 
     expected = pa.chunked_array([[True, True, True, True, None]])
 
-    for left, right in [
+    for left, right in (
         (arr, arr_chunked),
         (arr_chunked, arr),
         (arr_chunked, arr_chunked2),
-    ]:
+    ):
         result = pc.equal(left, right)
         assert result.equals(expected)
 
@@ -2047,7 +2047,7 @@ def test_round_to_multiple():
         assert pc.round_to_multiple(values, multiple,
                                     "half_towards_infinity") == result
 
-    for multiple in [0, -2, pa.scalar(-10.4)]:
+    for multiple in (0, -2, pa.scalar(-10.4)):
         with pytest.raises(pa.ArrowInvalid,
                            match="Rounding multiple must be positive"):
             pc.round_to_multiple(values, multiple=multiple)
@@ -3204,8 +3204,8 @@ def test_select_k_array():
             assert actual == expected
 
     arr = pa.array([1, 2, None, 0])
-    for k in [0, 2, 4]:
-        for order in ["descending", "ascending"]:
+    for k in (0, 2, 4):
+        for order in ("descending", "ascending"):
             result = pc.select_k_unstable(
                 arr, k=k, sort_keys=[("dummy", order, "at_end")])
             validate_select_k(result, arr, order, "at_end")

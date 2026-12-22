@@ -1912,7 +1912,7 @@ def test_transcoding_decoding_error(src_encoding, dest_encoding):
 @pytest.mark.gzip
 def test_input_stream_buffer():
     data = b"some test data\n" * 10 + b"eof\n"
-    for arg in [pa.py_buffer(data), memoryview(data)]:
+    for arg in (pa.py_buffer(data), memoryview(data)):
         stream = pa.input_stream(arg)
         assert stream.read() == data
 

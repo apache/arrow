@@ -566,7 +566,7 @@ class TestConvertMetadata:
         # mixed type column names are not reconstructed exactly
         df = pd.DataFrame({'a': [1, 2], 'b': [3, 4]})
 
-        for cols in [['あ', b'a'], [1, '2'], [1, 1.5]]:
+        for cols in (['あ', b'a'], [1, '2'], [1, 1.5]):
             df.columns = pd.Index(cols, dtype=object)
 
             # assert that the from_pandas raises the warning
@@ -678,9 +678,9 @@ class TestConvertMetadata:
     def test_table_column_subset_metadata(self):
         # ARROW-1883
         # non-default index
-        for index in [
+        for index in (
                 pd.Index(['a', 'b', 'c'], name='index'),
-                pd.date_range("2017-01-01", periods=3, tz='Europe/Brussels')]:
+                pd.date_range("2017-01-01", periods=3, tz='Europe/Brussels')):
             df = pd.DataFrame({'a': [1, 2, 3],
                                'b': [.1, .2, .3]}, index=index)
             table = pa.Table.from_pandas(df)
@@ -3491,9 +3491,9 @@ def test_to_pandas_deduplicate_strings_array_types():
     repeats = 10
     values = _generate_dedup_example(nunique, repeats)
 
-    for arr in [pa.array(values, type=pa.binary()),
+    for arr in (pa.array(values, type=pa.binary()),
                 pa.array(values, type=pa.utf8()),
-                pa.chunked_array([values, values])]:
+                pa.chunked_array([values, values])):
         _assert_nunique(arr.to_pandas(), nunique)
         _assert_nunique(arr.to_pandas(deduplicate_objects=False), len(arr))
 
@@ -3511,7 +3511,7 @@ def test_to_pandas_deduplicate_strings_table_types():
     rb = pa.RecordBatch.from_arrays([arr], ['foo'])
     tbl = pa.Table.from_batches([rb])
 
-    for obj in [rb, tbl]:
+    for obj in (rb, tbl):
         _assert_nunique(obj.to_pandas()['foo'], nunique)
         _assert_nunique(obj.to_pandas(deduplicate_objects=False)['foo'],
                         len(obj))

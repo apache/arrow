@@ -158,8 +158,8 @@ def test_filters_equivalency(tempdir):
     assert df_filter_2.sum() > 0
     assert result_df.shape[0] == (df_filter_1.sum() + df_filter_2.sum())
 
-    for filters in [[[('string', '==', b'1\0a')]],
-                    [[('string', '==', '1\0a')]]]:
+    for filters in ([[('string', '==', b'1\0a')]],
+                    [[('string', '==', '1\0a')]]):
         dataset = pq.ParquetDataset(
             base_path, filesystem=local, filters=filters)
         assert dataset.read().num_rows == 0
