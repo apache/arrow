@@ -83,8 +83,9 @@ class Dictionary32BuilderAccess {
   static Status AppendIndices(BinaryDictionary32Builder* builder, int64_t length,
                               const uint8_t* bitmap, int64_t bitmap_offset,
                               WriteIndices&& write_indices) {
-    ARROW_RETURN_NOT_OK(builder->Reserve(length));
     auto& indices = builder->indices_builder_;
+    ARROW_RETURN_NOT_OK(indices.Reserve(length));
+    builder->capacity_ = indices.capacity();
     write_indices(indices.GetMutableValue(indices.length()));
     indices.UnsafeAdvance(length, bitmap, bitmap_offset);
     builder->length_ = indices.length();
