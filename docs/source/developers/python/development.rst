@@ -108,7 +108,7 @@ PyArrow provides type stubs (``*.pyi`` files) for static type checking. These
 stubs are located in the ``pyarrow-stubs/`` directory, which is laid out as a
 :pep:`561` stub-only package for ``pyarrow``, so type checkers and IDEs pick
 it up from the ``arrow/python`` directory. The stubs are installed alongside
-the package (with ``__lib/*.pyi`` merged into ``lib.pyi`` at build time), and
+the package (with ``__lib/*.pyi`` merged into ``lib.pyi`` at install time), and
 the wheel builds add the docstrings of the built modules to them with
 `docstring-adder <https://github.com/astral-sh/docstring-adder>`_
 (``PYARROW_REQUIRE_STUB_DOCSTRINGS=ON``). The ``py.typed`` marker is omitted
