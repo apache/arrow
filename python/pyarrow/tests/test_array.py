@@ -4753,12 +4753,12 @@ def test_arithmetic_dunders():
     arr1 = pa.array([-1.1, 2.2, -3.3])
     arr2 = pa.array([2.2, 4.4, 5.5])
 
-    assert (arr1 + arr2).equals(pc.add_checked(arr1, arr2))
-    assert (arr2 / arr1).equals(pc.divide_checked(arr2, arr1))
-    assert (arr1 * arr2).equals(pc.multiply_checked(arr1, arr2))
-    assert (-arr1).equals(pc.negate_checked(arr1))
-    assert (arr1 ** 2).equals(pc.power_checked(arr1, 2))
-    assert (arr1 - arr2).equals(pc.subtract_checked(arr1, arr2))
+    assert (arr1 + arr2).equals(pc.add_checked(arr1, arr2))  # type: ignore[arg-type]
+    assert (arr2 / arr1).equals(pc.divide_checked(arr2, arr1))  # type: ignore[arg-type]
+    assert (arr1 * arr2).equals(pc.multiply_checked(arr1, arr2))  # type: ignore[arg-type]  # noqa: E501
+    assert (-arr1).equals(pc.negate_checked(arr1))  # type: ignore[arg-type]
+    assert (arr1 ** 2).equals(pc.power_checked(arr1, 2))  # type: ignore[arg-type]
+    assert (arr1 - arr2).equals(pc.subtract_checked(arr1, arr2))  # type: ignore[arg-type]  # noqa: E501
 
 
 def test_bitwise_dunders():
@@ -4766,11 +4766,11 @@ def test_bitwise_dunders():
     arr1 = pa.array([-1, 2, -3])
     arr2 = pa.array([2, 4, 5])
 
-    assert (arr1 & arr2).equals(pc.bit_wise_and(arr1, arr2))
-    assert (arr1 | arr2).equals(pc.bit_wise_or(arr1, arr2))
-    assert (arr1 ^ arr2).equals(pc.bit_wise_xor(arr1, arr2))
-    assert (arr1 << arr2).equals(pc.shift_left_checked(arr1, arr2))
-    assert (arr1 >> arr2).equals(pc.shift_right_checked(arr1, arr2))
+    assert (arr1 & arr2).equals(pc.bit_wise_and(arr1, arr2))  # type: ignore[arg-type]
+    assert (arr1 | arr2).equals(pc.bit_wise_or(arr1, arr2))  # type: ignore[arg-type]
+    assert (arr1 ^ arr2).equals(pc.bit_wise_xor(arr1, arr2))  # type: ignore[arg-type]
+    assert (arr1 << arr2).equals(pc.shift_left_checked(arr1, arr2))  # type: ignore[arg-type]  # noqa: E501
+    assert (arr1 >> arr2).equals(pc.shift_right_checked(arr1, arr2))  # type: ignore[arg-type]  # noqa: E501
 
 
 def test_dunders_unmatching_types():
@@ -4793,11 +4793,11 @@ def test_dunders_mixed_types():
     arr = pa.array([11.0, 17.0, 23.0])
     val = pa.scalar(3)
 
-    assert (arr + val).equals(pc.add_checked(arr, val))
-    assert (arr - val).equals(pc.subtract_checked(arr, val))
-    assert (arr / val).equals(pc.divide_checked(arr, val))
-    assert (arr * val).equals(pc.multiply_checked(arr, val))
-    assert (arr ** val).equals(pc.power_checked(arr, val))
+    assert (arr + val).equals(pc.add_checked(arr, val))  # type: ignore[arg-type]
+    assert (arr - val).equals(pc.subtract_checked(arr, val))  # type: ignore[arg-type]
+    assert (arr / val).equals(pc.divide_checked(arr, val))  # type: ignore[arg-type]
+    assert (arr * val).equals(pc.multiply_checked(arr, val))  # type: ignore[arg-type]
+    assert (arr ** val).equals(pc.power_checked(arr, val))  # type: ignore[arg-type]
 
 
 def test_dunders_checked_overflow():

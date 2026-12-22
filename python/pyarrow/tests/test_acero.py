@@ -229,7 +229,7 @@ def test_project(table_source):
     # default name from expression
     decl = Declaration.from_sequence([
         table_source,
-        Declaration("project", ProjectNodeOptions([pc.multiply(field("a"), 2)]))
+        Declaration("project", ProjectNodeOptions([pc.multiply(field("a"), 2)]))  # type: ignore[list-item]  # noqa: E501
     ])
     result = decl.to_table()
     assert result.schema.names == ["multiply(a, 2)"]
@@ -238,7 +238,7 @@ def test_project(table_source):
     # provide name
     decl = Declaration.from_sequence([
         table_source,
-        Declaration("project", ProjectNodeOptions([pc.multiply(field("a"), 2)], ["a2"]))
+        Declaration("project", ProjectNodeOptions([pc.multiply(field("a"), 2)], ["a2"]))  # type: ignore[list-item]  # noqa: E501
     ])
     result = decl.to_table()
     assert result.schema.names == ["a2"]
@@ -246,7 +246,7 @@ def test_project(table_source):
 
     # input validation
     with pytest.raises(ValueError):
-        ProjectNodeOptions([pc.multiply(field("a"), 2)], ["a2", "b2"])
+        ProjectNodeOptions([pc.multiply(field("a"), 2)], ["a2", "b2"])  # type: ignore[list-item]  # noqa: E501
     with pytest.raises(TypeError, match="Expression must not be None"):
         ProjectNodeOptions([None])  # type: ignore[list-item]
 
@@ -475,7 +475,7 @@ def test_hash_join_with_residual_filter():
 
     join_opts = HashJoinNodeOptions(
         "inner", left_keys="key", right_keys="key",
-        filter_expression=pc.equal(pc.field('a'), 5))
+        filter_expression=pc.equal(pc.field('a'), 5))  # type: ignore[arg-type]
     joined = Declaration(
         "hashjoin", options=join_opts, inputs=[left_source, right_source])
     result = joined.to_table()
@@ -487,7 +487,7 @@ def test_hash_join_with_residual_filter():
     # test filter expression referencing columns from both side
     join_opts = HashJoinNodeOptions(
         "left outer", left_keys="key", right_keys="key",
-        filter_expression=pc.equal(pc.field("a"), 5) | pc.equal(pc.field("b"), 10)
+        filter_expression=pc.equal(pc.field("a"), 5) | pc.equal(pc.field("b"), 10)  # type: ignore[arg-type, operator]  # noqa: E501
     )
     joined = Declaration(
         "hashjoin", options=join_opts, inputs=[left_source, right_source])

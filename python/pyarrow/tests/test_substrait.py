@@ -999,6 +999,7 @@ def test_arrow_one_way_types():
 
     def check_one_way(field):
         expr = pc.is_null(pc.field(field.name))
+        assert isinstance(expr, pc.Expression)
         buf = pa.substrait.serialize_expressions([expr], ["test_expr"], schema)
         returned = pa.substrait.deserialize_expressions(buf)
         assert alt_schema == returned.schema
@@ -1014,6 +1015,8 @@ def test_invalid_expression_ser_des():
     ])
     expr = pc.equal(pc.field("x"), 7)
     bad_expr = pc.equal(pc.field("z"), 7)
+    assert isinstance(expr, pc.Expression)
+    assert isinstance(bad_expr, pc.Expression)
     # Invalid number of names
     with pytest.raises(ValueError) as excinfo:
         pa.substrait.serialize_expressions([expr], [], schema)
@@ -1032,7 +1035,11 @@ def test_serializing_multiple_expressions():
         pa.field("x", pa.int32()),
         pa.field("y", pa.int32())
     ])
-    exprs = [pc.equal(pc.field("x"), 7), pc.equal(pc.field("x"), pc.field("y"))]
+    expr1 = pc.equal(pc.field("x"), 7)
+    expr2 = pc.equal(pc.field("x"), pc.field("y"))
+    assert isinstance(expr1, pc.Expression)
+    assert isinstance(expr2, pc.Expression)
+    exprs = [expr1, expr2]
     buf = pa.substrait.serialize_expressions(exprs, ["first", "second"], schema)
     returned = pa.substrait.deserialize_expressions(buf)
     assert schema == returned.schema
@@ -1049,6 +1056,7 @@ def test_serializing_with_compute():
         pa.field("y", pa.int32())
     ])
     expr = pc.equal(pc.field("x"), 7)
+    assert isinstance(expr, pc.Expression)
     expr_norm = pc.equal(pc.field(0), 7)
     buf = expr.to_substrait(schema)
     returned = pa.substrait.deserialize_expressions(buf)
@@ -1079,7 +1087,9 @@ def test_serializing_udfs():
     ])
     a = pc.scalar(10)
     b = pc.scalar(4)
-    exprs = [pc.shift_left(a, b)]
+    expr = pc.shift_left(a, b)
+    assert isinstance(expr, pc.Expression)
+    exprs = [expr]
 
     with pytest.raises(ArrowNotImplementedError):
         pa.substrait.serialize_expressions(exprs, ["expr"], schema)

@@ -1064,12 +1064,12 @@ def test_arithmetic_dunders():
     scl1 = pa.scalar(42)
     scl2 = pa.scalar(-17)
 
-    assert (scl1 + scl2).equals(pc.add_checked(scl1, scl2))
-    assert (scl2 / scl1).equals(pc.divide_checked(scl2, scl1))
-    assert (scl1 * scl2).equals(pc.multiply_checked(scl1, scl2))
-    assert (-scl1).equals(pc.negate_checked(scl1))
-    assert (scl1 ** 2).equals(pc.power_checked(scl1, 2))
-    assert (scl1 - scl2).equals(pc.subtract_checked(scl1, scl2))
+    assert (scl1 + scl2).equals(pc.add_checked(scl1, scl2))  # type: ignore[arg-type]
+    assert (scl2 / scl1).equals(pc.divide_checked(scl2, scl1))  # type: ignore[arg-type]
+    assert (scl1 * scl2).equals(pc.multiply_checked(scl1, scl2))  # type: ignore[arg-type]  # noqa: E501
+    assert (-scl1).equals(pc.negate_checked(scl1))  # type: ignore[arg-type]
+    assert (scl1 ** 2).equals(pc.power_checked(scl1, 2))  # type: ignore[arg-type]
+    assert (scl1 - scl2).equals(pc.subtract_checked(scl1, scl2))  # type: ignore[arg-type]  # noqa: E501
 
 
 def test_bitwise_dunders():
@@ -1077,11 +1077,11 @@ def test_bitwise_dunders():
     scl1 = pa.scalar(42)
     scl2 = pa.scalar(-17)
 
-    assert (scl1 & scl2).equals(pc.bit_wise_and(scl1, scl2))
-    assert (scl1 | scl2).equals(pc.bit_wise_or(scl1, scl2))
-    assert (scl1 ^ scl2).equals(pc.bit_wise_xor(scl1, scl2))
-    assert (scl2 << scl1).equals(pc.shift_left_checked(scl2, scl1))
-    assert (scl2 >> scl1).equals(pc.shift_right_checked(scl2, scl1))
+    assert (scl1 & scl2).equals(pc.bit_wise_and(scl1, scl2))  # type: ignore[arg-type]
+    assert (scl1 | scl2).equals(pc.bit_wise_or(scl1, scl2))  # type: ignore[arg-type]
+    assert (scl1 ^ scl2).equals(pc.bit_wise_xor(scl1, scl2))  # type: ignore[arg-type]
+    assert (scl2 << scl1).equals(pc.shift_left_checked(scl2, scl1))  # type: ignore[arg-type]  # noqa: E501
+    assert (scl2 >> scl1).equals(pc.shift_right_checked(scl2, scl1))  # type: ignore[arg-type]  # noqa: E501
 
 
 def test_dunders_unmatching_types():

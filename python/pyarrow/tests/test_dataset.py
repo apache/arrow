@@ -3206,7 +3206,7 @@ def test_filter_compute_expression(tempdir, dataset_reader):
     filter_ = pc.is_in(ds.field('A'), pa.array(["a", "b"]))
     assert dataset_reader.to_table(dataset, filter=filter_).num_rows == 3
 
-    filter_ = pc.hour(ds.field('B')) >= 3
+    filter_ = pc.hour(ds.field('B')) >= 3  # type: ignore[operator]
     assert dataset_reader.to_table(dataset, filter=filter_).num_rows == 2
 
     days = pc.days_between(ds.field('B'), ds.field("C"))
@@ -5935,7 +5935,7 @@ def test_union_of_filtered_datasets_pushes_down_outer_filter(tempdir):
         part_dir.mkdir()
         table = pa.table({
             "day": day,
-            "v": pc.cast(pc.multiply(day, i + 2), "float64"),
+            "v": pc.cast(pc.multiply(day, i + 2), "float64"),  # type: ignore[arg-type]
         })
         pq.write_table(table, part_dir / "part.parquet", row_group_size=500)
     base = ds.dataset(tempdir, format="parquet", partitioning="hive")

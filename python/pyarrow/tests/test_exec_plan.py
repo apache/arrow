@@ -273,7 +273,7 @@ def test_complex_filter_table():
     })
 
     result = _filter_table(
-        t, ((pc.bit_wise_and(pc.field("a"), pc.scalar(1)) == pc.scalar(0)) &
+        t, ((pc.bit_wise_and(pc.field("a"), pc.scalar(1)) == pc.scalar(0)) &  # type: ignore[operator]  # noqa: E501
             (pc.multiply(pc.field("a"), pc.scalar(10)) == pc.field("b")))
     )
 
