@@ -1119,9 +1119,9 @@ set(_merged "")
 foreach(_file IN LISTS _stub_files)
   file(READ "${_file}" _content)
   string(REPLACE "\r\n" "\n" _content "${_content}")
-  string(REGEX REPLACE "(^|\n)from pyarrow\\.lib import \\([^)]*\\)" "\\1" _content "${_content}")
-  string(REGEX REPLACE "(^|\n)from pyarrow\\.lib import [^\n]*" "\\1" _content "${_content}")
-  string(REGEX REPLACE "(^|\n)from pyarrow\\.__lib\\.[^\n]*" "\\1" _content "${_content}")
+  string(REGEX REPLACE
+         "(^|\n)from pyarrow\\.(lib|__lib\\.[A-Za-z0-9_.]+) import (\\([^)]*\\)|[^\n]*)"
+         "\\1" _content "${_content}")
   string(REGEX REPLACE "(^|\n)__all__ = \\[[^]]*\\]" "\\1" _content "${_content}")
   string(APPEND _merged "${_content}\n")
 endforeach()

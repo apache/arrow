@@ -46,7 +46,21 @@ def test_property_signature() -> None:
 @pytest.mark.parametrize(
     "doc, expected",
     [
+        ("type: object", None),
+        ("type: pyarrow._csv.ReadOptions", None),
+        ("type: 'int64_t'", None),
+        ("type: the array's data type", "type: the array's data type"),
+    ],
+)
+def test_attribute_declaration(doc: str, expected: str | None) -> None:
+    assert _strip_signature(pa.Array.type, doc) == expected
+
+
+@pytest.mark.parametrize(
+    "doc, expected",
+    [
         ("None", None),
+        ("__float__: object", "__float__: object"),
         ("float(self)", None),
         ("FloatScalar.__float__(self)\n\nReturn a float.", "Return a float."),
         ("float(self) returns a float.", "float(self) returns a float."),

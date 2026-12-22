@@ -22,6 +22,7 @@ from importlib.machinery import PathFinder
 from pathlib import Path
 import re
 import sys
+from types import GetSetDescriptorType
 from unittest.mock import patch
 
 
@@ -32,6 +33,11 @@ def _strip_signature(obj, doc):
     # the raw instance docstring with the filtered class docstring. Compare
     # the two raw docstrings instead.
     if not isinstance(obj, type) and doc == getattr(type(obj), "__doc__", None):
+        return None
+    # Cython can expose a public attribute's declaration as its only docstring.
+    if isinstance(obj, GetSetDescriptorType) and re.fullmatch(
+        rf"{re.escape(obj.__name__)}: (?:\w+(?:\.\w+)*|'\w+')", doc
+    ):
         return None
 
     header, _, body = doc.partition("\n\n")
