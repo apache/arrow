@@ -1214,8 +1214,10 @@ void DeltaBitPackEncoder<DType>::FlushBlock() {
 
   // Calculate the frame of reference for this miniblock. This value will be subtracted
   // from all deltas to guarantee all deltas are positive for encoding.
-  const T min_delta =
-      *std::min_element(deltas_.begin(), deltas_.begin() + values_current_block_);
+  T min_delta = std::numeric_limits<T>::max();
+  for (uint32_t i = 0; i < values_current_block_; ++i) {
+    min_delta = std::min(min_delta, deltas_[i]);
+  }
   bit_writer_.PutZigZagVlqInt(min_delta);
 
   // Call to GetNextBytePtr reserves mini_blocks_per_block_ bytes of space to write
@@ -1231,8 +1233,10 @@ void DeltaBitPackEncoder<DType>::FlushBlock() {
         std::min(values_per_mini_block_, values_current_block_);
 
     const uint32_t start = i * values_per_mini_block_;
-    const T max_delta = *std::max_element(
-        deltas_.begin() + start, deltas_.begin() + start + values_current_mini_block);
+    T max_delta = std::numeric_limits<T>::lowest();
+    for (uint32_t j = 0; j < values_current_mini_block; ++j) {
+      max_delta = std::max(max_delta, deltas_[start + j]);
+    }
 
     // The minimum number of bits required to write any of values in deltas_ vector.
     // See overflow comment above.
@@ -1616,22 +1620,14 @@ class DeltaByteArrayEncoder : public EncoderImpl, virtual public TypedEncoder<DT
 
   template <typename ArrayType>
   void PutBinaryArray(const ArrayType& array) {
-    auto check_length = [](std::string_view view) {
+    PutArrayValues(array, [&](int64_t i) {
+      const auto view = array.GetView(i);
       if (ARROW_PREDICT_FALSE(view.size() >= kMaxByteArraySize)) {
         throw ParquetStatusException(Status::Invalid(
             "Parquet cannot store strings with size 2GB or more, got: ", view.size()));
       }
       return view;
-    };
-    if constexpr (std::is_same_v<ArrayType, ::arrow::BinaryViewArray>) {
-      const auto* values = array.raw_values();
-      const auto* buffers = array.data()->buffers.data() + 2;
-      PutArrayValues(array, [&](int64_t i) {
-        return check_length(::arrow::util::FromBinaryView(values[i], buffers));
-      });
-    } else {
-      PutArrayValues(array, [&](int64_t i) { return check_length(array.GetView(i)); });
-    }
+    });
   }
 
   ::arrow::BufferBuilder sink_;
@@ -1655,17 +1651,16 @@ void DeltaByteArrayEncoder<ByteArrayType>::Put(const ByteArray* src, int num_val
     const int count = std::min(kBatchSize, num_values - offset);
     for (int i = 0; i < count; ++i) {
       const auto& value = src[offset + i];
-      const uint32_t len = value.len;
-      if (ARROW_PREDICT_FALSE(len >= kMaxByteArraySize)) {
+      if (ARROW_PREDICT_FALSE(value.len >= kMaxByteArraySize)) {
         throw ParquetException(
-            "Parquet cannot store strings with size 2GB or more, got: ", len);
+            "Parquet cannot store strings with size 2GB or more, got: ", value.len);
       }
       const std::string_view view{value};
       const uint32_t prefix = CommonPrefixLength(previous, view);
       previous = view;
       batch.prefix_lengths[i] = static_cast<int32_t>(prefix);
-      batch.suffixes[i] = ByteArray{len - prefix, value.ptr + prefix};
-      unencoded_byte_array_data_bytes_ += len;
+      batch.suffixes[i] = ByteArray{value.len - prefix, value.ptr + prefix};
+      unencoded_byte_array_data_bytes_ += value.len;
     }
     PutBatch(batch, count);
     offset += count;
