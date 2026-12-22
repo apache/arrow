@@ -17,14 +17,13 @@
 
 #include "parquet/arrow/schema.h"
 
+#include <algorithm>
 #include <functional>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include "arrow/extension/json.h"
 #include "arrow/extension/parquet_variant.h"
-#include "arrow/extension/uuid.h"
 #include "arrow/extension_type.h"
 #include "arrow/io/memory.h"
 #include "arrow/ipc/api.h"
@@ -38,6 +37,7 @@
 #include "arrow/util/string.h"
 #include "arrow/util/value_parsing.h"
 
+#include "parquet/arrow/file_extension.h"
 #include "parquet/arrow/schema_internal.h"
 #include "parquet/exception.h"
 #include "parquet/geospatial/util_json_internal.h"
@@ -148,6 +148,24 @@ Status VariantToNode(
                          {std::move(metadata_node), std::move(value_node)},
                          LogicalType::Variant(), field_id);
 
+  return Status::OK();
+}
+
+Status FileToNode(const ::arrow::ExtensionType& type, const std::string& name,
+                  bool nullable, int field_id, const WriterProperties& properties,
+                  const ArrowWriterProperties& arrow_properties, NodePtr* out) {
+  std::vector<NodePtr> children;
+  children.reserve(type.storage_type()->num_fields());
+  for (const auto& child : type.storage_type()->fields()) {
+    NodePtr child_node;
+    RETURN_NOT_OK(
+        FieldToNode(child->name(), child, properties, arrow_properties, &child_node));
+    children.push_back(std::move(child_node));
+  }
+
+  auto file_node = GroupNode::Make(name, RepetitionFromNullable(nullable), children,
+                                   LogicalType::File(), field_id);
+  *out = std::move(file_node);
   return Status::OK();
 }
 
@@ -497,6 +515,9 @@ Status FieldToNode(const std::string& name, const std::shared_ptr<Field>& field,
 
         return VariantToNode(variant_type, name, field->nullable(), field_id, properties,
                              arrow_properties, out);
+      } else if (ext_type->extension_name() == kFileExtensionName) {
+        return FileToNode(*ext_type, name, field->nullable(), field_id, properties,
+                          arrow_properties, out);
       }
 
       std::shared_ptr<::arrow::Field> storage_field = ::arrow::field(
@@ -602,13 +623,21 @@ Status GroupToStruct(const GroupNode& node, LevelInfo current_levels,
     arrow_fields.push_back(out->children[i].field);
   }
   auto struct_type = ::arrow::struct_(arrow_fields);
-  if (ctx->properties.get_arrow_extensions_enabled() &&
-      node.logical_type()->is_variant()) {
-    auto extension_type = ::arrow::GetExtensionType("arrow.parquet.variant");
-    if (extension_type) {
-      ARROW_ASSIGN_OR_RAISE(
-          struct_type,
-          extension_type->Deserialize(std::move(struct_type), /*serialized_data=*/""));
+  if (ctx->properties.get_arrow_extensions_enabled()) {
+    if (node.logical_type()->is_variant()) {
+      auto extension_type = ::arrow::GetExtensionType("arrow.parquet.variant");
+      if (extension_type) {
+        ARROW_ASSIGN_OR_RAISE(
+            struct_type,
+            extension_type->Deserialize(std::move(struct_type), /*serialized_data=*/""));
+      }
+    } else if (node.logical_type()->is_file()) {
+      auto extension_type = ::arrow::GetExtensionType(std::string(kFileExtensionName));
+      if (extension_type) {
+        ARROW_ASSIGN_OR_RAISE(
+            struct_type,
+            extension_type->Deserialize(std::move(struct_type), /*serialized_data=*/""));
+      }
     }
   }
   out->field = ::arrow::field(node.name(), struct_type, node.is_optional(),
@@ -1151,71 +1180,59 @@ Result<bool> ApplyOriginalStorageMetadata(const Field& origin_field,
 }
 
 Result<bool> ApplyOriginalMetadata(const Field& origin_field, SchemaField* inferred) {
-  bool modified = false;
-
-  auto& origin_type = origin_field.type();
-
-  // The origin was an extension type. This occurs when the ARROW:extension:name field
-  // was present when the schema was written and that extension is registered when
-  // the schema is read.
-  if (origin_type->id() == ::arrow::Type::EXTENSION) {
-    const auto& origin_extension_type =
-        checked_cast<const ::arrow::ExtensionType&>(*origin_type);
-
-    // (Recursively) Apply the original storage metadata from the original storage field
-    // This applies extension types to child elements, if any.
-    auto origin_storage_field =
-        origin_field.WithType(origin_extension_type.storage_type());
-    RETURN_NOT_OK(ApplyOriginalStorageMetadata(*origin_storage_field, inferred));
-
-    // Use the inferred type after child updates for below checks to see if
-    // we can restore an extension type on the output.
-    const auto& inferred_type = inferred->field->type();
-
-    // Whether or not the inferred type is also an extension type. This can occur when
-    // arrow_extensions_enabled is true in the ArrowReaderProperties. Extension types
-    // are not currently inferred for any other reason.
-    bool arrow_extension_inferred = inferred_type->id() == ::arrow::Type::EXTENSION;
-
-    // Check if the inferred storage type is compatible with the extension type
-    // we're hoping to apply. We assume that if an extension type was inferred
-    // that it was constructed with a valid storage type. Otherwise, we check with
-    // extension types that we know about for valid storage, falling back to
-    // storage type equality for extension types that we don't know about.
-    std::string origin_extension_name = origin_extension_type.extension_name();
-    bool extension_supports_inferred_storage;
-
-    if (origin_extension_name == "arrow.json") {
-      extension_supports_inferred_storage =
-          arrow_extension_inferred ||
-          ::arrow::extension::JsonExtensionType::IsSupportedStorageType(
-              inferred_type->id());
-    } else if (origin_extension_name == "arrow.uuid") {
-      extension_supports_inferred_storage =
-          arrow_extension_inferred ||
-          ::arrow::extension::UuidType::IsSupportedStorageType(inferred_type);
-    } else if (origin_extension_name == "arrow.parquet.variant") {
-      extension_supports_inferred_storage =
-          arrow_extension_inferred ||
-          ::arrow::extension::VariantExtensionType::IsSupportedStorageType(inferred_type);
-    } else {
-      extension_supports_inferred_storage =
-          origin_extension_type.storage_type()->Equals(*inferred_type);
-    }
-
-    // If the origin extension of the metadata we are about to apply supports
-    // the Arrow storage type we would otherwise return, we restore the extension
-    // type to the output.
-    if (extension_supports_inferred_storage) {
-      inferred->field = inferred->field->WithType(origin_type);
-    }
-
-    modified = true;
-  } else {
-    ARROW_ASSIGN_OR_RAISE(modified, ApplyOriginalStorageMetadata(origin_field, inferred));
+  const auto& origin_type = origin_field.type();
+  if (origin_type->id() != ::arrow::Type::EXTENSION) {
+    return ApplyOriginalStorageMetadata(origin_field, inferred);
   }
 
-  return modified;
+  const auto& origin_extension =
+      checked_cast<const ::arrow::ExtensionType&>(*origin_type);
+  const auto extension_name = origin_extension.extension_name();
+  auto origin_storage = origin_extension.storage_type();
+  if ((extension_name == kFileExtensionName ||
+       extension_name == "arrow.parquet.variant") &&
+      origin_storage->id() == ArrowTypeId::STRUCT) {
+    // FILE and VARIANT identify their children by name. Align ARROW:schema
+    // with the Parquet columns before recursively restoring child types.
+    const auto& stored = checked_cast<const ::arrow::StructType&>(*origin_storage);
+    if (stored.fields().size() != inferred->children.size()) {
+      return false;
+    }
+    FieldVector fields;
+    for (const auto& child : inferred->children) {
+      auto field = stored.GetFieldByName(child.field->name());
+      if (!field || std::find(fields.begin(), fields.end(), field) != fields.end()) {
+        return false;
+      }
+      fields.push_back(std::move(field));
+    }
+    if (fields != stored.fields()) {
+      origin_storage = ::arrow::struct_(std::move(fields));
+    }
+  }
+
+  // An extension may also have been inferred from the Parquet logical type.
+  // Restore the storage layout and any nested fields before wrapping it again.
+  if (inferred->field->type()->id() == ::arrow::Type::EXTENSION) {
+    const auto& inferred_extension =
+        checked_cast<const ::arrow::ExtensionType&>(*inferred->field->type());
+    if (inferred_extension.extension_name() == extension_name) {
+      inferred->field = inferred->field->WithType(inferred_extension.storage_type());
+    }
+  }
+
+  auto origin_storage_field = origin_field.WithType(origin_storage);
+  RETURN_NOT_OK(ApplyOriginalStorageMetadata(*origin_storage_field, inferred));
+  if (origin_storage->Equals(*inferred->field->type())) {
+    auto restored = origin_type;
+    if (origin_storage != origin_extension.storage_type()) {
+      ARROW_ASSIGN_OR_RAISE(restored,
+                            origin_extension.Deserialize(inferred->field->type(),
+                                                         origin_extension.Serialize()));
+    }
+    inferred->field = inferred->field->WithType(std::move(restored));
+  }
+  return true;
 }
 
 }  // namespace

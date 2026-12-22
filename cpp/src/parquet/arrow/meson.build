@@ -16,7 +16,7 @@
 # under the License.
 
 install_headers(
-    ['reader.h', 'schema.h', 'test_util.h', 'writer.h'],
+    ['file_extension.h', 'reader.h', 'schema.h', 'test_util.h', 'writer.h'],
     subdir: 'parquet/arrow',
 )
 

@@ -22,6 +22,7 @@
 #include "gmock/gmock-matchers.h"
 #include "gtest/gtest.h"
 
+#include "parquet/arrow/file_extension.h"
 #include "parquet/arrow/reader.h"
 #include "parquet/arrow/reader_internal.h"
 #include "parquet/arrow/schema.h"
@@ -1094,6 +1095,53 @@ TEST_F(TestConvertParquetSchema, ParquetVariant) {
   }
 }
 
+TEST_F(TestConvertParquetSchema, ParquetFile) {
+  std::vector<NodePtr> parquet_fields;
+  parquet_fields.push_back(PrimitiveNode::Make(
+      "uri", Repetition::OPTIONAL, LogicalType::String(), ParquetType::BYTE_ARRAY));
+  parquet_fields.push_back(PrimitiveNode::Make("offset", Repetition::OPTIONAL,
+                                               LogicalType::None(), ParquetType::INT64));
+  parquet_fields.push_back(PrimitiveNode::Make(
+      "inline", Repetition::OPTIONAL, LogicalType::None(), ParquetType::BYTE_ARRAY));
+  auto file =
+      GroupNode::Make("file", Repetition::OPTIONAL, parquet_fields, LogicalType::File());
+
+  auto offset = ::arrow::field("offset", INT64);
+  auto inferred_storage = ::arrow::struct_(
+      {::arrow::field("uri", UTF8), offset, ::arrow::field("inline", BINARY)});
+  ASSERT_OK_AND_ASSIGN(auto inferred_extension,
+                       FileExtensionType::Make(inferred_storage));
+
+  auto original_storage =
+      ::arrow::struct_({::arrow::field("uri", ::arrow::utf8_view()), offset,
+                        ::arrow::field("inline", ::arrow::large_binary())});
+  ASSERT_OK_AND_ASSIGN(auto original_extension,
+                       FileExtensionType::Make(original_storage));
+  auto original_schema = ::arrow::schema({::arrow::field("file", original_extension)});
+  std::shared_ptr<KeyValueMetadata> metadata;
+  ASSERT_OK(ArrowSchemaToParquetMetadata(original_schema, metadata));
+
+  for (bool registered : {true, false}) {
+    ::arrow::ExtensionTypeGuard guard(registered
+                                          ? ::arrow::DataTypeVector{inferred_extension}
+                                          : ::arrow::DataTypeVector{});
+    SCOPED_TRACE(registered);
+    ArrowReaderProperties props;
+
+    // Without a stored Arrow schema, FILE is inferred only when enabled and registered.
+    props.set_arrow_extensions_enabled(true);
+    auto expected = registered ? inferred_extension : inferred_storage;
+    ASSERT_OK(ConvertSchema({file}, /*metadata=*/nullptr, props));
+    CheckFlatSchema(::arrow::schema({::arrow::field("file", expected)}));
+
+    // The stored Arrow schema can restore FILE even when inference is disabled.
+    props.set_arrow_extensions_enabled(false);
+    expected = registered ? original_extension : original_storage;
+    ASSERT_OK(ConvertSchema({file}, metadata, props));
+    CheckFlatSchema(::arrow::schema({::arrow::field("file", expected)}));
+  }
+}
+
 TEST_F(TestConvertParquetSchema, ParquetSchemaArrowJsonExtension) {
   std::vector<NodePtr> parquet_fields;
   parquet_fields.push_back(PrimitiveNode::Make(
@@ -1884,6 +1932,29 @@ TEST_F(TestConvertArrowSchema, ParquetFlatDecimals) {
   ASSERT_OK(ConvertSchema(arrow_fields));
 
   ASSERT_NO_FATAL_FAILURE(CheckFlatSchema(parquet_fields));
+}
+
+TEST_F(TestConvertArrowSchema, ParquetFile) {
+  auto storage = ::arrow::struct_({::arrow::field("inline", ::arrow::binary()),
+                                   ::arrow::field("uri", ::arrow::utf8()),
+                                   ::arrow::field("size", ::arrow::int64())});
+  ASSERT_OK_AND_ASSIGN(auto file_type, FileExtensionType::Make(storage));
+  auto arrow_fields = ::arrow::FieldVector{::arrow::field("file", file_type)};
+
+  auto expected = GroupNode::Make(
+      "file", Repetition::OPTIONAL,
+      {PrimitiveNode::Make("inline", Repetition::OPTIONAL, ParquetType::BYTE_ARRAY),
+       PrimitiveNode::Make("uri", Repetition::OPTIONAL, ParquetType::BYTE_ARRAY,
+                           ConvertedType::UTF8),
+       PrimitiveNode::Make("size", Repetition::OPTIONAL, ParquetType::INT64)},
+      LogicalType::File());
+
+  ASSERT_OK(ConvertSchema(arrow_fields));
+  ASSERT_EQ(result_schema_->group_node()->field_count(), 1);
+  ASSERT_TRUE(result_schema_->group_node()->field(0)->Equals(expected.get()));
+
+  ASSERT_OK(ConvertSchema({::arrow::field("file", storage)}));
+  ASSERT_FALSE(result_schema_->group_node()->field(0)->logical_type()->is_file());
 }
 
 TEST_F(TestConvertArrowSchema, ParquetTimeAdjustedToUTC) {
