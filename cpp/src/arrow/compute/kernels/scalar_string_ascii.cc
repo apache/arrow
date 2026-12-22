@@ -885,8 +885,8 @@ void AddAsciiStringLength(FunctionRegistry* registry) {
   }
   // View element length is int32-sized, so both view types emit int32.
   for (const auto& ty : BinaryViewTypes()) {
-    auto exec = GenerateVarBinaryViewBase<applicator::ScalarUnaryNotNull, Int32Type,
-                                          BinaryLength>(*ty);
+    auto exec = GenerateVarBinaryViewBase<applicator::ScalarUnaryNotNull,
+                                          WithType0<Int32Type>, BinaryLength>(ty);
     DCHECK_OK(func->AddKernel({ty}, int32(), std::move(exec)));
   }
   DCHECK_OK(func->AddKernel({InputType(Type::FIXED_SIZE_BINARY)}, int32(),
