@@ -23,7 +23,6 @@
 // rejected.
 
 #include <cstdint>
-#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <memory>

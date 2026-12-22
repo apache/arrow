@@ -21,14 +21,11 @@
 
 #include <algorithm>
 #include <bit>
-#include <cstring>
 #include <limits>
 #include <span>
-#include <vector>
 
 #include "arrow/util/bit_util.h"
 #include "arrow/util/endian.h"
-#include "arrow/util/logging.h"
 #include "arrow/util/ubsan.h"
 
 namespace arrow::util::pfor {
@@ -311,6 +308,17 @@ Result<int32_t> PforWrapper<T>::VectorReader::VectorLength(int32_t vector_index)
 }
 
 template <typename T>
+std::span<const uint8_t> PforWrapper<T>::VectorReader::VectorSpan(
+    int32_t vector_index) const {
+  const auto offset =
+      bit_util::FromLittleEndian(util::SafeLoadAs<PforConstants::OffsetType>(
+          offset_array_start_ + vector_index * kOffsetSize));
+  const uint8_t* vector_data = offset_array_start_ + offset;
+  return std::span<const uint8_t>(vector_data,
+                                  input_.data() + input_.size() - vector_data);
+}
+
+template <typename T>
 Status PforWrapper<T>::VectorReader::DecodeVector(int32_t vector_index,
                                                   std::span<T> output) const {
   ARROW_ASSIGN_OR_RAISE(const int32_t vector_length, VectorLength(vector_index));
@@ -318,14 +326,8 @@ Status PforWrapper<T>::VectorReader::DecodeVector(int32_t vector_index,
     return Status::Invalid("PFOR vector output has ", output.size(), " slots but needs ",
                            vector_length);
   }
-  const auto offset =
-      bit_util::FromLittleEndian(util::SafeLoadAs<PforConstants::OffsetType>(
-          offset_array_start_ + vector_index * kOffsetSize));
-  const uint8_t* vector_data = offset_array_start_ + offset;
-  return PforCompression<T>::DecodeVector(
-             std::span<const uint8_t>(vector_data,
-                                      input_.data() + input_.size() - vector_data),
-             vector_length, output.data())
+  return PforCompression<T>::DecodeVector(VectorSpan(vector_index), vector_length,
+                                          output.data())
       .status();
 }
 
@@ -335,14 +337,8 @@ template <typename T>
 Status PforWrapper<T>::VectorReader::DecodeAll(T* values) const {
   for (int32_t v = 0; v < num_vectors_; ++v) {
     const int32_t start = v * vector_size_;
-    const auto offset =
-        bit_util::FromLittleEndian(util::SafeLoadAs<PforConstants::OffsetType>(
-            offset_array_start_ + v * kOffsetSize));
-    const uint8_t* vector_data = offset_array_start_ + offset;
     ARROW_RETURN_NOT_OK(PforCompression<T>::DecodeVector(
-        std::span<const uint8_t>(vector_data,
-                                 input_.data() + input_.size() - vector_data),
-        std::min(vector_size_, num_elements_ - start), values + start));
+        VectorSpan(v), std::min(vector_size_, num_elements_ - start), values + start));
   }
   return Status::OK();
 }

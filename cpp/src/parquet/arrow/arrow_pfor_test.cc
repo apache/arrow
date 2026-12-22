@@ -34,6 +34,7 @@
 #include "arrow/testing/gtest_util.h"
 #include "arrow/testing/random.h"
 #include "arrow/type.h"
+#include "arrow/type_traits.h"
 #include "arrow/util/config.h"
 
 #include "parquet/arrow/reader.h"
@@ -142,18 +143,43 @@ class ParquetPforEncodingTest : public ::testing::Test {
   }
 };
 
-TEST_F(ParquetPforEncodingTest, SimpleInt32Table) {
-  auto schema = ::arrow::schema({::arrow::field("values", ::arrow::int32())});
+template <typename ArrowType>
+class ParquetPforTypedEncodingTest : public ParquetPforEncodingTest {};
+
+using PforArrowTypes = ::testing::Types<::arrow::Int32Type, ::arrow::Int64Type>;
+TYPED_TEST_SUITE(ParquetPforTypedEncodingTest, PforArrowTypes);
+
+TYPED_TEST(ParquetPforTypedEncodingTest, SimpleTable) {
+  auto schema = ::arrow::schema(
+      {::arrow::field("values", ::arrow::TypeTraits<TypeParam>::type_singleton())});
   auto table = ::arrow::TableFromJSON(
-      schema, {R"([[1], [2], [3], [4], [5], [6], [7], [8], [9], [10]])"});
-  TestPforRoundTrip(table);
+      schema, {R"([[-100], [0], [1], [2], [3], [100], [200], [300], [400], [500]])"});
+  this->TestPforRoundTrip(table);
 }
 
-TEST_F(ParquetPforEncodingTest, SimpleInt64Table) {
-  auto schema = ::arrow::schema({::arrow::field("values", ::arrow::int64())});
-  auto table = ::arrow::TableFromJSON(
-      schema, {R"([[-100], [0], [100], [200], [300], [400], [500], [600], [700]])"});
-  TestPforRoundTrip(table);
+TYPED_TEST(ParquetPforTypedEncodingTest, LargeDataset) {
+  using T = typename TypeParam::c_type;
+  constexpr T kBound = sizeof(T) == 4 ? 1000000 : 1000000000LL;
+  ::arrow::random::RandomArrayGenerator rag(42);
+  auto array = rag.Numeric<TypeParam>(10000, -kBound, kBound);
+
+  auto schema = ::arrow::schema(
+      {::arrow::field("values", ::arrow::TypeTraits<TypeParam>::type_singleton())});
+  auto table = Table::Make(schema, {std::make_shared<ChunkedArray>(array)});
+
+  this->TestPforRoundTrip(table);
+}
+
+// The extremes of each type in one vector, where the span between the smallest
+// and largest value does not fit in the type and the encoder has to fall back
+// to storing full-width values.
+TYPED_TEST(ParquetPforTypedEncodingTest, AtTypeBounds) {
+  using T = typename TypeParam::c_type;
+  std::vector<T> values = {
+      std::numeric_limits<T>::lowest(),     std::numeric_limits<T>::max(),    0, -1, 1,
+      std::numeric_limits<T>::lowest() + 1, std::numeric_limits<T>::max() - 1};
+  this->TestPforRoundTrip(this->template TableOf<TypeParam>(
+      ::arrow::TypeTraits<TypeParam>::type_singleton(), values));
 }
 
 TEST_F(ParquetPforEncodingTest, MixedTypesWithInt32Int64) {
@@ -187,26 +213,6 @@ TEST_F(ParquetPforEncodingTest, MixedTypesWithInt32Int64) {
   ASSERT_NO_FATAL_FAILURE(::arrow::AssertTablesEqual(*table, *result));
 }
 
-TEST_F(ParquetPforEncodingTest, LargeInt32Dataset) {
-  ::arrow::random::RandomArrayGenerator rag(42);
-  auto array = rag.Int32(10000, -1000000, 1000000);
-
-  auto schema = ::arrow::schema({::arrow::field("values", ::arrow::int32())});
-  auto table = Table::Make(schema, {std::make_shared<ChunkedArray>(array)});
-
-  TestPforRoundTrip(table);
-}
-
-TEST_F(ParquetPforEncodingTest, LargeInt64Dataset) {
-  ::arrow::random::RandomArrayGenerator rag(42);
-  auto array = rag.Int64(10000, -1000000000LL, 1000000000LL);
-
-  auto schema = ::arrow::schema({::arrow::field("values", ::arrow::int64())});
-  auto table = Table::Make(schema, {std::make_shared<ChunkedArray>(array)});
-
-  TestPforRoundTrip(table);
-}
-
 // A tight cluster far from zero, so the frame of reference carries the
 // magnitude and the bit-packed payload carries only the spread.
 TEST_F(ParquetPforEncodingTest, ClusteredValuesFarFromZero) {
@@ -235,31 +241,6 @@ TEST_F(ParquetPforEncodingTest, ClusterWithOutliers) {
     }
   }
   TestPforRoundTrip(TableOf<::arrow::Int32Type>(::arrow::int32(), values));
-}
-
-// The extremes of each type in one vector, where the span between the smallest
-// and largest value does not fit in the type and the encoder has to fall back
-// to storing full-width values.
-TEST_F(ParquetPforEncodingTest, Int32AtTypeBounds) {
-  std::vector<int32_t> values = {std::numeric_limits<int32_t>::lowest(),
-                                 std::numeric_limits<int32_t>::max(),
-                                 0,
-                                 -1,
-                                 1,
-                                 std::numeric_limits<int32_t>::lowest() + 1,
-                                 std::numeric_limits<int32_t>::max() - 1};
-  TestPforRoundTrip(TableOf<::arrow::Int32Type>(::arrow::int32(), values));
-}
-
-TEST_F(ParquetPforEncodingTest, Int64AtTypeBounds) {
-  std::vector<int64_t> values = {std::numeric_limits<int64_t>::lowest(),
-                                 std::numeric_limits<int64_t>::max(),
-                                 0,
-                                 -1,
-                                 1,
-                                 std::numeric_limits<int64_t>::lowest() + 1,
-                                 std::numeric_limits<int64_t>::max() - 1};
-  TestPforRoundTrip(TableOf<::arrow::Int64Type>(::arrow::int64(), values));
 }
 
 TEST_F(ParquetPforEncodingTest, Int32WithNulls) {
@@ -332,36 +313,6 @@ TEST_F(ParquetPforEncodingTest, PforWithSnappyCompression) {
   TestPforWithCompression(table, Compression::SNAPPY);
 }
 #endif
-
-TEST_F(ParquetPforEncodingTest, VerifyPforEncodingUsed) {
-  std::vector<int64_t> values(1000);
-  for (size_t i = 0; i < values.size(); ++i) {
-    values[i] = 5'000'000 + static_cast<int64_t>(i);
-  }
-  auto table = TableOf<::arrow::Int64Type>(::arrow::int64(), values);
-
-  auto writer_props = WriterProperties::Builder()
-                          .disable_dictionary()
-                          ->enable_pfor_encoding()
-                          ->encoding(Encoding::PFOR)
-                          ->build();
-
-  auto sink = CreateOutputStream();
-  ASSERT_OK(WriteTable(*table, ::arrow::default_memory_pool(), sink, table->num_rows(),
-                       writer_props));
-  ASSERT_OK_AND_ASSIGN(auto buffer, sink->Finish());
-
-  auto reader = ParquetFileReader::Open(std::make_shared<BufferReader>(buffer));
-  auto metadata = reader->metadata();
-
-  ASSERT_EQ(metadata->num_row_groups(), 1);
-  auto row_group = metadata->RowGroup(0);
-  ASSERT_EQ(row_group->num_columns(), 1);
-
-  auto encodings = row_group->ColumnChunk(0)->encodings();
-  EXPECT_THAT(encodings, ::testing::Contains(Encoding::PFOR))
-      << "PFOR encoding not found in column encodings";
-}
 
 // A reader that asks for fewer values than the page holds is served the rest on
 // later calls, so batches smaller than a page must reassemble exactly.

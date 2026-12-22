@@ -20,7 +20,6 @@
 
 #pragma once
 
-#include <cstddef>
 #include <cstdint>
 #include <span>
 
@@ -53,6 +52,8 @@ class ARROW_EXPORT PforWrapper {
     Status DecodeAll(T* values) const;
 
    private:
+    std::span<const uint8_t> VectorSpan(int32_t vector_index) const;
+
     std::span<const uint8_t> input_;
     const uint8_t* offset_array_start_ = nullptr;
     int32_t num_elements_ = 0;

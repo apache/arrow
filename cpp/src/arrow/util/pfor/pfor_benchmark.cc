@@ -28,9 +28,7 @@
 //   - TPC-DS DateSk/StoreSk/ItemSk/Quantity: realistic surrogate key distributions
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <numeric>
 #include <random>
