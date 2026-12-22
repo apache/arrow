@@ -1206,22 +1206,22 @@ def test_utf8_zfill():
 
     # unicode padding character
     arr = pa.array(["1", "-2", "+3"])
-    result = pc.utf8_zero_fill(arr, options=pc.ZeroFillOptions(  # type: ignore[union-attr]  # noqa: E501
+    result = pc.utf8_zero_fill(arr, options=pc.ZeroFillOptions(  # type: ignore[call-arg, union-attr]  # noqa: E501
         width=5, padding="💠")).to_pylist()
     assert result == ["💠💠💠💠1", "-💠💠💠2", "+💠💠💠3"]
 
     # custom ASCII padding character
     arr = pa.array(["1", "-2", "+3"])
-    result = pc.utf8_zero_fill(arr, options=pc.ZeroFillOptions(  # type: ignore[union-attr]  # noqa: E501
+    result = pc.utf8_zero_fill(arr, options=pc.ZeroFillOptions(  # type: ignore[call-arg, union-attr]  # noqa: E501
         width=4, padding="x")).to_pylist()
     assert result == ["xxx1", "-xx2", "+xx3"]
 
     # multi-codepoint padding — should raise
     arr = pa.array(["foo"])
     with pytest.raises(pa.ArrowInvalid, match="Padding must be one codepoint"):
-        pc.utf8_zero_fill(arr, options=pc.ZeroFillOptions(width=4, padding="spam"))
+        pc.utf8_zero_fill(arr, options=pc.ZeroFillOptions(width=4, padding="spam"))  # type: ignore[call-arg]  # noqa: E501
     with pytest.raises(pa.ArrowInvalid, match="Padding must be one codepoint"):
-        pc.utf8_zero_fill(arr, options=pc.ZeroFillOptions(width=4, padding=""))
+        pc.utf8_zero_fill(arr, options=pc.ZeroFillOptions(width=4, padding=""))  # type: ignore[call-arg]  # noqa: E501
 
 
 @pytest.mark.pandas
@@ -2809,20 +2809,20 @@ def test_assume_timezone():
         options = pc.AssumeTimezoneOptions(timezone)
         ta = pa.array(timestamps, type=ts_type)
         expected = timestamps.tz_localize(timezone)
-        result = pc.assume_timezone(ta, options=options)
+        result = pc.assume_timezone(ta, options=options)  # type: ignore[call-arg]
         assert result.equals(pa.array(expected))  # type: ignore[arg-type]
         result = pc.assume_timezone(ta, timezone)  # Positional option
         assert result.equals(pa.array(expected))  # type: ignore[arg-type]
 
         ta_zoned = pa.array(timestamps, type=pa.timestamp("ns", timezone))
         with pytest.raises(pa.ArrowInvalid, match="already have a timezone:"):
-            pc.assume_timezone(ta_zoned, options=options)
+            pc.assume_timezone(ta_zoned, options=options)  # type: ignore[call-arg]
 
     invalid_options = pc.AssumeTimezoneOptions("Europe/Brusselsss")
     with pytest.raises(ValueError,
                        match="not found in timezone database|"
                              "unable to locate time_zone"):
-        pc.assume_timezone(ta, options=invalid_options)
+        pc.assume_timezone(ta, options=invalid_options)  # type: ignore[call-arg]
 
     timezone = "Europe/Brussels"
 
@@ -2835,18 +2835,18 @@ def test_assume_timezone():
     with pytest.raises(ValueError,
                        match="Timestamp doesn't exist in "
                        f"timezone '{timezone}'"):
-        pc.assume_timezone(nonexistent_array,
+        pc.assume_timezone(nonexistent_array,  # type: ignore[call-arg]
                            options=options_nonexistent_raise)
 
     expected = pa.array(nonexistent.tz_localize(
         timezone, nonexistent="shift_forward"))
-    result = pc.assume_timezone(
+    result = pc.assume_timezone(  # type: ignore[call-arg]
         nonexistent_array, options=options_nonexistent_latest)
     expected.equals(result)  # type: ignore[arg-type]
 
     expected = pa.array(nonexistent.tz_localize(
         timezone, nonexistent="shift_backward"))
-    result = pc.assume_timezone(
+    result = pc.assume_timezone(  # type: ignore[call-arg]
         nonexistent_array, options=options_nonexistent_earliest)
     expected.equals(result)  # type: ignore[arg-type]
 
@@ -2859,15 +2859,15 @@ def test_assume_timezone():
     with pytest.raises(ValueError,
                        match="Timestamp is ambiguous in "
                              f"timezone '{timezone}'"):
-        pc.assume_timezone(ambiguous_array, options=options_ambiguous_raise)
+        pc.assume_timezone(ambiguous_array, options=options_ambiguous_raise)  # type: ignore[call-arg]  # noqa: E501
 
     expected = ambiguous.tz_localize(timezone, ambiguous=[True, True, True])  # type: ignore[arg-type]  # noqa: E501
-    result = pc.assume_timezone(
+    result = pc.assume_timezone(  # type: ignore[call-arg]
         ambiguous_array, options=options_ambiguous_earliest)
     result.equals(pa.array(expected))  # type: ignore[arg-type]
 
     expected = ambiguous.tz_localize(timezone, ambiguous=[False, False, False])  # type: ignore[arg-type]  # noqa: E501
-    result = pc.assume_timezone(
+    result = pc.assume_timezone(  # type: ignore[call-arg]
         ambiguous_array, options=options_ambiguous_latest)
     result.equals(pa.array(expected))  # type: ignore[arg-type]
 
@@ -3216,13 +3216,13 @@ def test_select_k_array():
         result = pc.bottom_k_unstable(arr, k=k)
         validate_select_k(result, arr, "ascending")
 
-    result = pc.select_k_unstable(
+    result = pc.select_k_unstable(  # type: ignore[call-arg]
         arr, options=pc.SelectKOptions(
             k=2, sort_keys=[("dummy", "descending", "at_end")])
     )
     validate_select_k(result, arr, "descending")
 
-    result = pc.select_k_unstable(
+    result = pc.select_k_unstable(  # type: ignore[call-arg]
         arr, options=pc.SelectKOptions(
             k=2, sort_keys=[("dummy", "ascending", "at_end")])
     )
@@ -4697,7 +4697,7 @@ def test_pairwise_diff():
 def test_pivot_wider():
     key_names = ["width", "height"]
 
-    result = pc.pivot_wider(["height", "width", "depth"], [10, None, 11])
+    result = pc.pivot_wider(["height", "width", "depth"], [10, None, 11])  # type: ignore[call-arg]  # noqa: E501
     assert result.as_py() == {}
 
     result = pc.pivot_wider(["height", "width", "depth"], [10, None, 11],
@@ -4728,7 +4728,7 @@ def test_winsorize():
     result = pc.winsorize(arr, 0.1, 0.8)
     assert result.to_pylist() == [8, 4, 8, 8, 5, 3, 7, 2, 2, 6]
 
-    result = pc.winsorize(
+    result = pc.winsorize(  # type: ignore[call-arg]
         arr, options=pc.WinsorizeOptions(lower_limit=0.1, upper_limit=0.8))
     assert result.to_pylist() == [8, 4, 8, 8, 5, 3, 7, 2, 2, 6]
 
