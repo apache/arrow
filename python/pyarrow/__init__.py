@@ -57,8 +57,8 @@ except ImportError:
         __version__ = None
 
 from pyarrow.lib import (BuildInfo, CppBuildInfo, RuntimeInfo, set_timezone_db_path,
-                         MonthDayNano, VersionInfo, build_info, cpp_build_info,
-                         cpp_version, cpp_version_info, runtime_info,
+                         Month, DayTime, MonthDayNano, VersionInfo, build_info,
+                         cpp_build_info, cpp_version, cpp_version_info, runtime_info,
                          cpu_count, set_cpu_count, enable_signal_handlers,
                          io_thread_count, is_opentelemetry_enabled, set_io_thread_count)
 
@@ -108,6 +108,17 @@ def _filesystem_is_available(fs):
         return True
 
 
+def have_libhdfs():
+    """
+    Return true if HDFS (HadoopFileSystem) library is set up correctly.
+    """
+    try:
+        from pyarrow._hdfs import _have_libhdfs  # noqa
+        return _have_libhdfs()
+    except ImportError:
+        return False
+
+
 def show_info():
     """
     Print detailed version and platform information, for error reporting
@@ -145,7 +156,10 @@ def show_info():
         print(f"  {fs: <20}: {status: <8}")
 
     print("\nCompression Codecs:")
-    codecs = ["brotli", "bz2", "gzip", "lz4_frame", "lz4", "snappy", "zstd"]
+    # "lz4" is an alias for "lz4_frame", so the list used to name the same
+    # codec twice and leave out lz4_raw. See _ensure_compression().
+    codecs = ["brotli", "bz2", "gzip", "lz4_frame", "lz4_raw", "snappy",
+              "zstd"]
     for codec in codecs:
         status = "Enabled" if Codec.is_available(codec) else "-"
         print(f"  {codec: <20}: {status: <8}")
@@ -155,7 +169,7 @@ from pyarrow.lib import (null, bool_,
                          int8, int16, int32, int64,
                          uint8, uint16, uint32, uint64,
                          time32, time64, timestamp, date32, date64, duration,
-                         month_day_nano_interval,
+                         month_interval, day_time_interval, month_day_nano_interval,
                          float16, float32, float64,
                          binary, string, utf8, binary_view, string_view,
                          large_binary, large_string, large_utf8,
@@ -210,6 +224,7 @@ from pyarrow.lib import (null, bool_,
                          DictionaryArray,
                          Date32Array, Date64Array, TimestampArray,
                          Time32Array, Time64Array, DurationArray,
+                         MonthIntervalArray, DayTimeIntervalArray,
                          MonthDayNanoIntervalArray,
                          Decimal32Array, Decimal64Array, Decimal128Array, Decimal256Array,
                          StructArray, ExtensionArray,
@@ -226,6 +241,7 @@ from pyarrow.lib import (null, bool_,
                          Date32Scalar, Date64Scalar,
                          Time32Scalar, Time64Scalar,
                          TimestampScalar, DurationScalar,
+                         MonthIntervalScalar, DayTimeIntervalScalar,
                          MonthDayNanoIntervalScalar,
                          BinaryScalar, LargeBinaryScalar, BinaryViewScalar,
                          StringScalar, LargeStringScalar, StringViewScalar,
@@ -258,8 +274,7 @@ from pyarrow.lib import (NativeFile, PythonFile,
                          BufferReader, BufferOutputStream,
                          OSFile, MemoryMappedFile, memory_map,
                          create_memory_map, MockOutputStream,
-                         input_stream, output_stream,
-                         have_libhdfs)
+                         input_stream, output_stream)
 
 from pyarrow.lib import (ChunkedArray, RecordBatch, Table, table,
                          concat_arrays, concat_tables, TableGroupBy,

@@ -379,6 +379,8 @@ cdef class ParseOptions(_Weakrefable):
         parsing (because of a mismatching number of columns).
         It should accept a single InvalidRow argument and return either
         "skip" or "error" depending on the desired outcome.
+    pad_short_rows : bool, optional (default False)
+        Whether rows with fewer columns than expected are padded with nulls.
 
     Examples
     --------
@@ -432,7 +434,8 @@ cdef class ParseOptions(_Weakrefable):
 
     def __init__(self, *, delimiter=None, quote_char=None, double_quote=None,
                  escape_char=None, newlines_in_values=None,
-                 ignore_empty_lines=None, invalid_row_handler=None):
+                 ignore_empty_lines=None, invalid_row_handler=None,
+                 pad_short_rows=None):
         if delimiter is not None:
             self.delimiter = delimiter
         if quote_char is not None:
@@ -447,6 +450,8 @@ cdef class ParseOptions(_Weakrefable):
             self.ignore_empty_lines = ignore_empty_lines
         if invalid_row_handler is not None:
             self.invalid_row_handler = invalid_row_handler
+        if pad_short_rows is not None:
+            self.pad_short_rows = pad_short_rows
 
     @property
     def delimiter(self):
@@ -556,6 +561,17 @@ cdef class ParseOptions(_Weakrefable):
     def ignore_empty_lines(self, value):
         deref(self.options).ignore_empty_lines = value
 
+    @property
+    def pad_short_rows(self):
+        """
+        Whether rows with fewer columns than expected are padded with nulls.
+        """
+        return deref(self.options).pad_short_rows
+
+    @pad_short_rows.setter
+    def pad_short_rows(self, value):
+        deref(self.options).pad_short_rows = value
+
     def validate(self):
         check_status(deref(self.options).Validate())
 
@@ -576,7 +592,8 @@ cdef class ParseOptions(_Weakrefable):
             self.escape_char == other.escape_char and
             self.newlines_in_values == other.newlines_in_values and
             self.ignore_empty_lines == other.ignore_empty_lines and
-            self._invalid_row_handler == other._invalid_row_handler
+            self._invalid_row_handler == other._invalid_row_handler and
+            self.pad_short_rows == other.pad_short_rows
         )
 
     @staticmethod
@@ -588,12 +605,14 @@ cdef class ParseOptions(_Weakrefable):
     def __getstate__(self):
         return (self.delimiter, self.quote_char, self.double_quote,
                 self.escape_char, self.newlines_in_values,
-                self.ignore_empty_lines, self.invalid_row_handler)
+                self.ignore_empty_lines, self.invalid_row_handler,
+                self.pad_short_rows)
 
     def __setstate__(self, state):
         (self.delimiter, self.quote_char, self.double_quote,
          self.escape_char, self.newlines_in_values,
-         self.ignore_empty_lines, self.invalid_row_handler) = state
+         self.ignore_empty_lines, self.invalid_row_handler,
+         self.pad_short_rows) = state
 
     def __eq__(self, other):
         try:
@@ -610,7 +629,8 @@ cdef class ParseOptions(_Weakrefable):
     newlines_in_values={self.newlines_in_values},
     ignore_empty_lines={self.ignore_empty_lines},
     invalid_row_handler={getattr(self.invalid_row_handler, '__name__',
-                                 self.invalid_row_handler)}""")
+                                 self.invalid_row_handler)},
+    pad_short_rows={self.pad_short_rows}""")
 
     def __repr__(self):
         return (f"<pyarrow.csv.ParseOptions>({self._repr_base()})")
@@ -1472,6 +1492,10 @@ cdef class WriteOptions(_Weakrefable):
         CSV data
     delimiter : 1-character string, optional (default ",")
         The character delimiting individual cells in the CSV data.
+    eol : str, optional (default "\\n")
+        The end of line character to use for ending rows.
+    null_string : str, optional (default "")
+        The string to write for null values. Quotes are not allowed in this string.
     quoting_style : str, optional (default "needed")
         Whether to quote values, and if so, which quoting style to use.
         The following values are accepted:
@@ -1490,7 +1514,8 @@ cdef class WriteOptions(_Weakrefable):
     __slots__ = ()
 
     def __init__(self, *, include_header=None, batch_size=None,
-                 delimiter=None, quoting_style=None, quoting_header=None):
+                 delimiter=None, eol=None, null_string=None,
+                 quoting_style=None, quoting_header=None):
         self.options.reset(new CCSVWriteOptions(CCSVWriteOptions.Defaults()))
         if include_header is not None:
             self.include_header = include_header
@@ -1498,6 +1523,10 @@ cdef class WriteOptions(_Weakrefable):
             self.batch_size = batch_size
         if delimiter is not None:
             self.delimiter = delimiter
+        if eol is not None:
+            self.eol = eol
+        if null_string is not None:
+            self.null_string = null_string
         if quoting_style is not None:
             self.quoting_style = quoting_style
         if quoting_header is not None:
@@ -1536,6 +1565,28 @@ cdef class WriteOptions(_Weakrefable):
     @delimiter.setter
     def delimiter(self, value):
         deref(self.options).delimiter = _single_char(value)
+
+    @property
+    def eol(self):
+        """
+        The end of line character to use for ending rows.
+        """
+        return frombytes(deref(self.options).eol)
+
+    @eol.setter
+    def eol(self, value):
+        deref(self.options).eol = tobytes(value)
+
+    @property
+    def null_string(self):
+        """
+        The string to write for null values. Quotes are not allowed in this string.
+        """
+        return frombytes(deref(self.options).null_string)
+
+    @null_string.setter
+    def null_string(self, value):
+        deref(self.options).null_string = tobytes(value)
 
     @property
     def quoting_style(self):

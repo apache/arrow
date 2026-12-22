@@ -29,7 +29,6 @@ from pyarrow.lib cimport *
 from pyarrow.includes.common cimport *
 from pyarrow.includes.libarrow cimport *
 import pyarrow.lib as lib
-from pyarrow.util import _DEPR_MSG
 from libcpp cimport bool as c_bool
 
 import inspect
@@ -630,7 +629,7 @@ cdef class FunctionOptions(_Weakrefable):
         return pyarrow_wrap_buffer(c_buf)
 
     @staticmethod
-    def deserialize(buf):
+    def deserialize(Buffer buf not None):
         """
         Deserialize options for a function.
 
@@ -1474,7 +1473,7 @@ class InversePermutationOptions(_InversePermutationOptions):
     output_type : DataType, default None
         The data type for the output array of inverse permutation.
         If None, the output will be of the same type as the input indices, otherwise
-        must be a signed integer type. An invalid error will be reported if this type
+        must be an integer type. An invalid error will be reported if this type
         is not able to store the length of the input indices.
     """
 
@@ -1771,7 +1770,7 @@ class SetLookupOptions(_SetLookupOptions):
 
     Parameters
     ----------
-    value_set : Array
+    value_set : Array or ChunkedArray
         Set of values to look for in the input.
     skip_nulls : bool, default False
         If False, nulls in the input are matched in the value_set just
@@ -2080,6 +2079,14 @@ cdef CNullPlacement unwrap_null_placement(null_placement) except *:
     _raise_invalid_function_option(null_placement, "null placement")
 
 
+cdef CSearchSortedSide unwrap_search_sorted_side(side) except *:
+    if side == "left":
+        return CSearchSortedSide_Left
+    elif side == "right":
+        return CSearchSortedSide_Right
+    _raise_invalid_function_option(side, "search sorted side")
+
+
 cdef class _PartitionNthOptions(FunctionOptions):
     def _set_options(self, pivot, null_placement):
         self.wrapped.reset(new CPartitionNthOptions(
@@ -2165,27 +2172,6 @@ class CumulativeOptions(_CumulativeOptions):
         self._set_options(start, skip_nulls)
 
 
-class CumulativeSumOptions(_CumulativeOptions):
-    """
-    Options for `cumulative_sum` function.
-
-    Parameters
-    ----------
-    start : Scalar, default None
-        Starting value for sum computation
-    skip_nulls : bool, default False
-        When false, the first encountered null is propagated.
-    """
-
-    def __init__(self, start=None, *, skip_nulls=False):
-        warnings.warn(
-            _DEPR_MSG.format("CumulativeSumOptions", "14.0", "CumulativeOptions"),
-            FutureWarning,
-            stacklevel=2
-        )
-        self._set_options(start, skip_nulls)
-
-
 cdef class _PairwiseOptions(FunctionOptions):
     def _set_options(self, period):
         self.wrapped.reset(new CPairwiseOptions(period))
@@ -2247,6 +2233,27 @@ class ArraySortOptions(_ArraySortOptions):
 
     def __init__(self, order="ascending", *, null_placement="at_end"):
         self._set_options(order, null_placement)
+
+
+cdef class _SearchSortedOptions(FunctionOptions):
+    def _set_options(self, side):
+        self.wrapped.reset(new CSearchSortedOptions(
+            unwrap_search_sorted_side(side)))
+
+
+class SearchSortedOptions(_SearchSortedOptions):
+    """
+    Options for the `search_sorted` function.
+
+    Parameters
+    ----------
+    side : str, default "left"
+        Whether to return the leftmost or rightmost insertion point.
+        Accepted values are "left", "right".
+    """
+
+    def __init__(self, side="left"):
+        self._set_options(side)
 
 
 cdef class _SortOptions(FunctionOptions):
@@ -2679,7 +2686,7 @@ cdef class Expression(_Weakrefable):
     cdef inline CExpression unwrap(self):
         return self.expr
 
-    def equals(self, Expression other):
+    def equals(self, Expression other not None):
         """
         Parameters
         ----------
@@ -2744,8 +2751,8 @@ cdef class Expression(_Weakrefable):
 
         Returns
         -------
-        Buffer
-            A buffer containing the serialized Protobuf plan.
+        memoryview
+            A memoryview buffer containing the serialized Protobuf plan.
         """
         return _pas().serialize_expressions([self], ["expression"], schema, allow_arrow_extensions=allow_arrow_extensions)
 
@@ -3482,6 +3489,8 @@ def _register_user_defined_function(register_func, func, function_name, function
 
     if func_registry is None:
         c_func_registry = NULL
+    elif not isinstance(func_registry, FunctionRegistry):
+        raise TypeError("func_registry must be a FunctionRegistry")
     else:
         c_func_registry = (<FunctionRegistry>func_registry).registry
 
@@ -3516,6 +3525,8 @@ def call_tabular_function(function_name, args=None, func_registry=None):
     c_func_name = tobytes(function_name)
     if func_registry is None:
         c_func_registry = NULL
+    elif not isinstance(func_registry, FunctionRegistry):
+        raise TypeError("func_registry must be a FunctionRegistry")
     else:
         c_func_registry = (<FunctionRegistry>func_registry).registry
     if args is None:

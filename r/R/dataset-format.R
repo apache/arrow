@@ -78,7 +78,13 @@ FileFormat <- R6Class(
 
 FileFormat$create <- function(format, schema = NULL, partitioning = NULL, ...) {
   opt_names <- names(list(...))
-  if (format %in% c("csv", "text", "txt") || any(opt_names %in% c("delim", "delimiter"))) {
+  if (format == "txt") {
+    .Deprecated(
+      msg = '`format = "txt"` is deprecated; use `format = "csv"` instead.'
+    )
+    format <- "csv"
+  }
+  if (format %in% c("csv", "text") || any(opt_names %in% c("delim", "delimiter"))) {
     CsvFileFormat$create(schema = schema, partitioning = partitioning, ...)
   } else if (format == "tsv") {
     # This delimiter argument is ignored.
@@ -232,6 +238,12 @@ check_csv_file_format_args <- function(args, partitioning = NULL) {
     args$read_options <- list(col_names = args$col_names)
   }
 
+  if (!is.null(args$convert_options) && !is.null(args$timestamp_parsers)) {
+    rlang::warn(c(
+      "`timestamp_parsers` is ignored when `convert_options` is supplied.",
+      i = "Pass it via `csv_convert_options(timestamp_parsers = ...)` instead."
+    ))
+  }
   if (is.null(args$convert_options)) {
     options$convert_options <- do.call(csv_file_format_convert_opts, c(args, list(read_options = options$read_options)))
   } else if (is.list(args$convert_options)) {
@@ -685,7 +697,7 @@ FileWriteOptions <- R6Class(
             "codec",
             "null_fallback"
           )
-        } else if (format %in% c("csv", "tsv", "txt", "text")) {
+        } else if (format %in% c("csv", "tsv", "text")) {
           supported_args <- c(
             names(formals(csv_write_options)),
             names(formals(readr_to_csv_write_options))
@@ -741,7 +753,7 @@ FileWriteOptions <- R6Class(
             get_ipc_metadata_version(args$metadata_version)
           )
         }
-      } else if (self$type %in% c("csv", "tsv", "txt", "text")) {
+      } else if (self$type %in% c("csv", "tsv", "text")) {
         arrow_opts <- names(formals(csv_write_options))
         readr_opts <- names(formals(readr_to_csv_write_options))
         readr_only_opts <- setdiff(readr_opts, arrow_opts)

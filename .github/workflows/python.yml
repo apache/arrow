@@ -107,7 +107,7 @@ jobs:
           fetch-depth: 0
           submodules: recursive
       - name: Restore Docker Volumes
-        uses: apache/infrastructure-actions/stash/restore@69afc125e535c4c41e7f1b7470f583087e0f344b
+        uses: apache/infrastructure-actions/stash/restore@05004b32a492c4c39567cd8aea55ed9c27388d19
         with:
           path: .docker
           key: python-${{ matrix.name }}
@@ -127,7 +127,7 @@ jobs:
       - name: Save Docker Volumes
         if: ${{ !cancelled() }}
         continue-on-error: true
-        uses: apache/infrastructure-actions/stash/save@69afc125e535c4c41e7f1b7470f583087e0f344b
+        uses: apache/infrastructure-actions/stash/save@05004b32a492c4c39567cd8aea55ed9c27388d19
         with:
           path: .docker
           key: python-${{ matrix.name }}
@@ -154,11 +154,8 @@ jobs:
       max-parallel: 20
       matrix:
         include:
-          - architecture: AMD64
-            macos-version: "15-intel"
-            large-memory-tests: "OFF"
           - architecture: ARM64
-            macos-version: "14"
+            macos-version: "26"
             large-memory-tests: "ON"
     env:
       ARROW_HOME: /tmp/local
@@ -216,34 +213,20 @@ jobs:
         shell: bash
         run: echo "cache-dir=$(ccache --get-config cache_dir)" >> $GITHUB_OUTPUT
       - name: Restore ccache
-        uses: apache/infrastructure-actions/stash/restore@69afc125e535c4c41e7f1b7470f583087e0f344b
+        uses: apache/infrastructure-actions/stash/restore@05004b32a492c4c39567cd8aea55ed9c27388d19
         with:
           path: ${{ steps.ccache-info.outputs.cache-dir }}
           key: python-ccache-macos-${{ matrix.macos-version }}
       - name: Build
         shell: bash
         run: |
-          if [ "${{ matrix.macos-version }}" = "15-intel" ]; then
-            # This is a workaround.
-            #
-            # Homebrew uses /usr/local as prefix. So packages
-            # installed by Homebrew also use /usr/local/include. We
-            # want to include headers for packages installed by
-            # Homebrew as system headers to ignore warnings in them.
-            # But "-isystem /usr/local/include" isn't used by CMake
-            # because /usr/local/include is marked as the default
-            # include path. So we disable -Werror to avoid build error
-            # by warnings from packages installed by Homebrew.
-            export BUILD_WARNING_LEVEL=PRODUCTION
-          fi
-
           python -m pip install wheel
           ci/scripts/cpp_build.sh $(pwd) $(pwd)/build
           ci/scripts/python_build.sh $(pwd) $(pwd)/build
       - name: Save ccache
         if: ${{ !cancelled() }}
         continue-on-error: true
-        uses: apache/infrastructure-actions/stash/save@69afc125e535c4c41e7f1b7470f583087e0f344b
+        uses: apache/infrastructure-actions/stash/save@05004b32a492c4c39567cd8aea55ed9c27388d19
         with:
           path: ${{ steps.ccache-info.outputs.cache-dir }}
           key: python-ccache-macos-${{ matrix.macos-version }}
@@ -292,7 +275,7 @@ jobs:
         run: |
           echo "usr-windows-dir="$(cygpath --absolute --windows /usr)"" >> $GITHUB_OUTPUT
       - name: Restore ccache
-        uses: apache/infrastructure-actions/stash/restore@69afc125e535c4c41e7f1b7470f583087e0f344b
+        uses: apache/infrastructure-actions/stash/restore@05004b32a492c4c39567cd8aea55ed9c27388d19
         with:
           path: ${{ env.CCACHE_DIR }}
           key: python-ccache-windows
@@ -305,7 +288,7 @@ jobs:
       - name: Save ccache
         if: ${{ !cancelled() }}
         continue-on-error: true
-        uses: apache/infrastructure-actions/stash/save@69afc125e535c4c41e7f1b7470f583087e0f344b
+        uses: apache/infrastructure-actions/stash/save@05004b32a492c4c39567cd8aea55ed9c27388d19
         with:
           path: ${{ env.CCACHE_DIR }}
           key: python-ccache-windows

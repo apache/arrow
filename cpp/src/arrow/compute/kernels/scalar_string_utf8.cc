@@ -547,6 +547,16 @@ struct Utf8NormalizeBase {
     if (res < 0) {
       return Status::Invalid("Cannot normalize utf8 string: ", utf8proc_errmsg(res));
     }
+    if (decompose_options_ & UTF8PROC_COMPOSE) {
+      // utf8proc_decompose() only decomposes; the canonical composition step for
+      // NFC and NFKC is done in-place by utf8proc_normalize_utf32().
+      res = utf8proc_normalize_utf32(
+          reinterpret_cast<utf8proc_int32_t*>(codepoints_.data()), res,
+          decompose_options_);
+      if (res < 0) {
+        return Status::Invalid("Cannot normalize utf8 string: ", utf8proc_errmsg(res));
+      }
+    }
     return res;
   }
 
@@ -1371,12 +1381,16 @@ struct SplitWhitespaceUtf8Finder : public StringSplitFinderBase<SplitOptions> {
         return false;
       }
       if (IsSpaceCharacterUnicode(codepoint)) {
-        do {
-          *separator_end = i;
+        *separator_end = i;
+        while (i < end) {
           if (ARROW_PREDICT_FALSE(!arrow::util::UTF8Decode(&i, &codepoint))) {
             return false;
           }
-        } while (IsSpaceCharacterUnicode(codepoint) && i < end);
+          if (!IsSpaceCharacterUnicode(codepoint)) {
+            break;
+          }
+          *separator_end = i;
+        }
         return true;
       }
     }
@@ -1394,12 +1408,16 @@ struct SplitWhitespaceUtf8Finder : public StringSplitFinderBase<SplitOptions> {
         return false;
       }
       if (IsSpaceCharacterUnicode(codepoint)) {
-        do {
-          *separator_begin = i + 1;
+        *separator_begin = i + 1;
+        while (i >= begin) {
           if (ARROW_PREDICT_FALSE(!arrow::util::UTF8DecodeReverse(&i, &codepoint))) {
             return false;
           }
-        } while (IsSpaceCharacterUnicode(codepoint) && i >= begin);
+          if (!IsSpaceCharacterUnicode(codepoint)) {
+            break;
+          }
+          *separator_begin = i + 1;
+        }
         return true;
       }
     }

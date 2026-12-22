@@ -236,7 +236,8 @@ def test_parse_options(pickle_module):
                         double_quote=[True, False],
                         newlines_in_values=[False, True],
                         ignore_empty_lines=[True, False],
-                        invalid_row_handler=[None, skip_handler])
+                        invalid_row_handler=[None, skip_handler],
+                        pad_short_rows=[False, True])
 
     check_options_class_pickling(cls, pickler=pickle_module,
                                  delimiter='x',
@@ -245,7 +246,8 @@ def test_parse_options(pickle_module):
                                  double_quote=False,
                                  newlines_in_values=True,
                                  ignore_empty_lines=False,
-                                 invalid_row_handler=skip_handler)
+                                 invalid_row_handler=skip_handler,
+                                 pad_short_rows=True)
 
     cls().validate()
     opts = cls()
@@ -292,10 +294,15 @@ def test_parse_options(pickle_module):
     escape_char='\r',
     newlines_in_values=False,
     ignore_empty_lines=True,
-    invalid_row_handler=None"""
+    invalid_row_handler=None,
+    pad_short_rows=False"""
 
     assert repr(opts) == f"<pyarrow.csv.ParseOptions>({expected_repr_inner})"
     assert str(opts) == f"ParseOptions({expected_repr_inner})"
+
+    # Verify equality differentiation
+    assert ParseOptions() != ParseOptions(pad_short_rows=True)
+    assert ParseOptions() == ParseOptions(pad_short_rows=False)
 
 
 def test_convert_options(pickle_module):
@@ -417,6 +424,7 @@ def test_write_options():
 
     check_options_class(
         cls, include_header=[True, False], delimiter=[',', '\t', '|'],
+        eol=['\n', '\r\n'], null_string=['', 'NA'],
         quoting_style=['needed', 'none', 'all_valid'])
 
     assert opts.batch_size > 0
@@ -763,6 +771,20 @@ class BaseTestCSV(abc.ABC):
         assert table.to_pydict() == {
             'a': ["d", "i"],
             'b': ["e", "j"],
+        }
+
+    def test_pad_short_rows(self):
+        rows = b"1,2\n3,4,5,6\n"
+        table = self.read_bytes(
+            rows,
+            read_options=ReadOptions(column_names=["w", "x", "y", "z"]),
+            parse_options=ParseOptions(pad_short_rows=True),
+        )
+        assert table.to_pydict() == {
+            "w": [1, 3],
+            "x": [2, 4],
+            "y": [None, 5],
+            "z": [None, 6],
         }
 
     def test_chunker_out_of_sync(self):
@@ -2138,6 +2160,41 @@ def test_write_quoting_header():
         buf.seek(0)
 
 
+def test_write_eol():
+    t = pa.Table.from_arrays([[1, 2, 3], ["a", "b", "c"]], ["c1", "c2"])
+    buf = io.BytesIO()
+    for write_options, res in [
+        (WriteOptions(), b'"c1","c2"\n1,"a"\n2,"b"\n3,"c"\n'),
+        (WriteOptions(eol='\n'), b'"c1","c2"\n1,"a"\n2,"b"\n3,"c"\n'),
+        (WriteOptions(eol='\r\n'),
+         b'"c1","c2"\r\n1,"a"\r\n2,"b"\r\n3,"c"\r\n'),
+        (WriteOptions(eol='*'), b'"c1","c2"*1,"a"*2,"b"*3,"c"*'),
+    ]:
+        with CSVWriter(buf, t.schema, write_options=write_options) as writer:
+            writer.write_table(t)
+        assert buf.getvalue() == res
+        buf.seek(0)
+        buf.truncate()
+
+
+def test_write_null_string():
+    t = pa.Table.from_arrays([[1, 2, None], ["a", None, "c"]], ["c1", "c2"])
+    buf = io.BytesIO()
+    for write_options, res in [
+        (WriteOptions(), b'"c1","c2"\n1,"a"\n2,\n,"c"\n'),
+        (WriteOptions(null_string=''), b'"c1","c2"\n1,"a"\n2,\n,"c"\n'),
+        (WriteOptions(null_string='NA'),
+         b'"c1","c2"\n1,"a"\n2,NA\nNA,"c"\n'),
+        (WriteOptions(null_string='N/A'),
+         b'"c1","c2"\n1,"a"\n2,N/A\nN/A,"c"\n'),
+    ]:
+        with CSVWriter(buf, t.schema, write_options=write_options) as writer:
+            writer.write_table(t)
+        assert buf.getvalue() == res
+        buf.seek(0)
+        buf.truncate()
+
+
 def test_read_csv_reference_cycle():
     # ARROW-13187
     def inner():
@@ -2166,6 +2223,7 @@ def test_write_csv_decimal(tmpdir, type_factory):
     assert out.column('col').cast(type) == table.column('col')
 
 
+@pytest.mark.threading
 def test_read_csv_gil_deadlock():
     # GH-38676
     # This test depends on several preconditions:

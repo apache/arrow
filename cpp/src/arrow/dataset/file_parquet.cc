@@ -68,42 +68,25 @@ parquet::ReaderProperties MakeReaderProperties(
     const ParquetFileFormat& format, ParquetFragmentScanOptions* parquet_scan_options,
     const std::string& path = "", std::shared_ptr<fs::FileSystem> filesystem = nullptr,
     MemoryPool* pool = default_memory_pool()) {
-  // Can't mutate pool after construction
-  parquet::ReaderProperties properties(pool);
-  if (parquet_scan_options->reader_properties->is_buffered_stream_enabled()) {
-    properties.enable_buffered_stream();
-  } else {
-    properties.disable_buffered_stream();
-  }
-  properties.set_buffer_size(parquet_scan_options->reader_properties->buffer_size());
-
-  auto file_decryption_prop =
-      parquet_scan_options->reader_properties->file_decryption_properties();
+  parquet::ReaderProperties properties = *parquet_scan_options->reader_properties;
+  properties.set_memory_pool(pool);
+  properties.disable_read_dense_for_nullable();
 
 #ifdef PARQUET_REQUIRE_ENCRYPTION
   auto parquet_decrypt_config = parquet_scan_options->parquet_decryption_config;
 
   if (parquet_decrypt_config != nullptr) {
-    file_decryption_prop =
+    auto file_decryption_prop =
         parquet_decrypt_config->crypto_factory->GetFileDecryptionProperties(
             *parquet_decrypt_config->kms_connection_config,
             *parquet_decrypt_config->decryption_config, path, filesystem);
+    properties.file_decryption_properties(file_decryption_prop);
   }
 #else
   if (parquet_scan_options->parquet_decryption_config != nullptr) {
     parquet::ParquetException::NYI("Encryption is not supported in this build.");
   }
 #endif
-
-  properties.file_decryption_properties(file_decryption_prop);
-
-  properties.set_thrift_string_size_limit(
-      parquet_scan_options->reader_properties->thrift_string_size_limit());
-  properties.set_thrift_container_size_limit(
-      parquet_scan_options->reader_properties->thrift_container_size_limit());
-
-  properties.set_page_checksum_verification(
-      parquet_scan_options->reader_properties->page_checksum_verification());
 
   return properties;
 }
@@ -130,6 +113,8 @@ parquet::ArrowReaderProperties MakeArrowReaderProperties(
   // Must be set here since the sync ScanTask handles pre-buffering itself
   arrow_properties.set_pre_buffer(
       parquet_scan_options.arrow_reader_properties->pre_buffer());
+  // Dataset scans consume each row group once, so cached ranges can be released.
+  arrow_properties.set_auto_evict_read_cache(true);
   arrow_properties.set_cache_options(
       parquet_scan_options.arrow_reader_properties->cache_options());
   arrow_properties.set_io_context(
@@ -1018,7 +1003,7 @@ ParquetFragmentScanOptions::ParquetFragmentScanOptions() {
 
 static inline Result<std::string> FileFromRowGroup(
     fs::FileSystem* filesystem, const std::string& base_path,
-    const parquet::RowGroupMetaData& row_group, bool validate_column_chunk_paths) {
+    const parquet::RowGroupMetaData& row_group, const ParquetFactoryOptions& options) {
   constexpr auto prefix = "Extracting file path from RowGroup failed. ";
 
   if (row_group.num_columns() == 0) {
@@ -1033,7 +1018,7 @@ static inline Result<std::string> FileFromRowGroup(
         "The column chunks' file paths should be set, but got an empty file path.");
   }
 
-  if (validate_column_chunk_paths) {
+  if (options.validate_column_chunk_paths) {
     for (int i = 1; i < row_group.num_columns(); ++i) {
       const auto& column_path = row_group.ColumnChunk(i)->file_path();
       if (column_path != path) {
@@ -1041,6 +1026,12 @@ static inline Result<std::string> FileFromRowGroup(
                                path, ", for ColumnChunk at index ", i,
                                "; ColumnChunks in a RowGroup must have the same path.");
       }
+    }
+  }
+
+  if (options.restrict_column_chunk_paths) {
+    if (path.find("..") != path.npos) {
+      return Status::Invalid(prefix, "Unsafe ColumnChunk path '", path, "'");
     }
   }
 
@@ -1105,9 +1096,8 @@ Result<std::shared_ptr<DatasetFactory>> ParquetDatasetFactory::Make(
 
   for (int i = 0; i < metadata->num_row_groups(); i++) {
     auto row_group = metadata->RowGroup(i);
-    ARROW_ASSIGN_OR_RAISE(auto path,
-                          FileFromRowGroup(filesystem.get(), base_path, *row_group,
-                                           options.validate_column_chunk_paths));
+    ARROW_ASSIGN_OR_RAISE(
+        auto path, FileFromRowGroup(filesystem.get(), base_path, *row_group, options));
 
     // Insert the path, or increase the count of row groups. It will be assumed that the
     // RowGroup of a file are ordered exactly as in the metadata file.

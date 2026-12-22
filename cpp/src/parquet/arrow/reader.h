@@ -149,7 +149,7 @@ class PARQUET_EXPORT FileReader {
   /// 2 foo3
   ///
   /// i=0 will read the entire foo struct, i=1 the foo2 primitive column etc
-  virtual ::arrow::Status ReadColumn(int i,
+  virtual ::arrow::Status ReadColumn(int field_index,
                                      std::shared_ptr<::arrow::ChunkedArray>* out) = 0;
 
   /// \brief Return a RecordBatchReader of all row groups and columns.
@@ -181,6 +181,10 @@ class PARQUET_EXPORT FileReader {
   ///
   /// The FileReader must outlive the generator, so this requires that you pass in a
   /// shared_ptr.
+  ///
+  /// If automatic read-cache eviction is enabled, this is intended for one-pass
+  /// consumption. Row groups may be supplied in any order, but file order allows
+  /// pre-buffered memory to be released progressively.
   ///
   /// \returns error Result if either row_group_indices or column_indices contains an
   ///     invalid index

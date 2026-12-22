@@ -17,10 +17,12 @@
 
 #include "parquet/geospatial/util_json_internal.h"
 
+#include <optional>
 #include <string>
+#include <string_view>
+#include <variant>
 
 #include "arrow/extension_type.h"
-#include "arrow/json/json_writer_internal.h"
 #include "arrow/result.h"
 #include "arrow/util/simdjson_internal.h"
 #include "arrow/util/string.h"
@@ -31,6 +33,15 @@
 namespace parquet {
 
 namespace {
+
+using ::arrow::internal::GetJsonAs;
+using ::arrow::internal::GetJsonAsVariant;
+using ::arrow::internal::ResolveSimdjsonResult;
+
+// An upper bound on the expected nesting depth of a geospatial JSON metadata object
+constexpr int kMaxJsonDepth = 20;
+constexpr std::string_view kUnknownCrs = "srid:0";
+
 ::arrow::Result<std::string> GeospatialGeoArrowCrsToParquetCrs(
     simdjson::ondemand::object object) {
   auto json_crs_result =
@@ -38,10 +49,9 @@ namespace {
 
   if (!json_crs_result.ok()) {
     if (json_crs_result.status().IsKeyError()) {
-      // Parquet GEOMETRY/GEOGRAPHY do not have a concept of a null/missing
-      // CRS, but an omitted one is more likely to have meant "lon/lat" than
-      // a truly unspecified one (i.e., Engineering CRS with arbitrary XY units)
-      return "";
+      // GeoArrow uses an omitted CRS to mean that the CRS is unknown. Parquet
+      // represents this explicitly as the special value "srid:0".
+      return std::string(kUnknownCrs);
     }
 
     return json_crs_result.status();
@@ -51,10 +61,10 @@ namespace {
 
   ARROW_ASSIGN_OR_RAISE(bool is_null, ::arrow::internal::IsJsonNull(json_crs));
   if (is_null) {
-    return "";
+    return std::string(kUnknownCrs);
   }
 
-  auto crs_string_result = ::arrow::internal::GetJsonAs<std::string_view>(json_crs);
+  auto crs_string_result = GetJsonAs<std::string_view>(json_crs);
 
   if (crs_string_result.ok()) {
     auto crs_string = *crs_string_result;
@@ -70,9 +80,7 @@ namespace {
     return std::string(crs_string);
   }
 
-  ARROW_ASSIGN_OR_RAISE(
-      auto crs_object,
-      ::arrow::internal::GetJsonAs<simdjson::ondemand::object>(json_crs));
+  ARROW_ASSIGN_OR_RAISE(auto crs_object, GetJsonAs<simdjson::ondemand::object>(json_crs));
 
   // Attempt to detect common PROJJSON representations of longitude/latitude and return
   // an empty crs to maximize compatibility with readers that do not implement CRS
@@ -85,41 +93,38 @@ namespace {
     auto identifier = *std::move(identifier_result);
 
     std::optional<std::string_view> authority_string;
-    std::optional<simdjson::ondemand::value> code;
+    std::optional<std::variant<int64_t, std::string>> code_value;
 
     for (auto field_result : identifier) {
-      ARROW_ASSIGN_OR_RAISE(auto field,
-                            ::arrow::internal::ResolveSimdjsonResult(
-                                field_result, "Failed to iterate JSON object"));
+      ARROW_ASSIGN_OR_RAISE(
+          auto field,
+          ResolveSimdjsonResult(field_result, "Failed to iterate JSON object"));
 
-      ARROW_ASSIGN_OR_RAISE(auto key,
-                            ::arrow::internal::ResolveSimdjsonResult(
-                                field.unescaped_key(), "Failed to get JSON object key"));
+      ARROW_ASSIGN_OR_RAISE(
+          auto key,
+          ResolveSimdjsonResult(field.unescaped_key(), "Failed to get JSON object key"));
 
       if (key == "authority") {
-        ARROW_ASSIGN_OR_RAISE(
-            auto authority,
-            ::arrow::internal::GetJsonAs<std::string_view>(field.value()));
-        authority_string = authority;
+        ARROW_ASSIGN_OR_RAISE(authority_string.emplace(),
+                              GetJsonAs<std::string_view>(field.value()));
       } else if (key == "code") {
-        code = field.value();
+        // Extract the code value now, as the simdjson::ondemand::field can
+        // become invalid after iterating other fields.
+        ARROW_ASSIGN_OR_RAISE(code_value.emplace(),
+                              (GetJsonAsVariant<int64_t, std::string>(field.value())));
       }
     }
 
-    if (authority_string && code) {
-      auto code_string_result = ::arrow::internal::GetJsonAs<std::string_view>(*code);
-
-      if (code_string_result.ok()) {
-        auto code_string = *code_string_result;
-
-        if ((*authority_string == "OGC" && code_string == "CRS84") ||
-            (*authority_string == "EPSG" && code_string == "4326")) {
+    if (authority_string && code_value) {
+      const auto* code_string = std::get_if<std::string>(&*code_value);
+      if (code_string) {
+        if ((*authority_string == "OGC" && *code_string == "CRS84") ||
+            (*authority_string == "EPSG" && *code_string == "4326")) {
           return "";
         }
       } else if (*authority_string == "EPSG") {
-        auto code_int_result = ::arrow::internal::GetJsonAs<int64_t>(*code);
-
-        if (code_int_result.ok() && *code_int_result == 4326) {
+        const auto* code_int = std::get_if<int64_t>(&*code_value);
+        if (code_int && *code_int == 4326) {
           return "";
         }
       }
@@ -128,13 +133,12 @@ namespace {
 
   // If we could not detect a longitude/latitude CRS, just write the string to the
   // LogicalType crs (being sure to unescape a JSON string into a regular string)
-  RETURN_NOT_OK(::arrow::internal::ResolveSimdjsonResult(crs_object.reset(),
-                                                         "Failed to reset 'crs' object")
-                    .status());
+  RETURN_NOT_OK(
+      ResolveSimdjsonResult(crs_object.reset(), "Failed to reset 'crs' object").status());
 
-  ARROW_ASSIGN_OR_RAISE(auto raw_crs,
-                        ::arrow::internal::ResolveSimdjsonResult(
-                            crs_object.raw_json(), "Failed to get raw 'crs' JSON"));
+  ARROW_ASSIGN_OR_RAISE(
+      auto raw_crs,
+      ResolveSimdjsonResult(crs_object.raw_json(), "Failed to get raw 'crs' JSON"));
 
   return ::arrow::internal::MinifyJson(raw_crs);
 }
@@ -161,7 +165,9 @@ namespace {
   // of the writer, we do interpret these values according to the suggestion in
   // the format and pass on this information to GeoArrow.
   if (crs.empty()) {
-    return R"("crs": "OGC:CRS84", "crs_type": "authority_code")";
+    return R"("crs": "OGC:CRS84")";
+  } else if (crs == kUnknownCrs) {
+    return "";
   } else if (crs.starts_with(kSridPrefix)) {
     return R"("crs": ")" + std::string(crs.substr(kSridPrefix.size())) +
            R"(", "crs_type": "srid")";
@@ -185,7 +191,7 @@ namespace {
 }
 
 ::arrow::Result<std::string> EscapeJsonString(std::string_view value) {
-  ::arrow::json::JsonWriter writer;
+  ::arrow::internal::JsonWriter writer;
   writer.String(value);
 
   ARROW_ASSIGN_OR_RAISE(auto escaped, writer.GetString());
@@ -196,7 +202,7 @@ namespace {
   simdjson::ondemand::parser parser;
   simdjson::padded_string json(crs);
 
-  if (!::arrow::internal::ValidateJsonDocument(parser, json).ok()) {
+  if (!::arrow::internal::ValidateJsonDocument(parser, json, kMaxJsonDepth).ok()) {
     return EscapeJsonString(crs);
   }
 
@@ -207,24 +213,22 @@ namespace {
 
 ::arrow::Result<std::shared_ptr<const parquet::LogicalType>>
 LogicalTypeFromGeoArrowMetadata(std::string_view serialized_data) {
-  // Parquet has no way to interpret a null or missing CRS, so we choose the most likely
-  // intent here (that the user meant to use the default Parquet CRS)
+  // Parquet represents GeoArrow's unknown (omitted) CRS as "srid:0".
   if (serialized_data.empty() || serialized_data == "{}") {
-    return LogicalType::Geometry();
+    return LogicalType::Geometry(std::string(kUnknownCrs));
   }
 
   simdjson::ondemand::parser parser;
   simdjson::padded_string json(serialized_data);
 
-  RETURN_NOT_OK(::arrow::internal::ValidateJsonDocument(parser, json));
+  RETURN_NOT_OK(::arrow::internal::ValidateJsonDocument(parser, json, kMaxJsonDepth));
 
   // Reparse because validation consumes the On-Demand document.
-  ARROW_ASSIGN_OR_RAISE(auto document, ::arrow::internal::ResolveSimdjsonResult(
-                                           parser.iterate(json), "Failed to parse JSON"));
-
   ARROW_ASSIGN_OR_RAISE(
-      auto object, ::arrow::internal::ResolveSimdjsonResult(document.get_object(),
-                                                            "Failed to get JSON object"));
+      auto document, ResolveSimdjsonResult(parser.iterate(json), "Failed to parse JSON"));
+
+  ARROW_ASSIGN_OR_RAISE(auto object, ResolveSimdjsonResult(document.get_object(),
+                                                           "Failed to get JSON object"));
 
   ARROW_ASSIGN_OR_RAISE(std::string crs, GeospatialGeoArrowCrsToParquetCrs(object));
 
@@ -234,20 +238,24 @@ LogicalTypeFromGeoArrowMetadata(std::string_view serialized_data) {
     return LogicalType::Geometry(crs);
   }
 
-  ARROW_ASSIGN_OR_RAISE(auto edges, ::arrow::internal::ResolveSimdjsonResult(
-                                        edges_field, "Failed to get 'edges' field"));
+  ARROW_ASSIGN_OR_RAISE(
+      auto edges, ResolveSimdjsonResult(edges_field, "Failed to get 'edges' field"));
 
-  ARROW_ASSIGN_OR_RAISE(auto edges_string,
-                        ::arrow::internal::GetJsonAs<std::string_view>(edges));
+  ARROW_ASSIGN_OR_RAISE(auto edges_string, GetJsonAs<std::string_view>(edges));
 
   if (edges_string == "planar") {
     return LogicalType::Geometry(crs);
   }
 
-  if (edges_string == "spherical") {
-    return LogicalType::Geography(crs,
-                                  LogicalType::EdgeInterpolationAlgorithm::SPHERICAL);
-  }
+  using EdgeAlgorithm = LogicalType::EdgeInterpolationAlgorithm;
+  if (edges_string == "spherical")
+    return LogicalType::Geography(crs, EdgeAlgorithm::SPHERICAL);
+  if (edges_string == "vincenty")
+    return LogicalType::Geography(crs, EdgeAlgorithm::VINCENTY);
+  if (edges_string == "thomas") return LogicalType::Geography(crs, EdgeAlgorithm::THOMAS);
+  if (edges_string == "andoyer")
+    return LogicalType::Geography(crs, EdgeAlgorithm::ANDOYER);
+  if (edges_string == "karney") return LogicalType::Geography(crs, EdgeAlgorithm::KARNEY);
 
   return ::arrow::Status::Invalid("Unsupported GeoArrow edge type: ", serialized_data);
 }
@@ -278,8 +286,11 @@ LogicalTypeFromGeoArrowMetadata(std::string_view serialized_data) {
                           MakeGeoArrowCrsMetadata(geospatial_type.crs(), metadata));
     std::string edges_metadata =
         R"("edges": ")" + std::string(geospatial_type.algorithm_name()) + R"(")";
-    std::string serialized_data =
-        std::string("{") + crs_metadata + ", " + edges_metadata + "}";
+    std::string serialized_data = std::string("{") + crs_metadata;
+    if (!crs_metadata.empty()) {
+      serialized_data += ", ";
+    }
+    serialized_data += edges_metadata + "}";
     return maybe_geoarrow_wkb->Deserialize(storage_type, serialized_data);
   } else {
     throw ParquetException("Can't export logical type ", logical_type.ToString(),

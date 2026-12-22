@@ -3693,8 +3693,26 @@ TEST(TestCoalesce, DispatchBest) {
   CheckDispatchBest("coalesce", {int32(), decimal128(3, 2)},
                     {decimal128(12, 2), decimal128(12, 2)});
   CheckDispatchBest("coalesce", {float32(), decimal128(3, 2)}, {float64(), float64()});
+  CheckDispatchBest("coalesce", {decimal128(3, 2), decimal128(4, 2)},
+                    {decimal128(4, 2), decimal128(4, 2)});
+  CheckDispatchBest("coalesce", {decimal128(4, 2), decimal128(3, 2)},
+                    {decimal128(4, 2), decimal128(4, 2)});
+  CheckDispatchBest("coalesce", {decimal128(4, 1), decimal128(3, 2)},
+                    {decimal128(5, 2), decimal128(5, 2)});
+  CheckDispatchBest("coalesce", {decimal128(3, 2), decimal128(4, 1)},
+                    {decimal128(5, 2), decimal128(5, 2)});
+  CheckDispatchBest("coalesce", {decimal128(3, 2), decimal128(4, 3)},
+                    {decimal128(4, 3), decimal128(4, 3)});
+  CheckDispatchBest("coalesce", {decimal128(4, 3), decimal128(3, 2)},
+                    {decimal128(4, 3), decimal128(4, 3)});
   CheckDispatchBest("coalesce", {decimal128(3, 2), decimal256(3, 2)},
                     {decimal256(3, 2), decimal256(3, 2)});
+  CheckDispatchBest("coalesce", {decimal256(3, 2), decimal128(3, 2)},
+                    {decimal256(3, 2), decimal256(3, 2)});
+  CheckDispatchBest("coalesce", {decimal256(4, 1), decimal128(3, 2)},
+                    {decimal256(5, 2), decimal256(5, 2)});
+  CheckDispatchBest("coalesce", {decimal128(3, 2), decimal256(4, 1)},
+                    {decimal256(5, 2), decimal256(5, 2)});
   CheckDispatchBest("coalesce", {timestamp(TimeUnit::SECOND), date32()},
                     {timestamp(TimeUnit::SECOND), timestamp(TimeUnit::SECOND)});
   CheckDispatchBest("coalesce", {timestamp(TimeUnit::SECOND), timestamp(TimeUnit::MILLI)},
@@ -3708,6 +3726,49 @@ TEST(TestCoalesce, DispatchBest) {
   CheckDispatchBest("coalesce",
                     {dictionary(int8(), binary()), dictionary(int16(), large_utf8())},
                     {large_binary(), large_binary()});
+}
+
+TEST(TestCoalesce, DispatchExact) {
+  CheckDispatchExact("coalesce", {decimal128(3, 2), decimal128(3, 2)});
+  CheckDispatchExact("coalesce", {decimal256(3, 2), decimal256(3, 2)});
+  CheckDispatchExactFails("coalesce", {decimal128(3, 2), decimal128(4, 2)});
+  CheckDispatchExactFails("coalesce", {decimal128(4, 2), decimal128(3, 2)});
+  CheckDispatchExactFails("coalesce", {decimal128(4, 1), decimal128(3, 2)});
+  CheckDispatchExactFails("coalesce", {decimal128(3, 2), decimal128(4, 1)});
+  CheckDispatchExactFails("coalesce", {decimal128(3, 2), decimal128(4, 3)});
+  CheckDispatchExactFails("coalesce", {decimal128(4, 3), decimal128(3, 2)});
+  CheckDispatchExactFails("coalesce", {decimal128(3, 2), decimal256(3, 2)});
+  CheckDispatchExactFails("coalesce", {decimal256(3, 2), decimal128(3, 2)});
+  CheckDispatchExactFails("coalesce", {decimal256(4, 1), decimal128(3, 2)});
+  CheckDispatchExactFails("coalesce", {decimal128(3, 2), decimal256(4, 1)});
+}
+
+TEST(TestCoalesce, DictionaryDispatchExact) {
+  auto type = dictionary(int8(), int32());
+  CheckDispatchExact("coalesce", {type});
+  CheckDispatchExact("coalesce", {type, dictionary(int8(), int32())});
+  CheckDispatchExact("coalesce", {type, type, type});
+  for (const auto& other : {dictionary(int16(), int32()), dictionary(int8(), int64()),
+                            dictionary(int8(), int32(), /*ordered=*/true)}) {
+    CheckDispatchExactFails("coalesce", {type, other});
+    CheckDispatchExactFails("coalesce", {other, type});
+    CheckDispatchExactFails("coalesce", {type, type, other});
+  }
+}
+
+TEST(TestCoalesce, DictionaryDispatchBest) {
+  auto type = dictionary(int8(), int32());
+  CheckDispatchBest("coalesce", {type}, {type});
+  CheckDispatchBest("coalesce", {type, dictionary(int8(), int32())}, {type, type});
+  CheckDispatchBest("coalesce", {type, type, type}, {type, type, type});
+  for (const auto& other : {dictionary(int16(), int32()), dictionary(int8(), int64()),
+                            dictionary(int8(), int32(), /*ordered=*/true)}) {
+    auto value_type = checked_cast<const DictionaryType&>(*other).value_type();
+    CheckDispatchBest("coalesce", {type, other}, {value_type, value_type});
+    CheckDispatchBest("coalesce", {other, type}, {value_type, value_type});
+    CheckDispatchBest("coalesce", {type, type, other},
+                      {value_type, value_type, value_type});
+  }
 }
 
 template <typename Type>
@@ -3802,6 +3863,30 @@ TEST(TestChoose, Null) {
   CheckScalar("choose", {ScalarFromJSON(int64(), "0"), scalar_null, nulls}, nulls);
   CheckScalar("choose", {ScalarFromJSON(int64(), "1"), scalar_null, nulls}, nulls);
   CheckScalar("choose", {ScalarFromJSON(int64(), "null"), nulls, nulls}, nulls);
+}
+
+TEST(TestChoose, PromoteValueTypes) {
+  auto indices = ArrayFromJSON(int64(), "[0, 1]");
+  auto ints = ArrayFromJSON(int32(), "[1, 2]");
+  auto nulls = ArrayFromJSON(null(), "[null, null]");
+  CheckScalar("choose", {indices, ints, nulls}, ArrayFromJSON(int32(), "[1, null]"));
+  CheckScalar("choose", {indices, nulls, ints}, ArrayFromJSON(int32(), "[null, 2]"));
+
+  CheckScalar(
+      "choose",
+      {ArrayFromJSON(int64(), "[0, 1, 2]"), ArrayFromJSON(null(), "[null, null, null]"),
+       ArrayFromJSON(int32(), "[1, 2, 3]"), ArrayFromJSON(int64(), "[10, 20, 30]")},
+      ArrayFromJSON(int64(), "[null, 2, 30]"));
+
+  auto strings = ArrayFromJSON(utf8(), R"(["a", "b"])");
+  auto large_strings = ArrayFromJSON(large_utf8(), R"(["c", "d"])");
+  CheckScalar("choose", {indices, strings, large_strings},
+              ArrayFromJSON(large_utf8(), R"(["a", "d"])"));
+
+  auto seconds = ArrayFromJSON(timestamp(TimeUnit::SECOND), "[1, 2]");
+  auto millis = ArrayFromJSON(timestamp(TimeUnit::MILLI), "[1, 2]");
+  CheckScalar("choose", {indices, seconds, millis},
+              ArrayFromJSON(timestamp(TimeUnit::MILLI), "[1000, 2]"));
 }
 
 TEST(TestChoose, Boolean) {
@@ -3953,11 +4038,29 @@ TEST(TestChooseKernel, DispatchBest) {
             Check({int8(), int32(), uint8()}));
 }
 
+TEST(TestChooseKernel, RejectIncompatibleValueTypes) {
+  CheckDispatchFails("choose", {int64(), utf8(), int64(), utf8()});
+
+  CheckDispatchExactFails(
+      "choose", {int64(), timestamp(TimeUnit::SECOND), timestamp(TimeUnit::MILLI)});
+  CheckDispatchFails("choose", {int64(), fixed_size_binary(2), fixed_size_binary(3)});
+  CheckDispatchExact("choose", {int64(), fixed_size_binary(2), fixed_size_binary(2)});
+  CheckDispatchFails("choose", {int64(), decimal128(3, 2), decimal128(4, 3)});
+
+  CheckDispatchFails("choose", {int64(), timestamp(TimeUnit::SECOND, "UTC"),
+                                timestamp(TimeUnit::SECOND, "Asia/Tokyo")});
+}
+
 TEST(TestChooseKernel, Errors) {
   ASSERT_RAISES(Invalid, CallFunction("choose", ExecBatch({}, 0)));
   ASSERT_RAISES(Invalid, CallFunction("choose", {ArrayFromJSON(int64(), "[]")}));
   ASSERT_RAISES(Invalid, CallFunction("choose", {ArrayFromJSON(utf8(), "[\"a\"]"),
                                                  ArrayFromJSON(int64(), "[0]")}));
+  ASSERT_RAISES(
+      NotImplemented,
+      CallFunction("choose", {ArrayFromJSON(int64(), "[0, 1]"),
+                              ScalarFromJSON(fixed_size_binary(3), R"("abc")"),
+                              ArrayFromJSON(fixed_size_binary(2), R"(["de", "fg"])")}));
   EXPECT_RAISES_WITH_MESSAGE_THAT(
       IndexError, ::testing::HasSubstr("choose: index 1 out of range"),
       CallFunction("choose",

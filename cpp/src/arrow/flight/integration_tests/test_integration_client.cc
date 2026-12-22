@@ -145,8 +145,9 @@ class IntegrationTestScenario : public Scenario {
 
   Status RunClient(std::unique_ptr<FlightClient> client) override {
     // Make sure the required extension types are registered.
-    ExtensionTypeGuard uuid_ext_guard(uuid());
-    ExtensionTypeGuard dict_ext_guard(dict_extension_type());
+    ExtensionTypeGuard ext_guard({uuid(), dict_extension_type(),
+                                  dense_union_extension_type(),
+                                  sparse_union_extension_type()});
 
     FlightDescriptor descr{FlightDescriptor::PATH, "", {FLAGS_path}};
 
@@ -216,7 +217,9 @@ arrow::Status RunScenario(arrow::flight::integration_tests::Scenario* scenario) 
 }
 
 int main(int argc, char** argv) {
+  ARROW_SUPPRESS_DEPRECATION_WARNING
   arrow::util::ArrowLog::InstallFailureSignalHandler();
+  ARROW_UNSUPPRESS_DEPRECATION_WARNING
 
   gflags::SetUsageMessage("Integration testing client for Flight.");
   gflags::ParseCommandLineFlags(&argc, &argv, true);
@@ -239,6 +242,8 @@ int main(int argc, char** argv) {
   }
   ABORT_NOT_OK(status);
 
+  ARROW_SUPPRESS_DEPRECATION_WARNING
   arrow::util::ArrowLog::UninstallSignalAction();
+  ARROW_UNSUPPRESS_DEPRECATION_WARNING
   return 0;
 }

@@ -783,14 +783,7 @@ class ScalarExecutor : public KernelExecutorImpl<ScalarKernel> {
   Status Execute(const ExecBatch& batch, ExecListener* listener) override {
     RETURN_NOT_OK(span_iterator_.Init(batch, exec_context()->exec_chunksize()));
 
-    // A dictionary-to-dictionary cast must run to preserve unreferenced dictionary
-    // values even when there are no indices to process.
-    const bool changes_dictionary_type =
-        batch.num_values() == 1 && batch.values[0].type() != nullptr &&
-        is_dictionary(batch.values[0].type()->id()) &&
-        is_dictionary(output_type_.type->id()) &&
-        !batch.values[0].type()->Equals(*output_type_.type);
-    if (batch.length == 0 && !changes_dictionary_type) {
+    if (batch.length == 0) {
       // For zero-length batches, we do nothing except return a zero-length
       // array of the correct output type
       ARROW_ASSIGN_OR_RAISE(std::shared_ptr<Array> result,
@@ -1192,16 +1185,6 @@ class ScalarAggExecutor : public KernelExecutorImpl<ScalarAggregateKernel> {
   const FunctionOptions* options_;
 };
 
-template <typename ExecutorType,
-          typename FunctionType = typename ExecutorType::FunctionType>
-Result<std::unique_ptr<KernelExecutor>> MakeExecutor(ExecContext* ctx,
-                                                     const Function* func,
-                                                     const FunctionOptions* options) {
-  DCHECK_EQ(ExecutorType::function_kind, func->kind());
-  auto typed_func = checked_cast<const FunctionType*>(func);
-  return std::make_unique<ExecutorType>(ctx, typed_func, options);
-}
-
 }  // namespace
 
 Status PropagateNulls(KernelContext* ctx, const ExecSpan& batch, ArrayData* output) {
@@ -1328,7 +1311,7 @@ int64_t InferBatchLength(const std::vector<Datum>& values, bool* all_same) {
     }
   }
 
-  if (are_all_scalar && values.size() > 0) {
+  if (are_all_scalar && !values.empty()) {
     length = 1;
   } else if (length < 0) {
     length = 0;

@@ -50,20 +50,26 @@ jobs:
 
       - name: Install System Dependencies
         run: |
-          brew install bash bison coreutils mono ninja
+          brew install bash bison
           echo "$(brew --prefix bison)/bin" >> $GITHUB_PATH
+
+      {% if arch == "x86_64" %}
+      # Homebrew 7 has no macOS x86_64 bottles; brew's mono builds llvm from source (~5h).
+      - name: Install Mono
+        run: |
+          curl -fsSL -o mono.pkg \
+            https://download.mono-project.com/archive/6.12.0/macos-10-universal/MonoFramework-MDK-6.12.0.206.macos10.xamarin.universal.pkg
+          sudo installer -pkg mono.pkg -target /
+          rm mono.pkg
+          echo "/Library/Frameworks/Mono.framework/Versions/Current/Commands" >> $GITHUB_PATH
+      {% else %}
+      - name: Install Mono
+        run: brew install mono
+      {% endif %}
 
       - name: Homebrew packages
         run: |
           brew list
-
-      # CMake 3.29.1 that is pre-installed on the macOS image has a problem.
-      # See also: https://github.com/microsoft/vcpkg/issues/37968
-      - name: Install CMake 3.29.0
-        shell: bash
-        run: |
-          arrow/ci/scripts/install_cmake.sh 3.29.0 ${PWD}/local
-          echo "${PWD}/local/bin" >> $GITHUB_PATH
 
       - name: Retrieve VCPKG version from arrow/.env
         run: |

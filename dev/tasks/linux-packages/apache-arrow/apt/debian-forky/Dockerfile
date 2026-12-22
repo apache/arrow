@@ -32,6 +32,8 @@ RUN \
     -e 's/main$/main contrib non-free/g' \
     /etc/apt/sources.list.d/debian.sources
 
+ARG REVISION=2026-12-15
+RUN echo "REVISION=${REVISION}"
 ARG DEBUG
 RUN \
   quiet=$([ "${DEBUG}" = "yes" ] || echo "-qq") && \
@@ -67,10 +69,13 @@ RUN \
     libsnappy-dev \
     libssl-dev \
     libthrift-dev \
+    liburiparser-dev \
     libutf8proc-dev \
+    libxml2-dev \
     libxxhash-dev \
     libzstd-dev \
     llvm-dev \
+    locales-all \
     lsb-release \
     meson \
     ninja-build \

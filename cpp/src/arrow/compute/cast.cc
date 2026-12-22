@@ -25,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include "arrow/array/array_dict.h"
 #include "arrow/compute/cast_internal.h"
 #include "arrow/compute/exec.h"
 #include "arrow/compute/function_internal.h"
@@ -32,6 +33,7 @@
 #include "arrow/compute/kernels/codegen_internal.h"
 #include "arrow/compute/registry.h"
 #include "arrow/compute/registry_internal.h"
+#include "arrow/util/checked_cast.h"
 #include "arrow/util/logging_internal.h"
 #include "arrow/util/reflection_internal.h"
 
@@ -116,6 +118,25 @@ class CastMetaFunction : public MetaFunction {
       }
     }
 
+    const auto& input = args[0];
+    if (cast_options->to_type.id() == Type::DICTIONARY && input.is_array() &&
+        input.length() == 0 && input.type() && input.type()->id() == Type::DICTIONARY) {
+      auto array = input.array_as<DictionaryArray>();
+      const auto& from = *array->dict_type();
+      const auto& to =
+          ::arrow::internal::checked_cast<const DictionaryType&>(*cast_options->to_type);
+      if (from.ordered() == to.ordered() && from.value_type()->Equals(to.value_type()) &&
+          !from.index_type()->Equals(to.index_type())) {
+        // Empty indices can still have a nonempty dictionary.
+        ARROW_ASSIGN_OR_RAISE(
+            auto indices, Cast(*array->indices(), to.index_type(), *cast_options, ctx));
+        ARROW_ASSIGN_OR_RAISE(
+            auto result, DictionaryArray::FromArrays(cast_options->to_type.GetSharedPtr(),
+                                                     indices, array->dictionary()));
+        return Datum(std::move(result));
+      }
+    }
+
     Result<std::shared_ptr<CastFunction>> result =
         GetCastFunction(*cast_options->to_type);
     if (!result.ok()) {
@@ -178,7 +199,7 @@ Result<const Kernel*> CastFunction::DispatchExact(
     }
   }
 
-  if (candidate_kernels.size() == 0) {
+  if (candidate_kernels.empty()) {
     return Status::NotImplemented("Unsupported cast from ", types[0].type->ToString(),
                                   " to ", ToTypeName(out_type_id_), " using function ",
                                   this->name());

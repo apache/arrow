@@ -240,7 +240,7 @@ def multisourcefs(request):
 
     # create one with schema partitioning by weekday and color
     mockfs.create_dir('schema')
-    for part, chunk in df_b.groupby([df_b.date.dt.dayofweek, df_b.color]):
+    for part, chunk in df_b.groupby([df_b.date.dt.day_of_week, df_b.color]):
         folder = f'schema/{part[0]}/{part[1]}'
         path = f'{folder}/chunk.parquet'
         mockfs.create_dir(folder)
@@ -396,6 +396,12 @@ def test_filesystem_dataset(mockfs):
     # validation of required arguments
     with pytest.raises(TypeError, match="incorrect type"):
         ds.FileSystemDataset(fragments, file_format, schema)
+    with pytest.raises(TypeError, match="Fragment must not be None"):
+        ds.FileSystemDataset([None], schema=schema, format=file_format)
+    with pytest.raises(TypeError, match="Argument 'schema' has incorrect type"):
+        ds.FileSystemDataset(fragments, schema=None, format=file_format)
+    with pytest.raises(TypeError, match="Argument 'format' has incorrect type"):
+        ds.FileSystemDataset(fragments, schema=schema, format=None)
     # validation of root_partition
     with pytest.raises(TypeError, match="incorrect type"):
         ds.FileSystemDataset(fragments, schema=schema,
@@ -657,6 +663,19 @@ def test_head(dataset, dataset_reader):
 
 
 @pytest.mark.parquet
+def test_head_negative_num_rows(dataset):
+    with pytest.raises(pa.ArrowInvalid, match="num_rows must be non-negative"):
+        dataset.head(-1)
+
+    with pytest.raises(pa.ArrowInvalid, match="num_rows must be non-negative"):
+        dataset.scanner().head(-1)
+
+    fragment = next(dataset.get_fragments())
+    with pytest.raises(pa.ArrowInvalid, match="num_rows must be non-negative"):
+        fragment.head(-1)
+
+
+@pytest.mark.parquet
 def test_take(dataset, dataset_reader):
     fragment = next(dataset.get_fragments())
     for indices in [[1, 3], pa.array([1, 3])]:
@@ -853,8 +872,8 @@ def test_partitioning_pickling(pickle_module):
     "flavor, expected_defined_partition, expected_undefined_partition",
     [
         ("HivePartitioning", (r"foo=A/bar=ant%20bee", ""), ("", "")),
-        ("DirectoryPartitioning", (r"A/ant bee", ""), ("", "")),
-        ("FilenamePartitioning", ("", r"A_ant bee_"), ("", "_")),
+        ("DirectoryPartitioning", (r"A/ant%20bee", ""), ("", "")),
+        ("FilenamePartitioning", ("", r"A_ant%20bee_"), ("", "_")),
     ],
 )
 def test_dataset_partitioning_format(
@@ -946,6 +965,9 @@ def test_partition_keys():
     null = ds.field('a').is_null()
     assert ds.get_partition_keys(null) == {'a': None}
 
+    with pytest.raises(TypeError, match="Argument 'partition_expression'"):
+        ds.get_partition_keys(None)
+
 
 @pytest.mark.parquet
 def test_parquet_read_options():
@@ -1022,6 +1044,7 @@ def test_parquet_scan_options():
     cache_opts = pa.CacheOptions(
         hole_size_limit=2**10, range_size_limit=8*2**10, lazy=True)
     opts7 = ds.ParquetFragmentScanOptions(pre_buffer=True, cache_options=cache_opts)
+    opts8 = ds.ParquetFragmentScanOptions(schema_depth_limit=42)
 
     assert opts1.use_buffered_stream is False
     assert opts1.buffer_size == 2**13
@@ -1030,6 +1053,7 @@ def test_parquet_scan_options():
     assert opts1.thrift_string_size_limit == 100_000_000  # default in C++
     assert opts1.thrift_container_size_limit == 1_000_000  # default in C++
     assert opts1.page_checksum_verification is False
+    assert opts1.schema_depth_limit == 100  # default in C++
 
     assert opts2.use_buffered_stream is False
     assert opts2.buffer_size == 2**12
@@ -1056,6 +1080,8 @@ def test_parquet_scan_options():
     assert opts7.cache_options == cache_opts
     assert opts7.cache_options != opts1.cache_options
 
+    assert opts8.schema_depth_limit == 42
+
     assert opts1 == opts1
     assert opts1 != opts2
     assert opts2 != opts3
@@ -1063,12 +1089,14 @@ def test_parquet_scan_options():
     assert opts5 != opts1
     assert opts6 != opts1
     assert opts7 != opts1
+    assert opts8 != opts1
 
 
 def test_file_format_pickling(pickle_module):
     formats = [
         ds.IpcFileFormat(),
         ds.CsvFileFormat(),
+        ds.CsvFileFormat(pa.csv.ParseOptions(pad_short_rows=True)),
         ds.CsvFileFormat(pa.csv.ParseOptions(delimiter='\t',
                                              ignore_empty_lines=True)),
         ds.CsvFileFormat(read_options=pa.csv.ReadOptions(
@@ -1097,6 +1125,7 @@ def test_file_format_pickling(pickle_module):
                 buffer_size=4096,
                 thrift_string_size_limit=123,
                 thrift_container_size_limit=456,
+                schema_depth_limit=42,
             ),
         ])
 
@@ -3561,6 +3590,24 @@ def test_csv_format_options_generate_columns(tempdir, dataset_reader):
                                    'f3': pa.array([1])}))
 
 
+def test_csv_format_pad_short_rows(tempdir, dataset_reader):
+    path = str(tempdir / 'short.csv')
+    with open(path, 'w') as sink:
+        sink.write('a,b,c\n1,2,3\n4,5\n6\n')
+
+    # With pad_short_rows=True, short rows are padded with nulls
+    format_padded = ds.CsvFileFormat(
+        parse_options=pa.csv.ParseOptions(pad_short_rows=True)
+    )
+    dataset_padded = ds.dataset(path, format=format_padded)
+    result = dataset_reader.to_table(dataset_padded)
+    assert result.to_pydict() == {
+        'a': [1, 4, 6],
+        'b': [2, 5, None],
+        'c': [3, None, None],
+    }
+
+
 def test_csv_fragment_options(tempdir, dataset_reader):
     path = str(tempdir / 'test.csv')
     with open(path, 'w') as sink:
@@ -3903,6 +3950,82 @@ def test_parquet_dataset_factory_invalid(tempdir):
     assert dataset.schema.equals(table.schema)
     assert len(dataset.files) == 4
     with pytest.raises(FileNotFoundError):
+        dataset.to_table()
+
+
+def _create_custom_metadata_file(parquet_path, metadata_path, custom_file_path):
+    # create _metadata file from existing parquet file, with custom file path
+    schema = pq.ParquetFile(parquet_path).schema.to_arrow_schema()
+    metadata = pq.ParquetFile(parquet_path).metadata
+    metadata.set_file_path(custom_file_path)
+    pq.write_metadata(
+        schema, metadata_path, metadata_collector=[metadata]
+    )
+
+
+def _create_parquet_dataset_with_custom_path(parquet_path, metadata_path,
+                                             custom_file_path):
+    table = pa.table([pa.array(range(20))], names=["f1"])
+    pq.write_table(table, parquet_path)
+    _create_custom_metadata_file(
+        parquet_path,
+        metadata_path,
+        custom_file_path=custom_file_path)
+    return table
+
+
+@pytest.mark.parquet
+@pytest.mark.pandas
+def test_parquet_dataset_factory_unsafe_file_path(tempdir):
+    parquet_path = tempdir / 'file.parquet'
+    metadata_path = tempdir / 'subdir' / '_metadata'
+    metadata_path.parent.mkdir()
+
+    expected = _create_parquet_dataset_with_custom_path(
+        parquet_path, metadata_path,
+        custom_file_path='../file.parquet')
+
+    # The file path recorded in the _metadata file attempts to escape the dataset
+    # base directory, which is forbidden by default.
+    with pytest.raises(ValueError, match="Unsafe ColumnChunk path"):
+        ds.parquet_dataset(metadata_path)
+
+    # Can disable restriction, which will access the file.
+    dataset = ds.parquet_dataset(metadata_path, restrict_column_chunk_paths=False)
+    assert dataset.to_table() == expected
+
+
+@pytest.mark.parquet
+@pytest.mark.pandas
+def test_parquet_dataset_factory_subdir(tempdir):
+    parquet_path = tempdir / 'subdir' / 'file.parquet'
+    metadata_path = tempdir / '_metadata'
+    parquet_path.parent.mkdir()
+
+    expected = _create_parquet_dataset_with_custom_path(
+        parquet_path, metadata_path,
+        custom_file_path='subdir/file.parquet')
+
+    # It's a subdirectory access without a '..' component, which is allowed
+    # even with `restrict_column_chunk_paths` enabled (the default).
+    dataset = ds.parquet_dataset(metadata_path)
+    assert dataset.to_table() == expected
+
+
+@pytest.mark.parquet
+@pytest.mark.pandas
+def test_parquet_dataset_factory_absolute_file_path(tempdir):
+    parquet_path = tempdir / 'file.parquet'
+    metadata_path = tempdir / '_metadata'
+
+    _create_parquet_dataset_with_custom_path(
+        parquet_path, metadata_path,
+        custom_file_path=str(parquet_path.absolute()))
+
+    dataset = ds.parquet_dataset(metadata_path)
+    # The absolute file path recorded in the _metadata file is appended to the
+    # dataset directory and will therefore fail loading.
+    with pytest.raises(OSError):
         dataset.to_table()
 
 
@@ -5612,8 +5735,204 @@ def test_union_dataset_filter(tempdir, dstype):
     filtered_ds1 = ds1.filter(pc.field("colA") < 3)
     filtered_ds2 = ds2.filter(pc.field("colA") < 10)
 
-    with pytest.raises(ValueError, match="currently not supported"):
-        ds.dataset((filtered_ds1, filtered_ds2))
+    union_of_filtered = ds.dataset((filtered_ds1, filtered_ds2))
+    assert union_of_filtered.to_table() == pa.table({
+        "colA": [1, 2, 9],
+        "col2": ["a", "b", "h"]
+    })
+    assert union_of_filtered.count_rows() == 3
+    assert union_of_filtered.filter(pc.field("col2") != "a").to_table() == pa.table({
+        "colA": [2, 9],
+        "col2": ["b", "h"]
+    })
+    assert all(isinstance(child, ds.FilteredDataset)
+               for child in union_of_filtered.children)
+
+    # Each child keeps its own filter, even where they overlap or select nulls.
+    t3 = pa.table({"colA": [1, None, 9], "col2": ["x", "y", "z"]})
+    union_of_filtered = ds.dataset([
+        ds.dataset(t3).filter(pc.field("colA") < 3),
+        ds.dataset(t3).filter(pc.field("colA") > 3),
+        ds.dataset(t3).filter(pc.field("colA").is_null()),
+    ])
+    assert union_of_filtered.to_table() == pa.table({
+        "colA": [1, 9, None],
+        "col2": ["x", "z", "y"]
+    })
+
+    # A UnionDataset constructed directly from filtered children also works:
+    union_of_filtered_direct = ds.UnionDataset(ds1.schema, [filtered_ds1, filtered_ds2])
+    assert union_of_filtered_direct.to_table() == pa.table({
+        "colA": [1, 2, 9],
+        "col2": ["a", "b", "h"]
+    })
+    assert all(isinstance(child, ds.FilteredDataset)
+               for child in union_of_filtered_direct.children)
+
+
+def test_union_dataset_filter_positional_field_ref():
+    # A positional field reference keeps referring to the same column
+    # when the union reorders the columns.
+    child = ds.dataset(pa.table({"x": [0, 1], "y": [1, 0]}))
+    reordered = pa.schema([("y", pa.int64()), ("x", pa.int64())])
+    union = ds.dataset([child.filter(pc.field(0) == 1)], schema=reordered)
+    assert union.to_table().to_pylist() == [{"y": 0, "x": 1}]
+
+
+@pytest.mark.parquet
+def test_filtered_dataset(tempdir, pickle_module):
+    table = pa.table({"part": [1, 1, 2, 2], "value": [1, 2, 3, 4]})
+    ds.write_dataset(table, tempdir, format="parquet", partitioning=["part"])
+    dataset = ds.dataset(tempdir, format="parquet", partitioning=["part"])
+
+    filtered = ds.FilteredDataset(dataset, pc.field("value") > 1)
+    assert filtered.filter_expression.equals(pc.field("value") > 1)
+    assert filtered.child.to_table().num_rows == 4
+    assert filtered.to_table().sort_by("value")["value"].to_pylist() == [2, 3, 4]
+    assert filtered.count_rows() == 3
+
+    # The __filename field holds the paths of the underlying files.
+    filenames = filtered.to_table(columns=["__filename"])["__filename"]
+    assert set(filenames.to_pylist()) == {f.path for f in dataset.get_fragments()}
+
+    # The inherited Dataset.filter method applies a further filter.
+    refiltered = filtered.filter(pc.field("value") < 4)
+    assert refiltered.to_table().sort_by("value")["value"].to_pylist() == [2, 3]
+
+    # Fragments that cannot match the filter are pruned.
+    on_part = ds.FilteredDataset(dataset, pc.field("part") == 2)
+    assert len(list(on_part.get_fragments())) == 1
+    assert on_part.to_table()["value"].to_pylist() == [3, 4]
+
+    # Fragments can be scanned without a schema,
+    # in which case partition fields are excluded from the returned batches.
+    (fragment,) = on_part.get_fragments()
+    assert fragment.to_table().to_pylist() == [{"value": 3}, {"value": 4}]
+    assert fragment.count_rows() == 2
+    on_part_and_value = ds.FilteredDataset(
+        dataset, (pc.field("part") == 2) & (pc.field("value") > 3))
+    (fragment,) = on_part_and_value.get_fragments()
+    assert fragment.to_table().to_pylist() == [{"value": 4}]
+    assert fragment.count_rows() == 1
+
+    # The wrapped fragment and the simplified filter are accessible.
+    assert isinstance(fragment, ds.FilteredFragment)
+    assert isinstance(fragment.fragment, ds.ParquetFileFragment)
+    assert pathlib.Path(fragment.fragment.path).parent == tempdir / "2"
+    assert fragment.fragment.to_table()["value"].to_pylist() == [3, 4]
+    # The filter is bound, so compare string representations
+    assert str(fragment.filter_expression) == str(pc.field("value") > 3)
+    assert fragment.partition_expression.equals(
+        fragment.fragment.partition_expression)
+
+    # A lazy filter on the child is folded into the FilteredDataset's filter.
+    combined = ds.FilteredDataset(dataset.filter(pc.field("value") < 4),
+                                  pc.field("value") > 1)
+    assert combined.to_table().sort_by("value")["value"].to_pylist() == [2, 3]
+
+    assert pickle_module.loads(
+        pickle_module.dumps(filtered)).to_table().num_rows == 3
+
+    # A filter applied with Dataset.filter() is kept when pickling.
+    restored = pickle_module.loads(pickle_module.dumps(refiltered))
+    assert restored.filter_expression.equals(pc.field("value") > 1)
+    assert restored.to_table().sort_by("value")["value"].to_pylist() == [2, 3]
+
+    with pytest.raises(pa.ArrowInvalid):
+        ds.FilteredDataset(dataset, pc.field("missing") > 1)
+    with pytest.raises(TypeError):
+        ds.FilteredDataset(dataset, pc.field("value") + 1)
+
+
+@pytest.mark.parametrize("dataset_type", [
+    "filesystem",
+    "union",
+    "union_of_filtered",
+    "filtered",
+])
+def test_dataset_filter_pickling(tempdir, pickle_module, dataset_type):
+    t1 = pa.table({"colA": [1, 2, 6, 8], "col2": ["a", "b", "f", "g"]})
+    t2 = pa.table({"colA": [9, 10], "col2": ["h", "i"]})
+
+    ds.write_dataset(t1, tempdir / "t1", format="ipc")
+    base1 = ds.dataset(tempdir / "t1", format="ipc")
+
+    if dataset_type == "filesystem":
+        dataset = base1
+        expected_cls = ds.FileSystemDataset
+        filter_expr = pc.field("colA") < 3
+        expected = pa.table({"colA": [1, 2], "col2": ["a", "b"]})
+    elif dataset_type == "union":
+        ds.write_dataset(t2, tempdir / "t2", format="ipc")
+        base2 = ds.dataset(tempdir / "t2", format="ipc")
+        dataset = ds.dataset([base1, base2])
+        expected_cls = ds.UnionDataset
+        filter_expr = (pc.field("colA") < 3) | (pc.field("colA") == 9)
+        expected = pa.table({"colA": [1, 2, 9], "col2": ["a", "b", "h"]})
+    elif dataset_type == "union_of_filtered":
+        ds.write_dataset(t2, tempdir / "t2", format="ipc")
+        base2 = ds.dataset(tempdir / "t2", format="ipc")
+        dataset = ds.dataset([
+            base1.filter(pc.field("colA") < 6),
+            base2.filter(pc.field("colA") < 10),
+        ])
+        expected_cls = ds.UnionDataset
+        filter_expr = pc.field("col2") != "a"
+        expected = pa.table({"colA": [2, 9], "col2": ["b", "h"]})
+    elif dataset_type == "filtered":
+        dataset = ds.FilteredDataset(base1, pc.field("colA") > 1)
+        expected_cls = ds.FilteredDataset
+        filter_expr = pc.field("colA") < 8
+        expected = pa.table({"colA": [2, 6], "col2": ["b", "f"]})
+    else:
+        raise NotImplementedError
+
+    assert isinstance(dataset, expected_cls)
+    filtered = dataset.filter(filter_expr)
+    assert filtered.to_table().sort_by("colA") == expected
+
+    restored = pickle_module.loads(pickle_module.dumps(filtered))
+    assert isinstance(restored, expected_cls)
+    assert restored.to_table().sort_by("colA") == expected
+
+    # Check a filter is set, which will cause get_fragments to fail:
+    with pytest.raises(ValueError, match="Retrieving fragments of a filtered"):
+        restored.get_fragments()
+
+
+@pytest.mark.parquet
+def test_union_of_filtered_datasets_pushes_down_outer_filter(tempdir):
+    """
+    When scanning a union of filtered datasets with a predicate,
+    both the outer and inner predicates must be applied.
+    """
+    # Write a Hive partitioned dataset with data covering 1000 days,
+    # with 10 rows per day.
+    day = pa.array([i // 10 for i in range(10_000)])
+    for (i, part) in enumerate(["A", "B"]):
+        part_dir = tempdir / f"part={part}"
+        part_dir.mkdir()
+        table = pa.table({
+            "day": day,
+            "v": pc.cast(pc.multiply(day, i + 2), "float64"),
+        })
+        pq.write_table(table, part_dir / "part.parquet", row_group_size=500)
+    base = ds.dataset(tempdir, format="parquet", partitioning="hive")
+
+    low_days = base.filter(pc.field("day") < 300)
+    high_days = base.filter(pc.field("day") >= 700)
+    union = ds.dataset([low_days, high_days])
+    outer_filter = (pc.field("day") >= 250) & (pc.field("day") < 750)
+
+    expected = pa.concat_tables(
+        [low_days.to_table(), high_days.to_table()]).filter(outer_filter)
+    assert expected.num_rows == 2_000
+    result = union.filter(outer_filter)
+    sorting = [
+        ("part", "ascending", "at_end"),
+        ("day", "ascending", "at_end"),
+    ]
+    assert result.to_table().sort_by(sorting).equals(expected.sort_by(sorting))
 
 
 def test_parquet_dataset_filter(tempdir):
@@ -5928,6 +6247,45 @@ def test_checksum_write_dataset_read_dataset_to_table(tempdir):
             corrupted_dir_path,
             format=pq_read_format_crc
         ).to_table()
+
+
+@pytest.mark.parquet
+@pytest.mark.parametrize("cdc", [
+    True,
+    {"min_chunk_size": 32 * 1024, "max_chunk_size": 64 * 1024},
+])
+def test_write_dataset_content_defined_chunking(tempdir, cdc):
+    expected_table = pa.table({'a': [1, 2, 3]})
+    fmt = ds.ParquetFileFormat()
+    opts = fmt.make_write_options(use_content_defined_chunking=cdc)
+    ds.write_dataset(expected_table, tempdir, format=fmt, file_options=opts)
+    assert ds.dataset(tempdir, format=fmt).to_table().equals(expected_table)
+
+
+@pytest.mark.parquet
+def test_parquet_min_compression_savings(tempdir):
+    import pyarrow.parquet as pq
+
+    table = pa.table({
+        "value": pa.array([0.0] * 1000, type=pa.float32())
+    })
+    sizes = []
+
+    for minimum in [0.0, 0.1, 1.0]:
+        directory = tempdir / str(minimum)
+        pq.write_to_dataset(
+            table,
+            directory,
+            compression="snappy",
+            use_dictionary=False,
+            data_page_version="2.0",
+            min_compression_savings=minimum,
+        )
+        result = ds.dataset(directory, format="parquet").to_table()
+        assert result.equals(table)
+        sizes.append(next(directory.iterdir()).stat().st_size)
+
+    assert sizes[-1] > max(sizes[:-1])
 
 
 def test_make_write_options_error():

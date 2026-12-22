@@ -1245,7 +1245,7 @@ TYPED_TEST(TestStringKernels, Utf8Normalize) {
 
   // decomposed: U+0061(LATIN SMALL LETTER A) + U+0301(COMBINING ACUTE ACCENT)
   // composed: U+00E1(LATIN SMALL LETTER A WITH ACUTE)
-  const char* json_composed = "[\"foo\", \"á\"]";
+  const char* json_composed = "[\"foo\", \"\xc3\xa1\"]";
   const char* json_decomposed = "[\"foo\", \"a\xcc\x81\"]";
   for (const auto& options : compose_options) {
     this->CheckUnary("utf8_normalize", json_decomposed, this->type(), json_composed,
@@ -1257,6 +1257,39 @@ TYPED_TEST(TestStringKernels, Utf8Normalize) {
     this->CheckUnary("utf8_normalize", json_composed, this->type(), json_decomposed,
                      &options);
     this->CheckUnary("utf8_normalize", json_decomposed, this->type(), json_decomposed,
+                     &options);
+  }
+
+  // decomposed: U+1112(HANGUL CHOSEONG HIEUH) + U+1161(HANGUL JUNGSEONG A) +
+  //             U+11AB(HANGUL JONGSEONG NIEUN)
+  // composed: U+D55C(HANGUL SYLLABLE HAN)
+  json_composed = "[\"\xed\x95\x9c\"]";
+  json_decomposed = "[\"\xe1\x84\x92\xe1\x85\xa1\xe1\x86\xab\"]";
+  for (const auto& options : compose_options) {
+    this->CheckUnary("utf8_normalize", json_decomposed, this->type(), json_composed,
+                     &options);
+    this->CheckUnary("utf8_normalize", json_composed, this->type(), json_composed,
+                     &options);
+  }
+  for (const auto& options : decompose_options) {
+    this->CheckUnary("utf8_normalize", json_composed, this->type(), json_decomposed,
+                     &options);
+    this->CheckUnary("utf8_normalize", json_decomposed, this->type(), json_decomposed,
+                     &options);
+  }
+
+  // singleton: U+212B(ANGSTROM SIGN) decomposes to U+0041(LATIN CAPITAL LETTER A) +
+  //            U+030A(COMBINING RING ABOVE), which composes to U+00C5(LATIN CAPITAL
+  //            LETTER A WITH RING ABOVE), so the composed form differs from the input
+  const char* json_singleton = "[\"\xe2\x84\xab\"]";
+  json_composed = "[\"\xc3\x85\"]";
+  json_decomposed = "[\"A\xcc\x8a\"]";
+  for (const auto& options : compose_options) {
+    this->CheckUnary("utf8_normalize", json_singleton, this->type(), json_composed,
+                     &options);
+  }
+  for (const auto& options : decompose_options) {
+    this->CheckUnary("utf8_normalize", json_singleton, this->type(), json_decomposed,
                      &options);
   }
 
@@ -1929,6 +1962,25 @@ TYPED_TEST(TestBaseBinaryKernels, SplitMax) {
       R"([["foo", "bar"], ["foo"], ["foo---bar", "", "ar"]])", &options_reverse);
 }
 
+template <typename TestType>
+std::shared_ptr<Array> MakeArrayInExactBuffer(const std::vector<std::string>& values,
+                                              const std::string& prefix = "",
+                                              const std::string& suffix = "") {
+  using offset_type = typename TypeTraits<TestType>::OffsetType::c_type;
+  std::string data = prefix;
+  std::vector<offset_type> offsets = {static_cast<offset_type>(data.size())};
+  for (const auto& value : values) {
+    data += value;
+    offsets.push_back(static_cast<offset_type>(data.size()));
+  }
+  data += suffix;
+  return MakeArray(ArrayData::Make(
+      TypeTraits<TestType>::type_singleton(), static_cast<int64_t>(values.size()),
+      {nullptr, Buffer::FromVector(std::move(offsets)),
+       Buffer::FromVector(std::vector<uint8_t>(data.begin(), data.end()))},
+      /*null_count=*/0));
+}
+
 TYPED_TEST(TestStringKernels, SplitWhitespaceAscii) {
   SplitOptions options;
   SplitOptions options_max{1};
@@ -1951,6 +2003,17 @@ TYPED_TEST(TestStringKernels, SplitWhitespaceAsciiReverse) {
   this->CheckUnary("ascii_split_whitespace", R"(["foo bar", "foo  bar \tba"])",
                    list(this->type()), R"([["foo", "bar"], ["foo  bar", "ba"]])",
                    &options_max);
+}
+
+TYPED_TEST(TestStringKernels, SplitWhitespaceAsciiStaysInBounds) {
+  SplitOptions options;
+  SplitOptions options_reverse{-1, /*reverse=*/true};
+  auto input = MakeArrayInExactBuffer<TypeParam>({"  foo  ", " ", "", "  bar  "});
+  this->CheckUnary("ascii_split_whitespace", input, list(this->type()),
+                   R"([["", "foo", ""], ["", ""], [""], ["", "bar", ""]])", &options);
+  this->CheckUnary("ascii_split_whitespace", input, list(this->type()),
+                   R"([["", "foo", ""], ["", ""], [""], ["", "bar", ""]])",
+                   &options_reverse);
 }
 
 #ifdef ARROW_WITH_UTF8PROC
@@ -1977,6 +2040,50 @@ TYPED_TEST(TestStringKernels, SplitWhitespaceUTF8Reverse) {
                    "[\"foo bar\", \"foo\xe2\x80\x88  bar \\tba\"]", list(this->type()),
                    "[[\"foo\", \"bar\"], [\"foo\xe2\x80\x88  bar\", \"ba\"]]",
                    &options_max);
+}
+
+TYPED_TEST(TestStringKernels, SplitWhitespaceUTF8LeadingTrailing) {
+  SplitOptions options;
+  SplitOptions options_max{1};
+  SplitOptions options_reverse{-1, /*reverse=*/true};
+  SplitOptions options_reverse_max{1, /*reverse=*/true};
+  // \xe2\x80\x88 is punctuation space
+  const char* input =
+      "[\"foo  \", \"  foo\", \"  foo  \", \" \", \"   \", \"\", "
+      "\"foo\xe2\x80\x88\xe2\x80\x88\", \"\xe2\x80\x88 foo\"]";
+  this->CheckUnary("utf8_split_whitespace", input, list(this->type()),
+                   R"([["foo", ""], ["", "foo"], ["", "foo", ""], ["", ""], ["", ""],
+                       [""], ["foo", ""], ["", "foo"]])",
+                   &options);
+  this->CheckUnary("utf8_split_whitespace", input, list(this->type()),
+                   R"([["foo", ""], ["", "foo"], ["", "foo  "], ["", ""], ["", ""],
+                       [""], ["foo", ""], ["", "foo"]])",
+                   &options_max);
+  this->CheckUnary("utf8_split_whitespace", input, list(this->type()),
+                   R"([["foo", ""], ["", "foo"], ["", "foo", ""], ["", ""], ["", ""],
+                       [""], ["foo", ""], ["", "foo"]])",
+                   &options_reverse);
+  this->CheckUnary("utf8_split_whitespace", input, list(this->type()),
+                   R"([["foo", ""], ["", "foo"], ["  foo", ""], ["", ""], ["", ""],
+                       [""], ["foo", ""], ["", "foo"]])",
+                   &options_reverse_max);
+}
+
+TYPED_TEST(TestStringKernels, SplitWhitespaceUTF8StaysInBounds) {
+  SplitOptions options;
+  SplitOptions options_reverse{-1, /*reverse=*/true};
+  auto input = MakeArrayInExactBuffer<TypeParam>({"  foo  ", "  bar  "}, "\xff", "\xff");
+  this->CheckUnary("utf8_split_whitespace", input, list(this->type()),
+                   R"([["", "foo", ""], ["", "bar", ""]])", &options);
+  this->CheckUnary("utf8_split_whitespace", input, list(this->type()),
+                   R"([["", "foo", ""], ["", "bar", ""]])", &options_reverse);
+  input = MakeArrayInExactBuffer<TypeParam>({"  foo  ",
+                                             "\xe2\x80\x88"
+                                             "bar\xe2\x80\x88"});
+  this->CheckUnary("utf8_split_whitespace", input, list(this->type()),
+                   R"([["", "foo", ""], ["", "bar", ""]])", &options);
+  this->CheckUnary("utf8_split_whitespace", input, list(this->type()),
+                   R"([["", "foo", ""], ["", "bar", ""]])", &options_reverse);
 }
 #endif
 

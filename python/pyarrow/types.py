@@ -38,23 +38,18 @@ _DECIMAL_TYPES = {lib.Type_DECIMAL32, lib.Type_DECIMAL64, lib.Type_DECIMAL128,
                   lib.Type_DECIMAL256}
 _DATE_TYPES = {lib.Type_DATE32, lib.Type_DATE64}
 _TIME_TYPES = {lib.Type_TIME32, lib.Type_TIME64}
-_INTERVAL_TYPES = {lib.Type_INTERVAL_MONTH_DAY_NANO}
+_INTERVAL_TYPES = {lib.Type_INTERVAL_MONTHS, lib.Type_INTERVAL_DAY_TIME,
+                   lib.Type_INTERVAL_MONTH_DAY_NANO}
 _TEMPORAL_TYPES = ({lib.Type_TIMESTAMP,
                     lib.Type_DURATION} | _TIME_TYPES | _DATE_TYPES |
                    _INTERVAL_TYPES)
 _UNION_TYPES = {lib.Type_SPARSE_UNION, lib.Type_DENSE_UNION}
-_NESTED_TYPES = {lib.Type_LIST, lib.Type_FIXED_SIZE_LIST, lib.Type_LARGE_LIST,
-                 lib.Type_LIST_VIEW, lib.Type_LARGE_LIST_VIEW,
-                 lib.Type_STRUCT, lib.Type_MAP,
-                 lib.Type_RUN_END_ENCODED} | _UNION_TYPES
 
 
 class TypesEnum(IntEnum):
     """
     An Enum that maps constant values to data types.
     Exposes the underlying data types representation for type checking purposes.
-    Note that some of the types listed here are not supported by PyArrow yet:
-    INTERVAL_MONTHS and INTERVAL_DAY_TIME.
 
     Examples
     --------
@@ -257,7 +252,7 @@ def is_union(t):
 
 @doc(is_null, datatype="nested type")
 def is_nested(t):
-    return t.id in _NESTED_TYPES
+    return lib._is_nested(t.id)
 
 
 @doc(is_null, datatype="run-end encoded")
@@ -265,7 +260,7 @@ def is_run_end_encoded(t):
     return t.id == lib.Type_RUN_END_ENCODED
 
 
-@doc(is_null, datatype="date, time, timestamp or duration")
+@doc(is_null, datatype="date, time, timestamp, duration or interval")
 def is_temporal(t):
     return t.id in _TEMPORAL_TYPES
 
@@ -399,7 +394,7 @@ def is_dictionary(t):
 
 @doc(is_null, datatype="interval")
 def is_interval(t):
-    return t.id == lib.Type_INTERVAL_MONTH_DAY_NANO
+    return t.id in _INTERVAL_TYPES
 
 
 @doc(is_null, datatype="primitive type")

@@ -2570,11 +2570,6 @@ TEST(Cast, TimestampToTime) {
 }
 
 TEST_F(CastTimezone, ZonedTimestampToTime) {
-  // TODO(GH-48743): GCC libstdc++ has a bug with DST transitions
-  // https://gcc.gnu.org/bugzilla/show_bug.cgi?id=116110
-#if defined(_WIN32) && defined(__GNUC__) && !defined(__clang__)
-  GTEST_SKIP() << "Test triggers GCC libstdc++ bug (GH-48743).";
-#endif
   CheckCast(ArrayFromJSON(timestamp(TimeUnit::NANO, "Pacific/Marquesas"), kTimestampJson),
             ArrayFromJSON(time64(TimeUnit::NANO), R"([
           52259123456789, 50003999999999, 56480001001001, 65000000000000,
@@ -4574,16 +4569,25 @@ TEST(Cast, DictTypeToAnotherDict) {
 }
 
 TEST(Cast, EmptyDictionaryToAnotherDictionary) {
-  auto dictionary_values = ArrayFromJSON(utf8(), R"(["foo", "bar"])");
-
-  ASSERT_OK_AND_ASSIGN(auto input, DictionaryArray::FromArrays(
-                                       dictionary(int32(), utf8()),
-                                       ArrayFromJSON(int32(), "[]"), dictionary_values));
-  ASSERT_OK_AND_ASSIGN(auto result, Cast(*input, dictionary(int64(), utf8())));
-  auto dictionary_result = checked_pointer_cast<DictionaryArray>(result);
-
-  ASSERT_TRUE(dictionary_result->indices()->type()->Equals(int64()));
-  AssertArraysEqual(*dictionary_values, *dictionary_result->dictionary());
+  auto values = ArrayFromJSON(utf8(), R"(["foo", "bar", "unused"])");
+  auto indices = ArrayFromJSON(uint32(), "[0, 1]");
+  ASSERT_OK(values->ValidateFull());
+  ASSERT_OK(indices->ValidateFull());
+  for (bool ordered : {false, true}) {
+    ASSERT_OK_AND_ASSIGN(
+        auto input, DictionaryArray::FromArrays(dictionary(uint32(), utf8(), ordered),
+                                                indices, values));
+    ASSERT_OK(input->ValidateFull());
+    auto empty = input->Slice(1, 0);
+    ASSERT_OK(empty->ValidateFull());
+    auto target = dictionary(int64(), utf8(), ordered);
+    ASSERT_OK_AND_ASSIGN(auto result, Cast(*empty, target));
+    ASSERT_OK(result->ValidateFull());
+    ASSERT_EQ(result->length(), 0);
+    ASSERT_TRUE(result->type()->Equals(target));
+    auto output = checked_pointer_cast<DictionaryArray>(result);
+    AssertArraysEqual(*values, *output->dictionary());
+  }
 }
 
 TEST(Cast, NoOutBitmapIfInIsAllValid) {

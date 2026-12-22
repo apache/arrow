@@ -161,6 +161,11 @@ def _is_primitive(Type type):
     return is_primitive(type)
 
 
+def _is_nested(Type type):
+    # This is simply a redirect, the official API is in pyarrow.types.
+    return is_nested(type)
+
+
 def _get_pandas_type(arrow_type, coerce_to_ns=False):
     cdef Type type_id = arrow_type.id
     cdef dict pandas_type_map = _get_pandas_type_map()
@@ -3206,35 +3211,6 @@ cdef class Schema(_Weakrefable):
         cdef int index = <int> _normalize_index(i, self.schema.num_fields())
         return pyarrow_wrap_field(self.schema.field(index))
 
-    def field_by_name(self, name):
-        """
-        DEPRECATED
-
-        Parameters
-        ----------
-        name : str
-
-        Returns
-        -------
-        field: pyarrow.Field
-        """
-        cdef:
-            vector[shared_ptr[CField]] results
-
-        warnings.warn(
-            "The 'field_by_name' method is deprecated, use 'field' instead",
-            FutureWarning, stacklevel=2)
-
-        results = self.schema.GetAllFieldsByName(tobytes(name))
-        if results.size() == 0:
-            return None
-        elif results.size() > 1:
-            warnings.warn("Schema field name corresponds to more "
-                          "than one field", UserWarning)
-            return None
-        else:
-            return pyarrow_wrap_field(results[0])
-
     def get_field_index(self, name):
         """
         Return index of the unique field with the given name.
@@ -3447,19 +3423,6 @@ cdef class Schema(_Weakrefable):
             new_schema = GetResultValue(self.schema.SetField(i, c_field))
 
         return pyarrow_wrap_schema(new_schema)
-
-    def add_metadata(self, metadata):
-        """
-        DEPRECATED
-
-        Parameters
-        ----------
-        metadata : dict
-            Keys and values must be string-like / coercible to bytes
-        """
-        warnings.warn("The 'add_metadata' method is deprecated, use "
-                      "'with_metadata' instead", FutureWarning, stacklevel=2)
-        return self.with_metadata(metadata)
 
     def with_metadata(self, metadata):
         """
@@ -4201,8 +4164,8 @@ def timestamp(unit, tz=None):
     unit : str
         one of 's' [second], 'ms' [millisecond], 'us' [microsecond], or 'ns'
         [nanosecond]
-    tz : str, default None
-        Time zone name. None indicates time zone naive
+    tz : str, bytes or datetime.tzinfo, default None
+        Time zone name, or a tzinfo object. None indicates time zone naive
 
     Examples
     --------
@@ -4387,6 +4350,66 @@ def duration(unit):
     return out
 
 
+def month_interval():
+    """
+    Create instance of an interval type representing months
+    between two dates.
+
+    Examples
+    --------
+    Create an instance of a month_interval type:
+
+    >>> import pyarrow as pa
+    >>> pa.month_interval()
+    DataType(month_interval)
+
+    Create an array with month_interval type:
+
+    >>> pa.array([None, (1,)], pa.month_interval())
+    <pyarrow.lib.MonthIntervalArray object at ...>
+    [
+      null,
+      1M
+    ]
+
+    or a scalar from a ``pa.Month`` value with inferred type:
+
+    >>> pa.scalar(pa.Month([4]))
+    <pyarrow.MonthIntervalScalar: Month(months=4)>
+    """
+    return primitive_type(_Type_INTERVAL_MONTHS)
+
+
+def day_time_interval():
+    """
+    Create instance of an interval type representing day and
+    milliseconds between two dates.
+
+    Examples
+    --------
+    Create an instance of a day_time_interval type:
+
+    >>> import pyarrow as pa
+    >>> pa.day_time_interval()
+    DataType(day_time_interval)
+
+    Create an array with day_time_interval type:
+
+    >>> pa.array([None, (1, 200)], pa.day_time_interval())
+    <pyarrow.lib.DayTimeIntervalArray object at ...>
+    [
+      null,
+      1d200ms
+    ]
+
+    or a scalar from a ``pa.DayTime`` value with inferred type:
+
+    >>> pa.scalar(pa.DayTime([1, 200]))
+    <pyarrow.DayTimeIntervalScalar: DayTime(days=1, milliseconds=200)>
+    """
+    return primitive_type(_Type_INTERVAL_DAY_TIME)
+
+
 def month_day_nano_interval():
     """
     Create instance of an interval type representing months, days and
@@ -4394,7 +4417,7 @@ def month_day_nano_interval():
 
     Examples
     --------
-    Create an instance of an month_day_nano_interval type:
+    Create an instance of a month_day_nano_interval type:
 
     >>> import pyarrow as pa
     >>> pa.month_day_nano_interval()
@@ -5816,6 +5839,8 @@ cdef dict _type_aliases = {
     'duration[ms]': duration('ms'),
     'duration[us]': duration('us'),
     'duration[ns]': duration('ns'),
+    'month_interval': month_interval(),
+    'day_time_interval': day_time_interval(),
     'month_day_nano_interval': month_day_nano_interval(),
 }
 

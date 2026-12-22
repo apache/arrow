@@ -16,7 +16,7 @@
 # under the License.
 
 module Gandiva
-  VERSION = "26.0.0-SNAPSHOT"
+  VERSION = "28.0.0-SNAPSHOT"
 
   module Version
     numbers, TAG = VERSION.split("-")

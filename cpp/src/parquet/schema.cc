@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -53,6 +54,135 @@ void CheckColumnBounds(int column_index, size_t max_columns) {
 }  // namespace
 
 namespace schema {
+
+// ----------------------------------------------------------------------
+// Schema printing
+
+namespace {
+
+void PrintRepLevel(Repetition::type repetition, std::ostream& stream) {
+  switch (repetition) {
+    case Repetition::REQUIRED:
+      stream << "required";
+      break;
+    case Repetition::OPTIONAL:
+      stream << "optional";
+      break;
+    case Repetition::REPEATED:
+      stream << "repeated";
+      break;
+    default:
+      break;
+  }
+}
+
+void PrintType(const PrimitiveNode* node, std::ostream& stream) {
+  switch (node->physical_type()) {
+    case Type::BOOLEAN:
+      stream << "boolean";
+      break;
+    case Type::INT32:
+      stream << "int32";
+      break;
+    case Type::INT64:
+      stream << "int64";
+      break;
+    case Type::INT96:
+      stream << "int96";
+      break;
+    case Type::FLOAT:
+      stream << "float";
+      break;
+    case Type::DOUBLE:
+      stream << "double";
+      break;
+    case Type::BYTE_ARRAY:
+      stream << "binary";
+      break;
+    case Type::FIXED_LEN_BYTE_ARRAY:
+      stream << "fixed_len_byte_array(" << node->type_length() << ")";
+      break;
+    default:
+      break;
+  }
+}
+
+void PrintConvertedType(const PrimitiveNode* node, std::ostream& stream) {
+  auto lt = node->converted_type();
+  const auto& la = node->logical_type();
+  if (la && la->is_valid() && !la->is_none()) {
+    stream << " (" << la->ToString() << ")";
+  } else if (lt == ConvertedType::DECIMAL) {
+    stream << " (" << ConvertedTypeToString(lt) << "("
+           << node->decimal_metadata().precision << "," << node->decimal_metadata().scale
+           << "))";
+  } else if (lt != ConvertedType::NONE) {
+    stream << " (" << ConvertedTypeToString(lt) << ")";
+  }
+}
+
+struct SchemaPrinter : public Node::ConstVisitor {
+  explicit SchemaPrinter(std::ostream& stream, int indent_width)
+      : stream_(stream), indent_(0), indent_width_(2) {}
+
+  void Indent() {
+    if (indent_ > 0) {
+      std::string spaces(indent_, ' ');
+      stream_ << spaces;
+    }
+  }
+
+  void Visit(const Node* node) {
+    Indent();
+    if (node->is_group()) {
+      Visit(static_cast<const GroupNode*>(node));
+    } else {
+      // Primitive
+      Visit(static_cast<const PrimitiveNode*>(node));
+    }
+  }
+
+  void Visit(const PrimitiveNode* node) {
+    PrintRepLevel(node->repetition(), stream_);
+    stream_ << " ";
+    PrintType(node, stream_);
+    stream_ << " field_id=" << node->field_id() << " " << node->name();
+    PrintConvertedType(node, stream_);
+    stream_ << ";" << std::endl;
+  }
+
+  void Visit(const GroupNode* node) {
+    PrintRepLevel(node->repetition(), stream_);
+    stream_ << " group " << "field_id=" << node->field_id() << " " << node->name();
+    auto lt = node->converted_type();
+    const auto& la = node->logical_type();
+    if (la && la->is_valid() && !la->is_none()) {
+      stream_ << " (" << la->ToString() << ")";
+    } else if (lt != ConvertedType::NONE) {
+      stream_ << " (" << ConvertedTypeToString(lt) << ")";
+    }
+    stream_ << " {" << std::endl;
+
+    indent_ += indent_width_;
+    for (int i = 0; i < node->field_count(); ++i) {
+      node->field(i)->VisitConst(this);
+    }
+    indent_ -= indent_width_;
+    Indent();
+    stream_ << "}" << std::endl;
+  }
+
+  std::ostream& stream_;
+  int indent_;
+  int indent_width_;
+};
+
+}  // namespace
+
+void PrintSchema(const Node* schema, std::ostream& stream, int indent_width) {
+  SchemaPrinter printer(stream, indent_width);
+  printer.Visit(schema);
+}
 
 // ----------------------------------------------------------------------
 // ColumnPath
@@ -112,6 +242,12 @@ const std::shared_ptr<ColumnPath> Node::path() const {
   // TODO(itaiin): Cache the result, or more precisely, cache ->ToDotString()
   //    since it is being used to access the leaf nodes
   return ColumnPath::FromNode(*this);
+}
+
+std::string Node::ToString() const {
+  std::ostringstream ss;
+  PrintSchema(this, ss);
+  return std::move(ss).str();
 }
 
 bool Node::EqualsInternal(const Node* other) const {
@@ -453,10 +589,17 @@ std::unique_ptr<Node> PrimitiveNode::FromParquet(const void* opaque_element) {
   std::unique_ptr<PrimitiveNode> primitive_node;
   if (element->__isset.logicalType) {
     // updated writer with logical type present
-    primitive_node = std::unique_ptr<PrimitiveNode>(
-        new PrimitiveNode(element->name, LoadEnumSafe(&element->repetition_type),
-                          LogicalType::FromThrift(element->logicalType),
-                          LoadEnumSafe(&element->type), element->type_length, field_id));
+    auto physical_type = LoadEnumSafe(&element->type);
+    auto logical_type = LogicalType::FromThrift(element->logicalType);
+    // Tolerate unrecognized logical/physical type combinations by dropping the logical
+    // type annotation.
+    if (logical_type &&
+        !logical_type->is_applicable(physical_type, element->type_length)) {
+      logical_type = UndefinedLogicalType::Make();
+    }
+    primitive_node = std::unique_ptr<PrimitiveNode>(new PrimitiveNode(
+        element->name, LoadEnumSafe(&element->repetition_type), std::move(logical_type),
+        physical_type, element->type_length, field_id));
   } else if (element->__isset.converted_type) {
     // legacy writer with converted type present
     primitive_node = std::unique_ptr<PrimitiveNode>(new PrimitiveNode(
@@ -544,11 +687,15 @@ void PrimitiveNode::ToParquet(void* opaque_element) const {
 // ----------------------------------------------------------------------
 // Schema converters
 
-std::unique_ptr<Node> Unflatten(const format::SchemaElement* elements, int length) {
+std::unique_ptr<Node> Unflatten(std::span<const format::SchemaElement> elements,
+                                int max_depth) {
+  if (elements.empty()) {
+    throw ParquetException("Empty Parquet schema (no root)");
+  }
   if (elements[0].num_children == 0) {
-    if (length == 1) {
+    if (elements.size() == 1) {
       // Degenerate case of Parquet file with no columns
-      return GroupNode::FromParquet(elements, {});
+      return GroupNode::FromParquet(&elements[0], {});
     } else {
       throw ParquetException(
           "Parquet schema had multiple nodes but root had no children");
@@ -558,11 +705,12 @@ std::unique_ptr<Node> Unflatten(const format::SchemaElement* elements, int lengt
   // We don't check that the root node is repeated since this is not
   // consistently set by implementations
 
-  int pos = 0;
+  size_t pos = 0;
+  size_t num_reserved = 0;
 
-  std::function<std::unique_ptr<Node>()> NextNode = [&]() {
-    if (pos == length) {
-      throw ParquetException("Malformed schema: not enough elements");
+  std::function<std::unique_ptr<Node>(int depth)> NextNode = [&](int depth) {
+    if (pos == elements.size()) {
+      throw ParquetException("Malformed Parquet schema: not enough elements");
     }
     const SchemaElement& element = elements[pos++];
     const void* opaque_element = static_cast<const void*>(&element);
@@ -572,22 +720,42 @@ std::unique_ptr<Node> Unflatten(const format::SchemaElement* elements, int lengt
       return PrimitiveNode::FromParquet(opaque_element);
     } else {
       // Group node (may have 0 children, but cannot have a type)
-      NodeVector fields;
+      // Protect against denial-of-service through stack exhaustion when parsing
+      // deeply nested schemas.
+      if (depth >= max_depth) {
+        std::stringstream ss;
+        ss << "Parquet schema too deeply nested, consider increasing schema depth limit "
+              "(current limit is "
+           << max_depth << ")";
+        throw ParquetException(ss.str());
+      }
+      if (element.num_children < 0) {
+        throw ParquetException("Malformed Parquet schema: negative number of children");
+      }
+      // Guard against excessive pre-reservation by an invalid schema.
+      // For example, a sequence of group nodes advertising N, N-1, etc. children
+      // could lead to quadratic preallocation.
+      num_reserved += static_cast<size_t>(element.num_children);
+      if (num_reserved > elements.size()) {
+        throw ParquetException("Malformed Parquet schema: not enough elements");
+      }
+      NodeVector fields(element.num_children);
       for (int i = 0; i < element.num_children; ++i) {
-        std::unique_ptr<Node> field = NextNode();
-        fields.push_back(NodePtr(field.release()));
+        fields[i] = NextNode(depth + 1);
       }
       return GroupNode::FromParquet(opaque_element, std::move(fields));
     }
   };
-  return NextNode();
+  auto root = NextNode(/*depth=*/1);
+  if (pos != elements.size()) {
+    throw ParquetException("Malformed Parquet schema: too many elements");
+  }
+  return root;
 }
 
-std::shared_ptr<SchemaDescriptor> FromParquet(const std::vector<SchemaElement>& schema) {
-  if (schema.empty()) {
-    throw ParquetException("Empty file schema (no root)");
-  }
-  std::unique_ptr<Node> root = Unflatten(&schema[0], static_cast<int>(schema.size()));
+std::shared_ptr<SchemaDescriptor> SchemaFromThrift(std::span<const SchemaElement> schema,
+                                                   int max_depth) {
+  std::unique_ptr<Node> root = Unflatten(schema, max_depth);
   std::shared_ptr<SchemaDescriptor> descr = std::make_shared<SchemaDescriptor>();
   descr->Init(std::shared_ptr<GroupNode>(static_cast<GroupNode*>(root.release())));
   return descr;
@@ -615,135 +783,9 @@ class SchemaVisitor : public Node::ConstVisitor {
   std::vector<format::SchemaElement>* elements_;
 };
 
-void ToParquet(const GroupNode* schema, std::vector<format::SchemaElement>* out) {
+void SchemaToThrift(const GroupNode* schema, std::vector<format::SchemaElement>* out) {
   SchemaVisitor visitor(out);
   schema->VisitConst(&visitor);
-}
-
-// ----------------------------------------------------------------------
-// Schema printing
-
-static void PrintRepLevel(Repetition::type repetition, std::ostream& stream) {
-  switch (repetition) {
-    case Repetition::REQUIRED:
-      stream << "required";
-      break;
-    case Repetition::OPTIONAL:
-      stream << "optional";
-      break;
-    case Repetition::REPEATED:
-      stream << "repeated";
-      break;
-    default:
-      break;
-  }
-}
-
-static void PrintType(const PrimitiveNode* node, std::ostream& stream) {
-  switch (node->physical_type()) {
-    case Type::BOOLEAN:
-      stream << "boolean";
-      break;
-    case Type::INT32:
-      stream << "int32";
-      break;
-    case Type::INT64:
-      stream << "int64";
-      break;
-    case Type::INT96:
-      stream << "int96";
-      break;
-    case Type::FLOAT:
-      stream << "float";
-      break;
-    case Type::DOUBLE:
-      stream << "double";
-      break;
-    case Type::BYTE_ARRAY:
-      stream << "binary";
-      break;
-    case Type::FIXED_LEN_BYTE_ARRAY:
-      stream << "fixed_len_byte_array(" << node->type_length() << ")";
-      break;
-    default:
-      break;
-  }
-}
-
-static void PrintConvertedType(const PrimitiveNode* node, std::ostream& stream) {
-  auto lt = node->converted_type();
-  const auto& la = node->logical_type();
-  if (la && la->is_valid() && !la->is_none()) {
-    stream << " (" << la->ToString() << ")";
-  } else if (lt == ConvertedType::DECIMAL) {
-    stream << " (" << ConvertedTypeToString(lt) << "("
-           << node->decimal_metadata().precision << "," << node->decimal_metadata().scale
-           << "))";
-  } else if (lt != ConvertedType::NONE) {
-    stream << " (" << ConvertedTypeToString(lt) << ")";
-  }
-}
-
-struct SchemaPrinter : public Node::ConstVisitor {
-  explicit SchemaPrinter(std::ostream& stream, int indent_width)
-      : stream_(stream), indent_(0), indent_width_(2) {}
-
-  void Indent() {
-    if (indent_ > 0) {
-      std::string spaces(indent_, ' ');
-      stream_ << spaces;
-    }
-  }
-
-  void Visit(const Node* node) {
-    Indent();
-    if (node->is_group()) {
-      Visit(static_cast<const GroupNode*>(node));
-    } else {
-      // Primitive
-      Visit(static_cast<const PrimitiveNode*>(node));
-    }
-  }
-
-  void Visit(const PrimitiveNode* node) {
-    PrintRepLevel(node->repetition(), stream_);
-    stream_ << " ";
-    PrintType(node, stream_);
-    stream_ << " field_id=" << node->field_id() << " " << node->name();
-    PrintConvertedType(node, stream_);
-    stream_ << ";" << std::endl;
-  }
-
-  void Visit(const GroupNode* node) {
-    PrintRepLevel(node->repetition(), stream_);
-    stream_ << " group "
-            << "field_id=" << node->field_id() << " " << node->name();
-    auto lt = node->converted_type();
-    const auto& la = node->logical_type();
-    if (la && la->is_valid() && !la->is_none()) {
-      stream_ << " (" << la->ToString() << ")";
-    } else if (lt != ConvertedType::NONE) {
-      stream_ << " (" << ConvertedTypeToString(lt) << ")";
-    }
-    stream_ << " {" << std::endl;
-
-    indent_ += indent_width_;
-    for (int i = 0; i < node->field_count(); ++i) {
-      node->field(i)->VisitConst(this);
-    }
-    indent_ -= indent_width_;
-    Indent();
-    stream_ << "}" << std::endl;
-  }
-
-  std::ostream& stream_;
-  int indent_;
-  int indent_width_;
-};
-
-void PrintSchema(const Node* schema, std::ostream& stream, int indent_width) {
-  SchemaPrinter printer(stream, indent_width);
-  printer.Visit(schema);
 }
 
 }  // namespace schema

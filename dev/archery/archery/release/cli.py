@@ -15,12 +15,19 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import os
 import pathlib
 
 import click
+from git import Repo
 
 from ..utils.cli import validate_arrow_sources
-from .core import IssueTracker, Release
+from .core import (
+    IssueTracker,
+    Release,
+    count_committers,
+    update_milestones,
+)
 
 
 @click.group('release')
@@ -52,6 +59,36 @@ def release_curate(obj, version, minimal):
     click.echo(curation.render('console'))
 
 
+@release.command('committers')
+@click.argument('previous_version')
+@click.argument('version')
+@click.pass_obj
+def release_committers(obj, previous_version, version):
+    """Count the pull requests of a release by who merged them."""
+    commit_range = f"apache-arrow-{previous_version}..apache-arrow-{version}"
+    commits = Repo(obj['repo']).iter_commits(commit_range)
+    committers = count_committers(commits, obj['issue_tracker'])
+    for name, count in committers:
+        click.echo(f"{count:6d}\t{name}")
+
+
+@release.command('update-milestones')
+@click.option('--dry-run/--execute', default=True,
+              help="Display milestone updates instead of applying them.")
+@click.pass_obj
+def release_update_milestones(obj, dry_run):
+    """Set milestones on closed issues merged since the last major release."""
+    updates = update_milestones(
+        Repo(obj['repo']),
+        obj['issue_tracker'],
+        branch=os.getenv('ARCHERY_DEFAULT_BRANCH', 'main'),
+        dry_run=dry_run,
+    )
+    for issue_number, milestone in updates:
+        action = "Would set" if dry_run else "Set"
+        click.echo(f"{action} milestone {milestone} on #{issue_number}")
+
+
 @release.group('changelog')
 def release_changelog():
     """Release changelog."""
@@ -67,13 +104,14 @@ def release_changelog_add(obj, version):
 
     # just handle the current version
     release = Release(version, repo=repo, issue_tracker=issue_tracker)
-    if release.is_released:
-        raise ValueError('This version has been already released!')
 
     changelog = release.changelog()
     changelog_path = pathlib.Path(repo) / 'CHANGELOG.md'
 
     current_content = changelog_path.read_text()
+    if f'# Apache Arrow {version} (' in current_content:
+        raise ValueError(
+            f'CHANGELOG.md already contains the changelog of {version}!')
     new_content = changelog.render('markdown') + current_content
 
     changelog_path.write_text(new_content)

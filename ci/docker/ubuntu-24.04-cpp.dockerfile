@@ -75,6 +75,7 @@ RUN apt-get update -y -q && \
         git \
         libbenchmark-dev \
         libboost-filesystem-dev \
+        libboost-locale-dev \
         libbrotli-dev \
         libbz2-dev \
         libc-ares-dev \
@@ -102,6 +103,7 @@ RUN apt-get update -y -q && \
         libssh2-1-dev \
         libssl-dev \
         libthrift-dev \
+        liburiparser-dev \
         libutf8proc-dev \
         libxml2-dev \
         libzstd-dev \
@@ -164,6 +166,9 @@ RUN /arrow/ci/scripts/install_minio.sh latest /usr/local
 COPY ci/scripts/install_gcs_testbench.sh /arrow/ci/scripts/
 RUN /arrow/ci/scripts/install_gcs_testbench.sh default
 
+# Azurite requires Node.js >= 22 but Ubuntu 24.04 ships Node.js 18.
+RUN npx --yes n 24
+
 COPY ci/scripts/install_azurite.sh /arrow/ci/scripts/
 RUN /arrow/ci/scripts/install_azurite.sh
 
@@ -219,7 +224,6 @@ ENV absl_SOURCE=BUNDLED \
     ORC_SOURCE=BUNDLED \
     PARQUET_BUILD_EXAMPLES=ON \
     PARQUET_BUILD_EXECUTABLES=ON \
-    PATH=/usr/lib/ccache/:$PATH \
     PYTHON=python3 \
     simdjson_SOURCE=BUNDLED \
     xsimd_SOURCE=BUNDLED

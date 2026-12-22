@@ -24,12 +24,12 @@
 #include <sstream>
 #include <string>
 
-#include "arrow/json/json_writer_internal.h"
 #include "arrow/util/checked_cast.h"
 #include "arrow/util/compression.h"
 #include "arrow/util/decimal.h"
 #include "arrow/util/float16.h"
 #include "arrow/util/logging_internal.h"
+#include "arrow/util/simdjson_internal.h"
 
 #include "parquet/exception.h"
 #include "parquet/thrift_internal.h"
@@ -267,6 +267,8 @@ std::string EncodingToString(Encoding::type t) {
       return "RLE_DICTIONARY";
     case Encoding::BYTE_STREAM_SPLIT:
       return "BYTE_STREAM_SPLIT";
+    case Encoding::ALP:
+      return "ALP";
     default:
       return "UNKNOWN";
   }
@@ -717,7 +719,7 @@ class LogicalType::Impl {
   }
 
   virtual std::string ToJSON() const {
-    ::arrow::json::JsonWriter writer;
+    ::arrow::internal::JsonWriter writer;
     writer.StartObject();
     writer.StringField("Type", ToString());
     writer.EndObject();
@@ -1174,7 +1176,7 @@ std::string LogicalType::Impl::Decimal::ToString() const {
 }
 
 std::string LogicalType::Impl::Decimal::ToJSON() const {
-  ::arrow::json::JsonWriter writer;
+  ::arrow::internal::JsonWriter writer;
   writer.StartObject();
   writer.StringField("Type", "Decimal");
   writer.IntField("precision", precision_);
@@ -1323,7 +1325,7 @@ std::string LogicalType::Impl::Time::ToString() const {
 }
 
 std::string LogicalType::Impl::Time::ToJSON() const {
-  ::arrow::json::JsonWriter writer;
+  ::arrow::internal::JsonWriter writer;
   writer.StartObject();
   writer.StringField("Type", "Time");
   writer.BoolField("isAdjustedToUTC", adjusted_);
@@ -1387,10 +1389,12 @@ LogicalType::TimeUnit::unit TimeLogicalType::time_unit() const {
 }
 
 class LogicalType::Impl::Timestamp final : public LogicalType::Impl::Compatible,
-                                           public LogicalType::Impl::SimpleApplicable {
+                                           public LogicalType::Impl::Applicable {
  public:
   friend class TimestampLogicalType;
 
+  bool is_applicable(parquet::Type::type primitive_type,
+                     int32_t primitive_length = -1) const override;
   bool is_serialized() const override;
   bool is_compatible(ConvertedType::type converted_type,
                      schema::DecimalMetadata converted_decimal_metadata) const override;
@@ -1411,7 +1415,6 @@ class LogicalType::Impl::Timestamp final : public LogicalType::Impl::Compatible,
   Timestamp(bool adjusted, LogicalType::TimeUnit::unit unit, bool is_from_converted_type,
             bool force_set_converted_type)
       : LogicalType::Impl(LogicalType::Type::TIMESTAMP, SortOrder::SIGNED),
-        LogicalType::Impl::SimpleApplicable(parquet::Type::INT64),
         adjusted_(adjusted),
         unit_(unit),
         is_from_converted_type_(is_from_converted_type),
@@ -1421,6 +1424,13 @@ class LogicalType::Impl::Timestamp final : public LogicalType::Impl::Compatible,
   bool is_from_converted_type_ = false;
   bool force_set_converted_type_ = false;
 };
+
+bool LogicalType::Impl::Timestamp::is_applicable(parquet::Type::type primitive_type,
+                                                 int32_t primitive_length) const {
+  return primitive_type == parquet::Type::INT64 ||
+         (primitive_type == parquet::Type::FIXED_LEN_BYTE_ARRAY &&
+          primitive_length == 12);
+}
 
 bool LogicalType::Impl::Timestamp::is_serialized() const {
   return !is_from_converted_type_;
@@ -1474,7 +1484,7 @@ std::string LogicalType::Impl::Timestamp::ToString() const {
 }
 
 std::string LogicalType::Impl::Timestamp::ToJSON() const {
-  ::arrow::json::JsonWriter writer;
+  ::arrow::internal::JsonWriter writer;
   writer.StartObject();
   writer.StringField("Type", "Timestamp");
   writer.BoolField("isAdjustedToUTC", adjusted_);
@@ -1668,7 +1678,7 @@ std::string LogicalType::Impl::Int::ToString() const {
 }
 
 std::string LogicalType::Impl::Int::ToJSON() const {
-  ::arrow::json::JsonWriter writer;
+  ::arrow::internal::JsonWriter writer;
   writer.StartObject();
   writer.StringField("Type", "Int");
   writer.IntField("bitWidth", width_);
@@ -1825,7 +1835,7 @@ std::string LogicalType::Impl::Geometry::ToString() const {
 }
 
 std::string LogicalType::Impl::Geometry::ToJSON() const {
-  ::arrow::json::JsonWriter writer;
+  ::arrow::internal::JsonWriter writer;
   writer.StartObject();
   writer.StringField("Type", "Geometry");
   if (!crs_.empty()) {
@@ -1916,7 +1926,7 @@ std::string LogicalType::Impl::Geography::ToString() const {
 }
 
 std::string LogicalType::Impl::Geography::ToJSON() const {
-  ::arrow::json::JsonWriter writer;
+  ::arrow::internal::JsonWriter writer;
   writer.StartObject();
   writer.StringField("Type", "Geography");
   if (!crs_.empty()) {
@@ -2008,7 +2018,7 @@ std::string LogicalType::Impl::Variant::ToString() const {
 }
 
 std::string LogicalType::Impl::Variant::ToJSON() const {
-  ::arrow::json::JsonWriter writer;
+  ::arrow::internal::JsonWriter writer;
   writer.StartObject();
   writer.StringField("Type", "Variant");
   writer.IntField("SpecVersion", static_cast<int>(spec_version_));

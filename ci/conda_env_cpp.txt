@@ -40,7 +40,7 @@ make
 meson
 ninja
 nodejs>=16
-orc<2.1.0
+orc
 pkg-config
 python
 rapidjson
@@ -48,6 +48,7 @@ re2
 simdjson
 snappy
 thrift-cpp>=0.11.0
+uriparser
 xsimd>=14.2
 zlib
 zstd
