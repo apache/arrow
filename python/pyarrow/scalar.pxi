@@ -1644,6 +1644,8 @@ cdef class FixedShapeTensorScalar(ExtensionScalar):
         -------
         numpy.ndarray
         """
+        if not self.is_valid:
+            raise ValueError("Cannot convert null scalar to numpy array")
         return self.to_tensor().to_numpy()
 
     def to_tensor(self):
@@ -1658,6 +1660,8 @@ cdef class FixedShapeTensorScalar(ExtensionScalar):
         pyarrow.Tensor
             Tensor represented stored in FixedShapeTensorScalar.
         """
+        if not self.is_valid:
+            raise ValueError("Cannot convert null scalar to Tensor")
         cdef:
             CFixedShapeTensorType* c_type = static_pointer_cast[CFixedShapeTensorType, CDataType](
                 self.wrapped.get().type).get()
@@ -1721,6 +1725,47 @@ cdef class Bool8Scalar(ExtensionScalar):
         """
         py_val = super().as_py()
         return None if py_val is None else py_val != 0
+
+
+cdef class VariableShapeTensorScalar(ExtensionScalar):
+    """
+    Concrete class for variable shape tensor extension scalar.
+    """
+
+    def to_numpy(self):
+        """
+        Convert variable shape tensor extension scalar to a numpy.ndarray.
+
+        The conversion is zero-copy.
+
+        Returns
+        -------
+        numpy.ndarray
+        """
+        if not self.is_valid:
+            raise ValueError("Cannot convert null scalar to numpy array")
+        return self.to_tensor().to_numpy()
+
+    def to_tensor(self):
+        """
+        Convert variable shape tensor extension scalar to a pyarrow.Tensor.
+
+        The conversion is zero-copy.
+
+        Returns
+        -------
+        tensor : pyarrow.Tensor
+        """
+        if not self.is_valid:
+            raise ValueError("Cannot convert null scalar to Tensor")
+        cdef:
+            shared_ptr[CExtensionScalar] scalar = static_pointer_cast[CExtensionScalar, CScalar](self.wrapped)
+            shared_ptr[CTensor] ctensor
+
+        with nogil:
+            ctensor = GetResultValue(CVariableShapeTensorType.MakeTensor(scalar))
+        return pyarrow_wrap_tensor(ctensor)
+
 
 cdef dict _scalar_classes = {
     _Type_BOOL: BooleanScalar,
