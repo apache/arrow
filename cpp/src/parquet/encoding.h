@@ -444,10 +444,10 @@ std::unique_ptr<Encoder> MakeEncoder(
 ///            encoding options. May be null, in which case options take their
 ///            defaults.
 PARQUET_EXPORT
-std::unique_ptr<Encoder> MakeEncoder(
-    Type::type type_num, Encoding::type encoding, bool use_dictionary,
-    const ColumnDescriptor* descr, ::arrow::MemoryPool* pool,
-    const WriterProperties* properties);
+std::unique_ptr<Encoder> MakeEncoder(Type::type type_num, Encoding::type encoding,
+                                     bool use_dictionary, const ColumnDescriptor* descr,
+                                     ::arrow::MemoryPool* pool,
+                                     const WriterProperties* properties);
 
 template <typename DType>
 std::unique_ptr<typename EncodingTraits<DType>::Encoder> MakeTypedEncoder(
