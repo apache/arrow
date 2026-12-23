@@ -227,6 +227,10 @@ microseconds and nanoseconds. For Arrow timestamp arrays converted with
 ``to_pandas()``, ``coerce_temporal_nanoseconds=True`` requests nanosecond
 resolution. With supported pandas versions, the default preserves the Arrow timestamp unit.
 
+When converting an individual ``pd.Timestamp`` with ``pa.scalar()``, type
+inference can select microsecond resolution, losing sub-microsecond precision.
+Specify ``type=pa.timestamp("ns")`` to preserve nanosecond precision.
+
 .. code-block:: python
 
    >>> df = pd.DataFrame({"datetime": pd.date_range("2020-01-01T00:00:00Z", freq="h", periods=3)})
