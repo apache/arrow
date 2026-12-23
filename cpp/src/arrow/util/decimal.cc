@@ -328,9 +328,14 @@ struct Decimal64RealConversion
   using Base::LargePowerOfTen;
   using Base::PowerOfTen;
 
+  // Right shift positive `x` by positive `bits`, rounded half to even
   static Decimal64 RoundedRightShift(const Decimal64& x, int bits) {
     if (bits == 0) {
       return x;
+    }
+    if (bits >= 64) {
+      // `x` is less than 2^63, so the shifted value is strictly less than half
+      return Decimal64(0);
     }
 
     int64_t result = x.value();
