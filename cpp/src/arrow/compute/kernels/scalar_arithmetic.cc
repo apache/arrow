@@ -1078,24 +1078,27 @@ template <template <int64_t> class Op>
 void AddArithmeticFunctionTimeDuration(std::shared_ptr<ScalarFunction> func) {
   // Add Op(time32, duration) -> time32
   TimeUnit::type unit = TimeUnit::SECOND;
-  auto exec_1 = ScalarBinary<Time32Type, Time32Type, DurationType, Op<86400>>::Exec;
+  auto exec_1 =
+      ScalarBinaryNotNull<Time32Type, Time32Type, DurationType, Op<86400>>::Exec;
   DCHECK_OK(func->AddKernel({time32(unit), duration(unit)}, OutputType(FirstType),
                             std::move(exec_1)));
 
   unit = TimeUnit::MILLI;
-  auto exec_2 = ScalarBinary<Time32Type, Time32Type, DurationType, Op<86400000>>::Exec;
+  auto exec_2 =
+      ScalarBinaryNotNull<Time32Type, Time32Type, DurationType, Op<86400000>>::Exec;
   DCHECK_OK(func->AddKernel({time32(unit), duration(unit)}, OutputType(FirstType),
                             std::move(exec_2)));
 
   // Add Op(time64, duration) -> time64
   unit = TimeUnit::MICRO;
-  auto exec_3 = ScalarBinary<Time64Type, Time64Type, DurationType, Op<86400000000>>::Exec;
+  auto exec_3 =
+      ScalarBinaryNotNull<Time64Type, Time64Type, DurationType, Op<86400000000>>::Exec;
   DCHECK_OK(func->AddKernel({time64(unit), duration(unit)}, OutputType(FirstType),
                             std::move(exec_3)));
 
   unit = TimeUnit::NANO;
   auto exec_4 =
-      ScalarBinary<Time64Type, Time64Type, DurationType, Op<86400000000000>>::Exec;
+      ScalarBinaryNotNull<Time64Type, Time64Type, DurationType, Op<86400000000000>>::Exec;
   DCHECK_OK(func->AddKernel({time64(unit), duration(unit)}, OutputType(FirstType),
                             std::move(exec_4)));
 }
@@ -1104,24 +1107,27 @@ template <template <int64_t> class Op>
 void AddArithmeticFunctionDurationTime(std::shared_ptr<ScalarFunction> func) {
   // Add Op(duration, time32) -> time32
   TimeUnit::type unit = TimeUnit::SECOND;
-  auto exec_1 = ScalarBinary<Time32Type, DurationType, Time32Type, Op<86400>>::Exec;
+  auto exec_1 =
+      ScalarBinaryNotNull<Time32Type, DurationType, Time32Type, Op<86400>>::Exec;
   DCHECK_OK(func->AddKernel({duration(unit), time32(unit)}, OutputType(LastType),
                             std::move(exec_1)));
 
   unit = TimeUnit::MILLI;
-  auto exec_2 = ScalarBinary<Time32Type, DurationType, Time32Type, Op<86400000>>::Exec;
+  auto exec_2 =
+      ScalarBinaryNotNull<Time32Type, DurationType, Time32Type, Op<86400000>>::Exec;
   DCHECK_OK(func->AddKernel({duration(unit), time32(unit)}, OutputType(LastType),
                             std::move(exec_2)));
 
   // Add Op(duration, time64) -> time64
   unit = TimeUnit::MICRO;
-  auto exec_3 = ScalarBinary<Time64Type, DurationType, Time64Type, Op<86400000000>>::Exec;
+  auto exec_3 =
+      ScalarBinaryNotNull<Time64Type, DurationType, Time64Type, Op<86400000000>>::Exec;
   DCHECK_OK(func->AddKernel({duration(unit), time64(unit)}, OutputType(LastType),
                             std::move(exec_3)));
 
   unit = TimeUnit::NANO;
   auto exec_4 =
-      ScalarBinary<Time64Type, DurationType, Time64Type, Op<86400000000000>>::Exec;
+      ScalarBinaryNotNull<Time64Type, DurationType, Time64Type, Op<86400000000000>>::Exec;
   DCHECK_OK(func->AddKernel({duration(unit), time64(unit)}, OutputType(LastType),
                             std::move(exec_4)));
 }
@@ -1559,7 +1565,7 @@ void RegisterScalarArithmetic(FunctionRegistry* registry) {
   // Add add_checked(timestamp, duration) -> timestamp
   for (auto unit : TimeUnit::values()) {
     InputType in_type(match::TimestampTypeUnit(unit));
-    auto exec = ScalarBinary<Int64Type, Int64Type, Int64Type, AddChecked>::Exec;
+    auto exec = ScalarBinaryNotNull<Int64Type, Int64Type, Int64Type, AddChecked>::Exec;
     DCHECK_OK(
         add_checked->AddKernel({in_type, duration(unit)}, OutputType(FirstType), exec));
     DCHECK_OK(
@@ -1569,7 +1575,7 @@ void RegisterScalarArithmetic(FunctionRegistry* registry) {
   // Add add(duration, duration) -> duration
   for (auto unit : TimeUnit::values()) {
     InputType in_type(match::DurationTypeUnit(unit));
-    auto exec = ArithmeticExec<ScalarBinaryEqualTypes, AddChecked>(Type::DURATION);
+    auto exec = ArithmeticExec<ScalarBinaryNotNullEqualTypes, AddChecked>(Type::DURATION);
     DCHECK_OK(
         add_checked->AddKernel({in_type, in_type}, duration(unit), std::move(exec)));
   }
@@ -1645,7 +1651,8 @@ void RegisterScalarArithmetic(FunctionRegistry* registry) {
   // Add subtract_checked(timestamp, timestamp) -> duration
   for (auto unit : TimeUnit::values()) {
     InputType in_type(match::TimestampTypeUnit(unit));
-    auto exec = ArithmeticExec<ScalarBinaryEqualTypes, SubtractChecked>(Type::TIMESTAMP);
+    auto exec =
+        ArithmeticExec<ScalarBinaryNotNullEqualTypes, SubtractChecked>(Type::TIMESTAMP);
     DCHECK_OK(subtract_checked->AddKernel({in_type, in_type},
                                           OutputType::Resolver(ResolveTemporalOutput),
                                           std::move(exec)));
@@ -1654,7 +1661,8 @@ void RegisterScalarArithmetic(FunctionRegistry* registry) {
   // Add subtract_checked(timestamp, duration) -> timestamp
   for (auto unit : TimeUnit::values()) {
     InputType in_type(match::TimestampTypeUnit(unit));
-    auto exec = ScalarBinary<Int64Type, Int64Type, Int64Type, SubtractChecked>::Exec;
+    auto exec =
+        ScalarBinaryNotNull<Int64Type, Int64Type, Int64Type, SubtractChecked>::Exec;
     DCHECK_OK(subtract_checked->AddKernel({in_type, duration(unit)},
                                           OutputType(FirstType), std::move(exec)));
   }
@@ -1662,21 +1670,22 @@ void RegisterScalarArithmetic(FunctionRegistry* registry) {
   // Add subtract_checked(duration, duration) -> duration
   for (auto unit : TimeUnit::values()) {
     InputType in_type(match::DurationTypeUnit(unit));
-    auto exec = ArithmeticExec<ScalarBinaryEqualTypes, SubtractChecked>(Type::DURATION);
+    auto exec =
+        ArithmeticExec<ScalarBinaryNotNullEqualTypes, SubtractChecked>(Type::DURATION);
     DCHECK_OK(
         subtract_checked->AddKernel({in_type, in_type}, duration(unit), std::move(exec)));
   }
 
   // Add subtract_checked(date32, date32) -> duration(TimeUnit::SECOND)
   auto exec_date_32_checked =
-      ScalarBinaryEqualTypes<Int64Type, Int32Type, SubtractCheckedDate32>::Exec;
+      ScalarBinaryNotNullEqualTypes<Int64Type, Int32Type, SubtractCheckedDate32>::Exec;
   DCHECK_OK(subtract_checked->AddKernel({in_type_date_32, in_type_date_32},
                                         duration(TimeUnit::SECOND),
                                         std::move(exec_date_32_checked)));
 
   // Add subtract_checked(date64, date64) -> duration(TimeUnit::MILLI)
   auto exec_date_64_checked =
-      ScalarBinaryEqualTypes<Int64Type, Int64Type, SubtractChecked>::Exec;
+      ScalarBinaryNotNullEqualTypes<Int64Type, Int64Type, SubtractChecked>::Exec;
   DCHECK_OK(subtract_checked->AddKernel({in_type_date_64, in_type_date_64},
                                         duration(TimeUnit::MILLI),
                                         std::move(exec_date_64_checked)));
@@ -1684,7 +1693,8 @@ void RegisterScalarArithmetic(FunctionRegistry* registry) {
   // Add subtract_checked(time32, time32) -> duration
   for (auto unit : {TimeUnit::SECOND, TimeUnit::MILLI}) {
     InputType in_type(match::Time32TypeUnit(unit));
-    auto exec = ScalarBinaryEqualTypes<Int64Type, Int32Type, SubtractChecked>::Exec;
+    auto exec =
+        ScalarBinaryNotNullEqualTypes<Int64Type, Int32Type, SubtractChecked>::Exec;
     DCHECK_OK(
         subtract_checked->AddKernel({in_type, in_type}, duration(unit), std::move(exec)));
   }
@@ -1692,7 +1702,8 @@ void RegisterScalarArithmetic(FunctionRegistry* registry) {
   // Add subtract_checked(time64, time64) -> duration
   for (auto unit : {TimeUnit::MICRO, TimeUnit::NANO}) {
     InputType in_type(match::Time64TypeUnit(unit));
-    auto exec = ScalarBinaryEqualTypes<Int64Type, Int64Type, SubtractChecked>::Exec;
+    auto exec =
+        ScalarBinaryNotNullEqualTypes<Int64Type, Int64Type, SubtractChecked>::Exec;
     DCHECK_OK(
         subtract_checked->AddKernel({in_type, in_type}, duration(unit), std::move(exec)));
   }
@@ -1721,7 +1732,8 @@ void RegisterScalarArithmetic(FunctionRegistry* registry) {
 
   // Add multiply_checked(duration, int64) -> duration
   for (auto unit : TimeUnit::values()) {
-    auto exec = ArithmeticExec<ScalarBinaryEqualTypes, MultiplyChecked>(Type::DURATION);
+    auto exec =
+        ArithmeticExec<ScalarBinaryNotNullEqualTypes, MultiplyChecked>(Type::DURATION);
     DCHECK_OK(
         multiply_checked->AddKernel({duration(unit), int64()}, duration(unit), exec));
     DCHECK_OK(
