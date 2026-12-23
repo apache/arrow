@@ -2335,12 +2335,13 @@ namespace {
 // checks its own captured SQLSTATE.
 void RunSQLCancelDuringFetchTest(SQLHSTMT stmt, std::string* captured_error_state_out) {
   // A plain (non-recursive) CTE cross-joined with itself a few times, to produce
-  // a large result set (20^4 = 160000 rows) using only portable SQL.
+  // a large result set (20^5 = 3200000 rows) using only portable SQL.
   ASSIGN_SQLWCHAR_ARR_AND_LEN(
       wsql,
       L"WITH v(x) AS (VALUES (1),(2),(3),(4),(5),(6),(7),(8),(9),(10),"
       L"(11),(12),(13),(14),(15),(16),(17),(18),(19),(20)) "
-      L"SELECT a.x FROM v a CROSS JOIN v b CROSS JOIN v c CROSS JOIN v d;");
+      L"SELECT a.x FROM v a CROSS JOIN v b CROSS JOIN v c CROSS JOIN v d CROSS JOIN v "
+      L"e;");
 
   ASSERT_EQ(SQL_SUCCESS, SQLExecDirect(stmt, wsql, wsql_len))
       << GetOdbcErrorMessage(SQL_HANDLE_STMT, stmt);
@@ -2404,9 +2405,9 @@ void RunSQLCancelDuringFetchTest(SQLHSTMT stmt, std::string* captured_error_stat
 
   fetch_thread.join();
 
-  // The cancel should have interrupted the fetch well before all 160000 rows were
+  // The cancel should have interrupted the fetch well before all 3200000 rows were
   // read, and the interrupted call must report an error.
-  EXPECT_LT(rows_fetched.load(), 160000);
+  EXPECT_LT(rows_fetched.load(), 3200000);
   ASSERT_EQ(SQL_ERROR, final_rc.load());
 }
 }  // namespace
@@ -2552,7 +2553,10 @@ TEST_F(StatementRemoteTest, TestSQLCancelDuringFetch) {
   std::string captured_error_state;
   RunSQLCancelDuringFetchTest(this->stmt, &captured_error_state);
 #ifdef _WIN32
-  EXPECT_EQ(kErrorStateEmpty, captured_error_state);
+  // The Windows Driver Manager reports HY008 when the cancel interrupts the fetch.
+  // An empty SQLSTATE is still tolerated because the driver may not supply a
+  // diagnostic record when the cancel races the fetch return.
+  EXPECT_THAT(captured_error_state, ::testing::AnyOf(kErrorStateHY008, kErrorStateEmpty));
 #elif defined(__APPLE__)
   EXPECT_THAT(captured_error_state,
               ::testing::AnyOf(kErrorStateHY008, kErrorStateS1010, kErrorStateEmpty));
