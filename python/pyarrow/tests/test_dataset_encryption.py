@@ -371,7 +371,7 @@ def test_large_row_encryption_decryption():
             b = base64.b64encode(key_bytes)
             return b
 
-        def unwrap_key(self, wrapped_key: bytes, _: str) -> bytes:
+        def unwrap_key(self, wrapped_key: str, _: str) -> bytes:
             b = base64.b64decode(wrapped_key)
             return b
 

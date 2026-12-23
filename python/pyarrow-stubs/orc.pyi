@@ -15,8 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import Iterable, Iterator, Sequence
-from typing import Any, Literal, Self
+from collections.abc import Generator, Iterable, Sequence
+from typing import Any, Literal, Self, SupportsIndex
 
 from pyarrow import _orc
 from pyarrow._stubs_typing import Sink, Source
@@ -67,10 +67,10 @@ class ORCFile:
     ) -> RecordBatch: ...
     def iter_batches(
         self,
-        batch_size: int = 65536,
-        stripes: Iterable[int] | None = None,
+        batch_size: SupportsIndex = 65536,
+        stripes: Iterable[SupportsIndex] | None = None,
         columns: Iterable[str] | Iterable[int] | None = None,
-    ) -> Iterator[RecordBatch]: ...
+    ) -> Generator[RecordBatch, None, None]: ...
     def read(self, columns: Iterable[str] | Iterable[int] | None = None) -> Table: ...
 
 class ORCWriter:

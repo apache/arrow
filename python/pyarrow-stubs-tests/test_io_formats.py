@@ -16,7 +16,7 @@
 # under the License.
 
 import io
-from collections.abc import Hashable
+from collections.abc import Generator, Hashable
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
 
@@ -310,6 +310,9 @@ def test_orc(tmp_path: Path) -> None:
     # Unknown writers are reported by their numeric ID
     check(assert_type(orc_file.writer, str | int), str)
     check(assert_type(orc_file.metadata, pa.KeyValueMetadata), pa.KeyValueMetadata)
+    batches = orc_file.iter_batches()
+    check(assert_type(batches, Generator[pa.RecordBatch, None, None]), Generator)
+    batches.close()
     check(assert_type(orc_file.read(), pa.Table), pa.Table)
 
     path = tmp_path / "data.orc"

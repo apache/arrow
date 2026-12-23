@@ -26,7 +26,7 @@ except ImportError:
     pass
 
 try:
-    from pyarrow.acero import _perform_join, _filter_table
+    from pyarrow.acero import _perform_join, _filter_table  # type: ignore[attr-defined]
 except ImportError:
     pass
 

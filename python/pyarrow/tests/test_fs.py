@@ -49,12 +49,12 @@ class DummyHandler(FileSystemHandler):
 
     def __eq__(self, other):
         if isinstance(other, FileSystemHandler):
-            return self._value == other._value
+            return self._value == other._value  # type: ignore[attr-defined]
         return NotImplemented
 
     def __ne__(self, other):
         if isinstance(other, FileSystemHandler):
-            return self._value != other._value
+            return self._value != other._value  # type: ignore[attr-defined]
         return NotImplemented
 
     def get_type_name(self):
@@ -74,7 +74,7 @@ class DummyHandler(FileSystemHandler):
                 info.append(FileInfo(path, FileType.NotFound))
             elif "badtype" in path:
                 # Will raise when converting
-                info.append(object())
+                info.append(object())  # type: ignore[arg-type]
             else:
                 raise IOError
         return info
@@ -106,7 +106,7 @@ class DummyHandler(FileSystemHandler):
     def delete_dir(self, path):
         assert path == "delete_dir"
 
-    def delete_dir_contents(self, path, missing_dir_ok):
+    def delete_dir_contents(self, path, missing_dir_ok):  # type: ignore[override]
         if not path.strip("/"):
             raise ValueError
         assert path == "delete_dir_contents"
@@ -323,8 +323,8 @@ def azurefs(request, azure_server):
                          account_key=account_key,
                          blob_storage_authority=azurite_authority,
                          dfs_storage_authority=azurite_authority,
-                         blob_storage_scheme=azurite_scheme,
-                         dfs_storage_scheme=azurite_scheme)
+                         blob_storage_scheme=azurite_scheme,  # type: ignore[arg-type]
+                         dfs_storage_scheme=azurite_scheme)  # type: ignore[arg-type]
 
     fs.create_dir(container)
 

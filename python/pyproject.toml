@@ -115,25 +115,39 @@ fallback_version = '27.0.0a0'
 # With an editable install, mypy finds pyarrow-stubs on the path added by the
 # install. With a non-editable install (`pip install .` or a wheel), the stubs
 # aren't installed yet, so specify pyarrow-stubs along with the files you check.
-files = ["pyarrow-stubs", "pyarrow-stubs-tests"]
+files = ["pyarrow-stubs", "pyarrow-stubs-tests", "pyarrow/tests"]
+# These have stubs in pyarrow-stubs/tests, and mypy doesn't allow two files for
+# the same module.
+exclude = ['^pyarrow/tests/(__init__|util)\.py$']
 # The type annotation tests use `# type: ignore[...]` to assert that some
 # usage is rejected, so an ignore that is no longer needed is an error there.
 warn_unused_ignores = true
 
 # Optional dependencies without type hints.
 [[tool.mypy.overrides]]
-module = ["fsspec", "numba.*", "sparse"]
+module = [
+    "cuda.*", "fsspec.*", "huggingface_hub", "java.*", "jpype.*", "numba.*", "pytz",
+    "sparse",
+]
 ignore_missing_imports = true
 
-# The tests often reuse a variable name for a value of another type.
 [[tool.mypy.overrides]]
 module = ["pyarrow.tests.*"]
+# The tests can reuse a variable name
 allow_redefinition = true
+check_untyped_defs = true
+# Empty containers are not annotated
+disable_error_code = ["var-annotated"]
+
+# Test data helpers, not checked against the stubs.
+[[tool.mypy.overrides]]
+module = ["pyarrow.tests.pandas_examples", "pyarrow.tests.strategies"]
+ignore_errors = true
 
 [tool.pyright]
 pythonPlatform = "All"
 pythonVersion = "3.11"
-include = ["pyarrow-stubs", "pyarrow-stubs-tests"]
+include = ["pyarrow-stubs", "pyarrow-stubs-tests", "pyarrow/tests"]
 typeCheckingMode = "basic"
 # The type annotation tests use `# type: ignore[...]` to assert that some
 # usage is rejected, so an ignore that is no longer needed is an error there.
@@ -157,7 +171,7 @@ replace-imports-with-any = [
 ]
 
 [tool.ty.src]
-include = ["pyarrow-stubs", "pyarrow-stubs-tests"]
+include = ["pyarrow-stubs", "pyarrow-stubs-tests", "pyarrow/tests"]
 
 # ty doesn't honor `# type: ignore[<mypy code>]` comments, so disable the
 # rules that those comments suppress for mypy.

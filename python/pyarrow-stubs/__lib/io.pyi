@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterable
 from io import IOBase
 from typing import IO, Any, ClassVar, Literal, Self, SupportsIndex, TypeAlias, overload
 
-from _typeshed import StrPath, SupportsRead
+from _typeshed import StrPath, SupportsRead, SupportsWrite
 from pyarrow._stubs_typing import Compression, SupportsPyBuffer, SupportsReadWrite
 from pyarrow.lib import (
     Device,
@@ -353,12 +353,24 @@ def decompress(
     memory_pool: MemoryPool | None = None,
 ) -> Buffer | bytes: ...
 def input_stream(
-    source: StrPath | NativeFile | Buffer | memoryview | IOBase | IO[bytes],
+    source: StrPath
+    | NativeFile
+    | Buffer
+    | memoryview
+    | IOBase
+    | IO[bytes]
+    | SupportsRead[bytes],
     compression: str | None = "detect",
     buffer_size: int | None = None,
 ) -> NativeFile: ...
 def output_stream(
-    source: StrPath | NativeFile | Buffer | memoryview | IOBase | IO[bytes],
+    source: StrPath
+    | NativeFile
+    | Buffer
+    | memoryview
+    | IOBase
+    | IO[bytes]
+    | SupportsWrite[bytes],
     compression: str | None = "detect",
     buffer_size: int | None = None,
 ) -> NativeFile: ...

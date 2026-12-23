@@ -161,7 +161,7 @@ def test_null_singleton():
 def test_nulls(pickle_module):
     null = pa.scalar(None)
     assert null is pa.NA
-    assert null.as_py() is None
+    assert null.as_py() is None  # type: ignore[func-returns-value]
     assert null != "something"
     assert (null == pa.scalar(None)) is True
     assert (null == 0) is False
@@ -171,7 +171,7 @@ def test_nulls(pickle_module):
     arr = pa.array([None, None])
     for v in arr:
         assert v is pa.NA
-        assert v.as_py() is None
+        assert v.as_py() is None  # type: ignore[func-returns-value]
 
     # test pickle roundtrip
     restored = pickle_module.loads(pickle_module.dumps(null))

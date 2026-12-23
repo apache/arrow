@@ -722,7 +722,7 @@ def test_recordbatch_take():
 def test_recordbatch_column_sets_private_name():
     # ARROW-6429
     rb = pa.record_batch([pa.array([1, 2, 3, 4])], names=['a0'])
-    assert rb[0]._name == 'a0'
+    assert rb[0]._name == 'a0'  # type: ignore[attr-defined]
 
 
 def test_recordbatch_from_arrays_validate_schema():
@@ -1220,7 +1220,7 @@ def test_recordbatch_to_tensor_null():
         batch.to_tensor()
 
     result = batch.to_tensor(null_to_nan=True, row_major=False)
-    x = np.column_stack([arr1, arr2]).astype(np.float64, order="F")
+    x = np.column_stack([arr1, arr2]).astype(np.float64, order="F")  # type: ignore[arg-type]  # noqa: E501
     expected = pa.Tensor.from_numpy(x)
 
     np.testing.assert_equal(result.to_numpy(), x)
@@ -1254,7 +1254,7 @@ def test_recordbatch_to_tensor_null():
     )
 
     result = batch.to_tensor(null_to_nan=True, row_major=False)
-    x = np.column_stack([arr1, arr2]).astype(np.float32, order="F")
+    x = np.column_stack([arr1, arr2]).astype(np.float32, order="F")  # type: ignore[arg-type]  # noqa: E501
     expected = pa.Tensor.from_numpy(x)
 
     np.testing.assert_equal(result.to_numpy(), x)
@@ -1440,7 +1440,7 @@ def test_table_like_slice_uint64_scalar_overflow(factory):
 
     assert obj.slice(overflow).equals(obj.slice(len(obj)))
     with pytest.raises(OverflowError):
-        obj.slice(0, overflow)  # type: ignore[arg-type]
+        obj.slice(0, overflow)
 
 
 def test_recordbatch_slice_getitem():
@@ -1476,7 +1476,7 @@ def test_recordbatchlist_schema_equals():
 def test_table_column_sets_private_name():
     # ARROW-6429
     t = pa.table([pa.array([1, 2, 3, 4])], names=['a0'])
-    assert t[0]._name == 'a0'
+    assert t[0]._name == 'a0'  # type: ignore[attr-defined]
 
 
 def test_table_equals():
@@ -2085,16 +2085,16 @@ def test_concat_tables():
         [1., 2., 3., 4., 5.]
     ]
 
-    t1 = pa.Table.from_arrays([pa.array(x) for x in data],
+    t1 = pa.Table.from_arrays([pa.array(x) for x in data],  # type: ignore[arg-type]
                               names=('a', 'b'))
-    t2 = pa.Table.from_arrays([pa.array(x) for x in data2],
+    t2 = pa.Table.from_arrays([pa.array(x) for x in data2],  # type: ignore[arg-type]
                               names=('a', 'b'))
 
     result = pa.concat_tables([t1, t2])
     result.validate()
     assert len(result) == 10
 
-    expected = pa.Table.from_arrays([pa.array(x + y)
+    expected = pa.Table.from_arrays([pa.array(x + y)  # type: ignore[operator]
                                      for x, y in zip(data, data2)],
                                     names=('a', 'b'))
 
@@ -2223,16 +2223,16 @@ def test_concat_batches():
         [1., 2., 3., 4., 5.]
     ]
 
-    t1 = pa.RecordBatch.from_arrays([pa.array(x) for x in data],
+    t1 = pa.RecordBatch.from_arrays([pa.array(x) for x in data],  # type: ignore[arg-type]  # noqa: E501
                                     names=('a', 'b'))
-    t2 = pa.RecordBatch.from_arrays([pa.array(x) for x in data2],
+    t2 = pa.RecordBatch.from_arrays([pa.array(x) for x in data2],  # type: ignore[arg-type]  # noqa: E501
                                     names=('a', 'b'))
 
     result = pa.concat_batches([t1, t2])
     result.validate()
     assert len(result) == 10
 
-    expected = pa.RecordBatch.from_arrays([pa.array(x + y)
+    expected = pa.RecordBatch.from_arrays([pa.array(x + y)  # type: ignore[operator]
                                            for x, y in zip(data, data2)],
                                           names=('a', 'b'))
 
@@ -2404,7 +2404,7 @@ def test_from_arrays_schema(data, klass):
     # with different and incompatible schema
     schema = pa.schema([('strs', pa.utf8()), ('floats', pa.timestamp('s'))])
     with pytest.raises((NotImplementedError, TypeError)):
-        pa.Table.from_pydict(data, schema=schema)
+        pa.Table.from_pydict(data, schema=schema)  # type: ignore[arg-type]
 
     # Cannot pass both schema and metadata / names
     with pytest.raises(ValueError):
@@ -2687,7 +2687,7 @@ def test_table_factory_function():
 
     # schema coerces type
     table1 = pa.table(d, schema=schema)
-    table2 = pa.Table.from_pydict(d, schema=schema)
+    table2 = pa.Table.from_pydict(d, schema=schema)  # type: ignore[arg-type]
     assert table1.equals(table2)
 
 

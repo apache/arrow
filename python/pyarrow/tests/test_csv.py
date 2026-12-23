@@ -590,7 +590,7 @@ class BaseTestCSV(abc.ABC):
         # Can skip rows that are beyond the first block without lexer
         rows, expected = make_random_csv(num_cols=5, num_rows=1000)
         opts.skip_rows_after_names = 900
-        opts.block_size = len(rows) / 11
+        opts.block_size = len(rows) // 11
         table = self.read_bytes(rows, read_options=opts)
         assert table.schema == expected.schema
         assert table.num_rows == 100
@@ -638,7 +638,7 @@ class BaseTestCSV(abc.ABC):
         csv, _ = make_random_csv(4, 100, write_names=True)
 
         read_options = ReadOptions()
-        read_options.block_size = len(csv) / 3
+        read_options.block_size = len(csv) // 3
         convert_options = ConvertOptions()
         convert_options.column_types = {"a": pa.int32()}
 
@@ -1331,7 +1331,7 @@ class BaseCSVTableRead(BaseTestCSV):
 
     def test_column_types(self):
         # Ask for specific column types in ConvertOptions
-        opts = ConvertOptions(column_types={'b': 'float32',
+        opts = ConvertOptions(column_types={'b': 'float32',  # type: ignore[arg-type]
                                             'c': 'string',
                                             'd': 'boolean',
                                             'e': pa.decimal128(11, 2),
@@ -2023,8 +2023,8 @@ class BaseTestCompressedCSVRead:
 
     def test_random_csv(self):
         csv, expected = make_random_csv(num_cols=2, num_rows=100)
-        csv_path = os.path.join(self.tmpdir, self.csv_filename)
-        self.write_file(csv_path, csv)
+        csv_path = os.path.join(self.tmpdir, self.csv_filename)  # type: ignore[attr-defined]  # noqa: E501
+        self.write_file(csv_path, csv)  # type: ignore[attr-defined]
         table = self.read_csv(csv_path)
         table.validate(full=True)
         assert table.schema == expected.schema
@@ -2139,7 +2139,7 @@ def test_write_quoting_style():
             except Exception as e:
                 # This will trigger when we try to write a comma (,)
                 # without quotes, which is invalid
-                assert isinstance(e, res)
+                assert isinstance(e, res)  # type: ignore[arg-type]
                 break
         assert buf.getvalue() == res
         buf.seek(0)

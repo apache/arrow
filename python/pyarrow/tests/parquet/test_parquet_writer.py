@@ -189,10 +189,10 @@ def test_parquet_invalid_writer(tempdir):
     # avoid segfaults with invalid construction
     with pytest.raises(TypeError):
         some_schema = pa.schema([pa.field("x", pa.int32())])
-        pq.ParquetWriter(None, some_schema)
+        pq.ParquetWriter(None, some_schema)  # type: ignore[arg-type]
 
     with pytest.raises(TypeError):
-        pq.ParquetWriter(tempdir / "some_path", None)
+        pq.ParquetWriter(tempdir / "some_path", None)  # type: ignore[arg-type]
 
 
 @pytest.mark.pandas
@@ -514,7 +514,7 @@ def test_parquet_content_defined_chunking_parameters(tempdir):
     msg = "max_chunk_size must be greater than min_chunk_size"
     with pytest.raises(Exception, match=msg):
         cdc_options = {"min_chunk_size": 65_536, "max_chunk_size": 32_768}
-        pq.write_table(table, path, use_content_defined_chunking=cdc_options)
+        pq.write_table(table, path, use_content_defined_chunking=cdc_options)  # type: ignore[arg-type]  # noqa: E501
 
     cases = [
         (
@@ -532,18 +532,18 @@ def test_parquet_content_defined_chunking_parameters(tempdir):
     ]
     for cdc_options, msg in cases:
         with pytest.raises(ValueError, match=msg):
-            pq.write_table(table, path, use_content_defined_chunking=cdc_options)
+            pq.write_table(table, path, use_content_defined_chunking=cdc_options)  # type: ignore[arg-type]  # noqa: E501
 
     # using the default parametrization
     pq.write_table(table, path, use_content_defined_chunking=True)
 
     # using min_chunk_size and max_chunk_size
     cdc_options = {"min_chunk_size": 32_768, "max_chunk_size": 65_536}
-    pq.write_table(table, path, use_content_defined_chunking=cdc_options)
+    pq.write_table(table, path, use_content_defined_chunking=cdc_options)  # type: ignore[arg-type]  # noqa: E501
 
     # using min_chunk_size, max_chunk_size and norm_level
     cdc_options = {"min_chunk_size": 32_768, "max_chunk_size": 65_536, "norm_level": 1}
-    pq.write_table(table, path, use_content_defined_chunking=cdc_options)
+    pq.write_table(table, path, use_content_defined_chunking=cdc_options)  # type: ignore[arg-type]  # noqa: E501
 
 
 @pytest.mark.parametrize("time_type, time_unit", [

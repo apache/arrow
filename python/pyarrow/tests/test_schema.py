@@ -381,7 +381,7 @@ baz: list<item: int8>
 
     fields = OrderedDict([('foo', None)])
     with pytest.raises(TypeError):
-        pa.schema(fields)
+        pa.schema(fields)  # type: ignore[arg-type]
 
 
 def test_schema_duplicate_fields():
@@ -672,7 +672,7 @@ def test_type_schema_pickling(pickle_module):
         if isinstance(f, pa.Field):
             fields.append(f)
         else:
-            fields.append(pa.field(f'_f{i}', f))
+            fields.append(pa.field(f'_f{i}', f))  # type: ignore[call-overload]
 
     schema = pa.schema(fields, metadata={b'foo': b'bar'})
     roundtripped = pickle_module.loads(pickle_module.dumps(schema))

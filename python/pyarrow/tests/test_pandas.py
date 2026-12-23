@@ -34,7 +34,7 @@ try:
     import numpy as np
     import numpy.testing as npt
     try:
-        _np_VisibleDeprecationWarning = np.VisibleDeprecationWarning
+        _np_VisibleDeprecationWarning = np.VisibleDeprecationWarning  # type: ignore[attr-defined]  # noqa: E501
     except AttributeError:
         from numpy.exceptions import (
             VisibleDeprecationWarning as _np_VisibleDeprecationWarning
@@ -42,7 +42,7 @@ try:
 except ImportError:
     np = None  # type: ignore[assignment]
 
-from pyarrow.pandas_compat import get_logical_type, _pandas_api
+from pyarrow.pandas_compat import get_logical_type, _pandas_api  # type: ignore[attr-defined]  # noqa: E501
 from pyarrow.tests.util import invoke_script, random_ascii, rands
 import pyarrow.tests.strategies as past
 import pyarrow.tests.util as test_util
@@ -240,11 +240,11 @@ class TestConvertMetadata:
     def test_column_index_pyarrow_extension_dtype(self):
         df = pd.DataFrame(
             np.random.randn(5, 3),
-            columns=pd.array(["a", "b", "c"], dtype=pd.ArrowDtype(pa.large_string()))
+            columns=pd.array(["a", "b", "c"], dtype=pd.ArrowDtype(pa.large_string()))  # type: ignore[call-overload]  # noqa: E501
         )
         _check_pandas_roundtrip(df, preserve_index=True)
 
-        df.columns = pd.array([1, 2, 3], pd.ArrowDtype(pa.int64()))
+        df.columns = pd.array([1, 2, 3], pd.ArrowDtype(pa.int64()))  # type: ignore[call-overload]  # noqa: E501
         _check_pandas_roundtrip(df, preserve_index=True)
 
     def test_range_index_shortcut(self):
@@ -689,7 +689,7 @@ class TestConvertMetadata:
             result = table_subset.to_pandas()
             expected = df[['a']]
             if isinstance(expected.index, pd.DatetimeIndex):
-                expected.index.freq = None
+                expected.index.freq = None  # type: ignore[misc]
             tm.assert_frame_equal(result, expected)
 
             table_subset2 = table_subset.remove_column(1)
@@ -911,7 +911,7 @@ class TestConvertPrimitiveTypes:
 
         for dtype, arrow_dtype in numpy_dtypes:
             info = np.iinfo(dtype)
-            values = np.random.randint(max(info.min, np.iinfo(np.int_).min),
+            values = np.random.randint(max(info.min, np.iinfo(np.int_).min),  # type: ignore[call-overload]  # noqa: E501
                                        min(info.max, np.iinfo(np.int_).max),
                                        size=num_values, dtype=dtype)
             data[dtype] = values.astype(dtype)
@@ -1639,7 +1639,7 @@ class TestConvertDateTimeLikeTypes:
                                      (a3, expected_ms),
                                      (a4, expected_s)]:
             result_pandas = arr.to_pandas()
-            assert (result_pandas.values == expected_values).all()
+            assert (result_pandas.values == expected_values).all()  # type: ignore[union-attr]  # noqa: E501
 
         df = batch.to_pandas()
         expected_df = pd.DataFrame({'time64[us]': expected,
@@ -2847,7 +2847,7 @@ class TestConvertStructTypes:
                                    {'x': 43, 'y': False}]
 
         # With mask
-        arr = pa.array(data, mask=np.bool([False, True]), type=ty)
+        arr = pa.array(data, mask=np.bool([False, True]), type=ty)  # type: ignore[arg-type]  # noqa: E501
         assert arr.to_pylist() == [{'x': 42, 'y': True}, None]
 
         # Trivial struct type
@@ -2957,7 +2957,7 @@ class TestConvertStructTypes:
         with pytest.raises(ValueError,
                            match="Missing field 'y'"):
             pa.array(data, type=ty)
-        data = np.int32([])
+        data = np.array([], dtype=np.int32)
         with pytest.raises(TypeError,
                            match="Expected struct array"):
             pa.array(data, type=ty)
@@ -3372,7 +3372,7 @@ class TestConvertMisc:
             df = pd.DataFrame({'a': pd.arrays.SparseArray([1, np.nan, 3])})
         except AttributeError:
             # pandas.arrays module introduced in pandas 0.24
-            df = pd.DataFrame({'a': pd.SparseArray([1, np.nan, 3])})
+            df = pd.DataFrame({'a': pd.SparseArray([1, np.nan, 3])})  # type: ignore[attr-defined]  # noqa: E501
         with pytest.raises(TypeError, match="Sparse pandas data"):
             pa.Table.from_pandas(df)
 
@@ -3552,10 +3552,10 @@ def test_to_pandas_deduplicate_date_time():
         raw_arr = pa.array(unique_values * repeats, type=raw_type)
         casted_arr = raw_arr.cast(array_type)
 
-        _assert_nunique(casted_arr.to_pandas(**pandas_options),
+        _assert_nunique(casted_arr.to_pandas(**pandas_options),  # type: ignore[arg-type]  # noqa: E501
                         nunique)
         _assert_nunique(casted_arr.to_pandas(deduplicate_objects=False,
-                                             **pandas_options),
+                                             **pandas_options),  # type: ignore[arg-type]  # noqa: E501
                         len(casted_arr))
 
 
@@ -4226,7 +4226,7 @@ def test_dictionary_with_pandas():
             compare_indices = indices.astype('int64')
         else:
             compare_indices = indices
-        ex_pandas1 = pd.Categorical.from_codes(compare_indices, categories=dictionary)
+        ex_pandas1 = pd.Categorical.from_codes(compare_indices, categories=dictionary)  # type: ignore[call-overload]  # noqa: E501
 
         tm.assert_series_equal(pd.Series(pandas1), pd.Series(ex_pandas1))
 
@@ -4242,7 +4242,7 @@ def test_dictionary_with_pandas():
             signed_indices = indices.astype('int64')
         else:
             signed_indices = indices
-        ex_pandas2 = pd.Categorical.from_codes(np.where(mask, -1,
+        ex_pandas2 = pd.Categorical.from_codes(np.where(mask, -1,  # type: ignore[call-overload]  # noqa: E501
                                                         signed_indices),
                                                categories=dictionary)
 
@@ -4347,7 +4347,7 @@ def test_dictionary_from_pandas_specified_type():
     # ARROW-7168 - ensure specified type is always respected
 
     # the same as cat = pd.Categorical(['a', 'b']) but explicit about dtypes
-    cat = pd.Categorical.from_codes(
+    cat = pd.Categorical.from_codes(  # type: ignore[call-overload]
         np.array([0, 1], dtype='int8'), np.array(['a', 'b'], dtype=object))
 
     # different index type -> allow this
@@ -4545,7 +4545,7 @@ def test_convert_to_extension_array(monkeypatch):
 
     # monkeypatch pandas Int64Dtype to *not* have the protocol method
     monkeypatch.delattr(
-        pd.core.arrays.integer.NumericDtype, "__from_arrow__")
+        pd.core.arrays.integer.NumericDtype, "__from_arrow__")  # type: ignore[attr-defined]  # noqa: E501
     # Int64Dtype has no __from_arrow__ -> use normal conversion
     result = table.to_pandas()
     assert len(_get_mgr(result).blocks) == 1
@@ -4586,7 +4586,7 @@ def test_conversion_extensiontype_to_extensionarray(monkeypatch):
     # monkeypatch pandas Int64Dtype to *not* have the protocol method
     # (remove the version added above and the actual version for recent pandas)
     monkeypatch.delattr(
-        pd.core.arrays.integer.NumericDtype, "__from_arrow__")
+        pd.core.arrays.integer.NumericDtype, "__from_arrow__")  # type: ignore[attr-defined]  # noqa: E501
 
     result = arr.to_pandas()
     assert _get_mgr(result).blocks[0].values.dtype == np.dtype("int64")
@@ -5431,7 +5431,7 @@ def test_pandas_array_likes_with_extension_arrays():
 
     for arr in arrays:
         for box in [pd.array, pd.Index, pd.Series]:
-            _check_array_roundtrip(box(arr[0]), expected=pd.Series(
+            _check_array_roundtrip(box(arr[0]), expected=pd.Series(  # type: ignore[operator]  # noqa: E501
                 arr[1]) if arr[1] is not None else None)
 
 

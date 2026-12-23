@@ -15,8 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import Iterable, Iterator
-from typing import Literal
+from collections.abc import Generator, Iterable
+from typing import Literal, SupportsIndex
 
 from pyarrow._stubs_typing import Sink, Source
 from pyarrow.lib import (
@@ -59,10 +59,10 @@ class ORCReader(_Weakrefable):
     ) -> RecordBatch: ...
     def iter_batches(
         self,
-        batch_size: int,
-        stripes: Iterable[int] | None = None,
+        batch_size: SupportsIndex,
+        stripes: Iterable[SupportsIndex] | None = None,
         columns: Iterable[str] | None = None,
-    ) -> Iterator[RecordBatch]: ...
+    ) -> Generator[RecordBatch, None, None]: ...
     def read(self, columns: Iterable[str] | None = None) -> Table: ...
 
 class ORCWriter(_Weakrefable):

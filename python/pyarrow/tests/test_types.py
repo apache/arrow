@@ -488,12 +488,12 @@ def test_convert_custom_tzinfo_objects_to_string():
         def utcoffset(self, dt):
             return None
 
-    assert pa.lib.tzinfo_to_string(CorrectTimezone1()) == "-02:30"
-    assert pa.lib.tzinfo_to_string(CorrectTimezone2()) == "+03:00"
+    assert pa.lib.tzinfo_to_string(CorrectTimezone1()) == "-02:30"  # type: ignore[abstract]  # noqa: E501
+    assert pa.lib.tzinfo_to_string(CorrectTimezone2()) == "+03:00"  # type: ignore[abstract]  # noqa: E501
 
     msg = (r"Object returned by tzinfo.utcoffset\(None\) is not an instance "
            r"of datetime.timedelta")
-    for wrong in [BuggyTimezone1(), BuggyTimezone2(), BuggyTimezone3()]:
+    for wrong in [BuggyTimezone1(), BuggyTimezone2(), BuggyTimezone3()]:  # type: ignore[abstract]  # noqa: E501
         with pytest.raises(ValueError, match=msg):
             pa.lib.tzinfo_to_string(wrong)
 

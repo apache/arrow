@@ -58,7 +58,7 @@ class IpcFixture:
         nrows = 5
         schema = pa.schema([('one', pa.float64()), ('two', pa.utf8())])
 
-        writer = self._get_writer(self.sink, schema)
+        writer = self._get_writer(self.sink, schema)  # type: ignore[attr-defined]
 
         batches = []
         for i in range(num_batches):
@@ -353,7 +353,7 @@ def test_open_stream_with_wrong_options(stream_fixture):
     source = stream_fixture.get_source()
 
     with pytest.raises(TypeError):
-        pa.ipc.open_stream(source, options=True)
+        pa.ipc.open_stream(source, options=True)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize('options', [
@@ -378,7 +378,7 @@ def test_open_file_with_wrong_options(file_fixture):
     source = file_fixture.get_source()
 
     with pytest.raises(TypeError):
-        pa.ipc.open_file(source, options=True)
+        pa.ipc.open_file(source, options=True)  # type: ignore[arg-type]
 
 
 @pytest.mark.pandas
@@ -623,7 +623,7 @@ def test_dictionary_delta(format_fixture):
             ["bar", "quux"],  # replacement
             ]
     batches = [
-        pa.RecordBatch.from_arrays([pa.array(v, type=ty)], names=['dicts'])
+        pa.RecordBatch.from_arrays([pa.array(v, type=ty)], names=['dicts'])  # type: ignore[arg-type]  # noqa: E501
         for v in data]
     batches_delta_only = batches[:4]
     schema = batches[0].schema
@@ -1002,7 +1002,7 @@ def test_batches_with_custom_metadata_roundtrip(ipc_type):
     file_factory = {"stream": pa.ipc.new_stream,
                     "file": pa.ipc.new_file}[ipc_type]
 
-    with file_factory(sink, batch.schema) as writer:
+    with file_factory(sink, batch.schema) as writer:  # type: ignore[operator]
         for i in range(batch_count):
             writer.write_batch(batch, custom_metadata={"batch_id": str(i)})
         # write a batch without custom metadata

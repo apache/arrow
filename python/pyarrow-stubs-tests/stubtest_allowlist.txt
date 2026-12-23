@@ -64,6 +64,8 @@ pyarrow\.lib\.(Month|DayTime|MonthDayNano)\.(n_fields|n_sequence_fields|n_unname
 # Internal helpers, which aren't stubbed.
 pyarrow\.lib\.(Transcoder|table_to_blocks|benchmark_PandasObjectIsNull)
 pyarrow\._compute\.(RegisterUdf|SUPPORTED_INPUT_ARR_TYPES)
+pyarrow\._flight\.AsyncioCall
+pyarrow\._substrait\.py_substrait
 
 # Modules that aren't part of the API.
 pyarrow\.(benchmark|conftest|jvm|vendored)(\..+)?

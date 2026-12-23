@@ -314,7 +314,7 @@ def test_to_pandas_zero_copy():
 
         # Because of py.test's assert inspection magic, if you put getrefcount
         # on the line being examined, it will be 1 higher than you expect
-        base_refcount = sys.getrefcount(series.values.base)
+        base_refcount = sys.getrefcount(series.values.base)  # type: ignore[union-attr]
         assert base_refcount == 2
         series.sum()
 
@@ -610,9 +610,9 @@ def test_array_slice_negative_integer_scalars():
     negative = pa.scalar(-1, type=pa.int64())
 
     with pytest.raises(IndexError):
-        arr.slice(negative)  # type: ignore[arg-type]
+        arr.slice(negative)
     with pytest.raises(ValueError):
-        arr.slice(0, negative)  # type: ignore[arg-type]
+        arr.slice(0, negative)
 
 
 def test_array_slice_uint64_scalar_overflow():
@@ -621,7 +621,7 @@ def test_array_slice_uint64_scalar_overflow():
 
     assert arr.slice(overflow).equals(arr.slice(len(arr)))
     with pytest.raises(OverflowError):
-        arr.slice(0, overflow)  # type: ignore[arg-type]
+        arr.slice(0, overflow)
 
 
 def test_array_slice_negative_step():
@@ -768,8 +768,8 @@ def test_array_eq():
 
 @pytest.mark.numpy
 def test_array_from_buffers():
-    values_buf = pa.py_buffer(np.int16([4, 5, 6, 7]))
-    nulls_buf = pa.py_buffer(np.uint8([0b00001101]))
+    values_buf = pa.py_buffer(np.array([4, 5, 6, 7], dtype=np.int16))
+    nulls_buf = pa.py_buffer(np.array([0b00001101], dtype=np.uint8))
     arr = pa.Array.from_buffers(pa.int16(), 4, [nulls_buf, values_buf])
     assert arr.type == pa.int16()
     assert arr.to_pylist() == [4, None, 6, 7]
@@ -2642,7 +2642,7 @@ def test_pandas_null_sentinels_raise_error():
             pa.array(case, type=ty)  # type: ignore[arg-type]
 
         # from_pandas option suppresses failure
-        result = pa.array(case, type=ty, from_pandas=True)
+        result = pa.array(case, type=ty, from_pandas=True)  # type: ignore[arg-type]
         assert result.null_count == (1 if ty != 'null' else 2)
 
 
@@ -3260,7 +3260,7 @@ def test_buffers_primitive():
     assert buffers[1] is not None
     assert struct.unpack('hhxxh', buffers[1].to_pybytes()) == (1, 2, 4)
 
-    a = pa.array(np.int8([4, 5, 6]))
+    a = pa.array(np.array([4, 5, 6], dtype=np.int8))
     buffers = a.buffers()
     assert len(buffers) == 2
     # No null bitmap from Numpy int array
@@ -3675,12 +3675,12 @@ def test_struct_array_flattened_field():
     a = pa.array([(1, 2.5), (3, 4.5), (5, 6.5)], type=ty,
                  mask=pa.array([False, True, False]))
 
-    x0 = a._flattened_field(0)
-    y0 = a._flattened_field(1)
-    x1 = a._flattened_field(-2)
-    y1 = a._flattened_field(-1)
-    x2 = a._flattened_field('x')
-    y2 = a._flattened_field('y')
+    x0 = a._flattened_field(0)  # type: ignore[attr-defined]
+    y0 = a._flattened_field(1)  # type: ignore[attr-defined]
+    x1 = a._flattened_field(-2)  # type: ignore[attr-defined]
+    y1 = a._flattened_field(-1)  # type: ignore[attr-defined]
+    x2 = a._flattened_field('x')  # type: ignore[attr-defined]
+    y2 = a._flattened_field('y')  # type: ignore[attr-defined]
 
     assert isinstance(x0, pa.lib.Int16Array)
     assert isinstance(y1, pa.lib.FloatArray)
@@ -3693,15 +3693,15 @@ def test_struct_array_flattened_field():
 
     for invalid_index in [None, pa.int16()]:
         with pytest.raises(TypeError):
-            a._flattened_field(invalid_index)
+            a._flattened_field(invalid_index)  # type: ignore[attr-defined]
 
     for invalid_index in [3, -3]:
         with pytest.raises(IndexError):
-            a._flattened_field(invalid_index)
+            a._flattened_field(invalid_index)  # type: ignore[attr-defined]
 
     for invalid_name in ['z', '']:
         with pytest.raises(KeyError):
-            a._flattened_field(invalid_name)
+            a._flattened_field(invalid_name)  # type: ignore[attr-defined]
 
 
 def test_empty_cast():
@@ -4114,7 +4114,7 @@ def test_array_protocol():
     arr = MyArray3(np_arr, np_arr)
     result = pa.array(arr)
     expected = pa.chunked_array([[1, 2, 3], [1, 2, 3]], type=pa.int64())
-    assert result.equals(expected)
+    assert result.equals(expected)  # type: ignore[arg-type]
 
 
 class ArrayWrapper:

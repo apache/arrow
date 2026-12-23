@@ -104,7 +104,7 @@ def _check_pandas_roundtrip(df, expected=None, path=None,
 
     TEST_FILES.append(path)
     write_feather(df, path, compression=compression,
-                  compression_level=compression_level, version=version)
+                  compression_level=compression_level, version=version)  # type: ignore[arg-type]  # noqa: E501
 
     if not os.path.exists(path):
         raise Exception('file not written')
@@ -433,7 +433,7 @@ def test_empty_strings(version):
 @pytest.mark.pandas
 def test_all_none(version):
     df = pd.DataFrame({'all_none': [None] * 10})
-    if version == 1 and pa.pandas_compat._pandas_api.uses_string_dtype():
+    if version == 1 and pa.pandas_compat._pandas_api.uses_string_dtype():  # type: ignore[attr-defined]  # noqa: E501
         expected = df.astype("str")
     else:
         expected = df
@@ -675,7 +675,7 @@ def test_v2_compression_options():
     # Unsupported compressor
     with pytest.raises(ValueError,
                        match='compression="snappy" not supported'):
-        write_feather(df, buf, compression='snappy')
+        write_feather(df, buf, compression='snappy')  # type: ignore[arg-type]
 
 
 @pytest.mark.numpy
@@ -804,7 +804,7 @@ def test_read_column_with_generator(tempdir, version):
     write_feather(table, path, version=version)
     columns_gen = (x for x in ['a', 'b', 'c'])
     with pytest.raises(TypeError, match="Columns must be a sequence"):
-        read_table(path, columns=columns_gen)
+        read_table(path, columns=columns_gen)  # type: ignore[arg-type]
 
 
 def test_nested_types(compression):

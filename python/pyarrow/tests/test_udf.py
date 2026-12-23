@@ -39,7 +39,7 @@ except ImportError:
 
 
 def mock_udf_context(batch_length=10):
-    from pyarrow._compute import _get_udf_context
+    from pyarrow._compute import _get_udf_context  # type: ignore[attr-defined]
     return _get_udf_context(pa.default_memory_pool(), batch_length)
 
 
@@ -393,7 +393,7 @@ def check_scalar_function(func_fixture,
         dataset = ds.dataset(table)
         func_args = [ds.field(field_name) for field_name in field_names]
         result_table = dataset.to_table(
-            columns={'result': ds.field('')._call(name, func_args)})
+            columns={'result': ds.field('')._call(name, func_args)})  # type: ignore[attr-defined]  # noqa: E501
         assert result_table.column(0).chunks[0] == expected_output
 
 

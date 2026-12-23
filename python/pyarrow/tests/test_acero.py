@@ -92,7 +92,7 @@ def test_table_source():
     with pytest.raises(TypeError):
         TableSourceNodeOptions(pa.record_batch([pa.array([1, 2, 3])], ["a"]))  # type: ignore[arg-type]  # noqa: E501
 
-    table_source = TableSourceNodeOptions(None)
+    table_source = TableSourceNodeOptions(None)  # type: ignore[arg-type]
     decl = Declaration("table_source", table_source)
     with pytest.raises(
         ValueError, match="TableSourceNode requires table which is not null"
@@ -253,7 +253,7 @@ def test_project(table_source):
     # no scalar expression
     decl = Declaration.from_sequence([
         table_source,
-        Declaration("project", ProjectNodeOptions([pc.sum(field("a"))]))
+        Declaration("project", ProjectNodeOptions([pc.sum(field("a"))]))  # type: ignore[arg-type, list-item]  # noqa: E501
     ])
     with pytest.raises(ValueError, match="cannot Execute non-scalar expression"):
         _ = decl.to_table()

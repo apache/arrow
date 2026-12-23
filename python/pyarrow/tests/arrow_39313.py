@@ -20,7 +20,7 @@
 from threading import Thread
 
 import pandas as pd
-from pyarrow.pandas_compat import _pandas_api
+from pyarrow.pandas_compat import _pandas_api  # type: ignore[attr-defined]
 
 if __name__ == "__main__":
     wait = True

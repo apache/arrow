@@ -342,7 +342,7 @@ def test_function_attributes():
         func = pc.get_function(name)
         assert isinstance(func, pc.Function)
         assert func.name == name
-        kernels = func.kernels
+        kernels = func.kernels  # type: ignore[attr-defined]
         assert func.num_kernels == len(kernels)
         assert all(isinstance(ker, pc.Kernel) for ker in kernels)
         repr(func)
@@ -827,7 +827,7 @@ def test_min_max():
 
     # Missing argument
     with pytest.raises(TypeError, match="min_max takes 1 positional"):
-        s = pc.min_max()
+        s = pc.min_max()  # type: ignore[call-arg]
 
 
 def test_any():
@@ -882,7 +882,7 @@ def test_is_valid():
     assert pc.is_valid(data).to_pylist() == [True, True, False]  # type: ignore[union-attr]  # noqa: E501
 
     with pytest.raises(TypeError):
-        pc.is_valid(data, options=None)
+        pc.is_valid(data, options=None)  # type: ignore[call-arg]
 
 
 def test_generated_docstrings():
@@ -1160,7 +1160,7 @@ def test_string_py_compat_boolean(function_name, variant):
     py_name = function_name.replace('_', '')
     ignore = codepoints_ignore.get(function_name, set()) | \
         find_new_unicode_codepoints()
-    for i in range(128 if ascii else 0x11000):
+    for i in range(128 if ascii else 0x11000):  # type: ignore[truthy-function]
         if i in range(0xD800, 0xE000):
             continue  # bug? pyarrow doesn't allow utf16 surrogates
         # the issues we know of, we skip
@@ -2004,7 +2004,7 @@ def test_round_to_integer(ty):
         "half_to_odd": [3, 3, 4, 5, -3, -3, -4, None],
     }
     for round_mode, expected in rmode_and_expected.items():
-        options = RoundOptions(round_mode=round_mode)
+        options = RoundOptions(round_mode=round_mode)  # type: ignore[arg-type]
         result = round(values, options=options)  # type: ignore[arg-type]
         expected_array = pa.array(expected, type=pa.float64())
         assert expected_array.equals(result)  # type: ignore[arg-type]
@@ -2501,7 +2501,7 @@ def test_cast_float_to_decimal_random(float_ty, decimal_traits):
             assert float_exp_min <= float_exp <= float_exp_max
             for i in range(5):
                 mantissa = r.randrange(0, 2**mantissa_bits)
-                float_val = np.ldexp(np_float_ty(mantissa), float_exp)
+                float_val = np.ldexp(np_float_ty(mantissa), float_exp)  # type: ignore[call-overload]  # noqa: E501
                 assert isinstance(float_val, np_float_ty)
                 # Make sure we compute the exact expected value and
                 # round by half-to-even when converting to the expected precision.
@@ -3075,7 +3075,7 @@ def test_count():
 
     with pytest.raises(ValueError,
                        match='"something else" is not a valid count mode'):
-        pc.count(arr, 'something else')
+        pc.count(arr, 'something else')  # type: ignore[arg-type]
 
 
 def test_count_run_end_encoded_nulls():
@@ -3176,7 +3176,7 @@ def test_partition_nth():
     with pytest.raises(
             ValueError,
             match="'partition_nth_indices' cannot be called without options"):
-        pc.partition_nth_indices(data)
+        pc.partition_nth_indices(data)  # type: ignore[call-arg]
 
 
 def test_partition_nth_null_placement():
@@ -3271,7 +3271,7 @@ def test_select_k_table():
     with pytest.raises(
             ValueError,
             match="'select_k_unstable' cannot be called without options"):
-        pc.select_k_unstable(table)
+        pc.select_k_unstable(table)  # type: ignore[call-arg]
 
     with pytest.raises(ValueError,
                        match="select_k_unstable requires a nonnegative `k`"):
@@ -3365,7 +3365,7 @@ def test_array_sort_indices():
     assert result.to_pylist() == [2, 1, 0, 3]
 
     with pytest.raises(ValueError, match="not a valid sort order"):
-        pc.array_sort_indices(arr, order="nonscending")
+        pc.array_sort_indices(arr, order="nonscending")  # type: ignore[arg-type]
 
 
 def test_search_sorted():
@@ -3455,7 +3455,7 @@ def test_search_sorted_errors():
     values = pa.array([1, 1, 3, 5, 8])
 
     with pytest.raises(ValueError, match='"middle" is not a valid search sorted side'):
-        pc.search_sorted(values, pa.array([1]), side="middle")
+        pc.search_sorted(values, pa.array([1]), side="middle")  # type: ignore[arg-type]
 
 
 def test_sort_indices_array():
@@ -3592,7 +3592,7 @@ def test_quantile():
     with pytest.raises(ValueError, match="Quantile must be between 0 and 1"):
         pc.quantile(arr, q=1.1)
     with pytest.raises(ValueError, match="not a valid quantile interpolation"):
-        pc.quantile(arr, interpolation='zzz')
+        pc.quantile(arr, interpolation='zzz')  # type: ignore[arg-type]
 
 
 def test_tdigest():
@@ -3973,7 +3973,7 @@ def test_struct_fields_options():
         pc.struct_field(arr, '.a.foo')
 
     with pytest.raises(pa.ArrowInvalid, match="cannot be called without options"):
-        pc.struct_field(arr)
+        pc.struct_field(arr)  # type: ignore[call-arg]
 
 
 def test_case_when():
@@ -4147,12 +4147,12 @@ def test_utf8_normalize():
         assert pc.utf8_normalize(decomposed, form=form) == composed
         assert pc.utf8_normalize(composed, form=form) == composed
     for form in ("NFD", "NFKD"):
-        assert pc.utf8_normalize(composed, form=form) == decomposed
-        assert pc.utf8_normalize(decomposed, form=form) == decomposed
+        assert pc.utf8_normalize(composed, form=form) == decomposed  # type: ignore[arg-type]  # noqa: E501
+        assert pc.utf8_normalize(decomposed, form=form) == decomposed  # type: ignore[arg-type]  # noqa: E501
     with pytest.raises(
             ValueError,
             match='"NFZ" is not a valid Unicode normalization form'):
-        pc.utf8_normalize(arr, form="NFZ")
+        pc.utf8_normalize(arr, form="NFZ")  # type: ignore[arg-type]
 
 
 def test_random():
@@ -4179,7 +4179,7 @@ def test_random():
     with pytest.raises(TypeError,
                        match=r"initializer should be 'system', an integer, "
                              r"or a hashable object; got \[\]"):
-        pc.random(100, initializer=[])
+        pc.random(100, initializer=[])  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -4470,7 +4470,7 @@ def test_expression_construction():
         field.isin(1)  # type: ignore[arg-type]
 
     with pytest.raises(TypeError, match="Argument 'other' has incorrect type"):
-        field.equals(None)
+        field.equals(None)  # type: ignore[arg-type]
 
     with pytest.raises(pa.ArrowInvalid):
         field != object()
@@ -4588,7 +4588,7 @@ def test_list_slice_output_variable(start, stop, step, value_type, list_type):
     pylist = result.cast(pa.list_(pa.int8())).to_pylist()  # type: ignore[union-attr]
 
     # Variable output slicing follows Python's slice semantics
-    expected = [d[start:stop:step] if d is not None else None for d in data]
+    expected = [d[start:stop:step] if d is not None else None for d in data]  # type: ignore[index]  # noqa: E501
     assert pylist == expected
 
 

@@ -556,7 +556,7 @@ def test_dataset_factory_inspect_bad_params(promotable_mockfs):
     with pytest.raises(
         ValueError, match="Fragment count must be a non-negative int or None; got 'one'"
     ):
-        factory.inspect(fragments="one")
+        factory.inspect(fragments="one")  # type: ignore[arg-type]
 
     with pytest.raises(
         ValueError, match='Fragment count must be a non-negative int or None; got -1'
@@ -848,7 +848,7 @@ def test_partitioning():
         load_back = None
         with pytest.raises(ValueError,
                            match="Expected Partitioning or PartitioningFactory"):
-            load_back = ds.dataset(tempdir, format='ipc', partitioning=int(0))
+            load_back = ds.dataset(tempdir, format='ipc', partitioning=int(0))  # type: ignore[call-overload]  # noqa: E501
         assert load_back is None
 
 
@@ -957,7 +957,7 @@ def test_expression_arithmetic_operators():
 def test_partition_keys():
     a, b, c = [ds.field(f) == f for f in 'abc']
     assert ds.get_partition_keys(a) == {'a': 'a'}
-    assert ds.get_partition_keys(a) == ds._get_partition_keys(a)
+    assert ds.get_partition_keys(a) == ds._get_partition_keys(a)  # type: ignore[attr-defined]  # noqa: E501
     assert ds.get_partition_keys(a & b & c) == {f: f for f in 'abc'}
 
     nope = ds.field('d') >= 3
@@ -1407,7 +1407,7 @@ def test_make_parquet_fragment_from_buffer(dataset_reader, pickle_module):
         fragment = format_.make_fragment(file_like)
         opened_file = fragment.open()
         assert isinstance(opened_file, pa.NativeFile)
-        assert opened_file.readable
+        assert opened_file.readable()
         assert pq.ParquetFile(fragment.open()).read().equals(table)
 
 
@@ -2358,9 +2358,9 @@ def test_partitioning_function():
     with pytest.raises(ValueError):
         ds.partitioning()
     with pytest.raises(ValueError, match="Expected list"):
-        ds.partitioning(field_names=schema)
+        ds.partitioning(field_names=schema)  # type: ignore[call-overload]
     with pytest.raises(ValueError, match="Cannot specify both"):
-        ds.partitioning(schema, field_names=schema)
+        ds.partitioning(schema, field_names=schema)  # type: ignore[call-overload]
 
     # Hive partitioning
     part = ds.partitioning(schema, flavor="hive")
@@ -2371,13 +2371,13 @@ def test_partitioning_function():
     assert isinstance(part, ds.PartitioningFactory)
     # cannot pass list of names
     with pytest.raises(ValueError):
-        ds.partitioning(names, flavor="hive")
+        ds.partitioning(names, flavor="hive")  # type: ignore[call-overload]
     with pytest.raises(ValueError, match="Cannot specify 'field_names'"):
         ds.partitioning(field_names=names, flavor="hive")
 
     # unsupported flavor
     with pytest.raises(ValueError):
-        ds.partitioning(schema, flavor="unsupported")
+        ds.partitioning(schema, flavor="unsupported")  # type: ignore[call-overload]
 
 
 @pytest.mark.parquet
@@ -2664,7 +2664,7 @@ def test_construct_from_invalid_sources_raise(multisourcefs):
     batch2 = pa.RecordBatch.from_arrays([pa.array(range(10))], names=["b"])
 
     with pytest.raises(TypeError, match='Expected.*FileSystemDatasetFactory'):
-        ds.dataset([child1, child2])
+        ds.dataset([child1, child2])  # type: ignore[arg-type]
 
     expected = (
         "Expected a list of path-like or dataset objects, or a list "
@@ -2672,21 +2672,21 @@ def test_construct_from_invalid_sources_raise(multisourcefs):
         "types: int"
     )
     with pytest.raises(TypeError, match=expected):
-        ds.dataset([1, 2, 3])
+        ds.dataset([1, 2, 3])  # type: ignore[arg-type]
 
     expected = (
         "Expected a path-like, list of path-likes or a list of Datasets "
         "instead of the given type: NoneType"
     )
     with pytest.raises(TypeError, match=expected):
-        ds.dataset(None)
+        ds.dataset(None)  # type: ignore[call-overload]
 
     expected = (
         "Expected a path-like, list of path-likes or a list of Datasets "
         "instead of the given type: generator"
     )
     with pytest.raises(TypeError, match=expected):
-        ds.dataset((batch1 for _ in range(3)))
+        ds.dataset((batch1 for _ in range(3)))  # type: ignore[call-overload]
 
     expected = (
         "Must provide schema to construct in-memory dataset from an empty list"
@@ -2706,7 +2706,7 @@ def test_construct_from_invalid_sources_raise(multisourcefs):
         "batches or tables. The given list contains the following types:"
     )
     with pytest.raises(TypeError, match=expected):
-        ds.dataset([batch1, 0])
+        ds.dataset([batch1, 0])  # type: ignore[arg-type]
 
     expected = (
         "Expected a list of tables or batches. The given list contains a int"
@@ -2833,7 +2833,7 @@ def test_open_dataset_filesystem(tempdir):
 def test_open_dataset_unsupported_format(tempdir):
     _, path = _create_single_file(tempdir)
     with pytest.raises(ValueError, match="format 'blabla' is not supported"):
-        ds.dataset([path], format="blabla")
+        ds.dataset([path], format="blabla")  # type: ignore[call-overload]
 
 
 @pytest.mark.parquet
@@ -2851,7 +2851,7 @@ def test_open_union_dataset(tempdir, dataset_reader, pickle_module):
 def test_open_union_dataset_with_additional_kwargs(multisourcefs):
     child = ds.dataset('/plain', filesystem=multisourcefs, format='parquet')
     with pytest.raises(ValueError, match="cannot pass any additional"):
-        ds.dataset([child], format="parquet")
+        ds.dataset([child], format="parquet")  # type: ignore[call-overload]
 
 
 def test_open_dataset_non_existing_file():
@@ -3243,7 +3243,7 @@ def test_union_dataset_from_other_datasets(tempdir, multisourcefs):
 
     msg = 'cannot pass any additional arguments'
     with pytest.raises(ValueError, match=msg):
-        ds.dataset([child1, child2], filesystem=multisourcefs)
+        ds.dataset([child1, child2], filesystem=multisourcefs)  # type: ignore[arg-type]
 
     expected_schema = pa.schema([
         ('date', pa.date32()),
@@ -4773,7 +4773,7 @@ def test_write_dataset_max_open_files(tempdir):
     data_source_1 = directory / "default"
 
     ds.write_dataset(data=table, base_dir=data_source_1,
-                     partitioning=partitioning, format=file_format)
+                     partitioning=partitioning, format=file_format)  # type: ignore[arg-type]  # noqa: E501
 
     # Here we consider the number of unique partitions created when
     # partitioning column contains duplicate records.
@@ -4804,7 +4804,7 @@ def test_write_dataset_max_open_files(tempdir):
     max_open_files = 3
 
     ds.write_dataset(data=table, base_dir=data_source_2,
-                     partitioning=partitioning, format=file_format,
+                     partitioning=partitioning, format=file_format,  # type: ignore[arg-type]  # noqa: E501
                      max_open_files=max_open_files, use_threads=False)
 
     num_of_files_generated, number_of_partitions \
@@ -5691,7 +5691,7 @@ def test_dataset_filter(tempdir, dstype):
 
     # Filter with None doesn't work for now
     with pytest.raises(TypeError):
-        ds1.filter(None)
+        ds1.filter(None)  # type: ignore[arg-type]
 
     # Can't get fragments of a filtered dataset
     with pytest.raises(ValueError):
@@ -5953,7 +5953,7 @@ def test_union_of_filtered_datasets_pushes_down_outer_filter(tempdir):
         ("part", "ascending", "at_end"),
         ("day", "ascending", "at_end"),
     ]
-    assert result.to_table().sort_by(sorting).equals(expected.sort_by(sorting))
+    assert result.to_table().sort_by(sorting).equals(expected.sort_by(sorting))  # type: ignore[arg-type]  # noqa: E501
 
 
 def test_parquet_dataset_filter(tempdir):
@@ -6069,7 +6069,7 @@ def test_write_dataset_preserve_nullability(tempdir):
         pa.field("y", pa.int64(), nullable=True)])
 
     arrays = [[1, 2, 3], [None, 5, None]]
-    table = pa.Table.from_arrays(arrays, schema=schema_nullable)
+    table = pa.Table.from_arrays(arrays, schema=schema_nullable)  # type: ignore[arg-type]  # noqa: E501
 
     pq.write_to_dataset(table, tempdir / "nulltest1")
     dataset = ds.dataset(tempdir / "nulltest1", format="parquet")
@@ -6095,8 +6095,8 @@ def test_write_dataset_preserve_field_metadata(tempdir):
         pa.field("y", pa.int64())])
 
     arrays = [[1, 2, 3], [None, 5, None]]
-    table = pa.Table.from_arrays(arrays, schema=schema_metadata)
-    table_no_meta = pa.Table.from_arrays(arrays, schema=schema_no_meta)
+    table = pa.Table.from_arrays(arrays, schema=schema_metadata)  # type: ignore[arg-type]  # noqa: E501
+    table_no_meta = pa.Table.from_arrays(arrays, schema=schema_no_meta)  # type: ignore[arg-type]  # noqa: E501
 
     # If no schema is provided the schema of the first table will be used
     ds.write_dataset([table, table_no_meta], tempdir / "test1", format="parquet")
@@ -6122,7 +6122,7 @@ def test_write_dataset_write_page_index(tempdir):
                 pa.field("y", pa.int64())])
 
             arrays = [[1, 2, 3], [None, 5, None]]
-            table = pa.Table.from_arrays(arrays, schema=schema)
+            table = pa.Table.from_arrays(arrays, schema=schema)  # type: ignore[arg-type]  # noqa: E501
 
             file_format = ds.ParquetFileFormat()
             base_dir = tempdir / f"write_page_index_{write_page_index}"

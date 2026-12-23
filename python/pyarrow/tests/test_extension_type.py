@@ -79,7 +79,7 @@ class IntegerEmbeddedType(pa.ExtensionType):
 
     def __arrow_ext_serialize__(self):
         # XXX pa.BaseExtensionType should expose C++ serialization method
-        return self.storage_type.__arrow_ext_serialize__()
+        return self.storage_type.__arrow_ext_serialize__()  # type: ignore[attr-defined]
 
     @classmethod
     def __arrow_ext_deserialize__(cls, storage_type, serialized):
@@ -221,7 +221,7 @@ class AnnotatedType(pa.ExtensionType):
     @classmethod
     def __arrow_ext_deserialize__(cls, storage_type, serialized):
         assert serialized == b''
-        return cls(storage_type)
+        return cls(storage_type, None)
 
 
 def ipc_write_batch(batch):
@@ -913,7 +913,7 @@ class PeriodType(pa.ExtensionType):
     def __eq__(self, other):
         if isinstance(other, pa.BaseExtensionType):
             return (isinstance(self, type(other)) and
-                    self.freq == other.freq)
+                    self.freq == other.freq)  # type: ignore[attr-defined]
         else:
             return NotImplemented
 
@@ -1511,7 +1511,7 @@ def test_uuid_scalar_from_python():
 def test_uuid_array_from_python():
     # Test array with explicit type
     uuids = [uuid4() for _ in range(3)]
-    uuids.append(None)
+    uuids.append(None)  # type: ignore[arg-type]
 
     arr = pa.array(uuids, type=pa.uuid())
     assert arr.type == pa.uuid()
@@ -2228,7 +2228,7 @@ def test_bool8_from_numpy_conversion():
         ValueError,
         match="Cannot convert 0-D array to bool8 array",
     ):
-        pa.Bool8Array.from_numpy(np.bool())
+        pa.Bool8Array.from_numpy(np.bool())  # type: ignore[arg-type]
 
     # must use compatible storage type
     with pytest.raises(

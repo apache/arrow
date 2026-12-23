@@ -33,7 +33,10 @@ except ImportError:
     pytestmark = pytest.mark.numpy
 
 
-cuda = pytest.importorskip("pyarrow.cuda", exc_type=ImportError)
+try:
+    import pyarrow.cuda as cuda
+except ImportError:
+    pytest.skip("pyarrow.cuda is not available", allow_module_level=True)
 
 platform = sysconfig.get_platform()
 # TODO: enable ppc64 when Arrow C++ supports IPC in ppc64 systems:

@@ -235,7 +235,7 @@ def test_python_file_read_buffer():
             return memoryview(dst_buf)[:nbytes]
 
     duck_reader = DuckReader()
-    with pa.PythonFile(duck_reader, mode='r') as f:
+    with pa.PythonFile(duck_reader, mode='r') as f:  # type: ignore[arg-type]
         buf = f.read_buffer(length)
         assert len(buf) == length
         assert memoryview(buf).tobytes() == dst_buf[:length]
@@ -750,7 +750,7 @@ def test_non_cpu_buffer(pickle_module):
         pickle_module.dumps(cuda_buf, protocol=4)
 
     with pytest.raises(NotImplementedError, match=msg):
-        memoryview(buf_on_gpu)  # type: ignore[arg-type]
+        memoryview(buf_on_gpu)
 
 
 def test_cache_options():
@@ -1214,7 +1214,7 @@ def test_memory_map_resize(tmpdir):
 
     path = os.path.join(str(tmpdir), guid())
 
-    mmap = pa.create_memory_map(path, SIZE / 2)
+    mmap = pa.create_memory_map(path, SIZE // 2)
     mmap.write(data1)
 
     mmap.resize(SIZE)
@@ -1444,24 +1444,24 @@ def test_native_file_TextIOWrapper(tmpdir):
     with open(path, 'wb') as f:
         f.write(data.encode('utf-8'))
 
-    with TextIOWrapper(pa.OSFile(path, mode='rb')) as fil:
+    with TextIOWrapper(pa.OSFile(path, mode='rb')) as fil:  # type: ignore[type-var]
         assert fil.readable()
         res = fil.read()
         assert res == data
     assert fil.closed
 
-    with TextIOWrapper(pa.OSFile(path, mode='rb')) as fil:
+    with TextIOWrapper(pa.OSFile(path, mode='rb')) as fil:  # type: ignore[type-var]
         # Iteration works
         lines = list(fil)
         assert ''.join(lines) == data
 
     # Writing
     path2 = os.path.join(str(tmpdir), guid())
-    with TextIOWrapper(pa.OSFile(path2, mode='wb')) as fil:
+    with TextIOWrapper(pa.OSFile(path2, mode='wb')) as fil:  # type: ignore[type-var]
         assert fil.writable()
         fil.write(data)
 
-    with TextIOWrapper(pa.OSFile(path2, mode='rb')) as fil:
+    with TextIOWrapper(pa.OSFile(path2, mode='rb')) as fil:  # type: ignore[type-var]
         res = fil.read()
         assert res == data
 
@@ -1475,7 +1475,7 @@ def test_native_file_TextIOWrapper_perf(tmpdir):
         f.write(data * 100_000)
 
     binary_file = pa.OSFile(path, mode='rb')
-    with TextIOWrapper(binary_file) as f:
+    with TextIOWrapper(binary_file) as f:  # type: ignore[type-var]
         assert binary_file.tell() == 0
         nbytes = 20_000
         lines = f.readlines(nbytes)

@@ -523,7 +523,7 @@ def test_multi_dataset_metadata(tempdir):
     _md = _meta.to_dict()
     for key in _md:
         if key != 'serialized_size':
-            assert _md[key] == md[key]
+            assert _md[key] == md[key]  # type: ignore[literal-required]
     assert _md['num_columns'] == 3
     assert _md['num_rows'] == 6
     assert _md['num_row_groups'] == 2
@@ -742,7 +742,7 @@ def test_metadata_equals():
     original_metadata = pq.read_metadata(pa.BufferReader(buf))
     match = "Argument 'other' has incorrect type"
     with pytest.raises(TypeError, match=match):
-        original_metadata.equals(None)
+        original_metadata.equals(None)  # type: ignore[arg-type]
 
 
 def test_parquet_metadata_equals_none(tempdir):
@@ -763,7 +763,7 @@ def test_parquet_metadata_equals_none(tempdir):
 
     for obj in objects:
         with pytest.raises(TypeError):
-            obj.equals(None)
+            obj.equals(None)  # type: ignore[arg-type, union-attr]
 
 
 @pytest.mark.parametrize("t1,t2,expected_error", (
@@ -847,7 +847,7 @@ def test_bloom_filter_offset_in_metadata():
     pq.write_table(
         table,
         buf,
-        bloom_filter_options={"a": {"ndv": 1000}}  # apply bloom filter on col a
+        bloom_filter_options={"a": {"ndv": 1000}}  # type: ignore[arg-type]  # apply bloom filter on col a  # noqa: E501
     )
     metadata = pq.read_metadata(pa.BufferReader(buf.getvalue()))
 

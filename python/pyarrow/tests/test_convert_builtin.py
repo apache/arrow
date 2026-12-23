@@ -29,7 +29,7 @@ try:
 except ImportError:
     np = None  # type: ignore[assignment]
 
-from pyarrow.pandas_compat import _pandas_api  # noqa
+from pyarrow.pandas_compat import _pandas_api  # type: ignore[attr-defined]  # noqa
 import pyarrow as pa
 import pyarrow.tests.strategies as past
 
@@ -2085,7 +2085,7 @@ def test_structarray_from_arrays_coerce():
     ints_nonnull = [1, 2, 3]
 
     arrays = [ints, strs, bools, ints_nonnull]
-    result = pa.StructArray.from_arrays(arrays,
+    result = pa.StructArray.from_arrays(arrays,  # type: ignore[arg-type]
                                         ['ints', 'strs', 'bools',
                                          'int_nonnull'])
     expected = pa.StructArray.from_arrays(
@@ -2122,7 +2122,7 @@ def test_map_from_dicts():
             [{'key': b'd', 'value': 4}, {'key': b'e', 'value': 5},
              {'key': b'f', 'value': None}],
             [{'key': b'g', 'value': 7}]]
-    expected = [[(d['key'], d['value']) for d in entry] for entry in data]
+    expected = [[(d['key'], d['value']) for d in entry] for entry in data]  # type: ignore[attr-defined]  # noqa: E501
 
     arr = pa.array(expected, type=pa.map_(pa.binary(), pa.int32()))
 
@@ -2130,7 +2130,7 @@ def test_map_from_dicts():
 
     # With omitted values
     data[1] = None
-    expected[1] = None
+    expected[1] = None  # type: ignore[call-overload]
 
     arr = pa.array(expected, type=pa.map_(pa.binary(), pa.int32()))
 

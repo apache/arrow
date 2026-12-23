@@ -512,7 +512,7 @@ def test_pandas_categorical_roundtrip():
     # Have one of the categories unobserved and include a null (-1)
     codes = np.array([2, 0, 0, 2, 0, -1, 2], dtype='int32')
     categories = ['foo', 'bar', 'baz']
-    df = pd.DataFrame({'x': pd.Categorical.from_codes(
+    df = pd.DataFrame({'x': pd.Categorical.from_codes(  # type: ignore[call-overload]
         codes, categories=categories)})
 
     buf = pa.BufferOutputStream()

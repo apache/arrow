@@ -375,18 +375,18 @@ class BaseTestJSON(abc.ABC):
 class BaseTestJSONRead(BaseTestJSON):
 
     def read_bytes(self, b, **kwargs):
-        return self.read_json(pa.py_buffer(b), **kwargs)
+        return self.read_json(pa.py_buffer(b), **kwargs)  # type: ignore[attr-defined]
 
     def test_file_object(self):
         data = b'{"a": 1, "b": 2}\n'
         expected_data = {'a': [1], 'b': [2]}
         bio = io.BytesIO(data)
-        table = self.read_json(bio)
+        table = self.read_json(bio)  # type: ignore[attr-defined]
         assert table.to_pydict() == expected_data
         # Text files not allowed
         sio = io.StringIO(data.decode())
         with pytest.raises(TypeError):
-            self.read_json(sio)
+            self.read_json(sio)  # type: ignore[attr-defined]
 
     def test_reconcile_across_blocks(self):
         # ARROW-12065: reconciling inferred types across blocks
@@ -417,7 +417,7 @@ class BaseTestStreamingJSONRead(BaseTestJSON):
         kwargs Keyword arguments to be forwarded to pyarrow's open_json
         """
         read_options = kwargs.setdefault('read_options', ReadOptions())
-        read_options.use_threads = self.use_threads
+        read_options.use_threads = self.use_threads  # type: ignore[attr-defined]
         return open_json(json, *args, **kwargs)
 
     def open_bytes(self, b, **kwargs):

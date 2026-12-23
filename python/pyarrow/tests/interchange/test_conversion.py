@@ -30,7 +30,7 @@ from pyarrow.interchange.column import (
     ColumnNullType,
     DtypeKind,
 )
-from pyarrow.interchange.from_dataframe import _from_dataframe
+from pyarrow.interchange.from_dataframe import _from_dataframe  # type: ignore[attr-defined]  # noqa: E501
 
 try:
     import pandas as pd
@@ -69,7 +69,7 @@ def test_array_to_pyarrowcolumn(test_data, kind):
     arr = pa.array(test_data)
     arr_column = _PyArrowColumn(arr)
 
-    assert arr_column._col == arr
+    assert arr_column._col == arr  # type: ignore[attr-defined]
     assert arr_column.size() == len(test_data)
     assert arr_column.dtype[0] == kind
     assert arr_column.num_chunks() == 1
@@ -267,7 +267,7 @@ def test_pandas_roundtrip_categorical():
 
     assert desc_cat_table["is_ordered"] == desc_cat_result["is_ordered"]
     assert desc_cat_table["is_dictionary"] == desc_cat_result["is_dictionary"]
-    assert isinstance(desc_cat_result["categories"]._col, pa.Array)
+    assert isinstance(desc_cat_result["categories"]._col, pa.Array)  # type: ignore[union-attr]  # noqa: E501
 
 
 @pytest.mark.pandas
