@@ -43,7 +43,6 @@
 #include "arrow/util/bit_stream_utils_internal.h"
 #include "arrow/util/bit_util.h"
 #include "arrow/util/bitmap_ops.h"
-#include "arrow/util/bitmap_visit.h"
 #include "arrow/util/byte_stream_split_internal.h"
 #include "arrow/util/checked_cast.h"
 #include "arrow/util/int_util_overflow.h"
@@ -70,9 +69,32 @@ using arrow::VisitNullBitmapInline;
 using arrow::internal::AddWithOverflow;
 using arrow::internal::BitBlockCounter;
 using arrow::internal::checked_cast;
+using arrow::internal::Dictionary32BuilderAccess;
 using arrow::internal::VisitBitRuns;
 using arrow::util::SafeLoad;
 using arrow::util::SafeLoadAs;
+
+namespace arrow::internal {
+
+class Dictionary32BuilderAccess {
+ public:
+  // Only advance the builder after the callback has filled all reserved slots.
+  template <typename WriteIndices>
+  static Status AppendIndices(BinaryDictionary32Builder* builder, int64_t length,
+                              const uint8_t* bitmap, int64_t bitmap_offset,
+                              WriteIndices&& write_indices) {
+    auto& indices = builder->indices_builder_;
+    ARROW_RETURN_NOT_OK(indices.Reserve(length));
+    builder->capacity_ = indices.capacity();
+    write_indices(indices.GetMutableValue(indices.length()));
+    indices.UnsafeAdvance(length, bitmap, bitmap_offset);
+    builder->length_ = indices.length();
+    builder->null_count_ = indices.null_count();
+    return Status::OK();
+  }
+};
+
+}  // namespace arrow::internal
 
 namespace parquet {
 namespace {
@@ -911,8 +933,7 @@ class DictDecoderImpl : public TypedDecoderImpl<Type>, public DictDecoder<Type> 
         dictionary_(AllocateBuffer(pool, 0)),
         dictionary_length_(0),
         byte_array_data_(AllocateBuffer(pool, 0)),
-        byte_array_offsets_(AllocateBuffer(pool, 0)),
-        indices_scratch_space_(AllocateBuffer(pool, 0)) {}
+        byte_array_offsets_(AllocateBuffer(pool, 0)) {}
 
   // Perform type-specific initialization
   void SetDict(TypedDecoder<Type>* dictionary) override;
@@ -973,54 +994,28 @@ class DictDecoderImpl : public TypedDecoderImpl<Type>, public DictDecoder<Type> 
       PARQUET_THROW_NOT_OK(builder->AppendNulls(num_values));
       return 0;
     }
-    if (num_values > 0) {
-      // TODO(wesm): Refactor to batch reads for improved memory use. It is not
-      // trivial because the null_count is relative to the entire bitmap
-      PARQUET_THROW_NOT_OK(indices_scratch_space_->TypedResize<int32_t>(
-          num_values, /*shrink_to_fit=*/false));
-    }
-
-    auto indices_buffer = indices_scratch_space_->mutable_data_as<int32_t>();
-
-    if (num_values != idx_decoder_.GetBatchSpaced(num_values, null_count, valid_bits,
-                                                  valid_bits_offset, indices_buffer)) {
-      ParquetException::EofException();
-    }
 
     auto binary_builder = checked_cast<::arrow::BinaryDictionary32Builder*>(builder);
-    if (null_count == 0) {
-      PARQUET_THROW_NOT_OK(binary_builder->AppendIndices(indices_buffer, num_values));
-    } else {
-      // AppendIndices takes a byte validity mask, not a bitmap.
-      std::vector<uint8_t> valid_bytes(num_values);
-      auto* out = valid_bytes.data();
-      auto unpack_bit = [&](bool valid) { *out++ = static_cast<uint8_t>(valid); };
-      ::arrow::internal::VisitBitsUnrolled(valid_bits, valid_bits_offset, num_values,
-                                           unpack_bit);
-      PARQUET_THROW_NOT_OK(
-          binary_builder->AppendIndices(indices_buffer, num_values, valid_bytes.data()));
-    }
+    PARQUET_THROW_NOT_OK(Dictionary32BuilderAccess::AppendIndices(
+        binary_builder, num_values, null_count == 0 ? nullptr : valid_bits,
+        valid_bits_offset, [&](int32_t* indices) {
+          const int decoded = idx_decoder_.GetBatchSpaced(
+              num_values, null_count, valid_bits, valid_bits_offset, indices);
+          if (decoded != num_values) {
+            ParquetException::EofException();
+          }
+        }));
     this->num_values_ -= num_values - null_count;
     return num_values - null_count;
   }
 
   int DecodeIndices(int num_values, ::arrow::ArrayBuilder* builder) override {
     num_values = std::min(num_values, this->num_values_);
-    if (num_values > 0) {
-      // TODO(wesm): Refactor to batch reads for improved memory use. This is
-      // relatively simple here because we don't have to do any bookkeeping of
-      // nulls
-      PARQUET_THROW_NOT_OK(indices_scratch_space_->TypedResize<int32_t>(
-          num_values, /*shrink_to_fit=*/false));
+    if (num_values == 0) {
+      return 0;
     }
-    auto indices_buffer = indices_scratch_space_->mutable_data_as<int32_t>();
-    if (num_values != idx_decoder_.GetBatch(indices_buffer, num_values)) {
-      ParquetException::EofException();
-    }
-    auto binary_builder = checked_cast<::arrow::BinaryDictionary32Builder*>(builder);
-    PARQUET_THROW_NOT_OK(binary_builder->AppendIndices(indices_buffer, num_values));
-    this->num_values_ -= num_values;
-    return num_values;
+    return DecodeIndicesSpaced(num_values, /*null_count=*/0, /*valid_bits=*/nullptr,
+                               /*valid_bits_offset=*/0, builder);
   }
 
   int DecodeIndices(int num_values, int32_t* indices) override {
@@ -1089,10 +1084,6 @@ class DictDecoderImpl : public TypedDecoderImpl<Type>, public DictDecoder<Type> 
   // generally pretty small to begin with this doesn't mean too much extra
   // memory use in most cases
   std::shared_ptr<ResizableBuffer> byte_array_offsets_;
-
-  // Reusable buffer for decoding dictionary indices to be appended to a
-  // BinaryDictionary32Builder
-  std::shared_ptr<ResizableBuffer> indices_scratch_space_;
 
   ::arrow::util::RleBitPackedDecoder<int32_t> idx_decoder_;
 };
