@@ -2359,14 +2359,14 @@ TYPED_TEST(TestPforEncoding, FailedSetDataDropsPreviousPage) {
           ParquetException);
     }
     ASSERT_EQ(0, decoder->Decode(decoded.data(), 0));
-    ASSERT_THROW(decoder->Decode(decoded.data(), num_values), ParquetException);
+    ASSERT_EQ(0, decoder->Decode(decoded.data(), num_values));
   }
 }
 
-// The column reader asks for as many values as the page's levels mark non-null,
-// so a page that holds fewer is malformed, and asking past its end has to fail
-// rather than return a short count.
-TYPED_TEST(TestPforEncoding, RejectsDecodePastTheEndOfThePage) {
+// TypedDecoder::Decode clamps requests to the remaining values in the page,
+// matching PlainDecoder and AlpDecoder, while DecodeSpaced and DecodeArrow
+// reject pages with fewer values than non-null levels.
+TYPED_TEST(TestPforEncoding, DecodeClampsToRemainingValues) {
   using c_type = typename TypeParam::c_type;
   auto encoder =
       MakeTypedEncoder<TypeParam>(Encoding::PFOR,
@@ -2379,11 +2379,23 @@ TYPED_TEST(TestPforEncoding, RejectsDecodePastTheEndOfThePage) {
   std::vector<c_type> decoded(num_values + 1);
 
   decoder->SetData(num_values + 1, encoded->data(), static_cast<int>(encoded->size()));
-  ASSERT_THROW(decoder->Decode(decoded.data(), num_values + 1), ParquetException);
+  ASSERT_EQ(num_values, decoder->Decode(decoded.data(), num_values + 1));
+  ASSERT_EQ(0, decoder->Decode(decoded.data(), 1));
 
   decoder->SetData(num_values, encoded->data(), static_cast<int>(encoded->size()));
   ASSERT_EQ(3, decoder->Decode(decoded.data(), 3));
-  ASSERT_THROW(decoder->Decode(decoded.data(), num_values - 2), ParquetException);
+  ASSERT_EQ(num_values - 3, decoder->Decode(decoded.data(), num_values - 2));
+  ASSERT_EQ(0, decoder->Decode(decoded.data(), 1));
+
+  // A nullable page claiming more non-null values than the page holds still
+  // fails in DecodeSpaced.
+  decoder->SetData(num_values + 2, encoded->data(), static_cast<int>(encoded->size()));
+  std::vector<uint8_t> valid_bits(bit_util::BytesForBits(num_values + 2), 0xFF);
+  valid_bits[0] = static_cast<uint8_t>(~1U);  // 1 null, num_values + 1 non-null
+  std::vector<c_type> spaced(num_values + 2);
+  ASSERT_THROW(decoder->DecodeSpaced(spaced.data(), num_values + 2, /*null_count=*/1,
+                                     valid_bits.data(), /*valid_bits_offset=*/0),
+               ParquetException);
 }
 
 // A DecodeArrow call is checked against the page before anything is allocated

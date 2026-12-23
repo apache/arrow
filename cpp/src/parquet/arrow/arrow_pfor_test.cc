@@ -102,7 +102,6 @@ class ParquetPforEncodingTest : public ::testing::Test {
                          int64_t row_group_size = -1) {
     auto writer_props = WriterProperties::Builder()
                             .disable_dictionary()
-                            ->enable_pfor_encoding()
                             ->encoding(Encoding::PFOR)
                             ->build();
 
@@ -119,7 +118,6 @@ class ParquetPforEncodingTest : public ::testing::Test {
                                Compression::type compression) {
     auto writer_props = WriterProperties::Builder()
                             .disable_dictionary()
-                            ->enable_pfor_encoding()
                             ->encoding(Encoding::PFOR)
                             ->compression(compression)
                             ->build();
@@ -195,7 +193,6 @@ TEST_F(ParquetPforEncodingTest, MixedTypesWithInt32Int64) {
   // PFOR takes only the two integer columns; the rest keep their defaults.
   auto writer_props = WriterProperties::Builder()
                           .disable_dictionary()
-                          ->enable_pfor_encoding()
                           ->encoding("id", Encoding::PFOR)
                           ->encoding("count", Encoding::PFOR)
                           ->build();
@@ -323,11 +320,8 @@ TEST_F(ParquetPforEncodingTest, ReadInSmallBatches) {
   auto schema = ::arrow::schema({::arrow::field("values", ::arrow::int32())});
   auto table = Table::Make(schema, {std::make_shared<ChunkedArray>(array)});
 
-  auto writer_props = WriterProperties::Builder()
-                          .disable_dictionary()
-                          ->enable_pfor_encoding()
-                          ->encoding(Encoding::PFOR)
-                          ->build();
+  auto writer_props =
+      WriterProperties::Builder().disable_dictionary()->encoding(Encoding::PFOR)->build();
 
   auto sink = CreateOutputStream();
   ASSERT_OK(WriteTable(*table, ::arrow::default_memory_pool(), sink, table->num_rows(),

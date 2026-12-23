@@ -100,8 +100,6 @@ WriterProperties::Builder MakePropertiesBuilder() {
   builder.enable_store_decimal_as_integer();
   // DataPageV2 has more interesting features such as selective compression
   builder.data_page_version(parquet::ParquetDataPageVersion::V2);
-  // PFOR is written only for the columns that select it
-  builder.enable_pfor_encoding();
   return builder;
 }
 

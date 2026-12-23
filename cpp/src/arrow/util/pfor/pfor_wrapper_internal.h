@@ -38,7 +38,7 @@ template <typename T>
 class ARROW_EXPORT PforWrapper {
  public:
   /// A validated view of one encoded page, for decoding single vectors.
-  class VectorReader {
+  class ARROW_EXPORT VectorReader {
    public:
     static Result<VectorReader> Open(std::span<const uint8_t> input);
 

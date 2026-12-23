@@ -2754,14 +2754,7 @@ class PforDecoder : public TypedDecoderImpl<DType> {
     if (ARROW_PREDICT_FALSE(max_values < 0)) {
       throw ParquetException("PFOR Decode: max_values must be non-negative");
     }
-    // The column reader asks for exactly the non-null values it has levels for,
-    // so a request past the end of the page means the page holds fewer values
-    // than its levels say, and is malformed.
-    if (ARROW_PREDICT_FALSE(max_values > this->num_values_)) {
-      ParquetException::EofException("PFOR Decode: " + std::to_string(max_values) +
-                                     " values requested but the page has " +
-                                     std::to_string(this->num_values_) + " left");
-    }
+    max_values = std::min(max_values, this->num_values_);
     if (max_values == 0) return 0;
     DecodeInternal(buffer, max_values);
     this->num_values_ -= max_values;
