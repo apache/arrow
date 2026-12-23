@@ -36,7 +36,7 @@ activate it using the commands below (see https://emscripten.org/docs/getting_st
    # replace <version> with the desired EMSDK version.
    # e.g. for Pyodide 314.0.x, you need EMSDK version 5.0.3
    # the versions can be found in the Makefile.envs file in the Pyodide repo:
-   # https://github.com/pyodide/pyodide/blob/314.0.7/Makefile.envs
+   # https://github.com/pyodide/pyodide/blob/314.0.8/Makefile.envs
    ./emsdk install <version>
    ./emsdk activate <version>
    source ./emsdk_env.sh
@@ -74,6 +74,23 @@ go to ``arrow/python`` and run
 
 It should make a wheel targeting the currently enabled version of
 Pyodide in the ``dist`` subdirectory.
+
+To test the wheel, you can create a Pyodide virtual environment, which
+runs Python in Node.js, and run the PyArrow test suite in it:
+
+.. code:: shell
+
+   # create the environment outside of the source tree, so that the
+   # installed wheel is imported and python/setup.cfg is not used
+   pyodide venv /tmp/pyarrow-pyodide-venv
+   source /tmp/pyarrow-pyodide-venv/bin/activate
+   pip install dist/pyarrow-*.whl hypothesis pandas pytest
+   cd /tmp/pyarrow-pyodide-venv
+   python -m pytest --pyargs pyarrow
+
+The tests can also be run in a browser with
+``python/scripts/run_emscripten_tests.py``, which needs Selenium and a
+`Pyodide distribution <https://github.com/pyodide/pyodide/releases>`_.
 
 
 Manual Build
