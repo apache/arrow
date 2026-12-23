@@ -88,7 +88,7 @@
 #' open.
 #'
 #' To be recognised as literal data, the input must be wrapped with `I()`.
-#' @param delim Single character used to separate fields within a record.
+#' @param delim String used to separate fields within a record.
 #' @param quote Single character used to quote strings.
 #' @param escape_double Does the file escape quotes by doubling them?
 #' i.e. If this option is `TRUE`, the value `""""` represents
@@ -522,7 +522,7 @@ csv_read_options <- function(
 #'
 #' `CsvParseOptions$create()` takes the following arguments:
 #'
-#' - `delimiter` Non-empty field delimiter string (default `","`)
+#' - `delimiter` Field delimiting character (default `","`)
 #' - `quoting` Logical: are strings quoted? (default `TRUE`)
 #' - `quote_char` Quoting character, if `quoting` is `TRUE` (default `'"'`)
 #' - `double_quote` Logical: are quotes inside values double-quoted? (default `TRUE`)
@@ -712,7 +712,7 @@ readr_to_csv_read_options <- function(skip = 0, col_names = TRUE) {
 
 #' CSV Parsing Options
 #'
-#' @param delimiter A single non-missing, non-empty string used as the field delimiter.
+#' @param delimiter Field delimiting character
 #' @param quoting Logical: are strings quoted?
 #' @param quote_char Quoting character, if `quoting` is `TRUE`
 #' @param double_quote Logical: are quotes inside values double-quoted?

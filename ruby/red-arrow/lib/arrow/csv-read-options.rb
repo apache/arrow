@@ -21,5 +21,13 @@ module Arrow
     def add_column_type(name, type)
       add_column_type_raw(name, DataType.resolve(type))
     end
+
+    alias_method :delimiter_raw, :delimiter
+    alias_method :delimiter, :delimiter_string
+    remove_method :delimiter_string
+
+    alias_method :delimiter_raw=, :delimiter=
+    alias_method :delimiter=, :delimiter_string=
+    remove_method :delimiter_string=
   end
 end

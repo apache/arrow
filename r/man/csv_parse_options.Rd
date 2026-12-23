@@ -16,7 +16,7 @@ csv_parse_options(
 )
 }
 \arguments{
-\item{delimiter}{A single non-missing, non-empty string used as the field delimiter.}
+\item{delimiter}{Field delimiting character}
 
 \item{quoting}{Logical: are strings quoted?}
 

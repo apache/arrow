@@ -43,19 +43,32 @@ message,count
       def test_delimiter_string
         options = Arrow::CSVReadOptions.new
         assert_equal(",", options.delimiter_string)
+      end
+
+      def test_delimiter_string_custom
+        options = Arrow::CSVReadOptions.new
         options.delimiter_string = "||"
         assert_equal("||", options.delimiter_string)
         input = open_input("a||b\n1||2\n")
         expected = build_table("a" => build_int64_array([1]),
                                "b" => build_int64_array([2]))
         assert_equal(expected, Arrow::CSVReader.new(input, options).read)
+      end
 
-        [nil, ""].each do |reset|
-          options.delimiter_string = "☃"
-          assert_equal("☃", options.delimiter_string)
-          options.delimiter_string = reset
-          assert_equal(",", options.delimiter_string)
-        end
+      def test_delimiter_string_reset_nil
+        options = Arrow::CSVReadOptions.new
+        options.delimiter_string = "\t"
+        assert_equal("\t", options.delimiter_string)
+        options.delimiter_string = nil
+        assert_equal(",", options.delimiter_string)
+      end
+
+      def test_delimiter_string_reset_empty_string
+        options = Arrow::CSVReadOptions.new
+        options.delimiter_string = "\t"
+        assert_equal("\t", options.delimiter_string)
+        options.delimiter_string = ""
+        assert_equal(",", options.delimiter_string)
       end
 
       def test_add_column_type

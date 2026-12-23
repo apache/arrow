@@ -349,13 +349,20 @@ TEST(BlockParser, DelimiterPrefix) {
   AssertColumnsEq(parser, {{"a"}, {"b|"}});
 }
 
-TEST(BlockParser, SingleCharacterDelimiterString) {
+TEST(BlockParser, SingleCharacterDelimiter) {
   auto options = ParseOptions::Defaults();
-  options.delimiter_string = "|";
+  ARROW_SUPPRESS_DEPRECATION_WARNING
+  options.delimiter = ';';
+  ARROW_UNSUPPRESS_DEPRECATION_WARNING
 
+  BlockParser legacy_parser(options);
+  AssertParseFinal(legacy_parser, "a;b\n");
+  AssertColumnsEq(legacy_parser, {{"a"}, {"b"}});
+
+  options.delimiter_string = "|";
   BlockParser parser(options);
-  AssertParseFinal(parser, "a|b\n");
-  AssertColumnsEq(parser, {{"a"}, {"b"}});
+  AssertParseFinal(parser, "a;b|c\n");
+  AssertColumnsEq(parser, {{"a;b"}, {"c"}});
 }
 
 TEST(BlockParser, PadShortRows) {

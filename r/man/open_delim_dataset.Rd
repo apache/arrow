@@ -143,7 +143,7 @@ by a common filename prefix this way, you can avoid the I/O cost of
 yourself).
 }}
 
-\item{delim}{Single character used to separate fields within a record.}
+\item{delim}{String used to separate fields within a record.}
 
 \item{quote}{Single character used to quote strings.}
 

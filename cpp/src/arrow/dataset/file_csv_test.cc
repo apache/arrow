@@ -502,6 +502,17 @@ TEST(CsvFileFormat, DelimiterEquals) {
   check_equals(false);
 }
 
+TEST(CsvFileFormat, RejectMultiByteWriteDelimiter) {
+  auto format = std::make_shared<CsvFileFormat>();
+  format->parse_options.delimiter_string = "||";
+  auto options = checked_pointer_cast<CsvFileWriteOptions>(format->DefaultWriteOptions());
+  ASSERT_OK_AND_ASSIGN(auto sink, io::BufferOutputStream::Create());
+  auto data_schema = schema({field("a", int64()), field("b", int64())});
+  ASSERT_RAISES(NotImplemented, format->MakeWriter(sink, data_schema, options, {}));
+  options->write_options->delimiter = ';';
+  ASSERT_RAISES(NotImplemented, format->MakeWriter(sink, data_schema, options, {}));
+}
+
 INSTANTIATE_TEST_SUITE_P(TestUncompressedCsv, TestCsvFileFormat,
                          ::testing::Values(CsvFileFormatParams{Compression::UNCOMPRESSED,
                                                                false}));

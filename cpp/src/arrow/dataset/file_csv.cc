@@ -492,6 +492,7 @@ std::shared_ptr<FileWriteOptions> CsvFileFormat::DefaultWriteOptions() {
       std::make_shared<csv::WriteOptions>(csv::WriteOptions::Defaults());
   const auto delimiter = csv::internal::GetDelimiter(parse_options);
   if (delimiter.size() == 1) {
+    // WriteOptions stores a single byte. MakeWriter rejects longer delimiters.
     csv_options->write_options->delimiter = delimiter.front();
   }
   return csv_options;

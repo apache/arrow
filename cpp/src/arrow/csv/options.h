@@ -48,7 +48,7 @@ struct ARROW_EXPORT ParseOptions {
   // Parsing options
 
   /// Field delimiter (deprecated, use delimiter_string instead).
-  ARROW_DEPRECATED("Deprecated in Arrow 27.0.0, use delimiter_string instead")
+  ARROW_DEPRECATED("Deprecated in Arrow 28.0.0, use delimiter_string instead")
   char delimiter = ',';
   /// Whether quoting is used
   bool quoting = true;
