@@ -125,6 +125,22 @@ TEST_P(ReaderTest, Basics) {
   AssertTablesEqual(*expected_table, *table_);
 }
 
+TEST_P(ReaderTest, LargeRecord) {
+  read_options_.block_size = 4 << 20;
+  const std::string value(2 << 20, 'x');
+  const std::string input =
+      "{\"text\":\"before\"}\n{\"text\":\"" + value + "\"}\n{\"text\":\"after\"}\n";
+
+  SetUpReader(input);
+  ASSERT_OK_AND_ASSIGN(table_, reader_->Read());
+  ASSERT_OK(table_->ValidateFull());
+
+  auto expected =
+      Table::Make(schema({field("text", utf8())}),
+                  {ArrayFromJSON(utf8(), "[\"before\",\"" + value + "\",\"after\"]")});
+  AssertTablesEqual(*expected, *table_);
+}
+
 TEST_P(ReaderTest, Nested) {
   parse_options_.unexpected_field_behavior = UnexpectedFieldBehavior::InferType;
   auto src = nested_src();
