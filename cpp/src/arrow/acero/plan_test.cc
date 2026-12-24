@@ -25,11 +25,13 @@
 #include "arrow/acero/test_nodes.h"
 #include "arrow/acero/test_util_internal.h"
 #include "arrow/acero/util.h"
+#include "arrow/array/util.h"
 #include "arrow/compute/exec.h"
 #include "arrow/compute/expression.h"
 #include "arrow/compute/test_util_internal.h"
 #include "arrow/io/util_internal.h"
 #include "arrow/record_batch.h"
+#include "arrow/scalar.h"
 #include "arrow/table.h"
 #include "arrow/testing/future_util.h"
 #include "arrow/testing/generator.h"
@@ -818,6 +820,46 @@ TEST(ExecPlanExecution, DeclarationToReaderWithEarlyClose) {
   ASSERT_OK(reader->Close());
   EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid, HasSubstr("already closed reader"),
                                   reader->Next());
+}
+
+TEST(ExecPlanExecution, DeclarationToReaderBackpressure) {
+  constexpr int kBatchBytes = 8 * 1024 * 1024;
+  const int num_batches = 2 * (kDefaultBackpressureHighBytes / kBatchBytes);
+  ASSERT_OK_AND_ASSIGN(
+      auto array,
+      MakeArrayFromScalar(FixedSizeBinaryScalar(std::string(kBatchBytes, 'x')), 1));
+  ASSERT_OK(array->ValidateFull());
+  auto batch_schema = schema({field("payload", array->type())});
+  ExecBatch batch({Datum(array)}, /*length=*/1);
+  ASSERT_EQ(batch.TotalBufferSize(), kBatchBytes);
+  PushGenerator<std::optional<ExecBatch>> producer;
+  std::atomic<int> batches_requested{0};
+  auto generator = [&] {
+    ++batches_requested;
+    return producer();
+  };
+  ASSERT_OK_AND_ASSIGN(
+      auto reader,
+      DeclarationToReader({"source", SourceNodeOptions(batch_schema, generator)}));
+
+  // Reuse the buffer to exceed the queue limit without allocating that much data.
+  for (int i = 0; i < num_batches; ++i) {
+    producer.producer().Push(batch);
+    ::arrow::internal::GetCpuThreadPool()->WaitForIdle();
+  }
+  producer.producer().Push(IterationEnd<std::optional<ExecBatch>>());
+  ::arrow::internal::GetCpuThreadPool()->WaitForIdle();
+  EXPECT_LT(batches_requested.load(), num_batches);
+
+  // Draining the reader resumes the source and returns every queued batch.
+  for (int i = 0; i < num_batches; ++i) {
+    ASSERT_OK_AND_ASSIGN(auto output, reader->Next());
+    ASSERT_NE(output, nullptr);
+    ASSERT_EQ(output->num_rows(), 1);
+  }
+  ASSERT_OK_AND_ASSIGN(auto end, reader->Next());
+  ASSERT_EQ(end, nullptr);
+  ASSERT_OK(reader->Close());
 }
 
 TEST(ExecPlanExecution, ConsumingSinkNames) {

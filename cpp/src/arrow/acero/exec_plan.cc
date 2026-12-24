@@ -1019,7 +1019,8 @@ Result<AsyncGenerator<std::shared_ptr<RecordBatch>>> DeclarationToRecordBatchGen
   ARROW_ASSIGN_OR_RAISE(plan, ExecPlan::Make(options, exec_ctx));
   Declaration with_sink = Declaration::Sequence(
       {declaration,
-       {"sink", SinkNodeOptions(&converter->exec_batch_gen, &converter->schema)}});
+       {"sink", SinkNodeOptions(&converter->exec_batch_gen, &converter->schema,
+                                BackpressureOptions::DefaultBackpressure())}});
   ARROW_RETURN_NOT_OK(with_sink.AddToPlan(plan.get()));
   ARROW_RETURN_NOT_OK(plan->Validate());
   plan->StartProducing();
