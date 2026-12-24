@@ -246,6 +246,9 @@ bool CompareConnPropertyMap(Connection::ConnPropertyMap map1,
 /// Get error message from ODBC driver using SQLGetDiagRec
 std::string GetOdbcErrorMessage(SQLSMALLINT handle_type, SQLHANDLE handle);
 
+/// Get SQLSTATE from ODBC driver using SQLGetDiagRec
+std::string GetOdbcErrorState(SQLSMALLINT handle_type, SQLHANDLE handle);
+
 static constexpr std::string_view kErrorState01004 = "01004";
 static constexpr std::string_view kErrorState01S02 = "01S02";
 static constexpr std::string_view kErrorState01S07 = "01S07";
@@ -256,6 +259,7 @@ static constexpr std::string_view kErrorState24000 = "24000";
 static constexpr std::string_view kErrorState28000 = "28000";
 static constexpr std::string_view kErrorStateHY000 = "HY000";
 static constexpr std::string_view kErrorStateHY004 = "HY004";
+static constexpr std::string_view kErrorStateHY008 = "HY008";
 static constexpr std::string_view kErrorStateHY009 = "HY009";
 static constexpr std::string_view kErrorStateHY010 = "HY010";
 static constexpr std::string_view kErrorStateHY017 = "HY017";
@@ -274,6 +278,12 @@ static constexpr std::string_view kErrorStateS1004 = "S1004";
 static constexpr std::string_view kErrorStateS1010 = "S1010";
 static constexpr std::string_view kErrorStateS1090 = "S1090";
 static constexpr std::string_view kErrorStateS1C00 = "S1C00";
+// When SQLGetDiagRec finds no diagnostic record, it returns SQL_NO_DATA without
+// touching the caller's buffer, which GetOdbcErrorState() leaves zero-initialized: the
+// observed result is an empty string. Some Driver Managers instead report the generic
+// "no error" SQLSTATE in that case.
+static constexpr std::string_view kErrorStateEmpty = "";
+static constexpr std::string_view kErrorStateNoDiagnostic = "00000";
 
 /// Verify ODBC Error State
 void VerifyOdbcErrorState(SQLSMALLINT handle_type, SQLHANDLE handle,

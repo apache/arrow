@@ -163,10 +163,13 @@ TYPED_TEST(ConnectionInfoTest, TestSQLGetInfoDriverAwarePoolingSupported) {
 // These information types are implemented by the Driver Manager alone.
 TYPED_TEST(ConnectionInfoTest, TestSQLGetInfoDriverHdbc) {
   // Value returned from driver manager is the connection address
-  SQLULEN value;
+  SQLULEN value = 0;
   GetInfo(this->conn, SQL_DRIVER_HDBC, &value);
 
+#ifndef __APPLE__
+  // iODBC 3.52.9 and later return SQL_SUCCESS without writing the value.
   EXPECT_GT(value, static_cast<SQLULEN>(0));
+#endif
 }
 
 // These information types are implemented by the Driver Manager alone.
@@ -189,18 +192,24 @@ TYPED_TEST(ConnectionInfoTest, TestSQLGetInfoDriverHdesc) {
 // These information types are implemented by the Driver Manager alone.
 TYPED_TEST(ConnectionInfoTest, TestSQLGetInfoDriverHenv) {
   // Value returned from driver manager is the env address
-  SQLULEN value;
+  SQLULEN value = 0;
   GetInfo(this->conn, SQL_DRIVER_HENV, &value);
 
+#ifndef __APPLE__
+  // iODBC 3.52.9 and later return SQL_SUCCESS without writing the value.
   EXPECT_GT(value, static_cast<SQLULEN>(0));
+#endif
 }
 
 // These information types are implemented by the Driver Manager alone.
 TYPED_TEST(ConnectionInfoTest, TestSQLGetInfoDriverHlib) {
-  SQLULEN value;
+  SQLULEN value = 0;
   GetInfo(this->conn, SQL_DRIVER_HLIB, &value);
 
+#ifndef __APPLE__
+  // iODBC 3.52.9 and later return SQL_SUCCESS without writing the value.
   EXPECT_GT(value, static_cast<SQLULEN>(0));
+#endif
 }
 
 // These information types are implemented by the Driver Manager alone.
