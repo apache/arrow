@@ -1112,7 +1112,6 @@ list(APPEND _stub_files "@CMAKE_CURRENT_SOURCE_DIR@/pyarrow-stubs/lib.pyi")
 set(_merged "")
 foreach(_file IN LISTS _stub_files)
   file(READ "${_file}" _content)
-  string(REPLACE "\r\n" "\n" _content "${_content}")
   string(REGEX REPLACE
          "(^|\n)from pyarrow\\.(lib|__lib\\.[A-Za-z0-9_.]+) import (\\([^)]*\\)|[^\n]*)"
          "\\1" _content "${_content}")
@@ -1128,13 +1127,9 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/pyarrow-stubs/lib.pyi" DESTINATION ".
 
 if(PYARROW_REQUIRE_STUB_DOCSTRINGS)
   string(CONFIGURE [=[
-set(_stubs_dir "${CMAKE_INSTALL_PREFIX}/pyarrow")
-if(NOT EXISTS "${_stubs_dir}")
-  set(_stubs_dir "${CMAKE_INSTALL_PREFIX}")
-endif()
-get_filename_component(_stubs_dir_name "${_stubs_dir}" NAME)
+get_filename_component(_stubs_dir_name "${CMAKE_INSTALL_PREFIX}" NAME)
 if(NOT _stubs_dir_name STREQUAL "pyarrow")
-  message(FATAL_ERROR "The stubs must be in a pyarrow directory: ${_stubs_dir}")
+  message(FATAL_ERROR "The stubs must be in a pyarrow directory: ${CMAKE_INSTALL_PREFIX}")
 endif()
 
 # Assemble an importable pyarrow package from the .py sources and installed
@@ -1148,7 +1143,7 @@ file(COPY "@CMAKE_CURRENT_SOURCE_DIR@/pyarrow/"
      PATTERN "tests" EXCLUDE
      PATTERN "src" EXCLUDE
      PATTERN "includes" EXCLUDE)
-file(COPY "${_stubs_dir}/"
+file(COPY "${CMAKE_INSTALL_PREFIX}/"
      DESTINATION "${_import_root}/pyarrow"
      PATTERN "*.pyi" EXCLUDE
      PATTERN "include" EXCLUDE)
@@ -1156,7 +1151,7 @@ file(COPY "${_stubs_dir}/"
 execute_process(
   COMMAND "@Python3_EXECUTABLE@"
           "@CMAKE_CURRENT_SOURCE_DIR@/scripts/update_stub_docstrings.py"
-          "${_import_root}" "${_stubs_dir}"
+          "${_import_root}" "${CMAKE_INSTALL_PREFIX}"
   RESULT_VARIABLE _res)
 file(REMOVE_RECURSE "${_import_root}")
 if(NOT _res EQUAL 0)

@@ -31,8 +31,8 @@ Pass --generate-allowlist to print the entries for the current mismatches.
 """
 
 import argparse
+import contextlib
 import importlib
-import os
 import shutil
 import sys
 import tempfile
@@ -70,9 +70,8 @@ def main(argv):
             _import_pyarrow_from(runtime_dir)
             stubs_dir = runtime_dir / "pyarrow"
 
-        has_split_lib = (stubs_dir / "__lib").is_dir()
         extra_allowlist_entries = []
-        if has_split_lib:
+        if (stubs_dir / "__lib").is_dir():
             # In the source tree, pyarrow.lib stubs are split into the
             # stub-only pyarrow.__lib package, one module per .pxi file.
             # Alias those modules to pyarrow.lib so stubtest can import them.
@@ -105,14 +104,9 @@ def main(argv):
             # method from Python 3.12 on (PEP 688), while the stubs declare it
             # for every version, like typeshed does. Unused entries fail
             # stubtest, so this can't be in the allowlist file.
-            if has_split_lib:
-                extra_allowlist_entries.append(
-                    r"pyarrow\.__lib\.[a-z]+\.[A-Za-z0-9_]+\.__buffer__"
-                )
-            else:
-                extra_allowlist_entries.append(
-                    r"pyarrow\.lib\.[A-Za-z0-9_]+\.__buffer__"
-                )
+            extra_allowlist_entries.append(
+                r"pyarrow\.(lib|__lib\.[a-z]+)\.[A-Za-z0-9_]+\.__buffer__"
+            )
         # Modules that aren't always built or importable: pyarrow is usually
         # built without CUDA, the wheels are built without Gandiva, and
         # pyarrow.cffi needs cffi, which the wheel builds don't install. Skip
@@ -138,29 +132,23 @@ def main(argv):
                 if if_present:
                     extra_allowlist_entries.append(if_present)
 
-        allowlists = ["--allowlist", str(ALLOWLIST)]
-        if extra_allowlist_entries:
-            extra_allowlist = tmpdir / "allowlist.txt"
-            extra_allowlist.write_text(
-                "\n".join(extra_allowlist_entries) + "\n", encoding="utf-8"
-            )
-            allowlists += ["--allowlist", str(extra_allowlist)]
+        extra_allowlist = tmpdir / "allowlist.txt"
+        extra_allowlist.write_text(
+            "\n".join(extra_allowlist_entries) + "\n", encoding="utf-8"
+        )
 
         options = stubtest.parse_options([
             "pyarrow",
             "--ignore-missing-stub",
             # Every Cython extension type is a disjoint base (PEP 800).
             "--ignore-disjoint-bases",
-            *allowlists,
+            "--allowlist", str(ALLOWLIST),
+            "--allowlist", str(extra_allowlist),
             "--mypy-config-file", str(PYTHON_DIR / "pyproject.toml"),
             *stubtest_args,
         ])
-        cwd = os.getcwd()
-        os.chdir(mypy_dir)
-        try:
+        with contextlib.chdir(mypy_dir):
             return stubtest.test_stubs(options)
-        finally:
-            os.chdir(cwd)
 
 
 if __name__ == "__main__":
