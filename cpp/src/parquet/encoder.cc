@@ -1570,8 +1570,17 @@ class DeltaByteArrayEncoder : public EncoderImpl, virtual public TypedEncoder<DT
     }
   }
 
-  template <typename ValueAt>
-  void PutArrayValues(const ::arrow::Array& array, ValueAt&& value_at) {
+  template <typename ArrayType>
+  void PutBinaryArray(const ArrayType& array) {
+    const auto value_at = [&](int64_t i) {
+      const auto view = array.GetView(i);
+      if (ARROW_PREDICT_FALSE(view.size() >= kMaxByteArraySize)) {
+        throw ParquetStatusException(Status::Invalid(
+            "Parquet cannot store strings with size 2GB or more, got: ", view.size()));
+      }
+      return view;
+    };
+
     const int64_t null_count = array.null_count();
     const int64_t num_valid = array.length() - null_count;
     if (null_count == 0) {
@@ -1616,18 +1625,6 @@ class DeltaByteArrayEncoder : public EncoderImpl, virtual public TypedEncoder<DT
                  run.position += take;
                  run.length -= take;
                });
-  }
-
-  template <typename ArrayType>
-  void PutBinaryArray(const ArrayType& array) {
-    PutArrayValues(array, [&](int64_t i) {
-      const auto view = array.GetView(i);
-      if (ARROW_PREDICT_FALSE(view.size() >= kMaxByteArraySize)) {
-        throw ParquetStatusException(Status::Invalid(
-            "Parquet cannot store strings with size 2GB or more, got: ", view.size()));
-      }
-      return view;
-    });
   }
 
   ::arrow::BufferBuilder sink_;
