@@ -181,11 +181,14 @@ class PyValue {
   }
 
   // Used for post-conversion numpy NaT sentinel checking
+  static bool IsNaT(const Date32Type*, int64_t value) {
+    return internal::npy_traits<NPY_DATETIME>::isnull(value);
+  }
+
   static bool IsNaT(const TimestampType*, int64_t value) {
     return internal::npy_traits<NPY_DATETIME>::isnull(value);
   }
 
-  // Used for post-conversion numpy NaT sentinel checking
   static bool IsNaT(const DurationType*, int64_t value) {
     return internal::npy_traits<NPY_TIMEDELTA>::isnull(value);
   }
@@ -292,7 +295,20 @@ class PyValue {
     return value;
   }
 
-  static Result<int32_t> Convert(const Date32Type*, const O&, I obj) {
+  static Result<int64_t> Convert(const Date32Type* type, const O&, I obj) {
+    if (has_numpy() && PyArray_IsScalar(obj, Datetime)) {
+      auto scalar = reinterpret_cast<PyDatetimeScalarObject*>(obj);
+      if (scalar->obmeta.base != NPY_FR_D || scalar->obmeta.num != 1) {
+        return Status::NotImplemented("Expected np.datetime64[D]");
+      }
+      const auto value = scalar->obval;
+      // Preserve the int64 NaT sentinel until the null check in Append.
+      if (!IsNaT(type, value) && (value < std::numeric_limits<int32_t>::min() ||
+                                  value > std::numeric_limits<int32_t>::max())) {
+        return Status::Invalid("Integer too large for date32");
+      }
+      return value;
+    }
     int32_t value;
     if (PyDate_Check(obj)) {
       auto pydate = reinterpret_cast<PyDateTime_Date*>(obj);
@@ -681,7 +697,7 @@ class PyPrimitiveConverter<T, enable_if_null<T>>
 template <typename T>
 class PyPrimitiveConverter<
     T, enable_if_t<is_boolean_type<T>::value || is_number_type<T>::value ||
-                   is_decimal_type<T>::value || is_date_type<T>::value ||
+                   is_decimal_type<T>::value || std::is_same<T, Date64Type>::value ||
                    is_time_type<T>::value || is_interval_type<T>::value>>
     : public PrimitiveConverter<T, PyConverter> {
  public:
@@ -706,7 +722,8 @@ class PyPrimitiveConverter<
 
 template <typename T>
 class PyPrimitiveConverter<
-    T, enable_if_t<is_timestamp_type<T>::value || is_duration_type<T>::value>>
+    T, enable_if_t<is_timestamp_type<T>::value || is_duration_type<T>::value ||
+                   std::is_same<T, Date32Type>::value>>
     : public PrimitiveConverter<T, PyConverter> {
  public:
   Status Append(PyObject* value) override {
@@ -725,7 +742,8 @@ class PyPrimitiveConverter<
           PyValue::IsNaT(this->primitive_type_, converted)) {
         this->primitive_builder_->UnsafeAppendNull();
       } else {
-        this->primitive_builder_->UnsafeAppend(converted);
+        this->primitive_builder_->UnsafeAppend(
+            static_cast<typename T::c_type>(converted));
       }
     }
     return Status::OK();
