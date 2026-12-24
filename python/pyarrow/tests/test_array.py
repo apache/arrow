@@ -4388,6 +4388,23 @@ def test_run_end_encoded_to_pandas():
         ree_array.to_pandas(zero_copy_only=True)
 
 
+@pytest.mark.pandas
+def test_run_end_encoded_timestamp_to_pandas():
+    # GH-55838
+    import pandas.testing as tm
+
+    ts = pa.array([0, 0, 3600, None], pa.timestamp("s", tz="Europe/Brussels"))
+    ree_array = pc.run_end_encode(ts)
+    expected = ts.to_pandas()
+
+    tm.assert_series_equal(ree_array.to_pandas(), expected)
+    tm.assert_series_equal(pa.chunked_array([ree_array]).to_pandas(), expected)
+
+    result = ree_array.to_pandas(timestamp_as_object=True)
+    assert result.dtype == object
+    assert result.tolist() == ts.to_pandas(timestamp_as_object=True).tolist()
+
+
 @pytest.mark.parametrize(('list_array_type', 'list_type_factory'),
                          [(pa.ListViewArray, pa.list_view),
                           (pa.LargeListViewArray, pa.large_list_view)])
