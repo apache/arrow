@@ -17,6 +17,7 @@
 
 #include "arrow/json/parser.h"
 
+#include <algorithm>
 #include <limits>
 #include <memory>
 #include <string_view>
@@ -776,8 +777,10 @@ class ParseImpl : public BlockParser {
     }
 
     auto parse = [&](const auto& input) -> Status {
+      // The chunker supplies complete records, any of which can span the entire block.
+      const size_t batch_size = std::min(input.size(), parser_.max_capacity());
       ARROW_ASSIGN_OR_RAISE(auto stream, arrow::internal::ResolveSimdjsonResult(
-                                             parser_.iterate_many(input),
+                                             parser_.iterate_many(input, batch_size),
                                              "Failed to create JSON document stream"));
 
       for (auto document_result : stream) {

@@ -26,6 +26,7 @@
 #include "arrow/io/slow.h"
 #include "arrow/json/options.h"
 #include "arrow/json/reader.h"
+#include "arrow/scalar.h"
 #include "arrow/json/test_common.h"
 #include "arrow/table.h"
 #include "arrow/testing/async_test_util.h"
@@ -123,6 +124,45 @@ TEST_P(ReaderTest, Basics) {
                                 "[\"thing\", null, \"\xe5\xbf\x8d\", null]"),
               });
   AssertTablesEqual(*expected_table, *table_);
+}
+
+TEST_P(ReaderTest, LargeRecord) {
+  read_options_.block_size = 4 << 20;
+  const std::string value(2 << 20, 'x');
+  const std::string input =
+      "{\"text\":\"before\"}\n{\"text\":\"" + value + "\"}\n{\"text\":\"after\"}\n";
+
+  SetUpReader(input);
+  ASSERT_OK_AND_ASSIGN(table_, reader_->Read());
+  ASSERT_OK(table_->ValidateFull());
+
+  auto expected =
+      Table::Make(schema({field("text", utf8())}),
+                  {ArrayFromJSON(utf8(), "[\"before\",\"" + value + "\",\"after\"]")});
+  AssertTablesEqual(*expected, *table_);
+}
+
+TEST_P(ReaderTest, LargeRecordsWithNewlinesInValues) {
+  parse_options_.newlines_in_values = true;
+  read_options_.block_size = 8 << 20;
+  constexpr int64_t num_records = 20;
+  const std::string value(2 << 20, 'x');
+  const std::string record = "{\n  \"text\": \"" + value + "\"\n}\n";
+  std::string input;
+  for (int64_t i = 0; i < num_records; ++i) {
+    input += record;
+  }
+
+  SetUpReader(input);
+  ASSERT_OK_AND_ASSIGN(table_, reader_->Read());
+  ASSERT_OK(table_->ValidateFull());
+  ASSERT_EQ(table_->num_rows(), num_records);
+  ASSERT_EQ(table_->num_columns(), 1);
+  const StringScalar expected(value);
+  for (int64_t i = 0; i < num_records; ++i) {
+    ASSERT_OK_AND_ASSIGN(auto actual, table_->column(0)->GetScalar(i));
+    ASSERT_TRUE(actual->Equals(expected)) << "Row " << i;
+  }
 }
 
 TEST_P(ReaderTest, Nested) {
