@@ -19,6 +19,7 @@
 # distutils: language = c++
 
 from collections.abc import Sequence
+from operator import index as integer_index
 from textwrap import indent
 import warnings
 
@@ -1813,19 +1814,60 @@ cdef class ParquetReader(_Weakrefable):
             yield pyarrow_wrap_batch(record_batch)
 
     def read_row_group(self, int i, column_indices=None,
-                       bint use_threads=True):
+                       bint use_threads=True, *, row_offset=0, row_count=None):
         """
         Parameters
         ----------
         i : int
         column_indices : list[int], optional
         use_threads : bool, default True
+        row_offset : int, default 0
+        row_count : int, optional
 
         Returns
         -------
         table : pyarrow.Table
         """
-        return self.read_row_groups([i], column_indices, use_threads)
+        cdef:
+            int64_t num_rows
+            RowSelection.Range rows
+            vector[RowSelection.Range] ranges
+            vector[int] groups
+            vector[int] columns
+            unique_ptr[CRecordBatchReader] batches
+            shared_ptr[CTable] table
+
+        row_offset = integer_index(row_offset)
+        if row_offset == 0 and row_count is None:
+            return self.read_row_groups([i], column_indices, use_threads)
+
+        num_rows = self.metadata.row_group(i).num_rows
+        if row_offset < 0 or row_offset > num_rows:
+            raise ValueError("row_offset is outside the row group")
+        rows.start = row_offset
+        rows.end = num_rows
+        if row_count is not None:
+            row_count = integer_index(row_count)
+            if row_count < 0 or row_count > num_rows - rows.start:
+                raise ValueError("row_count is outside the row group")
+            rows.end = rows.start + row_count
+
+        groups.push_back(i)
+        ranges.push_back(rows)
+        if column_indices is None:
+            column_indices = range(self.metadata.num_columns)
+        for column in column_indices:
+            columns.push_back(column)
+        self.set_use_threads(use_threads)
+        with nogil:
+            batches = GetResultValue(
+                self.reader.get().GetRecordBatchReaderBuilder()
+                .WithRowGroups(groups)
+                .WithProjection(columns)
+                .WithRowSelection(RowSelection.FromConsecutiveRanges(ranges, num_rows))
+                .Build())
+            table = GetResultValue(batches.get().ToTable())
+        return pyarrow_wrap_table(table)
 
     def read_row_groups(self, row_groups not None, column_indices=None,
                         bint use_threads=True):

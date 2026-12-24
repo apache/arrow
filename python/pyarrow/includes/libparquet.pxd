@@ -541,7 +541,22 @@ cdef extern from "parquet/api/writer.h" namespace "parquet" nogil:
             shared_ptr[ArrowWriterProperties] build()
         c_bool support_deprecated_int96_timestamps()
 
+cdef extern from "parquet/row_selection.h" namespace "parquet" nogil:
+    cdef cppclass RowSelection:
+        cppclass Range:
+            int64_t start
+            int64_t end
+
+        @staticmethod
+        RowSelection FromConsecutiveRanges(const vector[Range]&, int64_t) except +
+
 cdef extern from "parquet/arrow/reader.h" namespace "parquet::arrow" nogil:
+    cdef cppclass RecordBatchReaderBuilder:
+        RecordBatchReaderBuilder& WithRowGroups(vector[int])
+        RecordBatchReaderBuilder& WithProjection(vector[int])
+        RecordBatchReaderBuilder& WithRowSelection(RowSelection)
+        CResult[unique_ptr[CRecordBatchReader]] Build() except +
+
     cdef cppclass FileReader:
         FileReader(CMemoryPool* pool, unique_ptr[ParquetFileReader] reader)
 
@@ -551,6 +566,7 @@ cdef extern from "parquet/arrow/reader.h" namespace "parquet::arrow" nogil:
         CStatus ReadSchemaField(int i, shared_ptr[CChunkedArray]* out)
 
         int num_row_groups()
+        RecordBatchReaderBuilder GetRecordBatchReaderBuilder()
         CResult[shared_ptr[CTable]] ReadRowGroup(int i)
         CResult[shared_ptr[CTable]] ReadRowGroup(int i,
                                                  const vector[int]& column_indices)
