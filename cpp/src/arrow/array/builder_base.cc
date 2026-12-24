@@ -17,6 +17,7 @@
 
 #include "arrow/array/builder_base.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <type_traits>
 #include <vector>
@@ -69,8 +70,13 @@ Status ArrayBuilder::TrimBuffer(const int64_t bytes_filled, ResizableBuffer* buf
 
 Status ArrayBuilder::Resize(int64_t capacity) {
   RETURN_NOT_OK(CheckCapacity(capacity));
+  // capacity_ must not exceed what any buffer holds, or the next unchecked append
+  // writes past its end. Subclasses resize their own buffers before calling this,
+  // so lower capacity_ before resizing the bitmap, and raise it only afterwards.
+  capacity_ = std::min(capacity_, capacity);
+  RETURN_NOT_OK(null_bitmap_builder_.Resize(capacity));
   capacity_ = capacity;
-  return null_bitmap_builder_.Resize(capacity);
+  return Status::OK();
 }
 
 namespace {

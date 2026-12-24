@@ -414,6 +414,14 @@ class BaseListViewBuilder : public VarLengthListLikeBuilder<TYPE> {
   ~BaseListViewBuilder() override = default;
 
   Status Resize(int64_t capacity) override {
+    // capacity() must not exceed what any buffer holds: when growing, grow the
+    // sizes before the base class publishes the new capacity, and when
+    // shrinking, shrink them after. A capacity above maximum_elements() goes
+    // straight to the base class, which rejects it before allocating.
+    if (capacity > this->capacity_ && capacity <= this->maximum_elements()) {
+      ARROW_RETURN_NOT_OK(sizes_builder_.Resize(capacity));
+      return BASE::Resize(capacity);
+    }
     ARROW_RETURN_NOT_OK(BASE::Resize(capacity));
     return sizes_builder_.Resize(capacity);
   }
@@ -481,7 +489,7 @@ class BaseListViewBuilder : public VarLengthListLikeBuilder<TYPE> {
   }
 
  private:
-  TypedBufferBuilder<offset_type> sizes_builder_;
+  TypedBufferBuilder<offset_type> sizes_builder_{this->pool_, this->alignment_};
 };
 
 class ARROW_EXPORT ListViewBuilder final : public BaseListViewBuilder<ListViewType> {
