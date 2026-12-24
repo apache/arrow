@@ -43,21 +43,23 @@ std::unique_ptr<Accessor> FlightSqlResultSetColumn::CreateAccessor(
     CDataType target_type) {
   cached_casted_array_ = CastArray(original_array_, target_type);
 
-  return odbc::CreateAccessor(cached_casted_array_.get(), target_type);
+  return odbc::CreateAccessor(cached_casted_array_.get(), target_type, metadata_settings);
 }
 
 Accessor* FlightSqlResultSetColumn::GetAccessorForTargetType(CDataType target_type) {
   // Cast the original array to a type matching the target_type.
   if (target_type == CDataType_DEFAULT) {
-    target_type = util::ConvertArrowTypeToC(original_array_->type_id(), use_wide_char);
+    target_type = util::ConvertArrowTypeToC(original_array_->type_id(),
+                                            metadata_settings->use_wide_char);
   }
 
   cached_accessor_ = CreateAccessor(target_type);
   return cached_accessor_.get();
 }
 
-FlightSqlResultSetColumn::FlightSqlResultSetColumn(bool use_wide_char)
-    : use_wide_char(use_wide_char), is_bound(false) {}
+FlightSqlResultSetColumn::FlightSqlResultSetColumn(
+    const MetadataSettings* metadata_settings)
+    : metadata_settings(metadata_settings), is_bound(false) {}
 
 void FlightSqlResultSetColumn::SetBinding(const ColumnBinding& new_binding,
                                           Type::type arrow_type) {
@@ -65,7 +67,8 @@ void FlightSqlResultSetColumn::SetBinding(const ColumnBinding& new_binding,
   is_bound = true;
 
   if (binding.target_type == CDataType_DEFAULT) {
-    binding.target_type = util::ConvertArrowTypeToC(arrow_type, use_wide_char);
+    binding.target_type =
+        util::ConvertArrowTypeToC(arrow_type, metadata_settings->use_wide_char);
   }
 
   // Overwrite the binding if the caller is using SQL_C_NUMERIC and has used zero

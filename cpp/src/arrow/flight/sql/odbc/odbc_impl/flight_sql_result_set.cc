@@ -57,7 +57,7 @@ FlightSqlResultSet::FlightSqlResultSet(
   }
 
   for (size_t i = 0; i < columns_.size(); ++i) {
-    columns_[i] = FlightSqlResultSetColumn(metadata_settings.use_wide_char);
+    columns_[i] = FlightSqlResultSetColumn(&metadata_settings);
   }
 }
 
