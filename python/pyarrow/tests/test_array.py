@@ -1096,6 +1096,91 @@ def test_dictionary_to_numpy():
 
 
 @pytest.mark.numpy
+def test_dictionary_to_numpy_without_decoding():
+    # GH-50842: a dictionary whose decoded form would overflow the 32-bit
+    # offsets of its value type (16385 * 2**17 > INT32_MAX bytes here) is
+    # converted to objects without decoding
+    value = "a" * 2**17
+    arr = pa.DictionaryArray.from_arrays(
+        np.zeros(16385, dtype=np.int16), pa.array([value]))
+    result = np.asarray(arr)
+    assert len(result) == len(arr)
+    assert result[0] == value
+    assert result[-1] == value
+
+    # With a null index (row 2) and a null dictionary value (row 1)
+    indices = np.zeros(16387, dtype=np.int16)
+    indices[1] = 1
+    arr = pa.DictionaryArray.from_arrays(
+        pa.array(indices, mask=np.arange(16387) == 2), pa.array([value, None]))
+    result = arr.to_numpy(zero_copy_only=False)
+    assert result[0] == value
+    assert result[1] is None
+    assert result[2] is None
+    assert result[-1] == value
+
+    # Binary values
+    arr = pa.DictionaryArray.from_arrays(
+        np.zeros(16385, dtype=np.int16), pa.array([value.encode()]))
+    result = np.asarray(arr)
+    assert result[0] == value.encode()
+    assert result[-1] == value.encode()
+
+
+@pytest.mark.numpy
+@pytest.mark.parametrize('value_type', [
+    pa.string(), pa.binary(), pa.large_string(), pa.large_binary()])
+def test_dictionary_to_numpy_shared_objects(value_type):
+    dictionary = pa.array(['x', 'ab', None, 'cde', 'fghi'], value_type).slice(1)
+    indices = pa.array([3, 0, None, 1, 0, 2, 0], pa.int8())
+    arr = pa.DictionaryArray.from_arrays(indices, dictionary).slice(1)
+    result = arr.to_numpy(zero_copy_only=False)
+    expected = arr.dictionary_decode().to_numpy(zero_copy_only=False)
+    assert result.tolist() == expected.tolist()
+    # Rows with the same index refer to one object
+    assert result[0] is result[3]
+    assert result[0] is result[5]
+
+
+@pytest.mark.numpy
+def test_dictionary_to_numpy_negative_index():
+    # int8 -1 read as uint8 would be the valid index 255
+    arr = pa.DictionaryArray.from_arrays(
+        pa.array([0, -1], pa.int8()), pa.array([str(i) for i in range(300)]),
+        safe=False)
+    with pytest.raises(IndexError):
+        arr.to_numpy(zero_copy_only=False)
+
+
+@pytest.mark.numpy
+def test_extension_dictionary_to_numpy():
+    # An integer dictionary is decoded also where it is an extension type's
+    # storage
+    storage = pa.DictionaryArray.from_arrays(
+        pa.array([0, 1, None, 0], pa.int8()), pa.array([10, 20]))
+    arr = pa.ExtensionArray.from_storage(
+        pa.opaque(storage.type, 'type', 'vendor'), storage)
+    result = arr.to_numpy(zero_copy_only=False)
+    np.testing.assert_array_equal(result, [10, 20, np.nan, 10])
+
+    # and where its values are of an extension type
+    values = pa.ExtensionArray.from_storage(
+        pa.opaque(pa.int64(), 'type', 'vendor'), pa.array([10, 20]))
+    arr = pa.DictionaryArray.from_arrays(storage.indices, values)
+    result = arr.to_numpy(zero_copy_only=False)
+    assert result.dtype == np.float64
+    np.testing.assert_array_equal(result, [10, 20, np.nan, 10])
+
+
+@pytest.mark.numpy
+def test_dictionary_to_numpy_unused_invalid_entry():
+    # Only the dictionary entries that are referenced are converted
+    dictionary = pa.array([b'ok', b'\xff']).view(pa.string())
+    arr = pa.DictionaryArray.from_arrays(pa.array([0, 0], pa.int8()), dictionary)
+    assert arr.to_numpy(zero_copy_only=False).tolist() == ['ok', 'ok']
+
+
+@pytest.mark.numpy
 def test_dictionary_from_boxed_arrays():
     indices = np.repeat([0, 1, 2], 2)
     dictionary = np.array(['foo', 'bar', 'baz'], dtype=object)
