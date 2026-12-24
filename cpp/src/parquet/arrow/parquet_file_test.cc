@@ -19,7 +19,7 @@
 
 #include "arrow/testing/gtest_util.h"
 #include "arrow/type.h"
-#include "parquet/arrow/file_extension.h"
+#include "parquet/arrow/parquet_file.h"
 
 using arrow::binary;
 using arrow::binary_view;

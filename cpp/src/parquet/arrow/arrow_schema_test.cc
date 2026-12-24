@@ -22,7 +22,7 @@
 #include "gmock/gmock-matchers.h"
 #include "gtest/gtest.h"
 
-#include "parquet/arrow/file_extension.h"
+#include "parquet/arrow/parquet_file.h"
 #include "parquet/arrow/reader.h"
 #include "parquet/arrow/reader_internal.h"
 #include "parquet/arrow/schema.h"

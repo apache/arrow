@@ -48,7 +48,7 @@
 #include "arrow/util/tracing_internal.h"
 #include "arrow/util/type_traits.h"
 
-#include "parquet/arrow/file_extension.h"
+#include "parquet/arrow/parquet_file.h"
 #include "parquet/arrow/reader_internal.h"
 #include "parquet/column_reader.h"
 #include "parquet/exception.h"

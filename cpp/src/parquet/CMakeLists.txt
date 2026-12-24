@@ -133,9 +133,9 @@ endif()
 # Library config
 
 set(PARQUET_SRCS
-    arrow/file_extension.cc
     arrow/fuzz_encoding_internal.cc
     arrow/fuzz_internal.cc
+    arrow/parquet_file.cc
     arrow/path_internal.cc
     arrow/reader.cc
     arrow/reader_internal.cc
@@ -434,7 +434,7 @@ add_parquet_test(arrow-metadata-test
                  SOURCES
                  arrow/arrow_metadata_test.cc
                  arrow/arrow_schema_test.cc
-                 arrow/file_extension_test.cc)
+                 arrow/parquet_file_test.cc)
 
 if(PARQUET_REQUIRE_ENCRYPTION)
   add_parquet_test(encryption-test

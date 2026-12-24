@@ -15,8 +15,9 @@
 // specific language governing permissions and limitations
 // under the License.
 
-#include "parquet/arrow/file_extension.h"
+#include "parquet/arrow/parquet_file.h"
 
+#include <string_view>
 #include <utility>
 
 #include "arrow/extension_type.h"
@@ -39,18 +40,25 @@ namespace parquet::arrow {
 
 namespace {
 
+constexpr std::string_view kUri = "uri";
+constexpr std::string_view kOffset = "offset";
+constexpr std::string_view kSize = "size";
+constexpr std::string_view kContentType = "content_type";
+constexpr std::string_view kChecksum = "checksum";
+constexpr std::string_view kInline = "inline";
+
 bool IsSupportedField(const std::shared_ptr<Field>& field) {
   if (!field->nullable()) {
     return false;
   }
-  if (field->name() == "uri" || field->name() == "content_type" ||
-      field->name() == "checksum") {
+  if (field->name() == kUri || field->name() == kContentType ||
+      field->name() == kChecksum) {
     return ::arrow::is_string_or_string_view(field->type()->id());
   }
-  if (field->name() == "offset" || field->name() == "size") {
+  if (field->name() == kOffset || field->name() == kSize) {
     return field->type()->id() == ::arrow::Type::INT64;
   }
-  if (field->name() == "inline") {
+  if (field->name() == kInline) {
     return ::arrow::is_binary_or_binary_view(field->type()->id());
   }
   return false;
@@ -61,17 +69,17 @@ bool IsSupportedField(const std::shared_ptr<Field>& field) {
 FileExtensionType::FileExtensionType(const std::shared_ptr<DataType>& storage_type)
     : ExtensionType(storage_type) {
   for (const auto& field : storage_type->fields()) {
-    if (field->name() == "uri") {
+    if (field->name() == kUri) {
       uri_ = field;
-    } else if (field->name() == "offset") {
+    } else if (field->name() == kOffset) {
       offset_ = field;
-    } else if (field->name() == "size") {
+    } else if (field->name() == kSize) {
       size_ = field;
-    } else if (field->name() == "content_type") {
+    } else if (field->name() == kContentType) {
       content_type_ = field;
-    } else if (field->name() == "checksum") {
+    } else if (field->name() == kChecksum) {
       checksum_ = field;
-    } else if (field->name() == "inline") {
+    } else if (field->name() == kInline) {
       inline_bytes_ = field;
     }
   }

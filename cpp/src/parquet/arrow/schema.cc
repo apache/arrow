@@ -37,7 +37,7 @@
 #include "arrow/util/string.h"
 #include "arrow/util/value_parsing.h"
 
-#include "parquet/arrow/file_extension.h"
+#include "parquet/arrow/parquet_file.h"
 #include "parquet/arrow/schema_internal.h"
 #include "parquet/exception.h"
 #include "parquet/geospatial/util_json_internal.h"
