@@ -17,6 +17,7 @@
 
 #include "arrow/dataset/file_parquet.h"
 
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -31,12 +32,14 @@
 #include "arrow/dataset/parquet_encryption_config.h"
 #include "arrow/dataset/scanner.h"
 #include "arrow/dataset/test_util_internal.h"
+#include "arrow/filesystem/localfs.h"
 #include "arrow/io/interfaces.h"
 #include "arrow/io/memory.h"
 #include "arrow/io/test_common.h"
 #include "arrow/io/util_internal.h"
 #include "arrow/memory_pool.h"
 #include "arrow/record_batch.h"
+#include "arrow/scalar.h"
 #include "arrow/table.h"
 #include "arrow/testing/builder.h"
 #include "arrow/testing/executor_util.h"
@@ -1141,6 +1144,40 @@ TEST_P(TestParquetFileFormatScan, ProjectWithNonNamedFieldRefs) {
 INSTANTIATE_TEST_SUITE_P(TestScan, TestParquetFileFormatScan,
                          ::testing::ValuesIn(TestFormatParams::Values()),
                          TestFormatParams::ToTestNameString);
+
+// GH-56250
+TEST(TestParquetStatistics, LegacyDecimalFilter) {
+  const char* data_dir = std::getenv("PARQUET_TEST_DATA");
+  ASSERT_NE(data_dir, nullptr);
+
+  auto filesystem = std::make_shared<fs::LocalFileSystem>();
+  auto format = std::make_shared<ParquetFileFormat>();
+  FileSource source(std::string(data_dir) + "/fixed_length_decimal_legacy.parquet",
+                    filesystem);
+
+  ASSERT_OK_AND_ASSIGN(auto schema, format->Inspect(source));
+  ASSERT_OK_AND_ASSIGN(auto fragment,
+                       format->MakeFragment(source, compute::literal(true), schema));
+
+  ASSERT_OK_AND_ASSIGN(auto dataset,
+                       FileSystemDataset::Make(schema, compute::literal(true), format,
+                                               filesystem, {fragment}));
+
+  ASSERT_OK_AND_ASSIGN(auto builder, dataset->NewScan());
+  auto value = std::make_shared<Decimal128Scalar>(Decimal128(100), decimal128(13, 2));
+
+  ASSERT_OK(builder->Filter(
+      compute::equal(compute::field_ref("value"), compute::literal(value))));
+
+  ASSERT_OK_AND_ASSIGN(auto scanner, builder->Finish());
+  ASSERT_OK_AND_ASSIGN(auto table, scanner->ToTable());
+
+  ASSERT_OK(table->ValidateFull());
+  ASSERT_EQ(1, table->num_rows());
+
+  ASSERT_OK_AND_ASSIGN(auto actual, table->column(0)->GetScalar(0));
+  EXPECT_TRUE(actual->Equals(*value));
+}
 
 TEST(TestParquetStatistics, NullMax) {
   auto field = ::arrow::field("x", float32());
