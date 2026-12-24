@@ -970,6 +970,26 @@ TEST(DeleteFile, Basics) {
   ASSERT_RAISES(IOError, DeleteFile(fn));
 }
 
+TEST(GetFileIdentity, Basics) {
+  ASSERT_OK_AND_ASSIGN(auto temp_dir, TemporaryDir::Make("fileidentitytest-"));
+  ASSERT_OK_AND_ASSIGN(auto file, temp_dir->path().Join("file"));
+  ASSERT_OK_AND_ASSIGN(auto same_file, temp_dir->path().Join("./file"));
+  ASSERT_OK_AND_ASSIGN(auto other_file, temp_dir->path().Join("other"));
+  ASSERT_OK_AND_ASSIGN(auto same_dir, temp_dir->path().Join("."));
+
+  ASSERT_EQ(GetFileIdentity(file), std::nullopt);
+  TouchFile(file);
+  TouchFile(other_file);
+
+  ASSERT_NE(GetFileIdentity(file), std::nullopt);
+  ASSERT_EQ(GetFileIdentity(file), GetFileIdentity(same_file));
+  ASSERT_NE(GetFileIdentity(file), GetFileIdentity(other_file));
+
+  ASSERT_NE(GetFileIdentity(temp_dir->path()), std::nullopt);
+  ASSERT_EQ(GetFileIdentity(temp_dir->path()), GetFileIdentity(same_dir));
+  ASSERT_NE(GetFileIdentity(temp_dir->path()), GetFileIdentity(file));
+}
+
 #ifndef __APPLE__
 TEST(FileUtils, LongPaths) {
   // ARROW-8477: check using long file paths under Windows (> 260 characters).
