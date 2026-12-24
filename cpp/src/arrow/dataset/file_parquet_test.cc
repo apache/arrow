@@ -31,6 +31,9 @@
 #include "arrow/dataset/parquet_encryption_config.h"
 #include "arrow/dataset/scanner.h"
 #include "arrow/dataset/test_util_internal.h"
+#include "arrow/extension/json.h"
+#include "arrow/extension/uuid.h"
+#include "arrow/extension_type.h"
 #include "arrow/io/interfaces.h"
 #include "arrow/io/memory.h"
 #include "arrow/io/test_common.h"
@@ -975,6 +978,59 @@ TEST_P(TestParquetFileFormatScan, PredicatePushdownColumnReadAsAnotherType) {
   // say nothing about the integers they are read as
   expect_row_groups(ArrayFromJSON(utf8(), R"(["10", "5", "9", "100", null])"), int64(),
                     equal(x, literal<int64_t>(5)), {0});
+}
+
+TEST_P(TestParquetFileFormatScan, PredicatePushdownExtensionColumn) {
+  // GH-56359: extension types have no comparison kernels, so the min and max of such a
+  // column cannot be used. This must not make the scan fail.
+  auto check = [&](const std::shared_ptr<DataType>& type, const std::string& a,
+                   const std::string& b) {
+    ARROW_SCOPED_TRACE("type = ", type->ToString());
+    const auto& storage_type = checked_cast<const ExtensionType&>(*type).storage_type();
+    auto file_schema = schema({field("ext", type), field("i", int32())});
+    auto make_batch = [&](const std::string& ext_json, const std::string& i_json) {
+      auto ext = ExtensionType::WrapArray(type, ArrayFromJSON(storage_type, ext_json));
+      auto i = ArrayFromJSON(int32(), i_json);
+      return RecordBatch::Make(file_schema, i->length(), {ext, i});
+    };
+    // min < max, only nulls, and min == max with a null
+    ASSERT_OK_AND_ASSIGN(auto reader, RecordBatchReader::Make(
+                                          {make_batch("[" + a + ", " + b + "]", "[1, 2]"),
+                                           make_batch("[null, null]", "[3, 4]"),
+                                           make_batch("[" + a + ", null]", "[5, 6]")},
+                                          file_schema));
+    ASSERT_OK_AND_ASSIGN(
+        auto buffer,
+        ParquetFormatHelper::Write(
+            reader.get(), ArrowWriterProperties::Builder().store_schema()->build()));
+    SetSchema(file_schema->fields());
+    ASSERT_OK_AND_ASSIGN(auto fragment, format_->MakeFragment(FileSource(buffer)));
+    ASSERT_OK_AND_ASSIGN(auto physical_schema, fragment->ReadPhysicalSchema());
+    AssertTypeEqual(type, physical_schema->field(0)->type());
+
+    auto ext = field_ref("ext");
+    auto i = field_ref("i");
+    ExpectRowGroupsRead(fragment, is_null(ext), {0, 1, 2});
+    // Row groups with only nulls are still skipped
+    ExpectRowGroupsRead(fragment, is_valid(ext), {0, 2});
+    // The statistics of the other columns are still used
+    ExpectRowGroupsRead(fragment, greater(i, literal(4)), {2});
+    ExpectRowGroupsRead(fragment, and_(is_valid(ext), less(i, literal(5))), {0});
+
+    auto count_rows = [&](compute::Expression filter) -> Result<int64_t> {
+      ScannerBuilder builder(file_schema, fragment, std::make_shared<ScanOptions>());
+      RETURN_NOT_OK(builder.Filter(std::move(filter)));
+      ARROW_ASSIGN_OR_RAISE(auto scanner, builder.Finish());
+      ARROW_ASSIGN_OR_RAISE(auto table, scanner->ToTable());
+      return table->num_rows();
+    };
+    ASSERT_OK_AND_EQ(3, count_rows(is_null(ext)));
+    ASSERT_OK_AND_EQ(3, count_rows(is_valid(ext)));
+    ASSERT_OK_AND_EQ(2, count_rows(greater(i, literal(4))));
+  };
+
+  check(extension::uuid(), R"("aaaaaaaaaaaaaaaa")", R"("bbbbbbbbbbbbbbbb")");
+  check(extension::json(), R"("[1]")", R"("[2]")");
 }
 
 TEST_P(TestParquetFileFormatScan, ExplicitRowGroupSelection) {
