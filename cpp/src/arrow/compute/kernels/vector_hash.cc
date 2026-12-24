@@ -722,12 +722,6 @@ void AddHashKernels(VectorFunction* func, VectorKernel base, OutputType out_ty) 
     base.signature = KernelSignature::Make({t}, out_ty);
     DCHECK_OK(func->AddKernel(base));
   }
-
-  for (const auto& ty : IntervalTypes()) {
-    base.init = GetHashInit<Action>(ty->id());
-    base.signature = KernelSignature::Make({ty}, out_ty);
-    DCHECK_OK(func->AddKernel(base));
-  }
 }
 
 const FunctionDoc unique_doc("Compute unique elements",

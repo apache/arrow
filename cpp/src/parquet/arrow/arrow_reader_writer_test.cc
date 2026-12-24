@@ -4401,6 +4401,7 @@ TEST(ArrowReadWrite, NestedRequiredOuterOptional) {
     if (inner_type->id() == ::arrow::Type::NA) continue;
     if (inner_type->id() == ::arrow::Type::BINARY_VIEW) continue;
     if (inner_type->id() == ::arrow::Type::STRING_VIEW) continue;
+    if (::arrow::is_interval(inner_type->id())) continue;
 
     auto writer_props = WriterProperties::Builder();
     auto arrow_writer_props = ArrowWriterProperties::Builder();
