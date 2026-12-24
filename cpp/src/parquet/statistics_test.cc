@@ -1347,8 +1347,12 @@ TEST_F(TestStatisticsSortOrderFLBA, UnknownSortOrder) {
   std::shared_ptr<parquet::RowGroupMetaData> rg_metadata = file_metadata->RowGroup(0);
   std::shared_ptr<parquet::ColumnChunkMetaData> cc_metadata = rg_metadata->ColumnChunk(0);
 
-  // stats should not be set for UNKNOWN sort order
-  ASSERT_FALSE(cc_metadata->is_stats_set());
+  ASSERT_TRUE(cc_metadata->is_stats_set());
+  auto statistics = cc_metadata->statistics();
+  ASSERT_NE(statistics, nullptr);
+  ASSERT_TRUE(statistics->HasNullCount());
+  EXPECT_EQ(statistics->null_count(), 0);
+  EXPECT_FALSE(statistics->HasMinMax());
 }
 
 template <typename T>

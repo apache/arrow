@@ -1311,11 +1311,10 @@ class TypedColumnWriterImpl : public ColumnWriterImpl,
       bloom_filter_writer_ = std::make_unique<BloomFilterWriter>(descr_, bloom_filter);
     }
 
-    // GH-46205: Geometry/Geography are the first non-nested logical types to have a
-    // SortOrder::UNKNOWN. Currently, the presence of statistics is tied to
-    // having a known sort order and so null counts will be missing.
     if (properties->statistics_enabled(descr_->path())) {
-      if (SortOrder::UNKNOWN != descr_->sort_order()) {
+      // Statistics collects null counts even when the sort order is unknown.
+      // INT96 statistics are not supported.
+      if (descr_->physical_type() != Type::INT96) {
         page_statistics_ = MakeStatistics<ParquetType>(descr_, allocator_);
         chunk_statistics_ = MakeStatistics<ParquetType>(descr_, allocator_);
       }
