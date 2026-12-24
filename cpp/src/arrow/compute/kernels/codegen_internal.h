@@ -482,8 +482,8 @@ struct UnboxScalar<Decimal256Type> {
 
 template <typename T, typename VisitFunc, typename NullFunc>
   requires std::is_void_v<std::invoke_result_t<VisitFunc, typename GetViewType<T>::T>>
-void VisitArrayValuesInline(const ArraySpan& arr, VisitFunc&& valid_func,
-                            NullFunc&& null_func) {
+static void VisitArrayValuesInline(const ArraySpan& arr, VisitFunc&& valid_func,
+                                   NullFunc&& null_func) {
   VisitArraySpanInline<T>(
       arr,
       [&](typename GetViewType<T>::PhysicalType v) {

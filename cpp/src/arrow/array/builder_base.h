@@ -135,7 +135,7 @@ class ARROW_EXPORT ArrayBuilder {
   ///
   /// \param[in] additional_capacity the number of additional array values
   /// \return Status
-  Status Reserve(int64_t additional_capacity) {
+  ARROW_FORCE_INLINE Status Reserve(int64_t additional_capacity) {
     auto current_capacity = capacity();
     auto min_capacity = length() + additional_capacity;
     if (min_capacity <= current_capacity) return Status::OK();
