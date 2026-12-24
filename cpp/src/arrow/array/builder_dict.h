@@ -136,12 +136,6 @@ class ARROW_EXPORT DictionaryMemoTable {
 
 namespace internal {
 
-/// \brief Return the unsigned integer type of the same width when an unsigned
-/// dictionary index type was requested. Defined in builder.cc; see there for why
-/// this is value-preserving and why the width widens on the signed threshold.
-ARROW_EXPORT std::shared_ptr<DataType> MaybeUnsignedIndexType(
-    const std::shared_ptr<DataType>& index_type, bool use_unsigned_index);
-
 /// \brief Array builder for created encoded DictionaryArray from
 /// dense array
 ///
@@ -168,10 +162,9 @@ class DictionaryBuilderBase : public ArrayBuilder {
         memo_table_(new internal::DictionaryMemoTable(pool, value_type)),
         delta_offset_(0),
         byte_width_(-1),
-        indices_builder_(start_int_size, pool, alignment),
+        indices_builder_(start_int_size, pool, alignment, use_unsigned_index),
         value_type_(value_type),
-        ordered_(ordered),
-        use_unsigned_index_(use_unsigned_index) {}
+        ordered_(ordered) {}
 
   template <typename T1 = T>
   explicit DictionaryBuilderBase(
@@ -215,10 +208,9 @@ class DictionaryBuilderBase : public ArrayBuilder {
         memo_table_(new internal::DictionaryMemoTable(pool, value_type)),
         delta_offset_(0),
         byte_width_(static_cast<const T1&>(*value_type).byte_width()),
-        indices_builder_(start_int_size, pool, alignment),
+        indices_builder_(start_int_size, pool, alignment, use_unsigned_index),
         value_type_(value_type),
-        ordered_(ordered),
-        use_unsigned_index_(use_unsigned_index) {}
+        ordered_(ordered) {}
 
   template <typename T1 = T>
   explicit DictionaryBuilderBase(
@@ -261,10 +253,9 @@ class DictionaryBuilderBase : public ArrayBuilder {
         memo_table_(new internal::DictionaryMemoTable(pool, dictionary)),
         delta_offset_(0),
         byte_width_(-1),
-        indices_builder_(pool, alignment),
+        indices_builder_(sizeof(uint8_t), pool, alignment, use_unsigned_index),
         value_type_(dictionary->type()),
-        ordered_(ordered),
-        use_unsigned_index_(use_unsigned_index) {}
+        ordered_(ordered) {}
 
   ~DictionaryBuilderBase() override = default;
 
@@ -499,7 +490,6 @@ class DictionaryBuilderBase : public ArrayBuilder {
     std::shared_ptr<ArrayData> indices_data;
     std::shared_ptr<ArrayData> delta_data;
     ARROW_RETURN_NOT_OK(FinishWithDictOffset(delta_offset_, &indices_data, &delta_data));
-    indices_data->type = MaybeUnsignedIndexType(indices_data->type, use_unsigned_index_);
     *out_indices = MakeArray(indices_data);
     *out_delta = MakeArray(delta_data);
     return Status::OK();
@@ -512,9 +502,7 @@ class DictionaryBuilderBase : public ArrayBuilder {
   Status Finish(std::shared_ptr<DictionaryArray>* out) { return FinishTyped(out); }
 
   std::shared_ptr<DataType> type() const override {
-    return ::arrow::dictionary(
-        MaybeUnsignedIndexType(indices_builder_.type(), use_unsigned_index_), value_type_,
-        ordered_);
+    return ::arrow::dictionary(indices_builder_.type(), value_type_, ordered_);
   }
 
  protected:
@@ -586,7 +574,6 @@ class DictionaryBuilderBase : public ArrayBuilder {
   BuilderType indices_builder_;
   std::shared_ptr<DataType> value_type_;
   bool ordered_ = false;
-  bool use_unsigned_index_ = false;
 };
 
 template <typename BuilderType>
@@ -601,9 +588,8 @@ class DictionaryBuilderBase<BuilderType, NullType> : public ArrayBuilder {
       int64_t alignment = kDefaultBufferAlignment, bool ordered = false,
       bool use_unsigned_index = false)
       : ArrayBuilder(pool, alignment),
-        indices_builder_(start_int_size, pool, alignment),
-        ordered_(ordered),
-        use_unsigned_index_(use_unsigned_index) {}
+        indices_builder_(start_int_size, pool, alignment, use_unsigned_index),
+        ordered_(ordered) {}
 
   explicit DictionaryBuilderBase(const std::shared_ptr<DataType>& value_type,
                                  MemoryPool* pool = default_memory_pool(),
@@ -644,9 +630,8 @@ class DictionaryBuilderBase<BuilderType, NullType> : public ArrayBuilder {
                                  int64_t alignment = kDefaultBufferAlignment,
                                  bool ordered = false, bool use_unsigned_index = false)
       : ArrayBuilder(pool, alignment),
-        indices_builder_(pool, alignment),
-        ordered_(ordered),
-        use_unsigned_index_(use_unsigned_index) {}
+        indices_builder_(sizeof(uint8_t), pool, alignment, use_unsigned_index),
+        ordered_(ordered) {}
 
   /// \brief Append a scalar null value
   Status AppendNull() final {
@@ -698,8 +683,7 @@ class DictionaryBuilderBase<BuilderType, NullType> : public ArrayBuilder {
 
   Status FinishInternal(std::shared_ptr<ArrayData>* out) override {
     ARROW_RETURN_NOT_OK(indices_builder_.FinishInternal(out));
-    (*out)->type = dictionary(MaybeUnsignedIndexType((*out)->type, use_unsigned_index_),
-                              null(), ordered_);
+    (*out)->type = dictionary((*out)->type, null(), ordered_);
     (*out)->dictionary = NullArray(0).data();
     return Status::OK();
   }
@@ -711,15 +695,12 @@ class DictionaryBuilderBase<BuilderType, NullType> : public ArrayBuilder {
   Status Finish(std::shared_ptr<DictionaryArray>* out) { return FinishTyped(out); }
 
   std::shared_ptr<DataType> type() const override {
-    return ::arrow::dictionary(
-        MaybeUnsignedIndexType(indices_builder_.type(), use_unsigned_index_), null(),
-        ordered_);
+    return ::arrow::dictionary(indices_builder_.type(), null(), ordered_);
   }
 
  protected:
   BuilderType indices_builder_;
   bool ordered_ = false;
-  bool use_unsigned_index_ = false;
 };
 
 }  // namespace internal
