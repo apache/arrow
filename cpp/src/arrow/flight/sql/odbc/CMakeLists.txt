@@ -177,13 +177,17 @@ if(ARROW_FLIGHT_SQL_ODBC_INSTALLER)
   set(CPACK_PACKAGE_VERSION_PATCH ${ODBC_PACKAGE_VERSION_PATCH})
 
   set(CPACK_PACKAGE_NAME ${ODBC_PACKAGE_NAME})
-  # Make sure the MSI name contains only hyphens, not spaces
-  string(REPLACE " " "-" CPACK_PACKAGE_NAME "${CPACK_PACKAGE_NAME}")
   set(CPACK_PACKAGE_VENDOR ${ODBC_PACKAGE_VENDOR})
   set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Apache Arrow Flight SQL ODBC Driver")
   set(CPACK_PACKAGE_CONTACT "dev@arrow.apache.org")
 
   if(WIN32)
+    # Replace spaces with hyphens in installer name
+    string(REPLACE " "
+                   "-"
+                   CPACK_PACKAGE_FILE_NAME
+                   "${ODBC_PACKAGE_NAME}-${ODBC_PACKAGE_VERSION_MAJOR}.${ODBC_PACKAGE_VERSION_MINOR}.${ODBC_PACKAGE_VERSION_PATCH}-win64"
+    )
     install(PROGRAMS ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS}
             DESTINATION bin
             COMPONENT ArrowFlightSQLODBC)
@@ -209,7 +213,7 @@ if(ARROW_FLIGHT_SQL_ODBC_INSTALLER)
       set(CPACK_PACKAGE_FILE_NAME
           "ArrowFlightSQLODBC-${CPACK_PACKAGE_VERSION_MAJOR}.${ODBC_PACKAGE_VERSION_MINOR}.${ODBC_PACKAGE_VERSION_PATCH}"
       )
-      set(CPACK_PACKAGE_INSTALL_DIRECTORY "${CPACK_PACKAGE_NAME}")
+      set(CPACK_PRODUCTBUILD_IDENTIFIER "org.apache.arrow.flight.sql.odbc")
 
       set(CPACK_SET_DESTDIR ON)
       set(CPACK_INSTALL_PREFIX "/Library/ODBC")
@@ -272,7 +276,7 @@ if(ARROW_FLIGHT_SQL_ODBC_INSTALLER)
     # Upgrade GUID is required to be unchanged for ODBC installer to upgrade
     set(CPACK_WIX_UPGRADE_GUID "DBF27A18-F8BF-423F-9E3A-957414D52C4B")
   elseif(APPLE)
-    # macOS and Linux
+    # Productbuild on macOS
     set(CPACK_GENERATOR "productbuild")
   endif()
 
