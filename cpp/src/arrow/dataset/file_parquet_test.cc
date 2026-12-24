@@ -949,8 +949,7 @@ TEST_P(TestParquetFileFormatScan, PredicatePushdownNullableFloatRangeWithNaN) {
 TEST_P(TestParquetFileFormatScan, PredicatePushdownColumnReadAsAnotherType) {
   // The statistics of a row group are in the type the column is stored as, while the
   // filter is bound to the dataset schema, which may read the column as another type.
-  // The statistics of row groups with nulls are only used where the two types are
-  // the same, so that these row groups are read as they were before.
+  // The statistics must then bound the values as they are read.
   auto expect_row_groups = [&](const std::shared_ptr<Array>& stored,
                                const std::shared_ptr<DataType>& read_as,
                                compute::Expression filter,
@@ -966,15 +965,47 @@ TEST_P(TestParquetFileFormatScan, PredicatePushdownColumnReadAsAnotherType) {
     ExpectRowGroupsRead(fragment, std::move(filter), expected_row_groups);
   };
   auto x = field_ref("x");
+  using compute::SetLookupOptions;
 
-  // int32 read as int64, with a null
-  expect_row_groups(ArrayFromJSON(int32(), "[1, 2, 3, null]"), int64(),
-                    greater(x, literal<int64_t>(100)), {0});
+  std::vector<int64_t> large_set(60);
+  std::iota(large_set.begin(), large_set.end(), 1000);
+  std::shared_ptr<Array> large_set_array;
+  ArrayFromVector<Int64Type, int64_t>(large_set, &large_set_array);
+  auto large_is_in = call("is_in", {x}, SetLookupOptions{large_set_array});
+
+  // int32 read as int64: statistics convert exactly (both with and without nulls)
+  for (const auto& json : {"[1, 2, 3]", "[1, 2, 3, null]"}) {
+    auto int32s = ArrayFromJSON(int32(), json);
+    expect_row_groups(int32s, int64(), equal(x, literal<int64_t>(2)), {0});
+    expect_row_groups(int32s, int64(), greater(x, literal<int64_t>(3)), {});
+    expect_row_groups(int32s, int64(), large_is_in, {});
+  }
+
+  // float64 read as float32: the maximum 0.2 is read as 0.2f, which is greater than
+  // 0.2, so the row group must still be read for `x == 0.2f`
+  for (const auto& json : {"[0.1, 0.15, 0.2]", "[0.1, 0.15, 0.2, null]"}) {
+    auto doubles = ArrayFromJSON(float64(), json);
+    expect_row_groups(doubles, float32(), equal(x, literal(0.2F)), {0});
+    expect_row_groups(doubles, float32(), equal(x, literal(0.1F)), {0});
+    expect_row_groups(doubles, float32(), greater(x, literal(0.2F)), {});
+    expect_row_groups(doubles, float32(), greater(x, literal(5.0F)), {});
+  }
 
   // string read as int64: the statistics order the strings ("10" <= x <= "9") and
-  // say nothing about the integers they are read as
-  expect_row_groups(ArrayFromJSON(utf8(), R"(["10", "5", "9", "100", null])"), int64(),
-                    equal(x, literal<int64_t>(5)), {0});
+  // say nothing about the integers they are read as, so they are ignored
+  large_set.push_back(5);
+  ArrayFromVector<Int64Type, int64_t>(large_set, &large_set_array);
+  auto large_is_in_with_5 = call("is_in", {x}, SetLookupOptions{large_set_array});
+  for (const auto& json :
+       {R"(["10", "5", "9", "100"])", R"(["10", "5", "9", "100", null])"}) {
+    auto strings = ArrayFromJSON(utf8(), json);
+    expect_row_groups(strings, int64(), equal(x, literal<int64_t>(5)), {0});
+    expect_row_groups(strings, int64(), greater(x, literal<int64_t>(50)), {0});
+    expect_row_groups(
+        strings, int64(),
+        call("is_in", {x}, SetLookupOptions{ArrayFromJSON(int64(), "[5, 1000]")}), {0});
+    expect_row_groups(strings, int64(), large_is_in_with_5, {0});
+  }
 }
 
 TEST_P(TestParquetFileFormatScan, ExplicitRowGroupSelection) {

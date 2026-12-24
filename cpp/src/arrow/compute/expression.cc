@@ -1161,6 +1161,88 @@ Result<Expression> Canonicalize(Expression expr, compute::ExecContext* exec_cont
 
 namespace {
 
+// A strict comparison weakened to an inclusive one. A nondecreasing conversion which
+// may map distinct values to the same value only preserves inclusive comparisons:
+// `x > b` implies `f(x) >= f(b)`, but not `f(x) > f(b)`.
+Comparison::type WeakenStrictComparison(Comparison::type cmp) {
+  if (cmp == Comparison::GREATER) return Comparison::GREATER_EQUAL;
+  if (cmp == Comparison::LESS) return Comparison::LESS_EQUAL;
+  return cmp;
+}
+
+// The order preserving casts wrapping an Expression, outermost first, and the
+// wrapped Expression. See Comparison::StripOrderPreservingCasts.
+struct OrderPreservingCasts {
+  std::vector<const Expression::Call*> casts;
+  const Expression* inner;
+  // Whether the composed casts map distinct values to distinct values. Each cast
+  // is nondecreasing, so `x > b` implies `cast(x) >= cast(b)`, but only through
+  // injective casts does it imply `cast(x) > cast(b)`. Integer widenings are
+  // injective, as are casts to a floating point type whose mantissa holds every
+  // value of the source type; float64 to float32 or int64 to float64 are not.
+  bool injective = true;
+
+  static OrderPreservingCasts Strip(const Expression& expr) {
+    OrderPreservingCasts out;
+    const Expression* lhs = &expr;
+    while (lhs->call() && Comparison::IsOrderPreservingCast(*lhs->call())) {
+      const Expression& from = lhs->call()->arguments[0];
+      out.injective = out.injective && IsInjective(from.type()->id(), lhs->type()->id());
+      out.casts.push_back(lhs->call());
+      lhs = &from;
+    }
+    out.inner = lhs;
+    return out;
+  }
+
+  static bool IsInjective(Type::type from, Type::type to) {
+    // Only integer widenings are stripped between integer types, and safe casts
+    // between non-floating types reject truncation.
+    if (!is_floating(to)) return true;
+    if (is_floating(from)) return bit_width(from) <= bit_width(to);
+    const int mantissa_bits = to == Type::DOUBLE ? 53 : to == Type::FLOAT ? 24 : 11;
+    return bit_width(from) <= mantissa_bits;
+  }
+
+  // Put a bound on the wrapped Expression through the casts, innermost first and
+  // with the same options.
+  Result<std::shared_ptr<Scalar>> ApplyToBound(std::shared_ptr<Scalar> bound,
+                                               ExecContext* exec_context) const {
+    for (auto it = casts.rbegin(); it != casts.rend(); ++it) {
+      const auto& options = checked_cast<const CastOptions&>(*(*it)->options);
+      ARROW_ASSIGN_OR_RAISE(Datum cast,
+                            Cast(Datum(std::move(bound)), options, exec_context));
+      bound = cast.scalar();
+    }
+    return bound;
+  }
+
+  // The comparison between the cast Expression and a cast bound implied by `cmp`
+  // between the wrapped Expression and the bound: strict bounds are weakened to
+  // inclusive ones unless the casts are injective.
+  Comparison::type ApplyToComparison(Comparison::type cmp) const {
+    return injective ? cmp : WeakenStrictComparison(cmp);
+  }
+};
+
+// Whether distinct types are ordered alike, so that a guarantee bound of one type
+// which safely casts to the other bounds the same values there. This does not hold
+// across families: "10" <= "9" as strings, but both cast safely to integers (and
+// back), for which 10 > 9.
+bool HaveSameOrder(const DataType& left, const DataType& right) {
+  auto family = [](Type::type id) {
+    if (is_integer(id) || is_floating(id)) return 1;
+    if (is_base_binary_like(id)) return 2;
+    if (id == Type::DATE32 || id == Type::DATE64 || id == Type::TIMESTAMP) return 3;
+    if (id == Type::TIME32 || id == Type::TIME64) return 4;
+    if (id == Type::DURATION) return 5;
+    if (is_decimal(id)) return 6;
+    return 0;
+  };
+  const int left_family = family(left.id());
+  return left_family != 0 && left_family == family(right.id());
+}
+
 // Value sets up to this length are first narrowed against individual guarantees by
 // filtering the value set and rebinding the `is_in` call (see Inequality::SimplifyIsIn).
 // Longer value sets, as well as small value sets left unsimplified by SimplifyIsIn, are
@@ -1209,6 +1291,8 @@ struct Inequality {
   bool nullable;
   // Whether the inequality was extracted from a range which may be null, see Extract
   bool from_nullable_range = false;
+  // Type of the target in the guarantee if the guarantee was bound, else nullptr
+  const DataType* source_type = nullptr;
 
   // Extract the inequalities implied by a guarantee, derived from "less",
   // "greater", "less_equal", "greater_equal" and "equal" expressions, possibly
@@ -1219,10 +1303,8 @@ struct Inequality {
   // The last is the shape of a Parquet row group's statistics when it may contain
   // nulls. In a disjunction each bound only holds for non-null values of the field.
   //
-  // Inequalities of the last shape (`members.size() > 1`, newly recognized here) are
-  // used with more care than the others, whose handling is left as it is (GH-51491):
-  // - only where no types need to be reconciled, see AppliesTo;
-  // - for floating point fields, only where NaN evaluates alike, see Simplify.
+  // For inequalities of the last shape (`members.size() > 1`), floating point
+  // comparisons only fold where NaN evaluates alike (see Simplify; GH-51491).
   static std::vector<Inequality> Extract(const Expression& guarantee) {
     if (auto inequality = ExtractOneFromComparison(guarantee)) return {*inequality};
 
@@ -1264,22 +1346,70 @@ struct Inequality {
       // A comparison with null is null, which says nothing about the target
       if (!bound->is_scalar() || !bound->scalar()->is_valid) return std::nullopt;
 
-      return Inequality{*cmp, /*target=*/*target, *bound, /*nullable=*/false};
+      return Inequality{*cmp,
+                        /*target=*/*target,
+                        *bound,
+                        /*nullable=*/false,
+                        /*from_nullable_range=*/false,
+                        call->arguments[0].type()};
     }
 
     return std::nullopt;
   }
 
-  /// Whether this inequality is used to simplify a call on `argument`, which is the
-  /// target, possibly wrapped in order preserving casts.
+  /// This inequality restated for the target wrapped in `casts`, as a comparison of
+  /// the cast target with a bound of the cast target's type. Every simplification
+  /// goes through this, so that they agree on what a guarantee says:
   ///
-  /// A range which may be null is only used for calls on the field itself, not on a
-  /// cast of it, where the field has the type of the bounds. (A column may be read as
-  /// another type than it is stored as, in which case its statistics bound it with
-  /// values of another type.)
-  bool AppliesTo(const Expression& argument) const {
-    if (!from_nullable_range) return true;
-    return argument.field_ref() != nullptr && bound.type()->Equals(*argument.type());
+  /// - A bound of another type than the target's is brought into the target's type
+  ///   with a safe cast, provided the types are ordered alike (see HaveSameOrder).
+  ///   Such a bound arises when a column is read as another type than it is stored
+  ///   as: its statistics bound the stored values and the same cast is applied to
+  ///   the data. A safe cast is nondecreasing but may round (between floating point
+  ///   types), so unless the conversion is injective and the bound round trips,
+  ///   strict comparisons are weakened to inclusive ones.
+  /// - The bound is then put through the casts the target goes through. Each cast is
+  ///   nondecreasing, so `x <= b` implies `cast(x) <= cast(b)` even if `cast(b)`
+  ///   rounds, and no exactness is needed.
+  /// - Through casts which are not injective `x > b` only implies
+  ///   `cast(x) >= cast(b)`, so strict comparisons are weakened to inclusive ones.
+  ///
+  /// Nullopt if the inequality cannot be restated; ignoring it only loses precision.
+  std::optional<std::pair<Comparison::type, std::shared_ptr<Scalar>>> Restate(
+      const OrderPreservingCasts& casts) const {
+    std::shared_ptr<Scalar> value = bound.scalar();
+    // A comparison against null cannot be guaranteed true, but be defensive.
+    if (!value->is_valid) return std::nullopt;
+
+    ExecContext exec_context;
+    Comparison::type restated_cmp = cmp;
+    const auto& target_type = casts.inner->type();
+    if (!value->type->Equals(*target_type)) {
+      if (!HaveSameOrder(*value->type, *target_type)) return std::nullopt;
+      auto maybe_cast =
+          Cast(Datum(value), target_type, CastOptions::Safe(), &exec_context);
+      if (!maybe_cast.ok()) return std::nullopt;
+      const bool narrowing_float_column =
+          source_type != nullptr && is_floating(source_type->id()) &&
+          is_floating(target_type->id()) &&
+          bit_width(source_type->id()) > bit_width(target_type->id());
+      if (narrowing_float_column) {
+        // When a bound guarantee describes a wider float column read as a narrower
+        // float, values strictly below/above the bound can round onto it even when
+        // the bound itself round trips (e.g. nextafter(0.5, 0.0) < 0.5 -> 0.5f).
+        restated_cmp = WeakenStrictComparison(restated_cmp);
+      } else {
+        auto maybe_round_trip =
+            Cast(*maybe_cast, value->type, CastOptions::Safe(), &exec_context);
+        if (!maybe_round_trip.ok() || !maybe_round_trip->scalar()->Equals(*value)) {
+          restated_cmp = WeakenStrictComparison(restated_cmp);
+        }
+      }
+      value = maybe_cast->scalar();
+    }
+    auto cast_value = casts.ApplyToBound(std::move(value), &exec_context);
+    if (!cast_value.ok()) return std::nullopt;
+    return std::make_pair(casts.ApplyToComparison(restated_cmp), *std::move(cast_value));
   }
 
   /// The given expression simplifies to `value` if the inequality
@@ -1313,22 +1443,37 @@ struct Inequality {
       return std::nullopt;
     }
 
-    const auto& lhs = Comparison::StripOrderPreservingCasts(is_in_call->arguments[0]);
+    auto casts = OrderPreservingCasts::Strip(is_in_call->arguments[0]);
+    const Expression& lhs = *casts.inner;
     if (!lhs.field_ref()) return std::nullopt;
     if (*lhs.field_ref() != guarantee.target) return std::nullopt;
-    if (!guarantee.AppliesTo(is_in_call->arguments[0])) return std::nullopt;
-    // ... which includes the value set, which the kernel matches as the field's type
-    if (guarantee.from_nullable_range &&
-        !options->value_set.type()->Equals(*lhs.type())) {
-      return std::nullopt;
+
+    // The guarantee bounds the field but the value set is matched against the
+    // cast field.
+    auto restated = guarantee.Restate(casts);
+    if (!restated) return std::nullopt;
+    const auto& [cmp, bound] = *restated;
+
+    // The kernel matches the argument against the value set cast to the argument's
+    // type, so that is what the bound must be compared with: a value which the cast
+    // rounds may lie on the other side of the bound. If the value set cannot be
+    // cast, the kernel casts the argument instead and the guarantee's order need not
+    // be the value set's order.
+    Datum value_set = options->value_set;
+    if (!value_set.type()->Equals(*is_in_call->arguments[0].type())) {
+      ExecContext cast_context;
+      auto maybe_cast = Cast(value_set, is_in_call->arguments[0].type(),
+                             CastOptions::Safe(), &cast_context);
+      if (!maybe_cast.ok()) return std::nullopt;
+      value_set = *std::move(maybe_cast);
     }
 
     // Statistics based guarantees cannot bound NaN (a row group's minimum and
     // maximum ignore it) whereas `is_in` matches NaN with NaN, so a NaN in the
     // value set must not be filtered out if the field can be NaN. Leave such value
     // sets alone, as the kernel does for large ones.
-    if (is_floating(lhs.type()->id()) && is_floating(options->value_set.type()->id())) {
-      ARROW_ASSIGN_OR_RAISE(Datum is_nan, IsNan(options->value_set));
+    if (is_floating(lhs.type()->id()) && is_floating(value_set.type()->id())) {
+      ARROW_ASSIGN_OR_RAISE(Datum is_nan, IsNan(value_set));
       ARROW_ASSIGN_OR_RAISE(Datum any_nan, Any(is_nan));
       if (any_nan.scalar()->is_valid && any_nan.scalar_as<BooleanScalar>().value) {
         return std::nullopt;
@@ -1350,23 +1495,24 @@ struct Inequality {
         break;
       case SetLookupOptions::INCONCLUSIVE:
         if (guarantee.nullable) return std::nullopt;
-        ARROW_ASSIGN_OR_RAISE(Datum is_null, IsNull(options->value_set));
+        ARROW_ASSIGN_OR_RAISE(Datum is_null, IsNull(value_set));
         ARROW_ASSIGN_OR_RAISE(Datum any_null, Any(is_null));
         if (any_null.scalar_as<BooleanScalar>().value) return std::nullopt;
         null_selection = FilterOptions::DROP;
         break;
     }
 
-    std::string func_name = Comparison::GetName(guarantee.cmp);
+    std::string func_name = Comparison::GetName(cmp);
     DCHECK_NE(func_name, "na");
-    std::vector<Datum> args{options->value_set, guarantee.bound};
+    std::vector<Datum> args{value_set, bound};
     ARROW_ASSIGN_OR_RAISE(Datum filter_mask, CallFunction(func_name, args));
     FilterOptions filter_options(null_selection);
+    // Narrow the value set as it was given, so that the call keeps its value set type.
     ARROW_ASSIGN_OR_RAISE(Datum simplified_value_set,
                           Filter(options->value_set, filter_mask, filter_options));
 
     if (simplified_value_set.length() == 0) return literal(false);
-    if (simplified_value_set.length() == options->value_set.length()) return std::nullopt;
+    if (simplified_value_set.length() == value_set.length()) return std::nullopt;
 
     ExecContext exec_context;
     Expression::Call simplified_call;
@@ -1410,15 +1556,22 @@ struct Inequality {
     if (!rhs) return expr;
     if (!rhs->is_scalar()) return expr;
 
-    const auto& lhs = Comparison::StripOrderPreservingCasts(call->arguments[0]);
+    auto casts = OrderPreservingCasts::Strip(call->arguments[0]);
+    const Expression& lhs = *casts.inner;
     if (!lhs.field_ref()) return expr;
     if (*lhs.field_ref() != guarantee.target) return expr;
-    if (!guarantee.AppliesTo(call->arguments[0])) return expr;
+
+    // The guarantee bounds the field but the expression compares the cast field.
+    auto restated = guarantee.Restate(casts);
+    if (!restated) return expr;
+    const auto& [guarantee_cmp, bound] = *restated;
+
     // The statistics of a row group ignore NaN, so a range which may be null bounds
     // the values of a floating point field other than NaN. A comparison is then only
     // decided the way it evaluates for NaN: true for not_equal, false for the others.
     const bool may_be_nan =
-        guarantee.from_nullable_range && is_floating(lhs.type()->id());
+        guarantee.from_nullable_range &&
+        (is_floating(lhs.type()->id()) || is_floating(guarantee.bound.type()->id()));
     auto simplified_to = [&](const Expression& bound_target,
                              bool value) -> Result<Expression> {
       if (may_be_nan && value != (*cmp == Comparison::NOT_EQUAL)) return expr;
@@ -1428,19 +1581,19 @@ struct Inequality {
     // Whether the RHS of the expression is EQUAL, LESS, or GREATER than the
     // RHS of the guarantee. N.B. Comparison::type is a bitmask
     ARROW_ASSIGN_OR_RAISE(const Comparison::type cmp_rhs_bound,
-                          Comparison::Execute(*rhs, guarantee.bound));
+                          Comparison::Execute(*rhs, bound));
     DCHECK_NE(cmp_rhs_bound, Comparison::NA);
 
     if (cmp_rhs_bound == Comparison::EQUAL) {
       // RHS of filter is equal to RHS of guarantee
 
-      if ((*cmp & guarantee.cmp) == guarantee.cmp) {
+      if ((*cmp & guarantee_cmp) == guarantee_cmp) {
         // guarantee is a subset of filter, so all data will be included
         // x > 1, x >= 1, x != 1 guaranteed by x > 1
         return simplified_to(lhs, true);
       }
 
-      if ((*cmp & guarantee.cmp) == 0) {
+      if ((*cmp & guarantee_cmp) == 0) {
         // guarantee disjoint with filter, so all data will be excluded
         // x > 1, x >= 1 unsatisfiable if x == 1
         return simplified_to(lhs, false);
@@ -1449,12 +1602,12 @@ struct Inequality {
       return expr;
     }
 
-    if (guarantee.cmp & cmp_rhs_bound) {
+    if (guarantee_cmp & cmp_rhs_bound) {
       // We guarantee (x (?) N) and are trying to simplify (x (?) M).  We know
       // either M < N or M > N (i.e. cmp_rhs_bound is either LESS or GREATER).
 
       // If M > N, then if the guarantee is (x > N), (x >= N), or (x != N)
-      // (i.e. guarantee.cmp & cmp_rhs_bound), we cannot do anything with the
+      // (i.e. guarantee_cmp & cmp_rhs_bound), we cannot do anything with the
       // guarantee, and bail out here.
 
       // For example, take M = 5, N = 3. Then cmp_rhs_bound = GREATER.
@@ -1466,7 +1619,7 @@ struct Inequality {
 
     if (*cmp & Comparison::GetFlipped(cmp_rhs_bound)) {
       // x > 1, x >= 1, x != 1 guaranteed by x >= 3
-      // (where `guarantee.cmp` is GREATER_EQUAL, `cmp_rhs_bound` is LESS)
+      // (where `guarantee_cmp` is GREATER_EQUAL, `cmp_rhs_bound` is LESS)
       return simplified_to(lhs, true);
     } else {
       // x < 1, x <= 1, x == 1 unsatisfiable if x >= 3
@@ -1475,13 +1628,12 @@ struct Inequality {
   }
 };
 
-/// \brief The range which the inequalities of a guarantee leave to a field: the
-///   tightest lower and upper bound on it, and whether it may be null.
-///
-/// Only bounds which have the type of the field are used; others are ignored, which
-/// only loses precision.
+/// \brief The range which the inequalities of a guarantee leave to a field wrapped
+///   in `casts`: the tightest lower and upper bound in the type of the cast field,
+///   and whether it may be null.
 internal::ArgumentRange ResolveRange(const std::vector<Inequality>& inequalities,
-                                     const FieldRef& field, const DataType& field_type) {
+                                     const FieldRef& field,
+                                     const OrderPreservingCasts& casts) {
   internal::ArgumentRange range;
 
   // Whether a bound is tighter than the current one on that side. Bounds which
@@ -1502,18 +1654,19 @@ internal::ArgumentRange ResolveRange(const std::vector<Inequality>& inequalities
     // nulls can only hold for non-null data.
     range.nullable = range.nullable && inequality.nullable;
 
-    const std::shared_ptr<Scalar>& bound = inequality.bound.scalar();
-    if (!bound->type->Equals(field_type)) continue;
-    const bool inclusive = inequality.cmp & Comparison::EQUAL;
+    auto restated = inequality.Restate(casts);
+    if (!restated) continue;
+    const auto& [cmp, bound] = *restated;
+    const bool inclusive = cmp & Comparison::EQUAL;
     // Unless the comparison admits values below the bound, it is a lower bound;
     // likewise for values above the bound. Equality is both.
-    if (!(inequality.cmp & Comparison::LESS) &&
+    if (!(cmp & Comparison::LESS) &&
         is_tighter(bound, inclusive, range.lower, range.lower_inclusive,
                    Comparison::GREATER)) {
       range.lower = bound;
       range.lower_inclusive = inclusive;
     }
-    if (!(inequality.cmp & Comparison::GREATER) &&
+    if (!(cmp & Comparison::GREATER) &&
         is_tighter(bound, inclusive, range.upper, range.upper_inclusive,
                    Comparison::LESS)) {
       range.upper = bound;
@@ -1538,15 +1691,15 @@ bool IsNullableRangeGuarantee(const Expression& guarantee) {
 ///   SimplifyOverRange, or nullptr otherwise.
 const internal::RangeEvaluator* GetRangeEvaluator(const Expression::Call& call) {
   if (call.arguments.size() != 1) return nullptr;
-  // The range is that of a field: the call must be on the field itself, not on a
-  // cast of it.
-  if (!call.arguments[0].field_ref()) return nullptr;
+  if (!Comparison::StripOrderPreservingCasts(call.arguments[0]).field_ref()) {
+    return nullptr;
+  }
   return dynamic_cast<const internal::RangeEvaluator*>(call.kernel_state.get());
 }
 
 /// \brief Simplify a call whose kernel can tell what it evaluates to over a range
 ///   (currently `is_in`, which searches its sorted value set) against all the
-///   inequalities on its argument at once.
+///   inequalities on its argument (possibly through order preserving casts) at once.
 ///
 /// Applying the inequalities together matters: a row group's statistics yield
 /// `x >= min and x <= max`, and neither bound on its own can rule out a value set
@@ -1560,11 +1713,11 @@ Result<Expression> SimplifyOverRange(const std::vector<Inequality>& inequalities
 
   const auto* evaluator = GetRangeEvaluator(*call);
   if (!evaluator) return expr;
-  const FieldRef* field = call->arguments[0].field_ref();
+  auto casts = OrderPreservingCasts::Strip(call->arguments[0]);
+  const FieldRef* field = casts.inner->field_ref();
 
-  ARROW_ASSIGN_OR_RAISE(auto evaluation,
-                        evaluator->EvaluateOverRange(ResolveRange(
-                            inequalities, *field, *call->arguments[0].type())));
+  ARROW_ASSIGN_OR_RAISE(auto evaluation, evaluator->EvaluateOverRange(
+                                             ResolveRange(inequalities, *field, casts)));
   switch (evaluation) {
     case internal::RangeEvaluation::kUnknown:
       break;
@@ -1573,7 +1726,7 @@ Result<Expression> SimplifyOverRange(const std::vector<Inequality>& inequalities
     case internal::RangeEvaluation::kNull:
       return literal(MakeNullScalar(call->type.GetSharedPtr()));
     case internal::RangeEvaluation::kFalseUnlessNull:
-      return ValueUnlessNull(call->arguments[0], false);
+      return ValueUnlessNull(*casts.inner, false);
   }
   return expr;
 }
