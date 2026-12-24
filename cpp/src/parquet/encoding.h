@@ -216,6 +216,9 @@ class DictEncoder : virtual public TypedEncoder<DType> {
   /// to size buffer.
   virtual int WriteIndices(uint8_t* buffer, int buffer_len) = 0;
 
+  /// Upper bound on the encoded bytes for the buffered indices, including the bit width.
+  virtual int64_t EncodedIndexSizeUpperBound() const = 0;
+
   virtual int dict_encoded_size() const = 0;
 
   virtual int bit_width() const = 0;
