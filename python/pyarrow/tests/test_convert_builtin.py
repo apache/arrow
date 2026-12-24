@@ -237,6 +237,21 @@ def test_sequence_boolean(seq):
     assert arr.to_pylist() == expected
 
 
+@pytest.mark.parametrize("seq", [_as_list, _as_tuple, _as_deque])
+def test_limited_sequence_size(seq):
+    # GH-56350
+    arr = pa.array(seq(["a", "b", "c"]), size=2)
+    arr.validate(full=True)
+    assert arr.equals(pa.array(["a", "b"]))
+
+    # Values past `size` don't take part in type inference
+    assert pa.array(seq([1, "a"]), size=1).equals(pa.array([1]))
+    assert pa.array(seq([1, 2]), size=0).equals(pa.nulls(0))
+
+    arr = pa.array(seq([1, 2, 3]), mask=[True, False], size=2)
+    assert arr.equals(pa.array([None, 2]))
+
+
 @pytest.mark.numpy
 @parametrize_with_sequence_types
 def test_sequence_numpy_boolean(seq):

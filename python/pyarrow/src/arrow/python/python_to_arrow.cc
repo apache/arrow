@@ -1257,15 +1257,14 @@ class PyStructConverter : public StructConverter<PyConverter, PyConverterTrait> 
 // Fill *size* to its length.  If >= 0 on entry, *size* is an upper size
 // bound that may lead to truncation.
 Status ConvertToSequenceAndInferSize(PyObject* obj, PyObject** seq, int64_t* size) {
+  int64_t real_size = -1;
   if (PySequence_Check(obj)) {
-    // obj is already a sequence
-    int64_t real_size = static_cast<int64_t>(PySequence_Size(obj));
+    real_size = static_cast<int64_t>(PySequence_Size(obj));
     RETURN_IF_PYERROR();
-    if (*size < 0) {
-      *size = real_size;
-    } else {
-      *size = std::min(real_size, *size);
-    }
+  }
+  if (real_size >= 0 && (*size < 0 || real_size <= *size)) {
+    // obj is already a sequence and doesn't need truncating
+    *size = real_size;
     Py_INCREF(obj);
     *seq = obj;
   } else if (*size < 0) {
@@ -1274,7 +1273,7 @@ Status ConvertToSequenceAndInferSize(PyObject* obj, PyObject** seq, int64_t* siz
     RETURN_IF_PYERROR();
     *size = static_cast<int64_t>(PyList_GET_SIZE(*seq));
   } else {
-    // size is known but iterator could be infinite
+    // size is known but iterator could be infinite, or sequence is longer than size
     Py_ssize_t i, n = *size;
     PyObject* iter = PyObject_GetIter(obj);
     RETURN_IF_PYERROR();
