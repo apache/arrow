@@ -22,8 +22,10 @@
 
 #include "arrow/io/buffered.h"
 #include "arrow/io/memory.h"
+#include "arrow/util/bit_util.h"
 #include "arrow/util/logging.h"
 #include "arrow/util/thread_pool.h"
+#include "parquet/encoding.h"
 
 namespace parquet {
 
@@ -59,6 +61,49 @@ std::shared_ptr<ArrowWriterProperties> default_arrow_writer_properties() {
   static std::shared_ptr<ArrowWriterProperties> default_writer_properties =
       ArrowWriterProperties::Builder().build();
   return default_writer_properties;
+}
+
+const EncodingOptions& default_encoding_options() {
+  static const EncodingOptions kDefaultOptions{};
+  return kDefaultOptions;
+}
+
+void AlpOptions::Validate() const {
+  if (vector_size < 8 || vector_size > 32768 ||
+      !::arrow::bit_util::HasSingleBit(static_cast<uint32_t>(vector_size))) {
+    throw ParquetException("ALP vector size must be a power of two in [8, 32768]");
+  }
+}
+
+void EncodingOptions::Validate() const {
+  for (const auto& [encoding, value] : options) {
+    switch (encoding) {
+      case Encoding::ALP:
+        Get<AlpOptions>(encoding).Validate();
+        break;
+      default:
+        throw ParquetException("Encoding options are not supported for encoding ",
+                               EncodingToString(encoding));
+    }
+  }
+}
+
+void ColumnProperties::set_encoding_options(const EncodingOptions& options) {
+  options.Validate();
+  encoding_options_ = options;
+}
+
+WriterProperties::Builder* WriterProperties::Builder::encoding_options(
+    const EncodingOptions& options) {
+  default_column_properties_.set_encoding_options(options);
+  return this;
+}
+
+WriterProperties::Builder* WriterProperties::Builder::encoding_options(
+    const std::string& path, const EncodingOptions& options) {
+  options.Validate();
+  encoding_options_[path] = options;
+  return this;
 }
 
 void WriterProperties::Builder::CopyColumnSpecificProperties(
@@ -105,6 +150,11 @@ void WriterProperties::Builder::CopyColumnSpecificProperties(
 
     if (col_props.bloom_filter_options().has_value()) {
       this->enable_bloom_filter(col_path, col_props.bloom_filter_options().value());
+    }
+
+    if (col_props.encoding_options().options !=
+        default_column_properties_.encoding_options().options) {
+      this->encoding_options(col_path, col_props.encoding_options());
     }
   }
 }
