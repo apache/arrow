@@ -23,21 +23,11 @@ module Arrow
     end
 
     alias_method :delimiter_raw, :delimiter
-    def delimiter
-      delimiter_raw.chr
-    end
+    alias_method :delimiter, :delimiter_string
+    remove_method :delimiter_string
 
     alias_method :delimiter_raw=, :delimiter=
-    def delimiter=(delimiter)
-      case delimiter
-      when String
-        if delimiter.bytesize != 1
-          message = "delimiter must be 1 byte character: #{delimiter.inspect}"
-          raise ArgumentError, message
-        end
-        delimiter = delimiter.ord
-      end
-      self.delimiter_raw = delimiter
-    end
+    alias_method :delimiter=, :delimiter_string=
+    remove_method :delimiter_string=
   end
 end

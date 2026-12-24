@@ -64,13 +64,6 @@ decltype(auto) DispatchBool(Fn&& fn, Rest... rest)
   }
 }
 
-inline char GetDelimiterFirstByte(const ParseOptions& options) {
-  if (!options.delimiter_string.empty()) {
-    return options.delimiter_string.front();
-  }
-  return options.delimiter;
-}
-
 class StreamingDelimiterMatcher {
  public:
   explicit StreamingDelimiterMatcher(std::string_view delimiter) : delimiter_(delimiter) {
@@ -135,7 +128,7 @@ class BaseBloomFilter {
     auto add_char = [&](char c) { filter |= CharFilter(c); };
     add_char('\n');
     add_char('\r');
-    add_char(GetDelimiterFirstByte(options));
+    add_char(GetDelimiter(options).front());
     if (options.escaping) {
       add_char(options.escape_char);
     }
@@ -236,12 +229,12 @@ class SSE42Filter {
     // Make a SIMD word of the characters we want to match
     const char cr = '\r';
     const char lf = '\n';
-    const char delim = GetDelimiterFirstByte(options);
+    const char delimiter_first_byte = GetDelimiter(options).front();
     const char quote = SpecializedOptions::quoting ? options.quote_char : cr;
     const char escape = SpecializedOptions::escaping ? options.escape_char : cr;
 
-    return _mm_set_epi8(delim, quote, escape, lf, cr, cr, cr, cr, cr, cr, cr, cr, cr, cr,
-                        cr, cr);
+    return _mm_set_epi8(delimiter_first_byte, quote, escape, lf, cr, cr, cr, cr, cr, cr,
+                        cr, cr, cr, cr, cr, cr);
   }
 
   const BulkFilterType filter_;
@@ -261,7 +254,7 @@ class NeonFilter {
   using WordType = uint8x8_t;
 
   explicit NeonFilter(const ParseOptions& options)
-      : delim_(vdup_n_u8(GetDelimiterFirstByte(options))),
+      : delimiter_first_byte_(vdup_n_u8(GetDelimiter(options).front())),
         quote_(vdup_n_u8(SpecializedOptions::quoting ? options.quote_char : '\n')),
         escape_(vdup_n_u8(SpecializedOptions::escaping ? options.escape_char : '\n')) {}
 
@@ -269,7 +262,7 @@ class NeonFilter {
     uint8x8_t v;
     v = vceq_u8(w, vdup_n_u8('\r'));
     v = vorr_u8(v, vceq_u8(w, vdup_n_u8('\n')));
-    v = vorr_u8(v, vceq_u8(w, delim_));
+    v = vorr_u8(v, vceq_u8(w, delimiter_first_byte_));
     if (SpecializedOptions::quoting) {
       v = vorr_u8(v, vceq_u8(w, quote_));
     }
@@ -286,7 +279,7 @@ class NeonFilter {
   bool CanUseOnBlock(std::string_view) const { return true; }
 
  private:
-  const uint8x8_t delim_, quote_, escape_;
+  const uint8x8_t delimiter_first_byte_, quote_, escape_;
 };
 
 #endif

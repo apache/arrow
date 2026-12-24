@@ -61,7 +61,7 @@ std::shared_ptr<arrow::csv::ParseOptions> csv___ParseOptions__initialize(
     cpp11::list options) {
   auto res =
       std::make_shared<arrow::csv::ParseOptions>(arrow::csv::ParseOptions::Defaults());
-  res->delimiter = cpp11::as_cpp<char>(options["delimiter"]);
+  res->delimiter_string = cpp11::as_cpp<std::string>(options["delimiter"]);
   res->quoting = cpp11::as_cpp<bool>(options["quoting"]);
   res->quote_char = cpp11::as_cpp<char>(options["quote_char"]);
   res->double_quote = cpp11::as_cpp<bool>(options["double_quote"]);

@@ -453,7 +453,7 @@ TEST_P(TestCsvFileFormat, WriteRecordBatchReaderDelimiterPropagation) {
   // Verify that CsvFileFormat::DefaultWriteOptions() propagates the parse
   // delimiter to write options
   auto csv_format = std::make_shared<CsvFileFormat>();
-  csv_format->parse_options.delimiter = '|';
+  csv_format->parse_options.delimiter_string = "|";
   auto write_options =
       checked_pointer_cast<CsvFileWriteOptions>(csv_format->DefaultWriteOptions());
   ASSERT_EQ(write_options->write_options->delimiter, '|');
@@ -478,7 +478,9 @@ TEST(CsvFileFormat, DelimiterEquals) {
   };
 
   check_equals(true);
+  ARROW_SUPPRESS_DEPRECATION_WARNING
   right.parse_options.delimiter = '|';
+  ARROW_UNSUPPRESS_DEPRECATION_WARNING
   check_equals(false);
 
   left.parse_options.delimiter_string = "||";
@@ -498,6 +500,17 @@ TEST(CsvFileFormat, DelimiterEquals) {
   check_equals(true);
   left.parse_options.quote_char = '\'';
   check_equals(false);
+}
+
+TEST(CsvFileFormat, RejectMultiByteWriteDelimiter) {
+  auto format = std::make_shared<CsvFileFormat>();
+  format->parse_options.delimiter_string = "||";
+  auto options = checked_pointer_cast<CsvFileWriteOptions>(format->DefaultWriteOptions());
+  ASSERT_OK_AND_ASSIGN(auto sink, io::BufferOutputStream::Create());
+  auto data_schema = schema({field("a", int64()), field("b", int64())});
+  ASSERT_RAISES(NotImplemented, format->MakeWriter(sink, data_schema, options, {}));
+  options->write_options->delimiter = ';';
+  ASSERT_RAISES(NotImplemented, format->MakeWriter(sink, data_schema, options, {}));
 }
 
 INSTANTIATE_TEST_SUITE_P(TestUncompressedCsv, TestCsvFileFormat,
