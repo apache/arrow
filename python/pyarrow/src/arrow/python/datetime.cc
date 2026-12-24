@@ -72,7 +72,7 @@ static PyStructSequence_Desc DayTimeTupleDesc = {
     "DayTime", "A calendar interval consisting of days and milliseconds.", DayTimeField,
     /*n_in_sequence=*/2};
 
-static PyTypeObject MonthDayNanoTupleType = {};
+static PyTypeObject* MonthDayNanoTupleType = nullptr;
 
 static PyStructSequence_Field MonthDayNanoField[] = {
     {"months", "The number of months in the interval"},
@@ -81,7 +81,13 @@ static PyStructSequence_Field MonthDayNanoField[] = {
     {nullptr, nullptr}};
 
 static PyStructSequence_Desc MonthDayNanoTupleDesc = {
-    "MonthDayNano", "A calendar interval consisting of months, days and nanoseconds.",
+    "pyarrow.lib.MonthDayNano",
+    "A calendar interval consisting of months, days and nanoseconds.\n"
+    "\n"
+    "Parameters\n"
+    "----------\n"
+    "iterable : sequence\n"
+    "    The months, days and nanoseconds fields of the interval.\n",
     MonthDayNanoField,
     /*n_in_sequence=*/3};
 
@@ -307,13 +313,14 @@ PyObject* NewDayTimeTupleType() {
 }
 
 PyObject* NewMonthDayNanoTupleType() {
-  if (MonthDayNanoTupleType.tp_name == nullptr) {
-    if (PyStructSequence_InitType2(&MonthDayNanoTupleType, &MonthDayNanoTupleDesc) != 0) {
+  if (MonthDayNanoTupleType == nullptr) {
+    MonthDayNanoTupleType = PyStructSequence_NewType(&MonthDayNanoTupleDesc);
+    if (MonthDayNanoTupleType == nullptr) {
       Py_FatalError("Could not initialize MonthDayNanoTuple");
     }
   }
-  Py_INCREF(&MonthDayNanoTupleType);
-  return (PyObject*)&MonthDayNanoTupleType;
+  Py_INCREF(MonthDayNanoTupleType);
+  return (PyObject*)MonthDayNanoTupleType;
 }
 
 Status PyTime_from_int(int64_t val, const TimeUnit::type unit, PyObject** out) {
@@ -650,7 +657,7 @@ PyObject* DayTimeIntervalToNamedTuple(
 
 PyObject* MonthDayNanoIntervalToNamedTuple(
     const MonthDayNanoIntervalType::MonthDayNanos& interval) {
-  OwnedRef tuple(PyStructSequence_New(&MonthDayNanoTupleType));
+  OwnedRef tuple(PyStructSequence_New(MonthDayNanoTupleType));
   if (ARROW_PREDICT_FALSE(tuple.obj() == nullptr)) {
     return nullptr;
   }
