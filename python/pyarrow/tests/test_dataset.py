@@ -1804,6 +1804,62 @@ def test_fragments_parquet_row_groups_predicate(tempdir):
 
 
 @pytest.mark.parquet
+def test_parquet_cast_timestamp_filter(tempdir):
+    table = pa.table({"x": ["2009-01-01 12:00:00", "2009-01-03 12:00:00"]})
+    _, path = _create_single_file(tempdir, table)
+    schema = pa.schema([("x", pa.timestamp("s"))])
+    dataset = ds.dataset(path, schema=schema)
+    cutoff = pa.scalar(datetime.datetime(2009, 1, 2), type=pa.timestamp('s'))
+    predicate = ds.field('x') <= cutoff
+    assert dataset.filter(predicate).head(10).equals(table.slice(0, 1).cast(schema))
+
+
+@pytest.mark.parquet
+def test_parquet_fragment_reordered_filter_schema(tempdir):
+    _, dataset = _create_dataset_for_fragments(tempdir, chunk_size=2)
+    fragment = list(dataset.get_fragments())[0]
+    schema = pa.schema([dataset.schema.field("f2"), dataset.schema.field("f1")])
+    expr = ds.field(1) >= 2
+    parts = fragment.split_by_row_group(expr, schema=schema)
+    assert [p.row_groups[0].id for p in parts] == [1]
+    assert [g.id for g in fragment.subset(expr, schema=schema).row_groups] == [1]
+    assert fragment.subset(expr).row_groups == []
+
+
+@pytest.mark.parquet
+def test_parquet_partition_pruning_field_refs():
+    sink = pa.BufferOutputStream()
+    pq.write_table(pa.table({"y": [1, 2, 3]}), sink, row_group_size=2)
+    fragment = ds.ParquetFileFormat().make_fragment(
+        sink.getvalue(), partition_expression=ds.field(1) == 1)
+    schema = pa.schema([("y", pa.int64()), ("part", pa.int64())])
+    expr = ds.field("part") == 1
+    scanner = ds.Scanner.from_fragment(fragment, schema=schema, filter=expr)
+    assert scanner.count_rows() == scanner.to_table().num_rows
+    parts = fragment.split_by_row_group(expr, schema=schema)
+    assert [p.row_groups[0].id for p in parts] == [0, 1]
+
+
+@pytest.mark.parquet
+def test_parquet_reordered_timestamp_filter():
+    ts = pa.timestamp("ms")
+    dates = [datetime.datetime(2009, 1, day) for day in [10, 10, 10, 1, 1, 1]]
+    table = pa.table({
+        "other": pa.array(dates, type=ts),
+        "x": [f"2009-01-{day:02d}" for day in [1, 2, 3, 4, 20, 21]],
+    })
+    sink = pa.BufferOutputStream()
+    pq.write_table(table, sink, row_group_size=2)
+    fragment = ds.ParquetFileFormat().make_fragment(sink.getvalue())
+    schema = pa.schema([("x", ts), ("other", ts)])
+    expr = ds.field(0) < pa.scalar(datetime.datetime(2009, 1, 5), type=ts)
+    scanner = ds.Scanner.from_fragment(fragment, schema=schema, filter=expr)
+    assert scanner.to_table().column("x").to_pylist() == [
+        datetime.datetime(2009, 1, day) for day in [1, 2, 3, 4]]
+    assert scanner.count_rows() == 4
+
+
+@pytest.mark.parquet
 def test_fragments_parquet_row_groups_reconstruct(tempdir, dataset_reader,
                                                   pickle_module):
     table, dataset = _create_dataset_for_fragments(tempdir, chunk_size=2)
@@ -1942,6 +1998,12 @@ def test_fragments_parquet_subset_with_nested_fields(tempdir):
     assert subfrag.num_row_groups == 2
     subfrag = fragment.subset(ds.field("col", "f2", "f22") <= 2)
     assert subfrag.num_row_groups == 1
+
+    schema = pa.schema([("col", pa.struct([("f2", f2.type), ("f1", f1.type)]))])
+    expr = ds.field(0, 0, 1) <= 2
+    parts = fragment.split_by_row_group(expr, schema=schema)
+    assert [p.row_groups[0].id for p in parts] == [0]
+    assert [g.id for g in fragment.subset(expr, schema=schema).row_groups] == [0]
 
     # nonexisting field ref
     with pytest.raises(pa.ArrowInvalid, match="No match for FieldRef.Nested"):
