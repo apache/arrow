@@ -478,6 +478,25 @@ TEST(Decimal128Test, FromStringLimits) {
                           38, 38);
 }
 
+TEST(Decimal128Test, RescaleScaleParsedFromStringOutOfRange) {
+  // A negative exponent with few significant digits parses to a small precision but
+  // a scale far beyond kMaxScale. Rescaling such a value to the target scale, as the
+  // CSV decimal converter does, must fail rather than index the scale-multiplier
+  // table out of bounds.
+  Decimal128 value;
+  int32_t precision = 0;
+  int32_t scale = 0;
+  ASSERT_OK(Decimal128::FromString("1E-100", &value, &precision, &scale));
+  ASSERT_EQ(precision, 1);
+  ASSERT_EQ(scale, 100);
+  ASSERT_RAISES(Invalid, value.Rescale(scale, 0));
+
+  // Zero parses the same way and rescales losslessly whatever the scale.
+  ASSERT_OK(Decimal128::FromString("0E-100", &value, &precision, &scale));
+  ASSERT_EQ(scale, 100);
+  ASSERT_OK_AND_EQ(Decimal128(0), value.Rescale(scale, 0));
+}
+
 TEST(Decimal256Test, FromStringLimits) {
   // Positive / zero exponent
   AssertDecimalFromString(
@@ -1599,6 +1618,16 @@ TYPED_TEST(TestBasicDecimalFunctionality, Rescale) {
       ASSERT_OK_AND_EQ(TypeParam(-1), negative_value.Rescale(new_scale, original_scale));
     }
   }
+
+  // A scale change larger than kMaxScale has no entry in the scale-multiplier table,
+  // so a nonzero value must report data loss in both the multiply and divide
+  // directions. A delta of exactly kMaxScale is the largest valid multiplier and is
+  // exercised by the loops above.
+  ASSERT_RAISES(Invalid, TypeParam(1).Rescale(0, TypeParam::kMaxScale + 1));
+  ASSERT_RAISES(Invalid, TypeParam(1).Rescale(TypeParam::kMaxScale + 1, 0));
+  // Zero holds no significant digits, so any scale change is lossless.
+  ASSERT_OK_AND_EQ(TypeParam(0), TypeParam(0).Rescale(0, TypeParam::kMaxScale + 1));
+  ASSERT_OK_AND_EQ(TypeParam(0), TypeParam(0).Rescale(TypeParam::kMaxScale + 1, 0));
 }
 
 TYPED_TEST(TestBasicDecimalFunctionality, Mod) {
