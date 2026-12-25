@@ -80,6 +80,10 @@ def test_sparse_tensor_attrs(sparse_tensor_type):
     assert sparse_tensor.shape == data.shape
     assert sparse_tensor.is_mutable
     assert sparse_tensor.dim_name(0) == dim_names[0]
+    assert sparse_tensor.dim_name(-1) == dim_names[1]
+    for i in (2, -3, 2**31, -2**31 - 1):
+        with pytest.raises(IndexError):
+            sparse_tensor.dim_name(i)
     assert sparse_tensor.dim_names == dim_names
     assert sparse_tensor.non_zero_length == 6
 
