@@ -4568,6 +4568,28 @@ TEST(Cast, DictTypeToAnotherDict) {
       Cast(arr, dictionary(int8(), int8()), CastOptions::Safe()));
 }
 
+TEST(Cast, EmptyDictionaryToAnotherDictionary) {
+  auto values = ArrayFromJSON(utf8(), R"(["foo", "bar", "unused"])");
+  auto indices = ArrayFromJSON(uint32(), "[0, 1]");
+  ASSERT_OK(values->ValidateFull());
+  ASSERT_OK(indices->ValidateFull());
+  for (bool ordered : {false, true}) {
+    ASSERT_OK_AND_ASSIGN(
+        auto input, DictionaryArray::FromArrays(dictionary(uint32(), utf8(), ordered),
+                                                indices, values));
+    ASSERT_OK(input->ValidateFull());
+    auto empty = input->Slice(1, 0);
+    ASSERT_OK(empty->ValidateFull());
+    auto target = dictionary(int64(), utf8(), ordered);
+    ASSERT_OK_AND_ASSIGN(auto result, Cast(*empty, target));
+    ASSERT_OK(result->ValidateFull());
+    ASSERT_EQ(result->length(), 0);
+    ASSERT_TRUE(result->type()->Equals(target));
+    auto output = checked_pointer_cast<DictionaryArray>(result);
+    AssertArraysEqual(*values, *output->dictionary());
+  }
+}
+
 TEST(Cast, NoOutBitmapIfInIsAllValid) {
   auto a = ArrayFromJSON(int8(), "[1]");
   CastOptions options;
