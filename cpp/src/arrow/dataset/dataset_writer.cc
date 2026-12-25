@@ -18,16 +18,20 @@
 #include "arrow/dataset/dataset_writer.h"
 
 #include <deque>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 
+#include "arrow/filesystem/localfs.h"
 #include "arrow/filesystem/path_util.h"
 #include "arrow/record_batch.h"
 #include "arrow/result.h"
 #include "arrow/table.h"
 #include "arrow/util/future.h"
+#include "arrow/util/io_util.h"
 #include "arrow/util/logging_internal.h"
 #include "arrow/util/map_internal.h"
 #include "arrow/util/string.h"
@@ -58,6 +62,9 @@ class Throttle {
       return Future<>::MakeFinished();
     }
     std::lock_guard<std::mutex> lg(mutex_);
+    if (!error_.ok()) {
+      return Future<>::MakeFinished(error_);
+    }
     if (current_value_ >= max_value_) {
       in_waiting_ = values;
       backpressure_ = Future<>::Make();
@@ -86,12 +93,83 @@ class Throttle {
     }
   }
 
+  // Fail the pending Acquire, if any, and all future ones.
+  //
+  // A failed task doesn't release what it acquired so waiting for it would deadlock.
+  void Abort(const Status& error) {
+    Future<> to_complete;
+    {
+      std::lock_guard<std::mutex> lg(mutex_);
+      if (!error_.ok()) {
+        return;
+      }
+      error_ = error;
+      if (in_waiting_ > 0) {
+        in_waiting_ = 0;
+        to_complete = backpressure_;
+      }
+    }
+    if (to_complete.is_valid()) {
+      to_complete.MarkFinished(error);
+    }
+  }
+
  private:
   Future<> backpressure_ = Future<>::MakeFinished();
+  Status error_;
   const uint64_t max_value_;
   uint64_t in_waiting_ = 0;
   uint64_t current_value_ = 0;
   std::mutex mutex_;
+};
+
+std::optional<::arrow::internal::FileIdentity> GetFileIdentity(
+    const fs::FileSystem& filesystem, const std::string& path) {
+  if (const auto* subtree = dynamic_cast<const fs::SubTreeFileSystem*>(&filesystem)) {
+    return GetFileIdentity(*subtree->base_fs(),
+                           fs::internal::ConcatAbstractPath(subtree->base_path(), path));
+  }
+  if (dynamic_cast<const fs::LocalFileSystem*>(&filesystem) == nullptr) {
+    return std::nullopt;
+  }
+  auto maybe_filename = ::arrow::internal::PlatformFilename::FromString(path);
+  if (!maybe_filename.ok()) {
+    return std::nullopt;
+  }
+  return ::arrow::internal::GetFileIdentity(*maybe_filename);
+}
+
+// Detects different paths that refer to the same file or directory, for example
+// because the filesystem is case-insensitive.
+//
+// Only local filesystems are checked, others are assumed to distinguish all paths.
+class PathCollisionDetector {
+ public:
+  // Fail if `path` is the same file or directory as a different path checked earlier.
+  Status Check(const fs::FileSystem& filesystem, const std::string& path) {
+    const auto identity = GetFileIdentity(filesystem, path);
+    if (!identity) {
+      return Status::OK();
+    }
+    std::lock_guard<std::mutex> lg(mutex_);
+    const auto [it, inserted] = paths_.try_emplace(*identity, path);
+    if (inserted || it->second == path) {
+      return Status::OK();
+    }
+    // The earlier path may have been deleted and its identity reused
+    if (GetFileIdentity(filesystem, it->second) != identity) {
+      it->second = path;
+      return Status::OK();
+    }
+    return Status::Invalid("Cannot write to both '", it->second, "' and '", path,
+                           "' as they are the same location on this filesystem. "
+                           "Partition values must not differ only by characteristics "
+                           "that the filesystem ignores, such as case");
+  }
+
+ private:
+  std::mutex mutex_;
+  std::map<::arrow::internal::FileIdentity, std::string> paths_;
 };
 
 struct DatasetWriterState {
@@ -103,6 +181,11 @@ struct DatasetWriterState {
         max_rows_staged(max_rows_staged) {}
 
   bool StagingFull() const { return staged_rows_count.load() >= max_rows_staged; }
+
+  void Abort(const Status& error) {
+    rows_in_flight_throttle.Abort(error);
+    open_files_throttle.Abort(error);
+  }
 
   // Throttle for how many rows the dataset writer will allow to be in process memory
   // When this is exceeded the dataset writer will pause / apply backpressure
@@ -120,13 +203,25 @@ struct DatasetWriterState {
   const uint64_t max_rows_staged;
   // Mutex to guard access to the file visitors in the writer options
   std::mutex visitors_mutex;
+  PathCollisionDetector collision_detector;
 };
 
 Result<std::shared_ptr<FileWriter>> OpenWriter(
     const FileSystemDatasetWriteOptions& write_options, std::shared_ptr<Schema> schema,
-    const std::string& filename) {
+    const std::string& filename, PathCollisionDetector* collision_detector) {
+  const fs::FileSystem& filesystem = *write_options.filesystem;
+  // Check the partition directories first to avoid truncating a file that was already
+  // written. Parent directories matter too as they also hold partition values.
+  std::string dir = fs::internal::GetAbstractPathParent(filename).first;
+  while (dir.size() > write_options.base_dir.size()) {
+    RETURN_NOT_OK(collision_detector->Check(filesystem, dir));
+    const std::string parent = fs::internal::GetAbstractPathParent(dir).first;
+    dir = fs::internal::RemoveTrailingSlash(parent);
+  }
   ARROW_ASSIGN_OR_RAISE(std::shared_ptr<io::OutputStream> out_stream,
                         write_options.filesystem->OpenOutputStream(filename));
+  // Check the file as well since the filename prefix can hold partition values
+  RETURN_NOT_OK(collision_detector->Check(filesystem, filename));
   return write_options.format()->MakeWriter(std::move(out_stream), std::move(schema),
                                             write_options.file_write_options,
                                             {write_options.filesystem, filename});
@@ -149,9 +244,10 @@ class DatasetWriterFileQueue
         [self = shared_from_this(), filename = std::move(filename)] {
           Executor* io_executor = self->options_.filesystem->io_context().executor();
           return DeferNotOk(io_executor->Submit([self, filename = std::move(filename)]() {
-            ARROW_ASSIGN_OR_RAISE(self->writer_,
-                                  OpenWriter(self->options_, self->schema_, filename));
-            return Status::OK();
+            return OpenWriter(self->options_, self->schema_, filename,
+                              &self->writer_state_->collision_detector)
+                .Value(&self->writer_)
+                .OrElse([&](const Status& error) { self->writer_state_->Abort(error); });
           }));
         },
         "DatasetWriter::OpenWriter"sv);
@@ -393,6 +489,7 @@ class DatasetWriterDirectoryQueue
       // and we don't want to start writing in the meantime so we send an error to the
       // file writing queue and return the error.
       init_future_.MarkFinished(err);
+      writer_state_->Abort(err);
       return err;
     };
     std::function<Future<>()> init_task;

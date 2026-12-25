@@ -549,6 +549,27 @@ TEST(AsyncTaskScheduler, PurgeUnsubmitted) {
   slow_task_that_passes.MarkFinished();
   ASSERT_FINISHES_AND_RAISES(Invalid, finished);
   ASSERT_FALSE(was_submitted);
+
+  // The task may already have failed when it is submitted
+  was_submitted = false;
+  finished = AsyncTaskScheduler::Make([&](AsyncTaskScheduler* scheduler) {
+    std::shared_ptr<ThrottledAsyncTaskScheduler> throttled =
+        ThrottledAsyncTaskScheduler::Make(scheduler, 1);
+    EXPECT_TRUE(throttled->AddSimpleTask(
+        [&] {
+          EXPECT_TRUE(throttled->AddSimpleTask(
+              [&was_submitted] {
+                was_submitted = true;
+                return Future<>::MakeFinished();
+              },
+              kDummyName));
+          return Future<>::MakeFinished(Status::Invalid("XYZ"));
+        },
+        kDummyName));
+    return Status::OK();
+  });
+  ASSERT_FINISHES_AND_RAISES(Invalid, finished);
+  ASSERT_FALSE(was_submitted);
 }
 
 #ifndef ARROW_VALGRIND

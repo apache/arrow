@@ -357,10 +357,14 @@ class ThrottledAsyncTaskSchedulerImpl
               })) {
             // If the task is already finished then don't run ContinueTasks
             // if we are already running it so we can avoid stack overflow
-            self->throttle_->Release(latched_cost);
-            inner_task.reset();
-            if (!in_continue) {
-              self->ContinueTasks();
+            //
+            // If it failed then don't let queued tasks run before the target is aborted
+            if (inner_fut.status().ok()) {
+              self->throttle_->Release(latched_cost);
+              inner_task.reset();
+              if (!in_continue) {
+                self->ContinueTasks();
+              }
             }
           }
           return inner_fut;
