@@ -506,6 +506,9 @@ physical type.
 +-------------------+-----------------------------+------------------------------+-----------+
 | GEOGRAPHY         | BYTE_ARRAY                  | Extension (``geoarrow.wkb``) | \(6) \(7) |
 +-------------------+-----------------------------+------------------------------+-----------+
+| FILE              | Group \(9)                  | Extension                    | \(6) \(8) |
+|                   |                             | (``arrow.parquet.file``)     |           |
++-------------------+-----------------------------+------------------------------+-----------+
 
 * \(1) On the write side, the Parquet physical type INT32 is generated.
 
@@ -525,6 +528,11 @@ physical type.
   When ``false``, the underlying storage type is read.
 
 * \(7) Requires that the ``geoarrow.wkb`` extension type is registered.
+
+* \(8) Requires that the ``arrow.parquet.file`` extension type is registered.
+  Reading only a subset of the fields returns a Struct.
+
+* \(9) See the `Parquet FILE specification <https://github.com/apache/parquet-format/blob/master/LogicalTypes.md#file>`__.
 
 *Unsupported logical types:* BSON.  If such a type is encountered
 when reading a Parquet file, the default physical type mapping is used (for

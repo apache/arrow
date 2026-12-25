@@ -28,8 +28,10 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <set>
 #include <sstream>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -70,6 +72,7 @@
 #include "parquet/api/writer.h"
 
 #include "parquet/arrow/fuzz_internal.h"
+#include "parquet/arrow/parquet_file.h"
 #include "parquet/arrow/reader.h"
 #include "parquet/arrow/reader_internal.h"
 #include "parquet/arrow/schema.h"
@@ -1660,6 +1663,101 @@ TEST_F(TestGeoArrowParquetIO, GeoArrowExtension) {
       this->RoundTripSingleColumn(wkb_array, wkb_array, writer_properties));
   ASSERT_NO_FATAL_FAILURE(
       this->RoundTripSingleColumn(large_wkb_array, large_wkb_array, writer_properties));
+}
+
+using TestFileParquetIO = TestParquetIO<FileExtensionType>;
+
+TEST_F(TestFileParquetIO, FileExtension) {
+  const auto storage = ::arrow::struct_({::arrow::field("uri", ::arrow::utf8()),
+                                         ::arrow::field("inline", ::arrow::binary())});
+  const auto reordered =
+      ::arrow::struct_({::arrow::field("inline", ::arrow::large_binary()),
+                        ::arrow::field("uri", ::arrow::utf8_view())});
+  auto writer_props = ArrowWriterProperties::Builder().store_schema()->build();
+  ArrowReaderProperties reader_props;
+  reader_props.set_arrow_extensions_enabled(true);
+
+  for (const auto& storage_type : {storage, reordered}) {
+    SCOPED_TRACE(storage_type->ToString());
+    ASSERT_OK_AND_ASSIGN(auto file_type, FileExtensionType::Make(storage_type));
+    auto storage_array =
+        ArrayFromJSON(storage_type, R"([{"uri":"u"},{"inline":"x"},null])");
+    auto file_array = ::arrow::ExtensionType::WrapArray(file_type, storage_array);
+    ASSERT_OK(file_array->ValidateFull());
+    auto input = MakeSimpleTable(file_array, /*nullable=*/true);
+    ASSERT_OK_AND_ASSIGN(auto buffer,
+                         WriteTableToBuffer(input, input->num_rows(),
+                                            default_writer_properties(), writer_props));
+
+    ::arrow::ExtensionTypeGuard guard(file_type);
+    ASSERT_OK_AND_ASSIGN(auto reader, ReaderFromBuffer(buffer, reader_props));
+    ASSERT_OK_AND_ASSIGN(auto full, reader->ReadTable());
+    ::arrow::AssertTypeEqual(file_type, full->schema()->field(0)->type());
+    ASSERT_TRUE(full->Equals(*input));
+
+    const auto& values = checked_cast<const ::arrow::StructArray&>(*storage_array);
+    const int uri_index = values.struct_type()->GetFieldIndex("uri");
+    ASSERT_GE(uri_index, 0);
+    ASSERT_OK_AND_ASSIGN(auto partial, reader->ReadTable(std::vector<int>{uri_index}));
+    ASSERT_EQ(partial->schema()->field(0)->type()->id(), ::arrow::Type::STRUCT);
+    ASSERT_EQ(partial->schema()->field(0)->type()->num_fields(), 1);
+    ASSERT_EQ(partial->schema()->field(0)->type()->field(0)->name(), "uri");
+    ASSERT_OK_AND_ASSIGN(
+        auto expected_partial,
+        ::arrow::StructArray::Make({values.field(uri_index)}, {"uri"},
+                                   values.null_bitmap(), values.null_count()));
+    ASSERT_OK(expected_partial->ValidateFull());
+    ASSERT_TRUE(
+        partial->column(0)->Equals(std::make_shared<ChunkedArray>(expected_partial)));
+  }
+}
+
+TEST_F(TestFileParquetIO, FileReferenceRoundtrip) {
+  auto storage = ::arrow::struct_({::arrow::field("uri", ::arrow::utf8())});
+  ASSERT_OK_AND_ASSIGN(auto file_type, FileExtensionType::Make(storage));
+  ::arrow::ExtensionTypeGuard guard(file_type);
+  ArrowReaderProperties props;
+  props.set_arrow_extensions_enabled(true);
+
+  for (const char* filename :
+       {"file_reference.parquet", "file_reference_shapes.parquet"}) {
+    SCOPED_TRACE(filename);
+    FileReaderBuilder builder;
+    ASSERT_OK(builder.OpenFile(test::get_data_file(filename)));
+    ASSERT_OK_AND_ASSIGN(auto reader, builder.properties(props)->Build());
+    ASSERT_OK_AND_ASSIGN(auto table, reader->ReadTable());
+    ASSERT_OK(table->ValidateFull());
+
+    // Except for the id column, each column holds FILEs directly or in a list or map.
+    for (int i = 1; i < table->num_columns(); ++i) {
+      auto type = table->field(i)->type();
+      if (type->id() == ArrowId::LIST) {
+        type = checked_cast<const ::arrow::ListType&>(*type).value_type();
+      } else if (type->id() == ArrowId::MAP) {
+        type = checked_cast<const ::arrow::MapType&>(*type).item_type();
+      }
+      ASSERT_NE(std::dynamic_pointer_cast<FileExtensionType>(type), nullptr)
+          << table->field(i)->ToString();
+    }
+
+    if (std::string_view(filename) == "file_reference.parquet") {
+      ASSERT_EQ(table->num_rows(), 15);
+      ASSERT_OK_AND_ASSIGN(auto batch, table->CombineChunksToBatch());
+      const auto& files = checked_cast<const FileArray&>(*batch->GetColumnByName("file"));
+      const auto& values = checked_cast<const ::arrow::StructArray&>(*files.storage());
+      ASSERT_OK_AND_ASSIGN(auto offset, values.GetFieldByName("offset")->GetScalar(4));
+      ASSERT_OK_AND_ASSIGN(auto size, values.GetFieldByName("size")->GetScalar(4));
+      ASSERT_OK_AND_ASSIGN(auto bytes, values.GetFieldByName("inline")->GetScalar(1));
+      ::arrow::AssertScalarsEqual(::arrow::Int64Scalar(4096), *offset);
+      ::arrow::AssertScalarsEqual(::arrow::Int64Scalar(51200), *size);
+      ::arrow::AssertScalarsEqual(::arrow::BinaryScalar(""), *bytes);
+      ASSERT_TRUE(files.IsNull(13));
+    }
+
+    ASSERT_NO_FATAL_FAILURE(CheckConfiguredRoundtrip(
+        table, /*expected_table=*/nullptr, default_writer_properties(),
+        default_arrow_writer_properties(), props));
+  }
 }
 
 using TestNullParquetIO = TestParquetIO<::arrow::NullType>;

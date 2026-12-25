@@ -135,6 +135,7 @@ endif()
 set(PARQUET_SRCS
     arrow/fuzz_encoding_internal.cc
     arrow/fuzz_internal.cc
+    arrow/parquet_file.cc
     arrow/path_internal.cc
     arrow/reader.cc
     arrow/reader_internal.cc
@@ -429,8 +430,11 @@ add_parquet_test(arrow-index-test SOURCES arrow/index_test.cc)
 add_parquet_test(arrow-internals-test SOURCES arrow/path_internal_test.cc
                  arrow/reconstruct_internal_test.cc)
 
-add_parquet_test(arrow-metadata-test SOURCES arrow/arrow_metadata_test.cc
-                 arrow/arrow_schema_test.cc)
+add_parquet_test(arrow-metadata-test
+                 SOURCES
+                 arrow/arrow_metadata_test.cc
+                 arrow/arrow_schema_test.cc
+                 arrow/parquet_file_test.cc)
 
 if(PARQUET_REQUIRE_ENCRYPTION)
   add_parquet_test(encryption-test
