@@ -480,6 +480,17 @@ def test_numpy_scalars_mixed_type():
     expected = pa.array([10, 0.5], type="float32")
     assert arr.equals(expected)
 
+    # GH-40910
+    data = [np.float16(0.5), 1]
+    arr = pa.array(data)
+    expected = pa.array([0.5, 1], type="float64")
+    assert arr.equals(expected)
+
+    data = [np.longdouble(0.5), 1]
+    arr = pa.array(data)
+    expected = pa.array([0.5, 1], type="float64")
+    assert arr.equals(expected)
+
 
 @pytest.mark.numpy
 @pytest.mark.xfail(reason="Type inference for uint64 not implemented",

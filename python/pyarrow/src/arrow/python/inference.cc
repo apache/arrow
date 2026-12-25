@@ -568,8 +568,10 @@ class TypeInferrer {
         case NPY_UINT64:
           int_count_ += numpy_dtype_count_;
           break;
+        case NPY_FLOAT16:
         case NPY_FLOAT32:
         case NPY_FLOAT64:
+        case NPY_LONGDOUBLE:
           float_count_ += numpy_dtype_count_;
           break;
         case NPY_DATETIME:
