@@ -1233,6 +1233,21 @@ TYPED_TEST(TestIfElseDict, DifferentDictionaries) {
   CheckDictionary("if_else", {MakeNullScalar(boolean()), values1, values2});
 }
 
+// GH-55960: a non-boolean condition with dictionary values used to crash.
+TEST(TestIfElse, DictionaryNonBooleanCondition) {
+  auto type = dictionary(int32(), utf8());
+  auto values = DictArrayFromJSON(type, "[0, 1]", R"(["a", "b"])");
+  EXPECT_RAISES_WITH_MESSAGE_THAT(
+      NotImplemented,
+      ::testing::HasSubstr("Function 'if_else' has no kernel matching input types"),
+      CallFunction("if_else", {ArrayFromJSON(int64(), "[1, 0]"), values, values}));
+  EXPECT_RAISES_WITH_MESSAGE_THAT(
+      NotImplemented,
+      ::testing::HasSubstr("Function 'if_else' has no kernel matching input types"),
+      CallFunction("if_else",
+                   {ArrayFromJSON(int64(), "[1, 0]"), values, MakeNullScalar(null())}));
+}
+
 // GH-47825: BitmapOp overrides partial leading byte for unaligned chunked execution.
 TEST(TestIfElse, ChunkedUnalignedBitmapOp) {
   auto cond = ArrayFromJSON(boolean(), "[true, true]");
