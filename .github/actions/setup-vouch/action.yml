@@ -1,0 +1,53 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+name: "Setup Vouch"
+description: "Install SHA-256-verified Nushell and mitchellh/vouch CLI on PATH."
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install verified nushell and vouch
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        NU_VERSION="0.116.1"
+        NU_URL="https://github.com/nushell/nushell/releases/download/${NU_VERSION}/nu-${NU_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+        NU_SHA256="d6d8ace4be491ed8abba4026e73b60c0470b4671d7039307e7d772282ef863da"
+
+        VOUCH_VERSION="1.5.0"
+        VOUCH_URL="https://github.com/mitchellh/vouch/archive/refs/tags/v${VOUCH_VERSION}.tar.gz"
+        VOUCH_SHA256="a3f13e276ddc7ea55d4113f3dc2d0e8d4712ab7f4d946eefd6848265c7848fb4"
+
+        install_dir="${RUNNER_TEMP}/vouch-tools"
+        mkdir -p "${install_dir}/bin"
+
+        curl -fsSL "$NU_URL" -o "${install_dir}/nu.tar.gz"
+        echo "${NU_SHA256}  ${install_dir}/nu.tar.gz" | sha256sum -c -
+        tar -xzf "${install_dir}/nu.tar.gz" -C "${install_dir}/bin" --strip-components=1 "nu-${NU_VERSION}-x86_64-unknown-linux-gnu/nu"
+
+        curl -fsSL "$VOUCH_URL" -o "${install_dir}/vouch.tar.gz"
+        echo "${VOUCH_SHA256}  ${install_dir}/vouch.tar.gz" | sha256sum -c -
+        tar -xzf "${install_dir}/vouch.tar.gz" -C "${install_dir}"
+
+        rm -f "${install_dir}/nu.tar.gz" "${install_dir}/vouch.tar.gz"
+
+        chmod +x "${install_dir}/bin/nu" "${install_dir}/vouch-${VOUCH_VERSION}/action/setup-vouch/vouch"
+        echo "VOUCH_LIB_DIR=${install_dir}/vouch-${VOUCH_VERSION}/vouch" >> "$GITHUB_ENV"
+        echo "${install_dir}/bin" >> "$GITHUB_PATH"
+        echo "${install_dir}/vouch-${VOUCH_VERSION}/action/setup-vouch" >> "$GITHUB_PATH"
