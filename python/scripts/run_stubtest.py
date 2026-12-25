@@ -16,86 +16,139 @@
 # under the License.
 
 """
-Check the type stubs in pyarrow-stubs/ against the installed PyArrow with
-mypy's stubtest.
+Check the type stubs against the PyArrow runtime with mypy's stubtest.
 
 Usage:
-    python scripts/run_stubtest.py [stubtest options]
+    python scripts/run_stubtest.py [--wheel WHEEL] [stubtest options]
+
+By default, checks the stubs in pyarrow-stubs/ against the installed PyArrow.
+With --wheel, checks the stubs in a built wheel against the modules in the
+same wheel, without installing it; the wheel builds do this.
 
 Stubs that aren't written yet are skipped (--ignore-missing-stub), and the
 known mismatches are listed in pyarrow-stubs-tests/stubtest_allowlist.txt.
 Pass --generate-allowlist to print the entries for the current mismatches.
 """
 
+import argparse
 import contextlib
 import importlib
-import os
+import shutil
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 from mypy import stubtest
-
-import pyarrow.lib
 
 PYTHON_DIR = Path(__file__).resolve().parents[1]
 STUBS_DIR = PYTHON_DIR / "pyarrow-stubs"
 ALLOWLIST = PYTHON_DIR / "pyarrow-stubs-tests" / "stubtest_allowlist.txt"
 
 
-def main(argv):
-    # The stubs of pyarrow.lib are split into the stub-only pyarrow.__lib
-    # package, one module per .pxi file. Alias those modules to pyarrow.lib,
-    # otherwise stubtest can't import them and skips everything they define.
-    for stub in (STUBS_DIR / "__lib").glob("*.pyi"):
-        name = "pyarrow.__lib"
-        if stub.stem != "__init__":
-            name += f".{stub.stem}"
-        sys.modules[name] = pyarrow.lib
+def _import_pyarrow_from(path):
+    sys.path.insert(0, str(path))
+    import pyarrow
+    if Path(pyarrow.__file__).parent != path / "pyarrow":
+        raise RuntimeError(f"Imported pyarrow from {pyarrow.__file__} "
+                           f"instead of {path}")
 
-    # mypy doesn't look for "-stubs" packages in its search path, so give it
-    # the stubs under the name of the package. Run it from the directory with
-    # the stubs: mypy searches the working directory too, so in python/ it
-    # would read the sources of the modules without stubs, e.g. pyarrow/fs.py,
-    # and stubtest would check them as if they were stubs.
-    with tempfile.TemporaryDirectory() as tmpdir, contextlib.chdir(tmpdir):
-        os.symlink(STUBS_DIR, Path(tmpdir) / "pyarrow")
-        allowlists = ["--allowlist", str(ALLOWLIST)]
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__, add_help=False)
+    parser.add_argument("--wheel", type=Path,
+                        help="check the stubs and modules of this wheel")
+    args, stubtest_args = parser.parse_known_args(argv)
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+        tmpdir = Path(tmpdir)
+        stubs_dir = STUBS_DIR
+        if args.wheel:
+            runtime_dir = tmpdir / "runtime"
+            with zipfile.ZipFile(args.wheel) as wheel:
+                wheel.extractall(runtime_dir)
+            _import_pyarrow_from(runtime_dir)
+            stubs_dir = runtime_dir / "pyarrow"
+
+        extra_allowlist_entries = []
+        if (stubs_dir / "__lib").is_dir():
+            # In the source tree, pyarrow.lib stubs are split into the
+            # stub-only pyarrow.__lib package, one module per .pxi file.
+            # Alias those modules to pyarrow.lib so stubtest can import them.
+            import pyarrow.lib
+
+            for stub in (stubs_dir / "__lib").glob("*.pyi"):
+                name = "pyarrow.__lib"
+                if stub.stem != "__init__":
+                    name += f".{stub.stem}"
+                sys.modules[name] = pyarrow.lib
+            # The pyarrow.__lib modules are checked against pyarrow.lib,
+            # which has no __all__.
+            extra_allowlist_entries.append(
+                r"pyarrow\.__lib\.[a-z]+\.__all__"
+            )
+
+        # mypy doesn't look for "-stubs" packages in its search path, so give
+        # it the stubs under the name of the package, without the sources of
+        # the modules that don't have stubs, e.g. pyarrow/fs.py: stubtest would
+        # check those as if they were stubs. Run it from the directory with
+        # the stubs, as mypy searches the working directory too.
+        mypy_dir = tmpdir / "stubs"
+        for stub in stubs_dir.rglob("*.pyi"):
+            destination = mypy_dir / "pyarrow" / stub.relative_to(stubs_dir)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(stub, destination)
+
         if sys.version_info < (3, 12):
             # Classes that support the buffer protocol only have a __buffer__
             # method from Python 3.12 on (PEP 688), while the stubs declare it
             # for every version, like typeshed does. Unused entries fail
             # stubtest, so this can't be in the allowlist file.
-            version_allowlist = Path(tmpdir) / "allowlist.txt"
-            version_allowlist.write_text(
-                r"pyarrow\.__lib\.[a-z]+\.[A-Za-z0-9_]+\.__buffer__" "\n")
-            allowlists += ["--allowlist", str(version_allowlist)]
-        try:
-            importlib.import_module("pyarrow._cuda")
-        except ImportError:
-            # pyarrow is usually built without CUDA. Unused entries fail
-            # stubtest, so this can't be in the allowlist file either.
-            cuda_allowlist = Path(tmpdir) / "cuda_allowlist.txt"
-            cuda_allowlist.write_text(r"pyarrow\._?cuda" "\n")
-            allowlists += ["--allowlist", str(cuda_allowlist)]
-        else:
-            # The __init__ of Cython extension types takes (*args, **kwargs)
-            # at runtime.
-            cuda_allowlist = Path(tmpdir) / "cuda_allowlist.txt"
-            cuda_allowlist.write_text(
-                r"pyarrow\._cuda\.(BufferReader|BufferWriter|Context)\.__init__"
-                "\n")
-            allowlists += ["--allowlist", str(cuda_allowlist)]
+            extra_allowlist_entries.append(
+                r"pyarrow\.(lib|__lib\.[a-z]+)\.[A-Za-z0-9_]+\.__buffer__"
+            )
+        # Modules that aren't always built or importable: pyarrow is usually
+        # built without CUDA, the wheels are built without Gandiva, and
+        # pyarrow.cffi needs cffi, which the wheel builds don't install. Skip
+        # the ones that are missing; otherwise allow the __init__ of their
+        # Cython extension types, which takes (*args, **kwargs) at runtime.
+        # Unused entries fail stubtest, so these can't be in the allowlist
+        # file either.
+        optional_modules = [
+            ("pyarrow._cuda", r"pyarrow\._?cuda",
+             r"pyarrow\._cuda\."
+             r"(BufferReader|BufferWriter|CudaBuffer|HostBuffer)\.__init__"),
+            ("pyarrow.gandiva", r"pyarrow\.gandiva",
+             r"pyarrow\.gandiva\.(Condition|Configuration|Filter|"
+             r"FunctionSignature|Node|Projector|SelectionVector)\.__init__"),
+            ("pyarrow.cffi", r"pyarrow\.cffi", None),
+        ]
+        for module, if_missing, if_present in optional_modules:
+            try:
+                importlib.import_module(module)
+            except ImportError:
+                extra_allowlist_entries.append(if_missing)
+            else:
+                if if_present:
+                    extra_allowlist_entries.append(if_present)
+
+        extra_allowlist = tmpdir / "allowlist.txt"
+        extra_allowlist.write_text(
+            "\n".join(extra_allowlist_entries) + "\n", encoding="utf-8"
+        )
+
         options = stubtest.parse_options([
             "pyarrow",
             "--ignore-missing-stub",
             # Every Cython extension type is a disjoint base (PEP 800).
             "--ignore-disjoint-bases",
-            *allowlists,
+            "--allowlist", str(ALLOWLIST),
+            "--allowlist", str(extra_allowlist),
             "--mypy-config-file", str(PYTHON_DIR / "pyproject.toml"),
-            *argv,
+            *stubtest_args,
         ])
-        return stubtest.test_stubs(options)
+        with contextlib.chdir(mypy_dir):
+            return stubtest.test_stubs(options)
 
 
 if __name__ == "__main__":

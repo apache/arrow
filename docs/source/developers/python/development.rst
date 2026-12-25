@@ -107,11 +107,11 @@ Type Checking
 PyArrow provides type stubs (``*.pyi`` files) for static type checking. These
 stubs are located in the ``pyarrow-stubs/`` directory, which is laid out as a
 :pep:`561` stub-only package for ``pyarrow``, so type checkers and IDEs pick
-it up from the ``arrow/python`` directory.
-
-.. note::
-   The stubs aren't included in the distributed wheel packages until they are
-   complete (see `GH-49831 <https://github.com/apache/arrow/issues/49831>`_).
+it up from the ``arrow/python`` directory. The stubs and ``py.typed`` marker
+are installed alongside the package, with ``__lib/*.pyi`` merged into
+``lib.pyi`` at install time. Wheel builds add runtime docstrings to the stubs
+with `docstring-adder <https://github.com/astral-sh/docstring-adder>`_
+(``PYARROW_REQUIRE_STUB_DOCSTRINGS=ON``).
 
 Run all the commands in this section from the ``arrow/python`` directory,
 which holds the type checker configurations in ``pyproject.toml``:
@@ -133,11 +133,8 @@ When adding or modifying public APIs:
 
 2. **Run type checkers** to ensure the stubs are correct and complete.
 
-The stub files will be automatically copied into the built wheel during the build
-process and will be included when users install PyArrow, enabling type checking
-in downstream projects and for users' IDEs (once
-`issue 32609 <https://github.com/apache/arrow/issues/32609>`_ is sufficiently
-resolved).
+Progress on type annotation coverage is tracked in
+`issue 32609 <https://github.com/apache/arrow/issues/32609>`_.
 
 .. Note::
 
@@ -187,10 +184,8 @@ Checking the PyArrow tests also needs their dependencies from
          $ mypy
 
       The mypy configuration is in the ``[tool.mypy]`` section of ``pyproject.toml``.
-      With an editable install, mypy finds ``pyarrow-stubs`` automatically. With a
-      non-editable install (``pip install .`` or a wheel built with
-      ``python -m build``), the stubs aren't installed yet, so pass ``pyarrow-stubs``
-      along with the files you check:
+      To check against the in-tree stubs without reinstalling PyArrow, pass
+      ``pyarrow-stubs`` along with the files you check:
 
       .. code-block::
 
@@ -235,6 +230,13 @@ Checking the PyArrow tests also needs their dependencies from
    The Lint CI job runs the ``python-stubs`` pre-commit hooks above. A separate
    CI job runs the type checkers, the type stub tests (see `Testing Type Stubs`_)
    and stubtest against the PyArrow it builds, with ``ci/scripts/python_test_type_annotations.sh``.
+
+The wheel builds also check the stubs shipped in each wheel against the
+modules in the same wheel, without installing it:
+
+.. code-block::
+
+   $ python scripts/run_stubtest.py --wheel dist/pyarrow-*.whl
 
 Type Checking in an IDE
 #######################
