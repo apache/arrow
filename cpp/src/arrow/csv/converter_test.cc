@@ -171,6 +171,25 @@ void AssertConversionError(const std::shared_ptr<DataType>& type,
   }
 }
 
+// Parses seconds since the epoch given as an integer, to produce timestamps
+// out of the reach of the built-in parsers (which require a 4-digit year)
+class EpochSecondsParser : public TimestampParser {
+ public:
+  bool operator()(const char* s, size_t length, TimeUnit::type out_unit, int64_t* out,
+                  bool* out_zone_offset_present) const override {
+    int64_t seconds = 0;
+    if (!::arrow::internal::ParseValue(Int64Type{}, s, length, &seconds)) {
+      return false;
+    }
+    if (out_zone_offset_present != nullptr) {
+      *out_zone_offset_present = false;
+    }
+    return ::arrow::util::CastSecondsToUnit(out_unit, seconds, out);
+  }
+
+  const char* kind() const override { return "epoch_seconds"; }
+};
+
 //////////////////////////////////////////////////////////////////////////
 // Converter tests
 
@@ -472,6 +491,62 @@ TEST(Date32Conversion, Errors) {
   AssertConversionError(date32(), {"2020-13-01\n"}, {0});
 }
 
+TEST(Date32Conversion, DateParsers) {
+  auto options = ConvertOptions::Defaults();
+  const auto type = date32();
+
+  // Test a single parser, with whitespace trimmed
+  options.date_parsers = {TimestampParser::MakeStrptime("%d/%m/%Y")};
+  AssertConversion<Date32Type, int32_t>(type, {" 08/05/1945 \n", "15/03/2020\n"},
+                                        {{-9004, 18336}}, options);
+  // The built-in parser is replaced
+  AssertConversionError(type, {"1945-05-08\n"}, {0}, options);
+  // Trailing characters are rejected
+  AssertConversionError(type, {"08/05/1945 14:30\n"}, {0}, options);
+
+  // Test multiple parsers
+  options.date_parsers.push_back(TimestampParser::MakeStrptime("%d-%m-%Y"));
+  AssertConversion<Date32Type, int32_t>(type, {"08/05/1945\n", "15-03-2020\n"},
+                                        {{-9004, 18336}}, options);
+
+  // Parsers are tried in order, and the first that accepts a value is used
+  options.date_parsers = {TimestampParser::MakeStrptime("%d/%m/%Y"),
+                          TimestampParser::MakeStrptime("%m/%d/%Y")};
+  AssertConversion<Date32Type, int32_t>(type, {"08/05/1945\n", "03/15/2020\n"},
+                                        {{-9004, 18336}}, options);
+
+  // Parsed timestamps are floored to the day, also before the epoch
+  options.date_parsers = {TimestampParser::MakeStrptime("%d/%m/%Y %H:%M")};
+  AssertConversion<Date32Type, int32_t>(
+      type, {"08/05/1945 14:30\n", "15/03/2020 14:30\n"}, {{-9004, 18336}}, options);
+
+  // ISO-8601 dates are accepted with the ISO-8601 parser, and timestamps are
+  // floored, but fractional seconds are rejected
+  options.date_parsers = {TimestampParser::MakeISO8601()};
+  AssertConversion<Date32Type, int32_t>(type, {"1945-05-08\n", "2020-03-15 14:30:00\n"},
+                                        {{-9004, 18336}}, options);
+  AssertConversionError(type, {"2020-03-15 14:30:00.5\n"}, {0}, options);
+
+  // Values with a zone offset are rejected, and the next parser is tried
+  options.date_parsers = {TimestampParser::MakeStrptime("%d/%m/%Y %z")};
+  AssertConversionError(type, {"08/05/1945 +0000\n"}, {0}, options);
+  options.date_parsers = {TimestampParser::MakeISO8601(),
+                          TimestampParser::MakeStrptime("%Y-%m-%dT%H:%M:%SZ")};
+  AssertConversion<Date32Type, int32_t>(
+      type, {"1945-05-08T14:30:00Z\n", "2020-03-15T14:30:00Z\n"}, {{-9004, 18336}},
+      options);
+
+  // Days outside the range of date32 are rejected rather than wrapped, and the
+  // next parser is tried
+  options.date_parsers = {std::make_shared<EpochSecondsParser>()};
+  AssertConversion<Date32Type, int32_t>(type, {"185542587100800,-185542587187200\n"},
+                                        {{INT32_MAX}, {INT32_MIN}}, options);
+  AssertConversionError(type, {"185542587187200,-185542587273600\n"}, {0, 1}, options);
+  options.date_parsers.push_back(TimestampParser::MakeStrptime("%Y%m%d%H%M%S0"));
+  AssertConversion<Date32Type, int32_t>(type, {"999912312359590\n"}, {{2932896}},
+                                        options);
+}
+
 TEST(Date64Conversion, Basics) {
   AssertConversion<Date64Type, int64_t>(date64(), {"1945-05-08\n", "2020-03-15\n"},
                                         {{-777945600000LL, 1584230400000LL}});
@@ -485,6 +560,53 @@ TEST(Date64Conversion, Nulls) {
 TEST(Date64Conversion, Errors) {
   AssertConversionError(date64(), {"1945-06-31\n"}, {0});
   AssertConversionError(date64(), {"2020-13-01\n"}, {0});
+}
+
+TEST(Date64Conversion, DateParsers) {
+  auto options = ConvertOptions::Defaults();
+  const auto type = date64();
+
+  // Test a single parser, with whitespace trimmed
+  options.date_parsers = {TimestampParser::MakeStrptime("%d/%m/%Y")};
+  AssertConversion<Date64Type, int64_t>(type, {" 08/05/1945 \n", "15/03/2020\n"},
+                                        {{-777945600000LL, 1584230400000LL}}, options);
+  // The built-in parser is replaced
+  AssertConversionError(type, {"1945-05-08\n"}, {0}, options);
+
+  // Test multiple parsers
+  options.date_parsers.push_back(TimestampParser::MakeStrptime("%d-%m-%Y"));
+  AssertConversion<Date64Type, int64_t>(type, {"08/05/1945\n", "15-03-2020\n"},
+                                        {{-777945600000LL, 1584230400000LL}}, options);
+
+  // Parsed timestamps are floored to the day, also before the epoch
+  options.date_parsers = {TimestampParser::MakeStrptime("%d/%m/%Y %H:%M")};
+  AssertConversion<Date64Type, int64_t>(type,
+                                        {"08/05/1945 14:30\n", "15/03/2020 14:30\n"},
+                                        {{-777945600000LL, 1584230400000LL}}, options);
+
+  // ISO-8601 dates are accepted with the ISO-8601 parser, and timestamps are
+  // floored, but fractional seconds are rejected
+  options.date_parsers = {TimestampParser::MakeISO8601()};
+  AssertConversion<Date64Type, int64_t>(type, {"1945-05-08\n", "2020-03-15 14:30:00\n"},
+                                        {{-777945600000LL, 1584230400000LL}}, options);
+  AssertConversionError(type, {"2020-03-15 14:30:00.5\n"}, {0}, options);
+
+  // Values with a zone offset are rejected
+  options.date_parsers = {TimestampParser::MakeStrptime("%d/%m/%Y %z")};
+  AssertConversionError(type, {"08/05/1945 +0000\n"}, {0}, options);
+
+  // Days outside the range of date64 are rejected rather than overflowing, and
+  // the next parser is tried
+  options.date_parsers = {std::make_shared<EpochSecondsParser>()};
+  AssertConversion<Date64Type, int64_t>(
+      type, {"9223372036828800,-9223372036828800\n"},
+      {{9223372036828800000LL}, {-9223372036828800000LL}}, options);
+  AssertConversionError(type,
+                        {"9223372036915200,-9223372036915200,9223372036854775807\n"},
+                        {0, 1, 2}, options);
+  options.date_parsers.push_back(TimestampParser::MakeStrptime("%Y%m%d%H%M%S00"));
+  AssertConversion<Date64Type, int64_t>(type, {"9999123123595900\n"},
+                                        {{253402214400000LL}}, options);
 }
 
 TEST(Time32Conversion, Seconds) {
