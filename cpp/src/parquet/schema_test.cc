@@ -22,6 +22,7 @@
 #include <cstring>
 #include <functional>
 #include <iosfwd>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -1270,7 +1271,9 @@ TEST(TestLogicalTypeConstruction, FactoryExceptions) {
       []() { DecimalLogicalType::Make(0); },       // Invalid precision
       []() { DecimalLogicalType::Make(0, 0); },    // Invalid precision
       []() { DecimalLogicalType::Make(10, -1); },  // Invalid scale
-      []() { DecimalLogicalType::Make(10, 11); }   // Invalid scale
+      []() { DecimalLogicalType::Make(10, 11); },  // Invalid scale
+      []() { FiniteVectorLogicalType::Make(0); },  // Invalid num_elements
+      []() { FiniteVectorLogicalType::Make(-1); }  // Invalid num_elements
   };
 
   for (auto f : cases) {
@@ -1323,6 +1326,7 @@ TEST(TestLogicalTypeOperation, LogicalTypeProperties) {
       {UUIDLogicalType::Make(), false, true, true},
       {Float16LogicalType::Make(), false, true, true},
       {VariantLogicalType::Make(), true, true, true},
+      {FiniteVectorLogicalType::Make(4), true, true, true},
       {NoLogicalType::Make(), false, false, true},
   };
 
@@ -1659,6 +1663,8 @@ TEST(TestLogicalTypeOperation, LogicalTypeRepresentation) {
        R"({"Type":"Geography","crs":"srid:1234","algorithm":"karney"})"},
       {LogicalType::Variant(), "Variant(1)", R"({"Type":"Variant","SpecVersion":1})"},
       {LogicalType::Variant(2), "Variant(2)", R"({"Type":"Variant","SpecVersion":2})"},
+      {LogicalType::FiniteVector(768), "FiniteVector(num_elements=768)",
+       R"({"Type":"FiniteVector","num_elements":768})"},
       {LogicalType::None(), "None", R"({"Type":"None"})"},
   };
 
@@ -1712,6 +1718,7 @@ TEST(TestLogicalTypeOperation, LogicalTypeSortOrder) {
       {LogicalType::Geometry(), SortOrder::UNKNOWN},
       {LogicalType::Geography(), SortOrder::UNKNOWN},
       {LogicalType::Variant(), SortOrder::UNKNOWN},
+      {LogicalType::FiniteVector(3), SortOrder::UNKNOWN},
       {LogicalType::None(), SortOrder::UNKNOWN}};
 
   for (const ExpectedSortOrder& c : cases) {
@@ -2462,6 +2469,215 @@ TEST(TestLogicalTypeSerialization, VariantSpecificationVersion) {
   // Verify that specification_version is set properly
   ASSERT_TRUE(elements[0].logicalType.VARIANT.__isset.specification_version);
   ASSERT_EQ(elements[0].logicalType.VARIANT.specification_version, spec_version);
+}
+
+namespace {
+
+NodePtr MakeFiniteVectorNode(NodePtr element, int32_t num_elements = 3,
+                             Repetition::type repetition = Repetition::OPTIONAL,
+                             const std::string& list_name = "list") {
+  auto list = GroupNode::Make(list_name, Repetition::REPEATED, {std::move(element)});
+  return GroupNode::Make("vector", repetition, {list},
+                         LogicalType::FiniteVector(num_elements));
+}
+
+}  // namespace
+
+TEST(TestFiniteVectorLogicalType, Properties) {
+  auto logical_type = LogicalType::FiniteVector(3);
+  ASSERT_TRUE(logical_type->is_finite_vector());
+  ASSERT_FALSE(logical_type->is_list());
+  ASSERT_EQ(checked_cast<const FiniteVectorLogicalType&>(*logical_type).num_elements(),
+            3);
+  ASSERT_TRUE(logical_type->Equals(*LogicalType::FiniteVector(3)));
+  ASSERT_FALSE(logical_type->Equals(*LogicalType::FiniteVector(4)));
+  ASSERT_FALSE(logical_type->Equals(*LogicalType::List()));
+  ASSERT_FALSE(LogicalType::List()->Equals(*logical_type));
+  ASSERT_FALSE(logical_type->is_applicable(Type::FLOAT));
+
+  // Writers must also set ConvertedType::LIST
+  schema::DecimalMetadata decimal_metadata;
+  ASSERT_EQ(logical_type->ToConvertedType(&decimal_metadata), ConvertedType::LIST);
+  ASSERT_FALSE(decimal_metadata.isset);
+  ASSERT_TRUE(logical_type->is_compatible(ConvertedType::LIST));
+  ASSERT_FALSE(logical_type->is_compatible(ConvertedType::MAP));
+
+  for (int32_t n : {1, std::numeric_limits<int32_t>::max()}) {
+    auto bound = LogicalType::FiniteVector(n);
+    ASSERT_EQ(checked_cast<const FiniteVectorLogicalType&>(*bound).num_elements(), n);
+  }
+}
+
+TEST(TestFiniteVectorLogicalType, ValidStructure) {
+  std::vector<NodePtr> elements = {
+      PrimitiveNode::Make("element", Repetition::REQUIRED, Type::BOOLEAN),
+      PrimitiveNode::Make("element", Repetition::REQUIRED, Type::FLOAT),
+      PrimitiveNode::Make("element", Repetition::REQUIRED, Type::DOUBLE),
+      PrimitiveNode::Make("element", Repetition::REQUIRED, Type::INT32),
+      PrimitiveNode::Make("element", Repetition::REQUIRED, Type::INT64),
+      PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Int(8, true),
+                          Type::INT32),
+      PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Int(64, false),
+                          Type::INT64),
+      PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Decimal(9, 2),
+                          Type::INT32),
+      PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Decimal(18, 2),
+                          Type::INT64),
+      PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Decimal(20, 2),
+                          Type::FIXED_LEN_BYTE_ARRAY, 9),
+      PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Float16(),
+                          Type::FIXED_LEN_BYTE_ARRAY, 2),
+  };
+  for (size_t i = 0; i < elements.size(); ++i) {
+    SCOPED_TRACE(i);
+    const NodePtr& element = elements[i];
+    ASSERT_TRUE(IsValidFiniteVectorElement(*element));
+    ASSERT_NO_THROW(MakeFiniteVectorNode(element));
+    ASSERT_NO_THROW(MakeFiniteVectorNode(element, 3, Repetition::REQUIRED));
+  }
+}
+
+TEST(TestFiniteVectorLogicalType, InvalidStructure) {
+  auto float_element = [](Repetition::type repetition = Repetition::REQUIRED,
+                          const std::string& name = "element") {
+    return PrimitiveNode::Make(name, repetition, Type::FLOAT);
+  };
+  // Disallowed element types
+  std::vector<NodePtr> elements = {
+      float_element(Repetition::OPTIONAL),
+      float_element(Repetition::REPEATED),
+      PrimitiveNode::Make("element", Repetition::REQUIRED, Type::BYTE_ARRAY),
+      PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::String(),
+                          Type::BYTE_ARRAY),
+      PrimitiveNode::Make("element", Repetition::REQUIRED, Type::INT96),
+      PrimitiveNode::Make("element", Repetition::REQUIRED, Type::FIXED_LEN_BYTE_ARRAY,
+                          ConvertedType::NONE, 4),
+      PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Date(),
+                          Type::INT32),
+      PrimitiveNode::Make("element", Repetition::REQUIRED,
+                          LogicalType::Timestamp(true, LogicalType::TimeUnit::MICROS),
+                          Type::INT64),
+      PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::UUID(),
+                          Type::FIXED_LEN_BYTE_ARRAY, 16),
+      GroupNode::Make("element", Repetition::REQUIRED, {float_element()}),
+  };
+  for (size_t i = 0; i < elements.size(); ++i) {
+    SCOPED_TRACE(i);
+    const NodePtr& element = elements[i];
+    ASSERT_FALSE(IsValidFiniteVectorElement(*element));
+    ASSERT_THROW(MakeFiniteVectorNode(element), ParquetException);
+  }
+
+  // Structural violations
+  const std::vector<std::function<void()>> invalid_groups = {
+      [&] { MakeFiniteVectorNode(float_element(Repetition::REQUIRED, "item")); },
+      [&] { MakeFiniteVectorNode(float_element(), 3, Repetition::OPTIONAL, "array"); },
+      [&] { MakeFiniteVectorNode(float_element(), 3, Repetition::REPEATED); },
+      [&] {
+        GroupNode::Make("vector", Repetition::OPTIONAL,
+                        {float_element(Repetition::REPEATED)},
+                        LogicalType::FiniteVector(3));
+      },
+      [&] {
+        GroupNode::Make(
+            "vector", Repetition::OPTIONAL,
+            {GroupNode::Make("list", Repetition::REQUIRED, {float_element()})},
+            LogicalType::FiniteVector(3));
+      },
+      [&] {
+        GroupNode::Make("vector", Repetition::OPTIONAL,
+                        {GroupNode::Make("list", Repetition::REPEATED, {float_element()},
+                                         LogicalType::List())},
+                        LogicalType::FiniteVector(3));
+      },
+      [&] {
+        GroupNode::Make("vector", Repetition::OPTIONAL,
+                        {GroupNode::Make("list", Repetition::REPEATED,
+                                         {float_element(), float_element()})},
+                        LogicalType::FiniteVector(3));
+      },
+      [&] {
+        GroupNode::Make("vector", Repetition::OPTIONAL, {}, LogicalType::FiniteVector(3));
+      },
+  };
+  for (size_t i = 0; i < invalid_groups.size(); ++i) {
+    SCOPED_TRACE(i);
+    ASSERT_THROW(invalid_groups[i](), ParquetException);
+  }
+
+  // A rejected group must not be left as the parent of its fields
+  auto list = GroupNode::Make("list", Repetition::REPEATED,
+                              {float_element(Repetition::OPTIONAL)});
+  ASSERT_THROW(GroupNode::Make("vector", Repetition::OPTIONAL, {list},
+                               LogicalType::FiniteVector(3)),
+               ParquetException);
+  ASSERT_EQ(list->parent(), nullptr);
+}
+
+TEST(TestFiniteVectorLogicalType, ThriftRoundtrip) {
+  auto element = PrimitiveNode::Make("element", Repetition::REQUIRED, Type::FLOAT);
+  auto root = GroupNode::Make("schema", Repetition::REQUIRED,
+                              {MakeFiniteVectorNode(element, 768)});
+
+  std::vector<SchemaElement> elements;
+  SchemaToThrift(static_cast<const GroupNode*>(root.get()), &elements);
+  ASSERT_EQ(elements.size(), 4);
+  ASSERT_EQ(elements[1].name, "vector");
+  ASSERT_TRUE(elements[1].__isset.logicalType);
+  ASSERT_TRUE(elements[1].logicalType.__isset.FINITE_VECTOR);
+  ASSERT_EQ(elements[1].logicalType.FINITE_VECTOR.num_elements, 768);
+  ASSERT_TRUE(elements[1].__isset.converted_type);
+  ASSERT_EQ(elements[1].converted_type, format::ConvertedType::LIST);
+
+  auto roundtripped = Unflatten(elements, /*max_depth=*/100);
+  ASSERT_TRUE(roundtripped->Equals(root.get()));
+  const auto& vector = *static_cast<const GroupNode&>(*roundtripped).field(0);
+  ASSERT_TRUE(vector.logical_type()->Equals(*LogicalType::FiniteVector(768)));
+
+  // Invalid num_elements in the file
+  elements[1].logicalType.FINITE_VECTOR.num_elements = 0;
+  ASSERT_THROW(Unflatten(elements, /*max_depth=*/100), ParquetException);
+
+  // Invalid structure in the file
+  elements[1].logicalType.FINITE_VECTOR.num_elements = 768;
+  elements[3].repetition_type = FieldRepetitionType::OPTIONAL;
+  ASSERT_THROW(Unflatten(elements, /*max_depth=*/100), ParquetException);
+
+  // FINITE_VECTOR is not valid on the root schema node
+  auto root_vec = MakeFiniteVectorNode(element, 3, Repetition::REQUIRED);
+  SchemaDescriptor descr;
+  ASSERT_THROW(descr.Init(root_vec), ParquetException);
+  std::vector<SchemaElement> root_elements;
+  SchemaToThrift(static_cast<const GroupNode*>(root_vec.get()), &root_elements);
+  ASSERT_THROW(Unflatten(root_elements, /*max_depth=*/100), ParquetException);
+}
+
+TEST(TestFiniteVectorLogicalType, SchemaDescriptorEquals) {
+  auto make_descr = [](std::shared_ptr<const LogicalType> logical_type) {
+    auto element = PrimitiveNode::Make("element", Repetition::REQUIRED, Type::FLOAT);
+    auto list = GroupNode::Make("list", Repetition::REPEATED, {element});
+    auto field = GroupNode::Make("vector", Repetition::OPTIONAL, {list}, logical_type);
+    SchemaDescriptor descr;
+    descr.Init(GroupNode::Make("schema", Repetition::REQUIRED, {field}));
+    return descr;
+  };
+  auto v2_a = make_descr(LogicalType::FiniteVector(2));
+  auto v2_b = make_descr(LogicalType::FiniteVector(2));
+  auto v3 = make_descr(LogicalType::FiniteVector(3));
+  auto list_a = make_descr(LogicalType::List());
+  auto list_b = make_descr(LogicalType::List());
+
+  EXPECT_TRUE(v2_a.Equals(v2_b));
+  EXPECT_TRUE(list_a.Equals(list_b));
+
+  std::ostringstream diff_dim;
+  EXPECT_FALSE(v2_a.Equals(v3, &diff_dim));
+  EXPECT_THAT(diff_dim.str(), ::testing::HasSubstr("FiniteVector(num_elements=2)"));
+  EXPECT_THAT(diff_dim.str(), ::testing::HasSubstr("FiniteVector(num_elements=3)"));
+
+  std::ostringstream diff_list;
+  EXPECT_FALSE(v2_a.Equals(list_a, &diff_list));
+  EXPECT_THAT(diff_list.str(), ::testing::HasSubstr("FiniteVector(num_elements=2)"));
 }
 
 }  // namespace schema
