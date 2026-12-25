@@ -37,7 +37,8 @@
 namespace arrow::util::internal {
 
 using ByteStreamSplitTypes =
-    ::testing::Types<int8_t, int16_t, int32_t, int64_t, std::array<uint8_t, 3>>;
+    ::testing::Types<int8_t, int16_t, int32_t, int64_t, std::array<uint8_t, 3>,
+                     std::array<uint8_t, 16>>;
 
 template <typename Func>
 struct NamedFunc {
@@ -195,7 +196,7 @@ class TestByteStreamSplitSpecialized : public ::testing::Test {
 TYPED_TEST_SUITE(TestByteStreamSplitSpecialized, ByteStreamSplitTypes);
 
 TYPED_TEST(TestByteStreamSplitSpecialized, RoundtripSmall) {
-  for (int64_t num_values : {0, 1, 5, 7, 12, 19, 31, 32}) {
+  for (int64_t num_values : {0, 1, 5, 7, 8, 12, 19, 31, 32}) {
     this->TestRoundtrip(num_values);
   }
 }
