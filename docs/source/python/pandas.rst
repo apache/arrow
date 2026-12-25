@@ -100,8 +100,8 @@ Type differences
 
 With the current design of pandas and Arrow, it is not possible to convert all
 column types unmodified. One of the main issues here is that pandas has no
-support for nullable columns of arbitrary type. Also ``datetime64`` is currently
-fixed to nanosecond resolution. On the other side, Arrow might be still missing
+support for nullable columns of arbitrary type. Pandas before 2.0 used
+nanosecond resolution for ``datetime64`` arrays. Arrow might still be missing
 support for some types.
 
 pandas -> Arrow Conversion
@@ -122,7 +122,7 @@ pandas -> Arrow Conversion
 +------------------------+--------------------------+
 | ``pd.Categorical``     | ``DICTIONARY``           |
 +------------------------+--------------------------+
-| ``pd.Timestamp``       | ``TIMESTAMP(unit=ns)``   |
+| ``datetime64[unit]``   | ``TIMESTAMP(unit=unit)`` |
 +------------------------+--------------------------+
 | ``datetime.date``      | ``DATE``                 |
 +------------------------+--------------------------+
@@ -151,12 +151,16 @@ Arrow -> pandas Conversion
 +-------------------------------------+--------------------------------------------------------+
 | ``DICTIONARY``                      | ``pd.Categorical``                                     |
 +-------------------------------------+--------------------------------------------------------+
-| ``TIMESTAMP(unit=*)``               | ``pd.Timestamp`` (``np.datetime64[ns]``)               |
+| ``TIMESTAMP(unit=*)``               | ``datetime64[unit]``                                   |
 +-------------------------------------+--------------------------------------------------------+
 | ``DATE``                            | ``object`` (with ``datetime.date`` objects)            |
 +-------------------------------------+--------------------------------------------------------+
 | ``TIME64``                          | ``object`` (with ``datetime.time`` objects)            |
 +-------------------------------------+--------------------------------------------------------+
+
+For timestamps, ``unit`` can be ``s``, ``ms``, ``us`` or ``ns``. When
+converting Arrow timestamps to pandas 1.x, timestamps are coerced to
+nanosecond resolution.
 
 Categorical types
 ~~~~~~~~~~~~~~~~~
@@ -217,8 +221,15 @@ Datetime (Timestamp) types
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 `Pandas Timestamps <https://pandas.pydata.org/pandas-docs/stable/user_guide/timeseries.html>`_
-use the ``datetime64[ns]`` type in Pandas and are converted to an Arrow
-:class:`~.TimestampArray`.
+use ``datetime64`` dtypes and are converted to an Arrow
+:class:`~.TimestampArray`. Pandas 2.0 and later support seconds, milliseconds,
+microseconds and nanoseconds. For Arrow timestamp arrays converted with
+``to_pandas()``, ``coerce_temporal_nanoseconds=True`` requests nanosecond
+resolution. With supported pandas versions, the default preserves the Arrow timestamp unit.
+
+When converting an individual ``pd.Timestamp`` with ``pa.scalar()``, type
+inference can select microsecond resolution, losing sub-microsecond precision.
+Specify ``type=pa.timestamp("ns")`` to preserve nanosecond precision.
 
 .. code-block:: python
 
