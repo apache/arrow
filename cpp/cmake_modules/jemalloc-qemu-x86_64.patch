@@ -1,0 +1,107 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# Backport of jemalloc/jemalloc#3041 for jemalloc 5.3.0.
+# https://github.com/jemalloc/jemalloc/pull/3041
+
+--- a/include/jemalloc/internal/rtree.h
++++ b/include/jemalloc/internal/rtree.h
+@@ -30,8 +30,20 @@
+ #else
+ #  error Unsupported number of significant virtual address bits
+ #endif
+-/* Use compact leaf representation if virtual address encoding allows. */
+-#if RTREE_NHIB >= LG_CEIL(SC_NSIZES)
++/*
++ * Keep an extra bit in packed x86_64 pointers when LG_VADDR is 48.
++ * This preserves both native sign-extended pointers and zero-extended
++ * pointers from QEMU user-mode emulation. Tree indexes are unchanged.
++ */
++#if defined(__x86_64__) && LG_VADDR == 48
++#  define RTREE_LEAF_ADDR_BITS 49
++#else
++#  define RTREE_LEAF_ADDR_BITS LG_VADDR
++#endif
++#define RTREE_LEAF_NHIB ((1U << (LG_SIZEOF_PTR + 3)) - RTREE_LEAF_ADDR_BITS)
++
++/* Use compact leaf representation if pointer encoding allows. */
++#if RTREE_LEAF_NHIB >= LG_CEIL(SC_NSIZES)
+ #  define RTREE_LEAF_COMPACT
+ #endif
+ 
+@@ -62,17 +74,17 @@
+ #ifdef RTREE_LEAF_COMPACT
+ 	/*
+ 	 * Single pointer-width field containing all three leaf element fields.
+-	 * For example, on a 64-bit x64 system with 48 significant virtual
+-	 * memory address bits, the index, edata, and slab fields are packed as
+-	 * such:
++	 * For example, on a 64-bit x64 system with 49 packed pointer bits,
++	 * the fields are packed as follows:
+ 	 *
+ 	 * x: index
++	 * r: edata pointer bit 48, retained for sign extension
+ 	 * e: edata
+ 	 * s: state
+ 	 * h: is_head
+ 	 * b: slab
+ 	 *
+-	 *   00000000 xxxxxxxx eeeeeeee [...] eeeeeeee e00ssshb
++	 *   0000000 xxxxxxxx r eeeeeeee [...] eeeeeeee e00ssshb
+ 	 */
+ 	atomic_p_t	le_bits;
+ #else
+@@ -187,9 +199,9 @@
+ rtree_leaf_elm_bits_encode(rtree_contents_t contents) {
+ 	assert((uintptr_t)contents.edata % (uintptr_t)EDATA_ALIGNMENT == 0);
+ 	uintptr_t edata_bits = (uintptr_t)contents.edata
+-	    & (((uintptr_t)1 << LG_VADDR) - 1);
+-
+-	uintptr_t szind_bits = (uintptr_t)contents.metadata.szind << LG_VADDR;
++	    & (((uintptr_t)1 << RTREE_LEAF_ADDR_BITS) - 1);
++
++	uintptr_t szind_bits = (uintptr_t)contents.metadata.szind << RTREE_LEAF_ADDR_BITS;
+ 	uintptr_t slab_bits = (uintptr_t)contents.metadata.slab;
+ 	uintptr_t is_head_bits = (uintptr_t)contents.metadata.is_head << 1;
+ 	uintptr_t state_bits = (uintptr_t)contents.metadata.state <<
+@@ -205,7 +217,7 @@
+ rtree_leaf_elm_bits_decode(uintptr_t bits) {
+ 	rtree_contents_t contents;
+ 	/* Do the easy things first. */
+-	contents.metadata.szind = bits >> LG_VADDR;
++	contents.metadata.szind = bits >> RTREE_LEAF_ADDR_BITS;
+ 	contents.metadata.slab = (bool)(bits & 1);
+ 	contents.metadata.is_head = (bool)(bits & (1 << 1));
+ 
+@@ -220,14 +232,14 @@
+ 	 * aarch64 doesn't sign extend the highest virtual address bit to set
+ 	 * the higher ones.  Instead, the high bits get zeroed.
+ 	 */
+-	uintptr_t high_bit_mask = ((uintptr_t)1 << LG_VADDR) - 1;
++	uintptr_t high_bit_mask = ((uintptr_t)1 << RTREE_LEAF_ADDR_BITS) - 1;
+ 	/* Mask off metadata. */
+ 	uintptr_t mask = high_bit_mask & low_bit_mask;
+ 	contents.edata = (edata_t *)(bits & mask);
+ #    else
+ 	/* Restore sign-extended high bits, mask metadata bits. */
+-	contents.edata = (edata_t *)((uintptr_t)((intptr_t)(bits << RTREE_NHIB)
+-	    >> RTREE_NHIB) & low_bit_mask);
++	contents.edata = (edata_t *)((uintptr_t)((intptr_t)(bits << RTREE_LEAF_NHIB)
++	    >> RTREE_LEAF_NHIB) & low_bit_mask);
+ #    endif
+ 	assert((uintptr_t)contents.edata % (uintptr_t)EDATA_ALIGNMENT == 0);
+ 	return contents;
