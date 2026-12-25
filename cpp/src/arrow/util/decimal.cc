@@ -332,6 +332,9 @@ struct Decimal64RealConversion
     if (bits == 0) {
       return x;
     }
+    if (bits >= 64) {
+      return Decimal64();
+    }
 
     int64_t result = x.value();
     uint64_t shifted = 0;
