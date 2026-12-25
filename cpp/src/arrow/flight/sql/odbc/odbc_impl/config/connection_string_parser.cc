@@ -17,6 +17,7 @@
 
 #include "arrow/flight/sql/odbc/odbc_impl/config/connection_string_parser.h"
 
+#include "arrow/util/macros.h"
 #include "arrow/util/utf8.h"
 
 #include <stdint.h>
@@ -113,6 +114,13 @@ arrow::Result<std::string> WideConfigAttributesToUTF8(const wchar_t* wattributes
   len += 2;
 
   return arrow::util::WideStringToUTF8(std::wstring(wattributes, len));
+}
+
+arrow::Status ParseWideConfigAttributes(Configuration& cfg, const wchar_t* wattributes) {
+  ARROW_ASSIGN_OR_RAISE(std::string attributes, WideConfigAttributesToUTF8(wattributes));
+  ConnectionStringParser parser(cfg);
+  parser.ParseConfigAttributes(attributes.c_str());
+  return arrow::Status::OK();
 }
 
 }  // namespace config

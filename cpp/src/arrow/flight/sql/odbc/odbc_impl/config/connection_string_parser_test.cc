@@ -20,6 +20,7 @@
 
 #include "arrow/flight/sql/odbc/odbc_impl/config/connection_string_parser.h"
 
+#include "arrow/testing/gtest_util.h"
 #include "gtest/gtest.h"
 
 namespace arrow::flight::sql::odbc {
@@ -66,37 +67,28 @@ TEST(ConnectionStringParserTest, ParsesConfigAttributesNulDelimited) {
   EXPECT_EQ("1234", config.Get("port"));
 }
 
-// The wide attribute list passed to ConfigDSNW is NUL-separated and
-// double-NUL-terminated. Converting it must keep every attribute, not stop at the first
-// NUL.
+// Same path as ConfigDSNW: convert the full double-NUL-terminated wide list, then parse.
 TEST(ConnectionStringParserTest, ParsesWideConfigAttributesNulDelimited) {
   Configuration config;
-  ConnectionStringParser parser(config);
   const wchar_t wattrs[] = L"driver=x\0token=abc++def==\0port=1234\0";
 
-  auto attributes_result = WideConfigAttributesToUTF8(wattrs);
-  ASSERT_TRUE(attributes_result.ok()) << attributes_result.status().ToString();
-  const std::string attributes = attributes_result.MoveValueUnsafe();
-
-  const std::string expected("driver=x\0token=abc++def==\0port=1234\0\0", 37);
-  EXPECT_EQ(expected, attributes);
-
-  parser.ParseConfigAttributes(attributes.c_str());
+  ASSERT_OK(ParseWideConfigAttributes(config, wattrs));
 
   EXPECT_EQ("x", config.Get("driver"));
   EXPECT_EQ("abc++def==", config.Get("token"));
   EXPECT_EQ("1234", config.Get("port"));
 }
 
-TEST(ConnectionStringParserTest, ConvertsEmptyWideConfigAttributes) {
+TEST(ConnectionStringParserTest, ParsesEmptyWideConfigAttributes) {
+  Configuration config;
   const wchar_t wattrs[] = L"\0";
-  auto attributes_result = WideConfigAttributesToUTF8(wattrs);
-  ASSERT_TRUE(attributes_result.ok()) << attributes_result.status().ToString();
-  EXPECT_EQ(std::string("\0\0", 2), attributes_result.MoveValueUnsafe());
 
-  auto null_result = WideConfigAttributesToUTF8(nullptr);
-  ASSERT_TRUE(null_result.ok()) << null_result.status().ToString();
-  EXPECT_EQ(std::string("\0\0", 2), null_result.MoveValueUnsafe());
+  ASSERT_OK(ParseWideConfigAttributes(config, wattrs));
+  EXPECT_FALSE(config.IsSet("driver"));
+
+  Configuration empty_from_null;
+  ASSERT_OK(ParseWideConfigAttributes(empty_from_null, nullptr));
+  EXPECT_FALSE(empty_from_null.IsSet("driver"));
 }
 
 TEST(ConnectionStringParserTest, EmptyValueDoesNotCrash) {

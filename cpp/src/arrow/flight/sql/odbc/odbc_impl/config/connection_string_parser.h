@@ -20,6 +20,7 @@
 #include <string>
 
 #include "arrow/result.h"
+#include "arrow/status.h"
 
 #include "arrow/flight/sql/odbc/odbc_impl/config/configuration.h"
 
@@ -86,6 +87,16 @@ class ConnectionStringParser {
  * NULL, which is treated as an empty list.
  */
 arrow::Result<std::string> WideConfigAttributesToUTF8(const wchar_t* wattributes);
+
+/**
+ * Convert a double-NUL-terminated wide attribute list and parse it into the given
+ * configuration. This is the path used by ConfigDSNW.
+ *
+ * @param cfg Configuration to populate.
+ * @param wattributes Pointer to the double-NUL-terminated wide attribute list. May be
+ * NULL, which is treated as an empty list.
+ */
+arrow::Status ParseWideConfigAttributes(Configuration& cfg, const wchar_t* wattributes);
 
 }  // namespace config
 }  // namespace arrow::flight::sql::odbc
