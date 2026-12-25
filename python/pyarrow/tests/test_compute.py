@@ -3362,6 +3362,18 @@ def test_array_sort_indices():
         pc.array_sort_indices(arr, order="nonscending")
 
 
+def test_array_sort_indices_empty_struct():
+    # GH-56293: a struct array with no fields has no sort keys, so all
+    # non-null elements compare equal and a stable sort keeps their order
+    arr = pa.array([{}, None, {}], type=pa.struct([]))
+    result = pc.array_sort_indices(arr)
+    assert result.to_pylist() == [0, 2, 1]
+    result = pc.array_sort_indices(arr, order="descending")
+    assert result.to_pylist() == [0, 2, 1]
+    result = pc.array_sort_indices(arr, null_placement="at_start")
+    assert result.to_pylist() == [1, 0, 2]
+
+
 def test_search_sorted():
     values = pa.array([1, 1, 3, 5, 8])
     needles = pa.array([0, 1, 3, 4, 5, 8, 9])
