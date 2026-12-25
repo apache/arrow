@@ -126,7 +126,8 @@ struct RoundUtil {
         1000000000000000ULL,
         10000000000000000ULL,
         100000000000000000ULL,
-        1000000000000000000ULL
+        1000000000000000000ULL,
+        10000000000000000000ULL
         // clang-format on
     };
 
@@ -695,9 +696,11 @@ struct RoundToMultiple<ArrowType, kRoundMode, enable_if_integer<ArrowType>> {
       return arg;
     }
 
-    if (kRoundMode >= RoundMode::HALF_DOWN && remainder * 2 != multiple) {
+    // Compare against (multiple - remainder) rather than computing remainder * 2,
+    // which can overflow for large multiples.
+    if (kRoundMode >= RoundMode::HALF_DOWN && remainder != multiple - remainder) {
       // not half way, round to nearest multiple of multiple like std::round
-      if (remainder * 2 > multiple) {
+      if (remainder > multiple - remainder) {
         if (arg >= 0) {
           if (ARROW_PREDICT_FALSE(std::numeric_limits<CType>::max() - multiple < floor)) {
             *st = Status::Invalid("Rounding ", arg, " up to multiples of ", multiple,
