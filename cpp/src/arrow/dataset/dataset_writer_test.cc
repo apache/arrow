@@ -17,7 +17,10 @@
 
 #include "arrow/dataset/dataset_writer.h"
 
+#include <atomic>
 #include <chrono>
+#include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -33,6 +36,8 @@
 #include "arrow/testing/future_util.h"
 #include "arrow/testing/gtest_util.h"
 #include "arrow/util/config.h"
+#include "arrow/util/string.h"
+#include "arrow/util/thread_pool.h"
 #include "gtest/gtest.h"
 
 using namespace std::string_view_literals;  // NOLINT
@@ -43,6 +48,7 @@ namespace internal {
 
 using arrow::fs::internal::MockFileInfo;
 using arrow::fs::internal::MockFileSystem;
+using arrow::internal::ToChars;
 
 class DatasetWriterTestFixture : public testing::Test {
  protected:
@@ -630,6 +636,158 @@ TEST_F(DatasetWriterTestFixture, ErrOnExistingData) {
   ASSERT_RAISES(Invalid,
                 DatasetWriter::Make(write_options_, scheduler_, [] {}, [] {}, [] {}));
   AssertEmptyFiles({"testdir/part-0.arrow"});
+}
+
+// GH-56064: visitors are user callbacks and may block on work done by the IO or the CPU
+// thread pool, for example to read back the file that was just written.
+
+namespace {
+
+// Returns a visitor that submits a task to `executor` and waits for it.
+//
+// If the visitor is itself occupying the only thread of `executor` then the task can
+// never run.  Waiting with a timeout turns that deadlock into an error, so that the
+// test fails instead of hanging.
+std::function<Status(FileWriter*)> MakeVisitorWaitingOn(
+    ::arrow::internal::Executor* executor, std::shared_ptr<std::atomic<int>> num_run) {
+  return [executor, num_run](FileWriter*) -> Status {
+    ARROW_ASSIGN_OR_RAISE(Future<> fut, executor->Submit([num_run] {
+      num_run->fetch_add(1);
+      return Status::OK();
+    }));
+    if (!fut.Wait(/*seconds=*/10)) {
+      return Status::Invalid(
+          "Deadlock: the visitor timed out waiting for a task on a thread pool");
+    }
+    return fut.status();
+  };
+}
+
+}  // namespace
+
+TEST_F(DatasetWriterTestFixture, VisitorsCanWaitOnIoExecutor) {
+  int original_capacity = io::GetIOThreadPoolCapacity();
+  ASSERT_OK(io::SetIOThreadPoolCapacity(1));
+
+  auto num_run = std::make_shared<std::atomic<int>>(0);
+  auto visitor =
+      MakeVisitorWaitingOn(write_options_.filesystem->io_context().executor(), num_run);
+  write_options_.writer_pre_finish = visitor;
+  write_options_.writer_post_finish = visitor;
+
+  constexpr int kNumFiles = 4;
+  auto dataset_writer = MakeDatasetWriter();
+  for (int i = 0; i < kNumFiles; i++) {
+    dataset_writer->WriteRecordBatch(MakeBatch(10), ToChars(i));
+  }
+  dataset_writer->Finish();
+  test_done_with_tasks_.MarkFinished();
+  // This cannot hang: a deadlocked visitor times out and fails the write instead
+  Status status = scheduler_finished_.status();
+  ASSERT_OK(io::SetIOThreadPoolCapacity(original_capacity));
+  ASSERT_OK(status);
+  ASSERT_EQ(2 * kNumFiles, num_run->load());
+}
+
+TEST_F(DatasetWriterTestFixture, VisitorsCanWaitOnCpuExecutor) {
+  int original_capacity = ::arrow::GetCpuThreadPoolCapacity();
+  ASSERT_OK(::arrow::SetCpuThreadPoolCapacity(1));
+
+  auto num_run = std::make_shared<std::atomic<int>>(0);
+  auto visitor = MakeVisitorWaitingOn(::arrow::internal::GetCpuThreadPool(), num_run);
+  write_options_.writer_pre_finish = visitor;
+  write_options_.writer_post_finish = visitor;
+
+  constexpr int kNumFiles = 4;
+  auto dataset_writer = MakeDatasetWriter();
+  for (int i = 0; i < kNumFiles; i++) {
+    dataset_writer->WriteRecordBatch(MakeBatch(10), ToChars(i));
+  }
+  dataset_writer->Finish();
+  test_done_with_tasks_.MarkFinished();
+  // This cannot hang: a deadlocked visitor times out and fails the write instead
+  Status status = scheduler_finished_.status();
+  ASSERT_OK(::arrow::SetCpuThreadPoolCapacity(original_capacity));
+  ASSERT_OK(status);
+  ASSERT_EQ(2 * kNumFiles, num_run->load());
+}
+
+TEST_F(DatasetWriterTestFixture, VisitorsAreNotRunOnPoolThreads) {
+  std::atomic<int> num_on_io_thread{0};
+  std::atomic<int> num_on_cpu_thread{0};
+  std::atomic<int> num_calls{0};
+  auto* io_executor = write_options_.filesystem->io_context().executor();
+  auto visitor = [&](FileWriter*) {
+    num_calls++;
+    if (io_executor->OwnsThisThread()) num_on_io_thread++;
+    if (::arrow::internal::GetCpuThreadPool()->OwnsThisThread()) num_on_cpu_thread++;
+    return Status::OK();
+  };
+  write_options_.writer_pre_finish = visitor;
+  write_options_.writer_post_finish = visitor;
+
+  constexpr int kNumFiles = 8;
+  auto dataset_writer = MakeDatasetWriter();
+  for (int i = 0; i < kNumFiles; i++) {
+    dataset_writer->WriteRecordBatch(MakeBatch(10), ToChars(i));
+  }
+  EndWriterChecked(dataset_writer.get());
+  ASSERT_EQ(2 * kNumFiles, num_calls.load());
+  ASSERT_EQ(0, num_on_io_thread.load());
+  ASSERT_EQ(0, num_on_cpu_thread.load());
+}
+
+TEST_F(DatasetWriterTestFixture, VisitorsAreNotRunConcurrently) {
+  std::atomic<int> num_running{0};
+  std::atomic<int> max_running{0};
+  std::atomic<int> num_calls{0};
+  auto visitor = [&](FileWriter*) {
+    int running = ++num_running;
+    int previous_max = max_running.load();
+    while (running > previous_max &&
+           !max_running.compare_exchange_weak(previous_max, running)) {
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    num_calls++;
+    --num_running;
+    return Status::OK();
+  };
+  write_options_.writer_pre_finish = visitor;
+  write_options_.writer_post_finish = visitor;
+
+  constexpr int kNumFiles = 16;
+  auto dataset_writer = MakeDatasetWriter();
+  for (int i = 0; i < kNumFiles; i++) {
+    dataset_writer->WriteRecordBatch(MakeBatch(10), ToChars(i));
+  }
+  EndWriterChecked(dataset_writer.get());
+  ASSERT_EQ(2 * kNumFiles, num_calls.load());
+  ASSERT_EQ(1, max_running.load());
+}
+
+TEST_F(DatasetWriterTestFixture, PreFinishVisitorErrorIsPropagated) {
+  write_options_.writer_pre_finish = [](FileWriter*) {
+    return Status::UnknownError("pre finish failed");
+  };
+  auto dataset_writer = MakeDatasetWriter();
+  dataset_writer->WriteRecordBatch(MakeBatch(10), "a");
+  dataset_writer->WriteRecordBatch(MakeBatch(10), "b");
+  dataset_writer->Finish();
+  test_done_with_tasks_.MarkFinished();
+  ASSERT_FINISHES_AND_RAISES(UnknownError, scheduler_finished_);
+  ASSERT_TRUE(post_finish_visited_.empty());
+}
+
+TEST_F(DatasetWriterTestFixture, PostFinishVisitorErrorIsPropagated) {
+  write_options_.writer_post_finish = [](FileWriter*) {
+    return Status::UnknownError("post finish failed");
+  };
+  auto dataset_writer = MakeDatasetWriter();
+  dataset_writer->WriteRecordBatch(MakeBatch(10), "a");
+  dataset_writer->WriteRecordBatch(MakeBatch(10), "b");
+  dataset_writer->Finish();
+  test_done_with_tasks_.MarkFinished();
+  ASSERT_FINISHES_AND_RAISES(UnknownError, scheduler_finished_);
 }
 
 }  // namespace internal
