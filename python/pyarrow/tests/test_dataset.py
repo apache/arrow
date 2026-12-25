@@ -2586,6 +2586,208 @@ def test_construct_from_list_of_files(tempdir, dataset_reader):
 
 
 @pytest.mark.parquet
+@pytest.mark.parametrize('container', [list, tuple])
+@pytest.mark.parametrize('source_kinds', [
+    ('info', 'info'),
+    ('path', 'info'),
+    ('info', 'path'),
+    ('path', 'info', 'path'),
+])
+def test_construct_from_paths_and_file_infos(mockfs, container, source_kinds):
+    path0 = 'subdir/1/xxx/file0.parquet'
+    path1 = 'subdir/2/yyy/file1.parquet'
+    info0, info1 = mockfs.get_file_info([path0, path1])
+    entries = [(path0, info0), (path1, info1), (path0, info0)]
+    paths = [p for (p, _), _ in zip(entries, source_kinds)]
+    sources = container(p if kind == 'path' else i
+                        for (p, i), kind in zip(entries, source_kinds))
+
+    dataset = ds.dataset(sources, filesystem=mockfs)
+
+    assert dataset.files == paths
+    expected = [0 if p == path0 else 1 for p in paths for _ in range(5)]
+    assert dataset.to_table()['const'].to_pylist() == expected
+
+
+@pytest.mark.parquet
+@pytest.mark.parametrize('source_kinds', [('path', 'info'),
+                                          ('info', 'path')])
+def test_construct_from_mixed_sources_with_subtree_filesystem(mockfs,
+                                                              source_kinds):
+    filesystem = fs.SubTreeFileSystem('subdir', mockfs)
+    paths = ['1/xxx/file0.parquet', '2/yyy/file1.parquet']
+    infos = filesystem.get_file_info(paths)
+    sources = [path if kind == 'path' else info
+               for path, info, kind in zip(paths, infos, source_kinds)]
+
+    dataset = ds.dataset(sources, filesystem=filesystem)
+
+    assert dataset.files == paths
+    assert dataset.to_table()['const'].to_pylist() == [0] * 5 + [1] * 5
+
+
+@pytest.mark.parquet
+def test_mixed_sources_preserve_metadata_without_remote_lookups(mockfs):
+    class CountingHandler(ProxyHandler):
+        def __init__(self, wrapped):
+            super().__init__(wrapped)
+            self.get_file_info_calls = []
+
+        def get_file_info(self, paths):
+            self.get_file_info_calls.append(list(paths))
+            return super().get_file_info(paths)
+
+    path0 = 'subdir/1/xxx/file0.parquet'
+    path1 = 'subdir/2/yyy/file1.parquet'
+    info0, info1 = mockfs.get_file_info([path0, path1])
+    handler = CountingHandler(mockfs)
+    remote_fs = fs.PyFileSystem(handler)
+
+    for inputs, expected_infos in (
+        ([path0, path1], [None, None]),
+        ([info0, info1], [info0, info1]),
+        ([path0, info1], [None, info1]),
+        ([info0, path1], [info0, None]),
+    ):
+        handler.get_file_info_calls.clear()
+        resolved_fs, sources = ds._ensure_multiple_sources(inputs, remote_fs)
+        assert handler.get_file_info_calls == []
+        assert resolved_fs is remote_fs
+        assert [s.path for s in sources] == [path0, path1]
+        for orig, res in zip(expected_infos, sources):
+            assert isinstance(res, fs.FileInfo)
+            if orig is not None:
+                assert res is orig
+                assert (res.size, res.mtime_ns) == (orig.size, orig.mtime_ns)
+            else:
+                assert res.type == fs.FileType.Unknown
+                assert res.size is None
+
+    schema = ds.dataset(path0, filesystem=mockfs).schema
+    handler.get_file_info_calls.clear()
+    dataset = ds.dataset([path0, info1], schema=schema, filesystem=remote_fs)
+    assert handler.get_file_info_calls == []
+    assert dataset.files == [path0, path1]
+    assert ds.dataset((), format='ipc').files == []
+
+
+@pytest.mark.parquet
+def test_mixed_sources_local_filesystem(tempdir):
+    class TrackedLocalFS(fs.LocalFileSystem):
+        def __init__(self):
+            super().__init__()
+            self.get_file_info_calls = []
+
+        def get_file_info(self, paths_or_selector):
+            self.get_file_info_calls.append(list(paths_or_selector))
+            return super().get_file_info(paths_or_selector)
+
+    directory = tempdir / 'tracked-local'
+    directory.mkdir()
+    _, local_paths = _create_directory_of_files(directory)
+    local_fs = TrackedLocalFS()
+    local_infos = fs.LocalFileSystem().get_file_info([str(p) for p in local_paths])
+
+    ds._ensure_multiple_sources(local_infos, local_fs)
+    assert local_fs.get_file_info_calls == []
+
+    _, mixed = ds._ensure_multiple_sources([local_infos[0], local_paths[1]], local_fs)
+    assert local_fs.get_file_info_calls == [[local_infos[1].path]]
+    assert mixed[0] is local_infos[0]
+    assert mixed[1].type == fs.FileType.File
+    assert mixed[1].size == local_infos[1].size
+
+    local_ds = ds.dataset([local_infos[0], local_paths[1]])
+    assert local_ds.files == [info.path for info in local_infos]
+    assert len(local_ds.to_table()) > 0
+
+
+@pytest.mark.parquet
+@pytest.mark.parametrize('source_kinds', [('path', 'info'),
+                                          ('info', 'path')])
+def test_construct_from_mixed_sources_missing_with_subtree(mockfs,
+                                                           source_kinds):
+    filesystem = fs.SubTreeFileSystem('subdir', mockfs)
+    info = filesystem.get_file_info('1/xxx/file0.parquet')
+    sources = ['missing.parquet' if kind == 'path' else info
+               for kind in source_kinds]
+
+    with pytest.raises(FileNotFoundError):
+        ds.dataset(sources, filesystem=filesystem).to_table()
+
+
+@pytest.mark.parquet
+@pytest.mark.parametrize('source_kinds', [('path', 'info'),
+                                          ('info', 'path')])
+@pytest.mark.parametrize('invalid, error', [
+    ('subdir/1/xxx/doesnt-exist.parquet', FileNotFoundError),
+    ('subdir/1/xxx', IsADirectoryError),
+    (123, TypeError),
+])
+def test_construct_from_mixed_sources_invalid_input(mockfs, source_kinds,
+                                                    invalid, error):
+    path = 'subdir/1/xxx/file0.parquet'
+    info = mockfs.get_file_info(path)
+    sources = [invalid if kind == 'path' else info
+               for kind in source_kinds]
+
+    with pytest.raises(error):
+        ds.dataset(sources, filesystem=mockfs)
+
+
+@pytest.mark.parquet
+@pytest.mark.parametrize('container', [list, tuple])
+@pytest.mark.parametrize('source_kinds', [
+    ('info', 'info'),
+    ('path', 'info'),
+    ('info', 'path'),
+])
+def test_filesystem_factory_paths_and_file_infos(mockfs, container,
+                                                 source_kinds):
+    paths = ['subdir/1/xxx/file0.parquet',
+             'subdir/2/yyy/file1.parquet']
+    infos = mockfs.get_file_info(paths)
+    sources = container(path if kind == 'path' else info
+                        for path, info, kind in zip(paths, infos, source_kinds))
+
+    factory = ds.FileSystemDatasetFactory(
+        mockfs, sources, ds.ParquetFileFormat())
+    dataset = factory.finish()
+
+    assert dataset.files == paths
+    assert dataset.to_table()['const'].to_pylist() == [0] * 5 + [1] * 5
+
+
+@pytest.mark.parquet
+def test_filesystem_factory_empty_and_invalid_inputs(mockfs, tempdir):
+    path = 'subdir/1/xxx/file0.parquet'
+    info = mockfs.get_file_info(path)
+
+    for empty in ([], ()):
+        factory = ds.FileSystemDatasetFactory(
+            mockfs, empty, ds.ParquetFileFormat())
+        assert factory.finish().files == []
+
+    # bytes and custom os.PathLike objects are accepted alongside FileInfo
+    directory = tempdir / 'factory-fspath'
+    directory.mkdir()
+    _, local_paths = _create_directory_of_files(directory)
+    local_fs = fs.LocalFileSystem()
+    local_info = local_fs.get_file_info(str(local_paths[0]))
+    factory = ds.FileSystemDatasetFactory(
+        local_fs,
+        [local_info, os.fsencode(local_paths[1]), FSProtocolClass(local_paths[1])],
+        ds.ParquetFileFormat(),
+    )
+    assert len(factory.finish().to_table()) > 0
+
+    for invalid in ([info, 123], [123, info], 123):
+        with pytest.raises(TypeError):
+            ds.FileSystemDatasetFactory(
+                mockfs, invalid, ds.ParquetFileFormat())
+
+
+@pytest.mark.parquet
 def test_construct_from_list_of_mixed_paths_fails(mockfs):
     # instantiate from a list of mixed paths
     files = [
