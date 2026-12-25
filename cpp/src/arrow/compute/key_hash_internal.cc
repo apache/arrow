@@ -23,6 +23,7 @@
 #include <bit>
 #include <cstdint>
 
+#include "arrow/compute/exec.h"
 #include "arrow/compute/light_array_internal.h"
 #include "arrow/util/bit_util.h"
 #include "arrow/util/ubsan.h"
@@ -297,11 +298,15 @@ void Hashing32::HashBit(bool combine_hashes, int64_t bit_offset, uint32_t num_ke
   }
 }
 
-template <bool T_COMBINE_HASHES, typename T>
+template <bool T_COMBINE_HASHES, typename T, bool IsDouble>
 void Hashing32::HashIntImp(uint32_t num_keys, const T* keys, uint32_t* hashes) {
   constexpr uint64_t multiplier = 11400714785074694791ULL;
   for (uint32_t ikey = 0; ikey < num_keys; ++ikey) {
     uint64_t x = static_cast<uint64_t>(keys[ikey]);
+    if constexpr (IsDouble) {
+      // Fold high bits into the low half for integral double keys.
+      x ^= x >> 32;
+    }
     uint32_t hash = static_cast<uint32_t>(BYTESWAP(x * multiplier));
 
     if (T_COMBINE_HASHES) {
@@ -381,6 +386,19 @@ void Hashing32::HashFixed(int64_t hardware_flags, bool combine_hashes, uint32_t 
 
 void Hashing32::HashMultiColumn(const std::vector<KeyColumnArray>& cols,
                                 LightContext* ctx, uint32_t* hashes) {
+  HashMultiColumnImpl<false>(cols, ctx, hashes);
+}
+
+void Hashing32::HashSingleDoubleColumn(const std::vector<KeyColumnArray>& cols,
+                                       LightContext* ctx, uint32_t* hashes) {
+  ARROW_DCHECK_EQ(cols.size(), 1);
+  ARROW_DCHECK_EQ(cols[0].metadata().fixed_length, sizeof(double));
+  HashMultiColumnImpl<true>(cols, ctx, hashes);
+}
+
+template <bool SingleDouble>
+void Hashing32::HashMultiColumnImpl(const std::vector<KeyColumnArray>& cols,
+                                    LightContext* ctx, uint32_t* hashes) {
   uint32_t num_rows = static_cast<uint32_t>(cols[0].length());
 
   constexpr uint32_t max_batch_size = util::MiniBatch::kMiniBatchLength;
@@ -430,6 +448,10 @@ void Hashing32::HashMultiColumn(const std::vector<KeyColumnArray>& cols,
         if (key_length == 0) {
           HashBit(icol > 0, cols[icol].bit_offset(1), batch_size_next,
                   cols[icol].data(1) + first_row / 8, hashes + first_row);
+        } else if constexpr (SingleDouble) {
+          const auto* bits = reinterpret_cast<const uint64_t*>(cols[icol].data(1));
+          HashIntImp<false, uint64_t, true>(batch_size_next, bits + first_row,
+                                             hashes + first_row);
         } else {
           HashFixed(ctx->hardware_flags, icol > 0, batch_size_next, key_length,
                     cols[icol].data(1) + first_row * key_length, hashes + first_row,
@@ -473,7 +495,11 @@ Status Hashing32::HashBatch(const ExecBatch& key_batch, uint32_t* hashes,
   LightContext ctx;
   ctx.hardware_flags = hardware_flags;
   ctx.stack = temp_stack;
-  HashMultiColumn(column_arrays, &ctx, hashes);
+  if (column_arrays.size() == 1 && key_batch[0].type()->id() == Type::DOUBLE) {
+    HashSingleDoubleColumn(column_arrays, &ctx, hashes);
+  } else {
+    HashMultiColumn(column_arrays, &ctx, hashes);
+  }
   return Status::OK();
 }
 
