@@ -31,6 +31,7 @@
 #include "arrow/result.h"
 #include "arrow/status.h"
 #include "arrow/type.h"
+#include "arrow/type_traits.h"
 #include "arrow/util/base64.h"
 #include "arrow/util/checked_cast.h"
 #include "arrow/util/key_value_metadata.h"
@@ -96,10 +97,43 @@ Status FieldToNode(const std::string& name, const std::shared_ptr<Field>& field,
                    const WriterProperties& properties,
                    const ArrowWriterProperties& arrow_properties, NodePtr* out);
 
+// Returns true if an Arrow FixedSizeList with this value type may be written as
+// a FINITE_VECTOR. Extension types are judged by their storage type. Dictionary-encoded
+// values are excluded because the writer validates the leaf values as decoded
+// primitives. The resulting Parquet node is checked again with
+// IsValidFiniteVectorElement().
+bool IsFiniteVectorEligibleValueType(const ::arrow::DataType& type) {
+  const ::arrow::DataType* storage = &type;
+  while (storage->id() == ArrowTypeId::EXTENSION) {
+    storage = checked_cast<const ::arrow::ExtensionType&>(*storage).storage_type().get();
+  }
+  return storage->id() == ArrowTypeId::BOOL || ::arrow::is_integer(*storage) ||
+         ::arrow::is_floating(*storage) || ::arrow::is_decimal(*storage);
+}
+
 Status ListToNode(const std::shared_ptr<::arrow::BaseListType>& type,
                   const std::string& name, bool nullable, int field_id,
                   const WriterProperties& properties,
                   const ArrowWriterProperties& arrow_properties, NodePtr* out) {
+  if (type->id() == ArrowTypeId::FIXED_SIZE_LIST &&
+      arrow_properties.finite_vector_logical_type()) {
+    const int32_t list_size =
+        checked_cast<const ::arrow::FixedSizeListType&>(*type).list_size();
+    if (list_size > 0 && IsFiniteVectorEligibleValueType(*type->value_type())) {
+      // FINITE_VECTOR elements are required; the writer checks the data has no nulls.
+      NodePtr element;
+      RETURN_NOT_OK(FieldToNode("element", type->value_field()->WithNullable(false),
+                                properties, arrow_properties, &element));
+      if (schema::IsValidFiniteVectorElement(*element)) {
+        NodePtr list = GroupNode::Make("list", Repetition::REPEATED, {element});
+        *out = GroupNode::Make(name, RepetitionFromNullable(nullable), {list},
+                               LogicalType::FiniteVector(list_size), field_id);
+        return Status::OK();
+      }
+      // Otherwise fall back to an ordinary LIST
+    }
+  }
+
   NodePtr element;
   std::string value_name =
       arrow_properties.compliant_nested_types() ? "element" : type->value_field()->name();
@@ -829,10 +863,20 @@ Status ListToSchemaField(const GroupNode& group, LevelInfo current_levels,
   ctx->LinkParent(child_field, out);
 
   int16_t repeated_ancestor_def_level = current_levels.IncrementRepeated();
-  RETURN_NOT_OK(ResolveList(group, current_levels, ctx, out));
-
-  ARROW_ASSIGN_OR_RAISE(auto list_type,
-                        MakeArrowList(child_field->field, ctx->properties));
+  std::shared_ptr<ArrowType> list_type;
+  if (group.logical_type()->is_finite_vector()) {
+    // Canonical 3-level structure (repeated group list { required T element; })
+    // is validated when the GroupNode is created.
+    const auto& list_group = checked_cast<const GroupNode&>(*group.field(0));
+    RETURN_NOT_OK(
+        NodeToSchemaField(*list_group.field(0), current_levels, ctx, out, child_field));
+    const auto& vector_type =
+        checked_cast<const FiniteVectorLogicalType&>(*group.logical_type());
+    list_type = ::arrow::fixed_size_list(child_field->field, vector_type.num_elements());
+  } else {
+    RETURN_NOT_OK(ResolveList(group, current_levels, ctx, out));
+    ARROW_ASSIGN_OR_RAISE(list_type, MakeArrowList(child_field->field, ctx->properties));
+  }
   out->field = ::arrow::field(group.name(), std::move(list_type), group.is_optional(),
                               FieldIdMetadata(group.field_id()));
   out->level_info = current_levels;
@@ -845,7 +889,7 @@ Status ListToSchemaField(const GroupNode& group, LevelInfo current_levels,
 Status GroupToSchemaField(const GroupNode& node, LevelInfo current_levels,
                           SchemaTreeContext* ctx, const SchemaField* parent,
                           SchemaField* out) {
-  if (node.logical_type()->is_list()) {
+  if (node.logical_type()->is_list() || node.logical_type()->is_finite_vector()) {
     return ListToSchemaField(node, current_levels, ctx, parent, out);
   } else if (node.logical_type()->is_map()) {
     return MapToSchemaField(node, current_levels, ctx, parent, out);
@@ -1025,6 +1069,17 @@ std::function<std::shared_ptr<::arrow::DataType>(FieldVector)> GetNestedFactory(
       }
       break;
     }
+    case ::arrow::Type::FIXED_SIZE_LIST:
+      // Inferred from a FINITE_VECTOR-annotated group
+      if (origin_type.id() == ::arrow::Type::FIXED_SIZE_LIST) {
+        const auto list_size =
+            checked_cast<const ::arrow::FixedSizeListType&>(inferred_type).list_size();
+        if (checked_cast<const ::arrow::FixedSizeListType&>(origin_type).list_size() ==
+            list_size) {
+          return GetListFactory<::arrow::FixedSizeListType>(list_size);
+        }
+      }
+      break;
     case ::arrow::Type::MAP:
       if (origin_type.id() == ::arrow::Type::MAP) {
         const bool keys_sorted =
@@ -1063,6 +1118,15 @@ Result<bool> ApplyOriginalStorageMetadata(const Field& origin_field,
             const bool child_modified,
             ApplyOriginalMetadata(*origin_type->field(i), &inferred->children[i]));
         modified |= child_modified;
+      }
+      if (inferred_type->id() == ::arrow::Type::FIXED_SIZE_LIST) {
+        // FINITE_VECTOR elements are always required in Parquet, but the original Arrow
+        // element field may have been nullable (the writer checked it had no nulls).
+        SchemaField* element = &inferred->children[0];
+        if (origin_type->field(0)->nullable() && !element->field->nullable()) {
+          element->field = element->field->WithNullable(true);
+          modified = true;
+        }
       }
       if (modified) {
         // Recreate this field using the modified child fields

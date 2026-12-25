@@ -55,6 +55,65 @@ void CheckColumnBounds(int column_index, size_t max_columns) {
 
 namespace schema {
 
+namespace {
+
+// FINITE_VECTOR must annotate the canonical 3-level LIST structure:
+//
+// <optional|required> group <name> (FINITE_VECTOR(<num_elements>)) {
+//   repeated group list {
+//     required <element-type> element;
+//   }
+// }
+void CheckFiniteVectorStructure(const GroupNode& vector) {
+  auto fail = [&](const std::string& reason) {
+    throw ParquetException("Invalid FINITE_VECTOR-annotated group '", vector.name(),
+                           "': ", reason);
+  };
+  if (vector.is_repeated()) {
+    fail("must not be repeated");
+  }
+  if (vector.field_count() != 1) {
+    fail("must have a single child");
+  }
+  const Node& list = *vector.field(0);
+  if (!list.is_group() || !list.is_repeated() || list.name() != "list" ||
+      !list.logical_type()->is_none()) {
+    fail("child must be an unannotated repeated group named 'list'");
+  }
+  const auto& list_group = static_cast<const GroupNode&>(list);
+  if (list_group.field_count() != 1 || list_group.field(0)->name() != "element") {
+    fail("repeated group must have a single child named 'element'");
+  }
+  if (!IsValidFiniteVectorElement(*list_group.field(0))) {
+    fail(
+        "element must be a required BOOLEAN, INT32, INT64, FLOAT, DOUBLE, "
+        "FLOAT16 or DECIMAL primitive");
+  }
+}
+
+}  // namespace
+
+bool IsValidFiniteVectorElement(const Node& node) {
+  if (!node.is_primitive() || !node.is_required()) {
+    return false;
+  }
+  const auto& primitive = static_cast<const PrimitiveNode&>(node);
+  const LogicalType& logical_type = *primitive.logical_type();
+  switch (primitive.physical_type()) {
+    case Type::BOOLEAN:
+    case Type::FLOAT:
+    case Type::DOUBLE:
+      return logical_type.is_none();
+    case Type::INT32:
+    case Type::INT64:
+      return logical_type.is_none() || logical_type.is_int() || logical_type.is_decimal();
+    case Type::FIXED_LEN_BYTE_ARRAY:
+      return logical_type.is_float16() || logical_type.is_decimal();
+    default:
+      return false;
+  }
+}
+
 // ----------------------------------------------------------------------
 // Schema printing
 
@@ -492,6 +551,11 @@ GroupNode::GroupNode(const std::string& name, Repetition::type repetition,
         logical_type_->is_compatible(converted_type_))) {
     ThrowInvalidLogicalType(*logical_type_);
   }
+  // Check before the fields are given this node as their parent, so that they
+  // are left untouched if the check throws.
+  if (logical_type_->is_finite_vector()) {
+    CheckFiniteVectorStructure(*this);
+  }
 
   field_name_to_idx_.clear();
   auto field_idx = 0;
@@ -750,6 +814,9 @@ std::unique_ptr<Node> Unflatten(std::span<const format::SchemaElement> elements,
   if (pos != elements.size()) {
     throw ParquetException("Malformed Parquet schema: too many elements");
   }
+  if (root->logical_type()->is_finite_vector()) {
+    throw ParquetException("Root schema node cannot have FINITE_VECTOR logical type");
+  }
   return root;
 }
 
@@ -838,6 +905,9 @@ void SchemaDescriptor::Init(NodePtr schema) {
   }
 
   group_node_ = static_cast<const GroupNode*>(schema_.get());
+  if (group_node_->logical_type()->is_finite_vector()) {
+    throw ParquetException("Root schema node cannot have FINITE_VECTOR logical type");
+  }
   leaves_.clear();
 
   for (int i = 0; i < group_node_->field_count(); ++i) {
@@ -906,6 +976,22 @@ int SchemaDescriptor::GetColumnIndex(const PrimitiveNode& node) const {
   return it->second;
 }
 
+namespace {
+
+int32_t GetEnclosingFiniteVectorSize(const schema::Node* node) {
+  const schema::Node* list = node->parent();
+  if (list == nullptr || list->parent() == nullptr) {
+    return 0;
+  }
+  const LogicalType& logical_type = *list->parent()->logical_type();
+  if (!logical_type.is_finite_vector()) {
+    return 0;
+  }
+  return static_cast<const FiniteVectorLogicalType&>(logical_type).num_elements();
+}
+
+}  // namespace
+
 ColumnDescriptor::ColumnDescriptor(schema::NodePtr node, int16_t max_definition_level,
                                    int16_t max_repetition_level,
                                    const SchemaDescriptor* schema_descr)
@@ -916,12 +1002,14 @@ ColumnDescriptor::ColumnDescriptor(schema::NodePtr node, int16_t max_definition_
     throw ParquetException("Must be a primitive type");
   }
   primitive_node_ = static_cast<const PrimitiveNode*>(node_.get());
+  enclosing_finite_vector_size_ = GetEnclosingFiniteVectorSize(primitive_node_);
 }
 
 bool ColumnDescriptor::Equals(const ColumnDescriptor& other) const {
   return primitive_node_->Equals(other.primitive_node_) &&
          max_repetition_level() == other.max_repetition_level() &&
-         max_definition_level() == other.max_definition_level();
+         max_definition_level() == other.max_definition_level() &&
+         enclosing_finite_vector_size_ == other.enclosing_finite_vector_size_;
 }
 
 const ColumnDescriptor* SchemaDescriptor::Column(int i) const {
@@ -983,6 +1071,12 @@ std::string ColumnDescriptor::ToString() const {
   if (converted_type() == parquet::ConvertedType::DECIMAL) {
     ss << "  precision: " << type_precision() << "," << std::endl
        << "  scale: " << type_scale() << "," << std::endl;
+  }
+
+  if (enclosing_finite_vector_size_ > 0) {
+    ss << "  enclosing_logical_type: "
+       << LogicalType::FiniteVector(enclosing_finite_vector_size_)->ToString() << ","
+       << std::endl;
   }
 
   ss << "}";
