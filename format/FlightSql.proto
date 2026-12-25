@@ -1109,7 +1109,9 @@ enum Searchable {
  * The returned schema will be:
  * <
  *   type_name: utf8 not null (The name of the data type, for example: VARCHAR, INTEGER, etc),
- *   data_type: int32 not null (The SQL data type),
+ *   data_type: int32 not null (A source-specific identifier for the data type, e.g. a vendor
+                                data type ID or other standard ID like PostgreSQL oid or ODBC
+                                concise data type.),
  *   column_size: int32 (The maximum size supported by that column.
  *                       In case of exact numeric types, this represents the maximum precision.
  *                       In case of string types, this represents the character length.
@@ -1140,14 +1142,10 @@ enum Searchable {
  *                         columns both contain this value. NULL is returned if scale is not applicable.),
  *   maximum_scale: int32 (The maximum scale of the data type on the data source.
  *                         NULL is returned if scale is not applicable.),
- *   sql_data_type: int32 not null (The value of the SQL DATA TYPE which has the same values
- *                                  as data_type value. Except for interval and datetime, which
- *                                  uses generic values. More info about those types can be
- *                                  obtained through datetime_subcode. The possible values can be seen
- *                                  in the XdbcDataType enum.),
- *   datetime_subcode: int32 (Only used when the SQL DATA TYPE is interval or datetime. It contains
- *                            its sub types. For type different from interval and datetime, this value
- *                            is NULL. The possible values can be seen in the XdbcDatetimeSubcode enum.),
+ *   sql_data_type: int32 not null (The data type, identified by a value from XdbcDataType.),
+ *   datetime_subcode: int32 (Only used when sql_data_type is interval or datetime, clarifying the type of interval
+ *                            or datetime. For types other than interval and datetime, this value is NULL.
+ *                            The possible values can be seen in the XdbcDatetimeSubcode enum.),
  *   num_prec_radix: int32 (If the data type is an approximate numeric type, this column contains
  *                          the value 2 to indicate that COLUMN_SIZE specifies a number of bits. For
  *                          exact numeric types, this column contains the value 10 to indicate that
@@ -1156,14 +1154,19 @@ enum Searchable {
  *                              of the interval leading precision. Otherwise, this column is NULL. This fields
  *                              is only relevant to be used by ODBC).
  * >
- * The returned data should be ordered by data_type and then by type_name.
+ * The returned data should be ordered by sql_data_type and then by type_name.
  */
 message CommandGetXdbcTypeInfo {
 
   /*
-   * Specifies the data type to search for the info.
+   * Specifies the data_type to search for the info.
    */
   optional int32 data_type = 1;
+
+  /*
+   * Specifies the sql_data_type to search for the info.
+   */
+  optional int32 sql_data_type = 2;
 }
 
 /*
