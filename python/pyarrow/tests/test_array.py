@@ -203,7 +203,7 @@ def test_chunked_array_to_numpy_zero_copy():
 
     chunked_arr = pa.chunked_array(elements)
 
-    msg = "zero_copy_only must be False for pyarrow.ChunkedArray.to_numpy"
+    msg = "Needed to copy"
 
     with pytest.raises(ValueError, match=msg):
         chunked_arr.to_numpy(zero_copy_only=True)
