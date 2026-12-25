@@ -364,6 +364,21 @@ std::optional<compute::Expression> ParquetFileFragment::EvaluateStatisticsAsExpr
     return is_null(std::move(field_expr));
   }
 
+  // The minimum and maximum ignore NaN and nothing else in the statistics tells whether
+  // there are any, so the bounds of a floating point column are only guaranteed for its
+  // other values.
+  const bool may_have_nan = is_floating(field.type()->id());
+  auto add_exceptions = [&](compute::Expression bounds) {
+    if (may_have_null) {
+      return compute::or_(std::move(bounds),
+                          compute::is_null(field_expr, /*nan_is_null=*/may_have_nan));
+    }
+    if (may_have_nan) {
+      return compute::or_(std::move(bounds), compute::call("is_nan", {field_expr}));
+    }
+    return bounds;
+  };
+
   std::shared_ptr<Scalar> min, max;
   if (!StatisticsAsScalars(statistics, &min, &max).ok()) {
     return std::nullopt;
@@ -376,12 +391,7 @@ std::optional<compute::Expression> ParquetFileFragment::EvaluateStatisticsAsExpr
     max = maybe_max.MoveValueUnsafe().scalar();
 
     if (min->Equals(*max)) {
-      auto single_value = compute::equal(field_expr, compute::literal(std::move(min)));
-
-      if (!may_have_null) {
-        return single_value;
-      }
-      return compute::or_(std::move(single_value), is_null(std::move(field_expr)));
+      return add_exceptions(compute::equal(field_expr, compute::literal(std::move(min))));
     }
 
     auto lower_bound = compute::greater_equal(field_expr, compute::literal(min));
@@ -404,10 +414,7 @@ std::optional<compute::Expression> ParquetFileFragment::EvaluateStatisticsAsExpr
     } else {
       in_range = compute::and_(std::move(lower_bound), std::move(upper_bound));
     }
-    if (may_have_null) {
-      return compute::or_(std::move(in_range), compute::is_null(std::move(field_expr)));
-    }
-    return in_range;
+    return add_exceptions(std::move(in_range));
   }
   return std::nullopt;
 }

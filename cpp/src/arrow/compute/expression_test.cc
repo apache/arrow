@@ -2151,13 +2151,6 @@ TEST(Expression, SimplifyWithNullableRangeGuarantee) {
                          is_null(i32)))
       .Expect(not_(true_unless_null(i32)));
 
-  // Nullable ranges run after non-null float bounds so `f64 > 0.0` is not folded to
-  // `true` (which ignores NaN; GH-51491).
-  // TODO(GH-51491): Remove once non-null float bounds account for NaN.
-  Simplify{greater(f64, cast(is_in("[10, 11]"), float64()))}
-      .WithGuarantee(and_(nullable_range, greater_equal(f64, literal(1.0))))
-      .Expect(greater(f64, literal(0.0)));
-
   // Bounds are not inferred for a field other than the one which may be null
   Simplify{greater(i32, literal(10))}
       .WithGuarantee(or_(range, is_null(u32)))
@@ -2194,6 +2187,52 @@ TEST(Expression, SimplifyWithNullableRangeGuarantee) {
   Simplify{greater(i64, int64_10)}
       .WithGuarantee(or_(less_equal(i64, literal(5)), is_null(i64)))
       .Expect(not_(true_unless_null(i64)));
+}
+
+TEST(Expression, SimplifyWithGuaranteeExceptNaN) {
+  // The shapes of Parquet statistics for a floating point column, whose bounds hold for
+  // every value other than NaN (and null).
+  auto f64 = field_ref("f64");
+  auto is_nan = call("is_nan", {f64});
+  auto range = and_(greater_equal(f64, literal(1.0)), less_equal(f64, literal(5.0)));
+  auto single_value = equal(f64, literal(3.0));
+
+  for (const auto& bounds : {range, single_value}) {
+    ARROW_SCOPED_TRACE("bounds = ", bounds.ToString());
+    auto or_nan = or_(bounds, is_nan);
+    auto or_null_or_nan = or_(bounds, is_null(f64, /*nan_is_null=*/true));
+
+    // Comparisons are only decided the way they evaluate for NaN
+    Simplify{greater(f64, literal(10.0))}.WithGuarantee(or_nan).Expect(false);
+    Simplify{not_equal(f64, literal(10.0))}.WithGuarantee(or_nan).Expect(true);
+    Simplify{greater(f64, literal(10.0))}
+        .WithGuarantee(or_null_or_nan)
+        .Expect(not_(true_unless_null(f64)));
+    Simplify{not_equal(f64, literal(10.0))}
+        .WithGuarantee(or_null_or_nan)
+        .Expect(true_unless_null(f64));
+    for (const auto& guarantee : {or_nan, or_null_or_nan}) {
+      Simplify{less(f64, literal(10.0))}.WithGuarantee(guarantee).ExpectUnchanged();
+      Simplify{not_(less_equal(f64, literal(5.0)))}
+          .WithGuarantee(guarantee)
+          .ExpectUnchanged();
+      Simplify{not_equal(f64, literal(3.0))}.WithGuarantee(guarantee).ExpectUnchanged();
+      Simplify{is_nan}.WithGuarantee(guarantee).ExpectUnchanged();
+      Simplify{is_null(f64, /*nan_is_null=*/true)}
+          .WithGuarantee(guarantee)
+          .ExpectUnchanged();
+    }
+
+    // NaN is not null
+    Simplify{is_valid(f64)}.WithGuarantee(or_nan).Expect(true);
+    Simplify{is_null(f64)}.WithGuarantee(or_nan).Expect(false);
+    Simplify{is_valid(f64)}.WithGuarantee(or_null_or_nan).ExpectUnchanged();
+    Simplify{is_null(f64)}.WithGuarantee(or_null_or_nan).ExpectUnchanged();
+  }
+
+  // Bounds without an exception rule out NaN
+  Simplify{less(f64, literal(10.0))}.WithGuarantee(range).Expect(true);
+  Simplify{is_null(f64, /*nan_is_null=*/true)}.WithGuarantee(range).Expect(false);
 }
 
 TEST(Expression, SimplifyIsIn) {
@@ -2476,11 +2515,6 @@ TEST(Expression, SimplifyIsInLargeValueSet) {
       false);
   Simplify{or_(is_in_gapped, greater(u32, u32_literal(5)))}.WithGuarantee(in_gap).Expect(
       greater(u32, u32_literal(5)));
-  // ... after non-null float bounds so `f64 > 0.0` is not folded to `true` (GH-51491).
-  // TODO(GH-51491): Remove once non-null float bounds account for NaN.
-  Simplify{greater(f64, cast(is_in_gapped, float64()))}
-      .WithGuarantee(and_(in_gap, greater_equal(f64, literal(1.0))))
-      .Expect(greater(f64, literal(0.0)));
 
   // All-null large sets (empty after stripping nulls) follow null-matching rules.
   ASSERT_OK_AND_ASSIGN(auto all_nulls, MakeArrayOfNull(int32(), 60));

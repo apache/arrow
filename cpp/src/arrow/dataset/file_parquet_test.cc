@@ -929,21 +929,50 @@ TEST_P(TestParquetFileFormatScan, PredicatePushdownRowGroupFragmentsLargeIsIn) {
   expect_row_groups(and_(is_in(small_set), is_valid(field_ref("i64"))), {0, 2});
 }
 
-TEST_P(TestParquetFileFormatScan, PredicatePushdownNullableFloatRangeWithNaN) {
+TEST_P(TestParquetFileFormatScan, PredicatePushdownFloatWithNaN) {
+  // The statistics ignore NaN, so they only decide a filter the way it evaluates for
+  // NaN.
   SetSchema({field("x", float64())});
-  auto batch = RecordBatchFromJSON(opts_->dataset_schema, "[[1], [2], [NaN], [null]]");
+  auto x = field_ref("x");
+  auto nan = literal(std::numeric_limits<double>::quiet_NaN());
+
+  for (std::string rows : {"[[1], [2], [NaN]]", "[[1], [2], [NaN], [null]]",
+                           "[[2], [2], [NaN]]", "[[2], [2], [NaN], [null]]"}) {
+    ARROW_SCOPED_TRACE("rows = ", rows);
+    auto batch = RecordBatchFromJSON(opts_->dataset_schema, rows);
+    ASSERT_OK_AND_ASSIGN(auto reader, RecordBatchReader::Make({batch}));
+    ASSERT_OK_AND_ASSIGN(auto fragment,
+                         format_->MakeFragment(*GetFileSource(reader.get())));
+
+    // No row matches, NaN included.
+    ExpectRowGroupsRead(fragment, greater(x, literal(100.0)), {});
+    ExpectRowGroupsRead(fragment, equal(x, literal(100.0)), {});
+    ExpectRowGroupsRead(fragment, not_(not_equal(x, literal(100.0))), {});
+
+    // Only the NaN row matches.
+    ExpectRowGroupsRead(fragment, not_(greater(x, literal(0.0))), {0});
+    ExpectRowGroupsRead(fragment, not_(less(x, nan)), {0});
+    ExpectRowGroupsRead(fragment, call("is_nan", {x}), {0});
+    ExpectRowGroupsRead(
+        fragment,
+        call("is_in", {x}, compute::SetLookupOptions{ArrayFromJSON(float64(), "[NaN]")}),
+        {0});
+    ExpectRowGroupsRead(
+        fragment, and_(not_equal(x, literal(1.0)), not_equal(x, literal(2.0))), {0});
+
+    // The row count is not taken from the metadata if a filter is false for NaN only.
+    ASSERT_OK_AND_ASSIGN(auto predicate,
+                         less(x, literal(100.0)).Bind(*opts_->dataset_schema));
+    ASSERT_FINISHES_OK_AND_EQ(std::nullopt, fragment->CountRows(predicate, opts_));
+  }
+
+  // The presence of nulls is known from the statistics whether or not there are NaNs.
+  auto batch = RecordBatchFromJSON(opts_->dataset_schema, "[[1], [2], [NaN]]");
   ASSERT_OK_AND_ASSIGN(auto reader, RecordBatchReader::Make({batch}));
   ASSERT_OK_AND_ASSIGN(auto fragment,
                        format_->MakeFragment(*GetFileSource(reader.get())));
-
-  // The statistics ignore NaN, so the range only decides a comparison the way it
-  // evaluates for NaN. No row is greater than 100, NaN included.
-  auto x = field_ref("x");
-  ExpectRowGroupsRead(fragment, greater(x, literal(100.0)), {});
-  // The NaN row matches the first filter; every non-null row matches the second.
-  ExpectRowGroupsRead(fragment, not_(greater(x, literal(0.0))), {0});
-  auto nan = literal(std::numeric_limits<double>::quiet_NaN());
-  ExpectRowGroupsRead(fragment, not_(less(x, nan)), {0});
+  ExpectRowGroupsRead(fragment, is_null(x), {});
+  ExpectRowGroupsRead(fragment, is_null(x, /*nan_is_null=*/true), {0});
 }
 
 TEST_P(TestParquetFileFormatScan, PredicatePushdownColumnReadAsAnotherType) {
@@ -1151,7 +1180,7 @@ TEST(TestParquetStatistics, NullMax) {
   auto statistics = reader->RowGroup(0)->metadata()->ColumnChunk(0)->statistics();
   auto stat_expression =
       ParquetFileFragment::EvaluateStatisticsAsExpression(*field, *statistics);
-  EXPECT_EQ(stat_expression->ToString(), "(x >= 1)");
+  EXPECT_EQ(stat_expression->ToString(), "((x >= 1) or is_nan(x))");
 }
 
 TEST(TestParquetStatistics, NoNullCount) {
