@@ -233,6 +233,12 @@ still active.
 
 .. seealso::
 
+   Issues labeled ``Status: pending`` are awaiting triage, while issues
+   labeled ``Status: accepted`` have been accepted for implementation.
+   Contributors are encouraged to work on accepted issues. Pull requests
+   associated with pending issues without the accepted label will be
+   automatically closed and can be reopened once the issue is accepted.
+
    If you are looking for issues to work on, issues labeled
    ``Status: needs champion`` are confirmed-wanted enhancements that need
    a contributor. See :ref:`finding-issues` for more.
