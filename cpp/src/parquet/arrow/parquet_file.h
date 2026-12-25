@@ -56,12 +56,12 @@ class PARQUET_EXPORT FileExtensionType : public ::arrow::ExtensionType {
   static bool IsSupportedStorageType(
       const std::shared_ptr<::arrow::DataType>& storage_type);
 
-  std::shared_ptr<::arrow::Field> uri() const { return uri_; }
-  std::shared_ptr<::arrow::Field> offset() const { return offset_; }
-  std::shared_ptr<::arrow::Field> size() const { return size_; }
-  std::shared_ptr<::arrow::Field> content_type() const { return content_type_; }
-  std::shared_ptr<::arrow::Field> checksum() const { return checksum_; }
-  std::shared_ptr<::arrow::Field> inline_bytes() const { return inline_bytes_; }
+  const std::shared_ptr<::arrow::Field>& uri() const { return uri_; }
+  const std::shared_ptr<::arrow::Field>& offset() const { return offset_; }
+  const std::shared_ptr<::arrow::Field>& size() const { return size_; }
+  const std::shared_ptr<::arrow::Field>& content_type() const { return content_type_; }
+  const std::shared_ptr<::arrow::Field>& checksum() const { return checksum_; }
+  const std::shared_ptr<::arrow::Field>& inline_bytes() const { return inline_bytes_; }
 
  private:
   explicit FileExtensionType(const std::shared_ptr<::arrow::DataType>& storage_type);
