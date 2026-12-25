@@ -197,9 +197,7 @@ struct TransformBoolean {
     // Make sure that the temp buffer is large enough
     DCHECK(temp.length() >= column.length() && temp.metadata().is_fixed_length &&
            temp.metadata().fixed_length >= sizeof(uint8_t));
-    KeyColumnMetadata metadata;
-    metadata.is_fixed_length = true;
-    metadata.fixed_length = sizeof(uint8_t);
+    KeyColumnMetadata metadata(true, sizeof(uint8_t));
     constexpr int buffer_index = 1;
     return column.WithBufferFrom(temp, buffer_index).WithMetadata(metadata);
   }
