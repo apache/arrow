@@ -20,6 +20,7 @@ from typing import ClassVar, Literal
 from pyarrow._stubs_typing import Source
 from pyarrow.lib import (
     MemoryPool,
+    NativeFile,
     RecordBatchReader,
     Schema,
     Table,
@@ -53,13 +54,13 @@ class ParseOptions(_Weakrefable):
 class JSONStreamingReader(RecordBatchReader): ...
 
 def read_json(
-    input_file: Source,
+    input_file: Source | NativeFile,
     read_options: ReadOptions | None = None,
     parse_options: ParseOptions | None = None,
     memory_pool: MemoryPool | None = None,
 ) -> Table: ...
 def open_json(
-    input_file: Source,
+    input_file: Source | NativeFile,
     read_options: ReadOptions | None = None,
     parse_options: ParseOptions | None = None,
     memory_pool: MemoryPool | None = None,

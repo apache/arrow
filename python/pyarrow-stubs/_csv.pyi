@@ -22,6 +22,7 @@ from pyarrow._stubs_typing import Sink, Source
 from pyarrow.lib import (
     DataType,
     MemoryPool,
+    NativeFile,
     RecordBatch,
     RecordBatchReader,
     Schema,
@@ -199,14 +200,14 @@ class CSVStreamingReader(RecordBatchReader): ...
 ISO8601: _ISO8601
 
 def open_csv(
-    input_file: Source,
+    input_file: Source | NativeFile,
     read_options: ReadOptions | None = None,
     parse_options: ParseOptions | None = None,
     convert_options: ConvertOptions | None = None,
     memory_pool: MemoryPool | None = None,
 ) -> CSVStreamingReader: ...
 def read_csv(
-    input_file: Source,
+    input_file: Source | NativeFile,
     read_options: ReadOptions | None = None,
     parse_options: ParseOptions | None = None,
     convert_options: ConvertOptions | None = None,

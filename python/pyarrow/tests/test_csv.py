@@ -2068,6 +2068,55 @@ def test_read_csv_does_not_close_passed_file_handles():
     assert not buf.closed
 
 
+def make_native_file(kind, data, tmp_path):
+    path = str(tmp_path / "data.csv")
+    with open(path, "wb") as f:
+        f.write(data)
+    if kind == "BufferReader":
+        return pa.BufferReader(data)
+    if kind == "OSFile":
+        return pa.OSFile(path)
+    if kind == "MemoryMappedFile":
+        return pa.memory_map(path)
+    if kind == "input_stream":
+        return pa.input_stream(path)
+    if kind == "CompressedInputStream":
+        with pa.CompressedOutputStream(path + ".gz", "gzip") as out:
+            out.write(data)
+        return pa.CompressedInputStream(pa.OSFile(path + ".gz"), "gzip")
+    if kind == "PythonFile":
+        return pa.PythonFile(io.BytesIO(data), mode="r")
+    raise ValueError(kind)
+
+
+native_file_kinds = pytest.mark.parametrize("kind", [
+    "BufferReader",
+    "OSFile",
+    "MemoryMappedFile",
+    "input_stream",
+    pytest.param("CompressedInputStream", marks=pytest.mark.gzip),
+    "PythonFile",
+])
+
+
+@native_file_kinds
+def test_read_csv_native_file(kind, tmp_path):
+    # GH-56290
+    data = b"a,b\n1,x\n2,y\n"
+    expected = pa.table({"a": [1, 2], "b": ["x", "y"]})
+    with make_native_file(kind, data, tmp_path) as source:
+        assert read_csv(source).equals(expected)
+
+
+@native_file_kinds
+def test_open_csv_native_file(kind, tmp_path):
+    # GH-56290
+    data = b"a,b\n1,x\n2,y\n"
+    expected = pa.table({"a": [1, 2], "b": ["x", "y"]})
+    with make_native_file(kind, data, tmp_path) as source:
+        assert open_csv(source).read_all().equals(expected)
+
+
 def test_write_read_round_trip():
     t = pa.Table.from_arrays([[1, 2, 3], ["a", "b", "c"]], ["c1", "c2"])
     record_batch = t.to_batches(max_chunksize=4)[0]
