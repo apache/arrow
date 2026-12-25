@@ -101,19 +101,15 @@ BOOL INSTAPI ConfigDSNW(HWND hwnd_parent, WORD req, LPCWSTR wdriver,
   using arrow::flight::sql::odbc::RegisterDsn;
   using arrow::flight::sql::odbc::UnregisterDsn;
   using arrow::flight::sql::odbc::config::Configuration;
-  using arrow::flight::sql::odbc::config::ConnectionStringParser;
 
   Configuration config;
-  ConnectionStringParser parser(config);
 
-  auto attributes_result = arrow::util::WideStringToUTF8(std::wstring(wattributes));
-  if (!attributes_result.status().ok()) {
-    PostArrowUtilError(attributes_result.status());
+  auto parse_status =
+      arrow::flight::sql::odbc::config::ParseWideConfigAttributes(config, wattributes);
+  if (!parse_status.ok()) {
+    PostArrowUtilError(parse_status);
     return FALSE;
   }
-  std::string attributes = attributes_result.ValueOrDie();
-
-  parser.ParseConfigAttributes(attributes.c_str());
 
   switch (req) {
     case ODBC_ADD_DSN: {
