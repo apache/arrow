@@ -155,4 +155,41 @@ TEST(StringArrayAccessor, Test_CDataType_WCHAR_Truncation) {
   ASSERT_EQ(expected, finalStr);
 }
 
+// Regression test: If the system finds text it can’t read, it should not
+// stop downloading all the data. It should replace the unreadable text with
+// (U+FFFD) for the invalid byte sequence instead.
+TEST(StringArrayAccessor, Test_CDataType_WCHAR_InvalidUtf8) {
+  // Ex: "COTE D'IVOIRE" with the 'O' in COTE written as the Latin-1 byte for
+  // 'O-circumflex' (0xd4), which is not a valid UTF-8 lead or continuation
+  // byte on its own.
+  std::string invalid_utf8 = "C";
+  invalid_utf8.push_back(static_cast<char>(0xd4));  // 'O-circumflex'
+  invalid_utf8 += "TE D'IVOIRE";
+
+  std::vector<std::string> values = {invalid_utf8};
+  std::shared_ptr<Array> array;
+  ArrayFromVector<StringType, std::string>(values, &array);
+
+  auto accessor = CreateWCharStringArrayAccessor(array.get());
+
+  size_t max_str_len = 64;
+  std::vector<uint8_t> buffer(values.size() * max_str_len);
+  std::vector<ssize_t> str_len_buffer(values.size());
+
+  ColumnBinding binding(CDataType_WCHAR, 0, 0, buffer.data(), max_str_len,
+                        str_len_buffer.data());
+
+  int64_t value_offset = 0;
+  Diagnostics diagnostics("Foo", "Foo", OdbcVersion::V_3);
+
+  // Must not throw and must still return the row.
+  ASSERT_EQ(1, accessor->GetColumnarData(&binding, 0, values.size(), value_offset, false,
+                                         diagnostics, nullptr));
+
+  std::vector<uint8_t> expected;
+  Utf8ToWcs("C\xEF\xBF\xBDTE D'IVOIRE", &expected);
+  auto actual = std::vector<uint8_t>(buffer.data(), buffer.data() + str_len_buffer[0]);
+  ASSERT_EQ(expected, actual);
+}
+
 }  // namespace arrow::flight::sql::odbc
