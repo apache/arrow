@@ -2406,18 +2406,15 @@ cdef class _Tabular(_PandasConvertible):
         if isinstance(columns, str):
             columns = [columns]
 
-        indices = []
+        indices = set()
         for col in columns:
             idx = self.schema.get_field_index(col)
             if idx == -1:
                 raise KeyError(f"Column {col!r} not found")
-            indices.append(idx)
-
-        indices.sort()
-        indices.reverse()
+            indices.add(idx)
 
         res = self
-        for idx in indices:
+        for idx in sorted(indices, reverse=True):
             res = res.remove_column(idx)
 
         return res
