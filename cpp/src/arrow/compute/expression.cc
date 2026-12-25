@@ -1588,7 +1588,7 @@ Result<Expression> SimplifyIsValidGuarantee(Expression expr,
       std::move(expr), [](Expression expr) { return expr; },
       [&](Expression expr, ...) -> Result<Expression> {
         auto call = expr.call();
-        if (!call) return expr;
+        if (!call || call->arguments.empty()) return expr;
 
         if (call->arguments[0] != guarantee.arguments[0]) return expr;
 
@@ -1596,7 +1596,17 @@ Result<Expression> SimplifyIsValidGuarantee(Expression expr,
 
         if (call->function_name == "true_unless_null") return literal(true);
 
-        if (call->function_name == "is_null") return literal(false);
+        if (call->function_name == "is_null") {
+          if (call->options &&
+              checked_cast<const NullOptions&>(*call->options).nan_is_null) {
+            const auto* type = call->arguments[0].type();
+            if (type->id() == Type::DICTIONARY) {
+              type = checked_cast<const DictionaryType&>(*type).value_type().get();
+            }
+            if (is_floating(type->id())) return expr;
+          }
+          return literal(false);
+        }
 
         return expr;
       });
