@@ -82,3 +82,31 @@ if [ -n "${PYTEST_RST_ARGS}" ]; then
   read -r -a PYTEST_RST_ARGS_ARRAY <<< "$PYTEST_RST_ARGS"
   pytest "${PYTEST_RST_ARGS_ARRAY[@]}" "${arrow_dir}/docs/source/python"
 fi
+
+# Temporary diagnostic: compare raw CUDA mismatches with the project allowlist.
+if [ "${ARROW_CUDA:-OFF}" = "ON" ]; then
+  (
+    python_dir=$(cd "${arrow_dir}/python" && pwd)
+    tmpdir=$(mktemp -d)
+    trap 'rm -rf "${tmpdir}"' EXIT
+    cd "${tmpdir}"
+    python -m pip install --target "${tmpdir}/deps" -r "${python_dir}/requirements-stubs.txt"
+    export PYTHONPATH="${tmpdir}/deps${PYTHONPATH:+:${PYTHONPATH}}"
+    python -c 'import pyarrow._cuda; print(pyarrow._cuda.__file__)'
+
+    ln -s "${python_dir}/pyarrow-stubs" pyarrow
+    echo "CUDA stubtest mismatches before allowlisting:"
+    python -m mypy.stubtest --ignore-missing-stub --ignore-disjoint-bases \
+      --mypy-config-file "${python_dir}/pyproject.toml" --generate-allowlist \
+      pyarrow._cuda pyarrow.cuda
+
+    # The CUDA build omits other optional modules, so only check CUDA here.
+    python "${python_dir}/scripts/run_stubtest.py" --generate-allowlist \
+      --ignore-unused-allowlist > remaining.txt
+    if grep -E '^pyarrow\._?cuda(\.|$)' remaining.txt; then
+      echo "Unexpected CUDA stubtest mismatches"
+      exit 1
+    fi
+    echo "No CUDA stubtest mismatches after allowlisting."
+  )
+fi
