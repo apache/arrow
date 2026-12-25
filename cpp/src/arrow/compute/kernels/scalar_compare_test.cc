@@ -424,6 +424,18 @@ TYPED_TEST(TestNumericCompareKernel, SimpleCompareArrayArray) {
   ValidateCompare<TypeParam>(lte, "[1,2,3,4,5]", "[2,3,4,5,6]", "[1,1,1,1,1]");
 }
 
+TEST(TestCompareKernel, NullTypeArrayArray) {
+  const auto lhs = ArrayFromJSON(null(), "[null, null, null]");
+  const auto expected = ArrayFromJSON(boolean(), "[null, null, null]");
+
+  for (const auto& function : {"equal", "not_equal", "greater", "greater_equal", "less",
+                               "less_equal"}) {
+    SCOPED_TRACE(function);
+    ASSERT_OK_AND_ASSIGN(Datum result, CallFunction(function, {lhs, lhs}));
+    AssertArraysEqual(*expected, *result.make_array(), /*verbose=*/true);
+  }
+}
+
 TEST(TestCompareTimestamps, Basics) {
   const char* example1_json = R"(["1970-01-01","2000-02-29","1900-02-28"])";
   const char* example2_json = R"(["1970-01-02","2000-02-01","1900-02-28"])";
