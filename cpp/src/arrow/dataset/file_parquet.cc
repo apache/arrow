@@ -364,6 +364,12 @@ std::optional<compute::Expression> ParquetFileFragment::EvaluateStatisticsAsExpr
     return is_null(std::move(field_expr));
   }
 
+  // There are no comparison kernels for extension types, so a range expression on such
+  // a field could not be evaluated.
+  if (field.type()->id() == Type::EXTENSION) {
+    return std::nullopt;
+  }
+
   std::shared_ptr<Scalar> min, max;
   if (!StatisticsAsScalars(statistics, &min, &max).ok()) {
     return std::nullopt;
