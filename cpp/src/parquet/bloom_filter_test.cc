@@ -59,7 +59,7 @@ TEST(ConstructorTest, TestBloomFilter) {
   std::unique_ptr<uint8_t[]> bitset1(new uint8_t[1024]());
   EXPECT_THROW(bloom_filter.Init(bitset1.get(), 0), ParquetException);
 
-  // It throws because the number of bytes of Bloom filter bitset must be a power of 2.
+  // A serialized bitset must consist of complete 32-byte blocks.
   std::unique_ptr<uint8_t[]> bitset2(new uint8_t[1024]());
   EXPECT_THROW(bloom_filter.Init(bitset2.get(), 1023), ParquetException);
 }
@@ -253,6 +253,46 @@ TEST(CompatibilityTest, TestBloomFilter) {
   PARQUET_ASSIGN_OR_THROW(auto buffer2, handle->Read(size));
 
   EXPECT_TRUE((*buffer1).Equals(*buffer2));
+}
+
+TEST(CompatibilityTest, ParquetGoThreeBlockBloomFilter) {
+  // parquet-go v0.25.1 wrote this header and bitset with SplitBlockFilter(10, "Value")
+  // for a single row group containing the INT32 values 0 through 63.
+  static constexpr uint8_t kSerialized[] = {
+      0x15, 0xc0, 0x01, 0x1c, 0x1c, 0x00, 0x00, 0x1c, 0x1c, 0x00, 0x00, 0x1c, 0x1c, 0x00,
+      0x00, 0x00, 0x2e, 0x4d, 0xce, 0x32, 0x75, 0x39, 0x2a, 0x5b, 0xda, 0x88, 0xf4, 0xb3,
+      0xe7, 0x06, 0x9d, 0x34, 0x10, 0x29, 0x8d, 0x8c, 0xb4, 0x6b, 0x93, 0xce, 0x00, 0x7d,
+      0x5c, 0x57, 0xd8, 0x2a, 0xeb, 0x97, 0xd8, 0xa1, 0x60, 0xa1, 0x52, 0xcc, 0xa2, 0xf1,
+      0x20, 0xbd, 0x86, 0x53, 0x28, 0x1a, 0xc8, 0xa3, 0x6c, 0x1c, 0x11, 0x4f, 0x90, 0x78,
+      0xe0, 0x70, 0x0b, 0x87, 0x30, 0x36, 0x9e, 0x0a, 0x51, 0xc4, 0x3f, 0xc1, 0xfc, 0x32,
+      0x9d, 0x18, 0xaa, 0xcf, 0xe2, 0xc1, 0xe7, 0xa9, 0x1e, 0x5f, 0xe0, 0x5a, 0xbe, 0x5a,
+      0x24, 0xe7, 0xbf, 0xb3, 0x68, 0x50, 0x6c, 0x36, 0xc6, 0xa6, 0x80, 0x9b, 0xa9, 0xed};
+  ::arrow::io::BufferReader source(
+      ::arrow::Buffer::Wrap(kSerialized, sizeof(kSerialized)));
+  auto filter = BlockSplitBloomFilter::Deserialize(ReaderProperties{}, &source);
+  ASSERT_EQ(96, filter.GetBitsetSize());
+  for (int32_t value = 0; value < 64; ++value) {
+    EXPECT_TRUE(filter.FindHash(filter.Hash(value))) << value;
+  }
+  EXPECT_FALSE(filter.FindHash(filter.Hash(-1)));
+
+  filter.FoldToTargetFpp(0.05);
+  EXPECT_EQ(96, filter.GetBitsetSize());
+}
+
+TEST(BasicTest, FoldSixBlockBloomFilter) {
+  const uint8_t bitset[6 * 32] = {};
+  BlockSplitBloomFilter filter;
+  filter.Init(bitset, sizeof(bitset));
+  for (int32_t value = 0; value < 32; ++value) {
+    filter.InsertHash(filter.Hash(value));
+  }
+
+  filter.FoldToTargetFpp(0.05);
+  ASSERT_EQ(3 * 32, filter.GetBitsetSize());
+  for (int32_t value = 0; value < 32; ++value) {
+    EXPECT_TRUE(filter.FindHash(filter.Hash(value))) << value;
+  }
 }
 
 // OptimalValueTest is used to test whether OptimalNumOfBits returns expected

@@ -217,7 +217,8 @@ class PARQUET_EXPORT BlockSplitBloomFilter : public BloomFilter {
   /// a Bloom filter from a parquet file.
   ///
   /// @param bitset The given bitset to initialize the Bloom filter.
-  /// @param num_bytes  The number of bytes of given bitset.
+  /// @param num_bytes The size of the given bitset in bytes, a multiple of 32 within
+  /// [kMinimumBloomFilterBytes, kMaximumBloomFilterBytes].
   void Init(const uint8_t* bitset, uint32_t num_bytes);
 
   /// Minimum Bloom filter size, it sets to 32 bytes to fit a tiny Bloom filter.
