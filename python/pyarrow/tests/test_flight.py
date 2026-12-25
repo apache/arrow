@@ -1453,6 +1453,34 @@ def test_flight_generator_stream_of_batches():
         assert result.equals(data)
 
 
+@pytest.mark.parametrize("data_type", ["batch", "table", "reader"])
+def test_flight_generator_stream_compression(data_type):
+    # GH-43779
+    if not pa.Codec.is_available("zstd"):
+        pytest.skip("zstd is not available")
+
+    table = pa.table({"a": [0] * 65536})
+    options = pa.ipc.IpcWriteOptions(compression="zstd")
+
+    class CompressedFlightServer(FlightServerBase):
+        def do_get(self, context, ticket):
+            if data_type == "batch":
+                data = table.to_batches()[0]
+            elif data_type == "table":
+                data = table
+            else:
+                data = table.to_reader()
+            return flight.GeneratorStream(table.schema, [data], options=options)
+
+    # The uncompressed batch is larger than the client's message limit,
+    # but the compressed batch fits.
+    with CompressedFlightServer() as server, FlightClient(
+            ("localhost", server.port),
+            generic_options=[("grpc.max_receive_message_length", 16384)]
+    ) as client:
+        assert client.do_get(flight.Ticket(b"")).read_all().equals(table)
+
+
 def test_flight_generator_stream_of_batches_with_dict():
     """
     Try downloading a flight of RecordBatches with dictionaries
