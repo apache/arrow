@@ -19,11 +19,13 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "arrow/array/builder_nested.h"
+#include "arrow/array/builder_primitive.h"
 #include "arrow/array/concatenate.h"
 #include "arrow/chunked_array.h"
 #include "arrow/compute/api.h"
@@ -100,6 +102,125 @@ void CheckTakeIndicesCase(const std::string& filter_json, const std::string& ind
   auto expected_indices = ArrayFromJSON(indices_type, indices_json);
   const auto& boolean_filter = checked_cast<const BooleanArray&>(*filter);
   CheckTakeIndicesCase(boolean_filter, expected_indices, null_selection);
+}
+
+// A directly nested FixedSizeList array (`fixed_size_list(fixed_size_list(...))`)
+// whose every level, including the leaf values array, is sliced at some offset.
+//
+// The leaf values are 0, 1, 2, ... in memory order, so the expected result of a
+// selection can be computed from the slice offsets and the list sizes alone,
+// without relying on any other kernel.
+struct SlicedNestedFSLCase {
+  // List sizes, from the outermost list to the innermost one.
+  std::vector<int32_t> list_sizes;
+  // offsets[i] is the slice offset of the array that is nested in i lists:
+  // offsets[0] is the offset of the outermost array and offsets[list_sizes.size()]
+  // is the offset of the leaf values array.
+  std::vector<int64_t> offsets;
+};
+
+constexpr int64_t kSlicedNestedFSLLength = 5;
+
+std::vector<SlicedNestedFSLCase> SlicedNestedFSLCases() {
+  return {
+      // Not sliced at all: control cases
+      {{3, 2}, {0, 0, 0}},
+      {{2, 3, 2}, {0, 0, 0, 0}},
+      // Only the outermost array is sliced
+      {{3, 2}, {2, 0, 0}},
+      {{2, 5}, {1, 0, 0}},
+      {{4, 3}, {3, 0, 0}},
+      {{5, 2}, {4, 0, 0}},
+      {{1, 4}, {3, 0, 0}},
+      {{2, 3, 2}, {1, 0, 0, 0}},
+      // Only the inner array is sliced
+      {{3, 2}, {0, 1, 0}},
+      {{2, 3, 2}, {0, 1, 0, 0}},
+      {{2, 3, 2}, {0, 0, 1, 0}},
+      // Only the leaf values array is sliced
+      {{3, 2}, {0, 0, 1}},
+      // Several levels are sliced at once
+      {{3, 2}, {2, 1, 1}},
+      {{4, 3}, {1, 2, 3}},
+      {{2, 3, 2}, {1, 2, 3, 4}},
+  };
+}
+
+Result<std::shared_ptr<Array>> MakeFSLLeafValues(
+    const std::shared_ptr<DataType>& value_type, const std::vector<int64_t>& values) {
+  Int64Builder builder;
+  RETURN_NOT_OK(builder.AppendValues(values));
+  ARROW_ASSIGN_OR_RAISE(auto int64_values, builder.Finish());
+  if (value_type->id() == Type::INT64) {
+    return int64_values;
+  }
+  ARROW_ASSIGN_OR_RAISE(auto cast_values, Cast(Datum(int64_values), value_type));
+  return cast_values.make_array();
+}
+
+Result<std::shared_ptr<Array>> WrapInNestedFSL(std::shared_ptr<Array> values,
+                                               const std::vector<int32_t>& list_sizes) {
+  for (auto it = list_sizes.rbegin(); it != list_sizes.rend(); ++it) {
+    ARROW_ASSIGN_OR_RAISE(values, FixedSizeListArray::FromArrays(values, *it));
+  }
+  return values;
+}
+
+// Make an array of kSlicedNestedFSLLength rows for the given case.
+Result<std::shared_ptr<Array>> MakeSlicedNestedFSL(
+    const std::shared_ptr<DataType>& value_type, const SlicedNestedFSLCase& test_case) {
+  const auto& list_sizes = test_case.list_sizes;
+  const auto& offsets = test_case.offsets;
+  const size_t depth = list_sizes.size();
+  if (offsets.size() != depth + 1) {
+    return Status::Invalid("Expected one slice offset per nesting level");
+  }
+
+  constexpr int64_t kLeafLength = 1000;
+  std::vector<int64_t> leaf_values(kLeafLength);
+  std::iota(leaf_values.begin(), leaf_values.end(), 0);
+  ARROW_ASSIGN_OR_RAISE(auto array, MakeFSLLeafValues(value_type, leaf_values));
+  array = array->Slice(offsets[depth]);
+  for (size_t level = depth; level-- > 0;) {
+    // The length of the values must be a multiple of the list size
+    array = array->Slice(0, array->length() / list_sizes[level] * list_sizes[level]);
+    ARROW_ASSIGN_OR_RAISE(array,
+                          FixedSizeListArray::FromArrays(array, list_sizes[level]));
+    array = array->Slice(offsets[level]);
+  }
+  array = array->Slice(0, kSlicedNestedFSLLength);
+  return array;
+}
+
+// Make the expected result of selecting `rows` out of the array made by
+// MakeSlicedNestedFSL(): a nested FixedSizeList array that is not sliced at all.
+Result<std::shared_ptr<Array>> MakeExpectedNestedFSL(
+    const std::shared_ptr<DataType>& value_type, const SlicedNestedFSLCase& test_case,
+    const std::vector<int64_t>& rows) {
+  const auto& list_sizes = test_case.list_sizes;
+  const auto& offsets = test_case.offsets;
+  const size_t depth = list_sizes.size();
+
+  // Position of the first leaf value of each selected row, in memory order of the
+  // leaf values (which is also the leaf value itself).
+  std::vector<int64_t> leaf_values;
+  for (int64_t row : rows) {
+    int64_t leaf_count = 1;
+    for (int32_t list_size : list_sizes) {
+      leaf_count *= list_size;
+    }
+    // Index of the first element of the row in the array of each nesting level.
+    int64_t first = row;
+    for (size_t level = 0; level < depth; ++level) {
+      first = (offsets[level] + first) * list_sizes[level];
+    }
+    first += offsets[depth];
+    for (int64_t i = 0; i < leaf_count; ++i) {
+      leaf_values.push_back(first + i);
+    }
+  }
+  ARROW_ASSIGN_OR_RAISE(auto values, MakeFSLLeafValues(value_type, leaf_values));
+  return WrapInNestedFSL(std::move(values), list_sizes);
 }
 
 }  // namespace
@@ -822,6 +943,35 @@ TEST_F(TestFilterKernelWithFixedSizeList, FilterFixedSizeListModuloNesting) {
                           const std::vector<int>& list_sizes) {
         this->AssertFilterOnNestedLists(inner_type, list_sizes);
       });
+}
+
+// GH-56338: the fixed-width fast path used to compute the wrong start of the values
+// when a directly nested FixedSizeList array (or one of its children) was sliced.
+TEST_F(TestFilterKernelWithFixedSizeList, FilterSlicedNestedFixedSizeList) {
+  struct FilterCase {
+    std::string filter_json;
+    std::vector<int64_t> rows;  // the rows selected by the filter
+  };
+  const std::vector<FilterCase> filter_cases = {
+      {"[true, true, true, true, true]", {0, 1, 2, 3, 4}},
+      {"[false, true, true, false, true]", {1, 2, 4}},
+      {"[true, false, false, false, false]", {0}},
+      {"[false, false, false, false, true]", {4}},
+      {"[false, false, false, false, false]", {}},
+  };
+  for (const auto& value_type : {int16(), int64(), float64()}) {
+    for (const auto& test_case : SlicedNestedFSLCases()) {
+      ASSERT_OK_AND_ASSIGN(auto values, MakeSlicedNestedFSL(value_type, test_case));
+      ARROW_SCOPED_TRACE("type = ", *values->type());
+      for (const auto& filter_case : filter_cases) {
+        ARROW_SCOPED_TRACE("filter = ", filter_case.filter_json);
+        ASSERT_OK_AND_ASSIGN(auto expected, MakeExpectedNestedFSL(value_type, test_case,
+                                                                  filter_case.rows));
+        this->DoAssertFilter(values, ArrayFromJSON(boolean(), filter_case.filter_json),
+                             expected);
+      }
+    }
+  }
 }
 
 class TestFilterKernelWithMap : public TestFilterKernel {};
@@ -1902,6 +2052,37 @@ TEST_F(TestTakeKernelWithFixedSizeList, TakeFixedSizeListModuloNesting) {
                           const std::vector<int>& list_sizes) {
         this->CheckTakeXAOnNestedLists(inner_type, list_sizes, /*length=*/5);
       });
+}
+
+// GH-56338: the fixed-width fast path used to compute the wrong start of the values
+// when a directly nested FixedSizeList array (or one of its children) was sliced.
+TEST_F(TestTakeKernelWithFixedSizeList, TakeSlicedNestedFixedSizeList) {
+  struct TakeCase {
+    std::string indices_json;
+    std::vector<int64_t> rows;  // same as the indices
+  };
+  const std::vector<TakeCase> take_cases = {
+      {"[0, 1, 2, 3, 4]", {0, 1, 2, 3, 4}},
+      {"[4, 0, 2, 2, 1]", {4, 0, 2, 2, 1}},
+      {"[3]", {3}},
+      {"[]", {}},
+  };
+  for (const auto& value_type : {int16(), int64(), float64()}) {
+    for (const auto& test_case : SlicedNestedFSLCases()) {
+      ASSERT_OK_AND_ASSIGN(auto values, MakeSlicedNestedFSL(value_type, test_case));
+      ARROW_SCOPED_TRACE("type = ", *values->type());
+      for (const auto& take_case : take_cases) {
+        ARROW_SCOPED_TRACE("indices = ", take_case.indices_json);
+        ASSERT_OK_AND_ASSIGN(
+            auto expected, MakeExpectedNestedFSL(value_type, test_case, take_case.rows));
+        for (const auto& index_type : {int8(), uint32()}) {
+          auto indices = ArrayFromJSON(index_type, take_case.indices_json);
+          DoAssertTakeAAA(values, indices, expected);
+          DoCheckTakeCACWithArrays(values, indices, expected);
+        }
+      }
+    }
+  }
 }
 
 class TestTakeKernelWithMap : public TestTakeKernelTyped<MapType> {
