@@ -357,6 +357,9 @@ def test_parquet_sorting_column():
     with pytest.raises(TypeError, match="Argument 'schema' has incorrect type"):
         pq.SortingColumn.to_ordering(None, ())
 
+    assert pq.SortingColumn(0) != None  # noqa: E711
+    assert not (pq.SortingColumn(0) == None)  # noqa: E711
+
     with pytest.raises(ValueError, match="inconsistent null placement"):
         sorting_cols = (
             pq.SortingColumn(1, nulls_first=True),
@@ -728,6 +731,17 @@ def test_metadata_equals():
     match = "Argument 'other' has incorrect type"
     with pytest.raises(TypeError, match=match):
         original_metadata.equals(None)
+
+
+def test_metadata_append_row_groups_none():
+    table = pa.table({"a": [1, 2, 3]})
+    with pa.BufferOutputStream() as out:
+        pq.write_table(table, out)
+        buf = out.getvalue()
+
+    metadata = pq.read_metadata(pa.BufferReader(buf))
+    with pytest.raises(TypeError, match="Argument 'other' has incorrect type"):
+        metadata.append_row_groups(None)
 
 
 def test_parquet_metadata_equals_none(tempdir):

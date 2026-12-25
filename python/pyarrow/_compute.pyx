@@ -660,6 +660,8 @@ cdef class FunctionOptions(_Weakrefable):
         return f"{type_name}({string_repr})"
 
     def __eq__(self, FunctionOptions other):
+        if other is None:
+            return NotImplemented
         return self.get_options().Equals(deref(other.get_options()))
 
 
