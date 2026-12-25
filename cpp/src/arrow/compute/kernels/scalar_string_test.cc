@@ -2476,6 +2476,47 @@ TYPED_TEST(TestStringKernels, BinaryJoin) {
                     separators, expected);
 }
 
+TYPED_TEST(TestStringKernels, BinaryJoinNonNullableListChild) {
+  auto separator = this->scalar("--");
+  std::string list_json = R"([["a", "bb", "ccc"], [], null, ["dd"], ["ff", ""]])";
+  auto expected =
+      ArrayFromJSON(this->type(), R"(["a--bb--ccc", "", null, "dd", "ff--"])");
+  auto field = ::arrow::field("element", this->type(), /*nullable=*/false);
+  CheckScalarBinary("binary_join", ArrayFromJSON(list(field), list_json),
+                    Datum(separator), expected);
+  CheckScalarBinary("binary_join", ArrayFromJSON(large_list(field), list_json),
+                    Datum(separator), expected);
+
+  // A differently named child field is accepted as well
+  auto renamed = ::arrow::field("item", this->type(), /*nullable=*/false);
+  CheckScalarBinary("binary_join", ArrayFromJSON(list(renamed), list_json),
+                    Datum(separator), expected);
+
+  // Scalar list with an array separator
+  auto separators = ArrayFromJSON(this->type(), R"(["1", "", null])");
+  expected = ArrayFromJSON(this->type(), R"(["a1bb1ccc", "abbccc", null])");
+  CheckScalarBinary("binary_join", ScalarFromJSON(list(field), R"(["a", "bb", "ccc"])"),
+                    separators, expected);
+  CheckScalarBinary("binary_join",
+                    ScalarFromJSON(large_list(field), R"(["a", "bb", "ccc"])"),
+                    separators, expected);
+}
+
+TYPED_TEST(TestStringKernels, BinaryJoinRejectsOtherListValueTypes) {
+  auto separator = this->scalar("--");
+  auto field = ::arrow::field("element", int32(), /*nullable=*/false);
+  ASSERT_RAISES(NotImplemented,
+                CallFunction("binary_join",
+                             {ArrayFromJSON(list(field), "[[1, 2]]"), Datum(separator)}));
+  ASSERT_RAISES(NotImplemented,
+                CallFunction("binary_join", {ArrayFromJSON(large_list(field), "[[1, 2]]"),
+                                             Datum(separator)}));
+  auto dict_list = list(dictionary(int8(), this->type()));
+  ASSERT_RAISES(NotImplemented,
+                CallFunction("binary_join",
+                             {ArrayFromJSON(dict_list, R"([["a"]])"), Datum(separator)}));
+}
+
 TYPED_TEST(TestStringKernels, PadUTF8) {
   // \xe2\x80\x88 = \u2008 is punctuation space, \xc3\xa1 = \u00E1 = á
   PadOptions options{/*width=*/5, "\xe2\x80\x88"};

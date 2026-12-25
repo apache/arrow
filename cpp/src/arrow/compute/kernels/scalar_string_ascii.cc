@@ -3457,12 +3457,42 @@ const JoinOptions* GetDefaultJoinOptions() {
   return &kDefaultJoinOptions;
 }
 
+// Matches list<T> or large_list<T> (as selected by ListType) whose value type
+// equals the given type, regardless of the name and nullability of the child field.
+template <typename ListType>
+class ListOfValueTypeMatcher : public TypeMatcher {
+ public:
+  explicit ListOfValueTypeMatcher(std::shared_ptr<DataType> value_type)
+      : value_type_(std::move(value_type)) {}
+
+  bool Matches(const DataType& type) const override {
+    return type.id() == ListType::type_id &&
+           checked_cast<const ListType&>(type).value_type()->Equals(*value_type_);
+  }
+
+  std::string ToString() const override {
+    return std::string(ListType::type_name()) + "<" + value_type_->ToString() + ">";
+  }
+
+  bool Equals(const TypeMatcher& other) const override {
+    if (this == &other) {
+      return true;
+    }
+    auto casted = dynamic_cast<const ListOfValueTypeMatcher*>(&other);
+    return casted != nullptr && value_type_->Equals(*casted->value_type_);
+  }
+
+ private:
+  std::shared_ptr<DataType> value_type_;
+};
+
 template <typename ListType>
 void AddBinaryJoinForListType(ScalarFunction* func) {
   for (const auto& ty : BaseBinaryTypes()) {
     auto exec = GenerateTypeAgnosticVarBinaryBase<BinaryJoin, ListType>(*ty);
-    auto list_ty = std::make_shared<ListType>(ty);
-    DCHECK_OK(func->AddKernel({InputType(list_ty), InputType(ty)}, ty, std::move(exec)));
+    auto list_matcher = std::make_shared<ListOfValueTypeMatcher<ListType>>(ty);
+    DCHECK_OK(func->AddKernel({InputType(std::move(list_matcher)), InputType(ty)}, ty,
+                              std::move(exec)));
   }
 }
 
