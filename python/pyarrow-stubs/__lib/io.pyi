@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterable
 from io import IOBase
 from typing import IO, Any, ClassVar, Literal, Self, SupportsIndex, TypeAlias, overload
 
-from _typeshed import StrPath, SupportsRead
+from _typeshed import StrPath, SupportsRead, SupportsWrite
 from pyarrow._stubs_typing import Compression, SupportsPyBuffer, SupportsReadWrite
 from pyarrow.lib import (
     Device,
@@ -29,6 +29,8 @@ from pyarrow.lib import (
     MemoryPool,
     _Weakrefable,
 )
+
+DEFAULT_BUFFER_SIZE: int
 
 def io_thread_count() -> int: ...
 def set_io_thread_count(count: int) -> None: ...
@@ -351,17 +353,30 @@ def decompress(
     memory_pool: MemoryPool | None = None,
 ) -> Buffer | bytes: ...
 def input_stream(
-    source: StrPath | NativeFile | Buffer | memoryview | IOBase | IO[bytes],
+    source: StrPath
+    | NativeFile
+    | Buffer
+    | memoryview
+    | IOBase
+    | IO[bytes]
+    | SupportsRead[bytes],
     compression: str | None = "detect",
     buffer_size: int | None = None,
 ) -> NativeFile: ...
 def output_stream(
-    source: StrPath | NativeFile | Buffer | memoryview | IOBase | IO[bytes],
+    source: StrPath
+    | NativeFile
+    | Buffer
+    | memoryview
+    | IOBase
+    | IO[bytes]
+    | SupportsWrite[bytes],
     compression: str | None = "detect",
     buffer_size: int | None = None,
 ) -> NativeFile: ...
 
 __all__ = [
+    "DEFAULT_BUFFER_SIZE",
     "io_thread_count",
     "set_io_thread_count",
     "NativeFile",

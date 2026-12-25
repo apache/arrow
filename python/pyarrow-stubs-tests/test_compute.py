@@ -343,6 +343,8 @@ def test_array_wise_functions() -> None:
                       pa.UInt64Array),
           pa.UInt64Array)
     check(assert_type(pc.top_k_unstable(arr, 2), pa.UInt64Array), pa.UInt64Array)
+    check(assert_type(pc.top_k_unstable(table, 2, [pc.field("a")]), pa.UInt64Array),
+          pa.UInt64Array)
     check(assert_type(pc.bottom_k_unstable(table, 2, ["a"], ["at_end"]),
                       pa.UInt64Array),
           pa.UInt64Array)

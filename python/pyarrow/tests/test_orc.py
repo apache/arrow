@@ -81,7 +81,7 @@ def fix_example_values(actual_cols, expected_cols):
                 if not pd.isnull(v):
                     exp = d.as_tuple().exponent
                     factor = 10 ** -exp
-                    converted_decimals[i] = (
+                    converted_decimals[i] = (  # type: ignore[call-overload]
                         decimal.Decimal(round(v * factor)).scaleb(exp))
             expected = pd.Series(converted_decimals)
 
@@ -325,7 +325,7 @@ def test_buffer_readwrite():
 
     # swapped argument order is no longer accepted
     with pytest.raises(TypeError):
-        orc.write_table(pa.BufferOutputStream(), table)
+        orc.write_table(pa.BufferOutputStream(), table)  # type: ignore[arg-type]
 
 
 @pytest.mark.snappy
@@ -380,7 +380,7 @@ def test_buffer_readwrite_with_bad_writeoptions():
         orc.write_table(
             table,
             buffer_output_stream,
-            batch_size=1024.23,
+            batch_size=1024.23,  # type: ignore[arg-type]
         )
 
     # file_version must be 0.11 or 0.12
@@ -388,14 +388,14 @@ def test_buffer_readwrite_with_bad_writeoptions():
         orc.write_table(
             table,
             buffer_output_stream,
-            file_version=0.13,
+            file_version=0.13,  # type: ignore[arg-type]
         )
 
     with pytest.raises(ValueError):
         orc.write_table(
             table,
             buffer_output_stream,
-            file_version='1.1',
+            file_version='1.1',  # type: ignore[arg-type]
         )
 
     # stripe_size must be a positive integer
@@ -417,7 +417,7 @@ def test_buffer_readwrite_with_bad_writeoptions():
         orc.write_table(
             table,
             buffer_output_stream,
-            stripe_size=4096.73,
+            stripe_size=4096.73,  # type: ignore[arg-type]
         )
 
     # compression must be among the given options
@@ -425,7 +425,7 @@ def test_buffer_readwrite_with_bad_writeoptions():
         orc.write_table(
             table,
             buffer_output_stream,
-            compression=0,
+            compression=0,  # type: ignore[arg-type]
         )
 
     with pytest.raises(ValueError):
@@ -460,7 +460,7 @@ def test_buffer_readwrite_with_bad_writeoptions():
         orc.write_table(
             table,
             buffer_output_stream,
-            compression_block_size=1096.73,
+            compression_block_size=1096.73,  # type: ignore[arg-type]
         )
 
     # compression_strategy must be among the given options
@@ -468,7 +468,7 @@ def test_buffer_readwrite_with_bad_writeoptions():
         orc.write_table(
             table,
             buffer_output_stream,
-            compression_strategy=0,
+            compression_strategy=0,  # type: ignore[arg-type]
         )
 
     with pytest.raises(ValueError):
@@ -503,7 +503,7 @@ def test_buffer_readwrite_with_bad_writeoptions():
         orc.write_table(
             table,
             buffer_output_stream,
-            row_index_stride=3096.29,
+            row_index_stride=3096.29,  # type: ignore[arg-type]
         )
 
     # padding_tolerance must be possible to cast to float
@@ -511,7 +511,7 @@ def test_buffer_readwrite_with_bad_writeoptions():
         orc.write_table(
             table,
             buffer_output_stream,
-            padding_tolerance='cat',
+            padding_tolerance='cat',  # type: ignore[arg-type]
         )
 
     # dictionary_key_size_threshold must be possible to cast to
@@ -520,7 +520,7 @@ def test_buffer_readwrite_with_bad_writeoptions():
         orc.write_table(
             table,
             buffer_output_stream,
-            dictionary_key_size_threshold='arrow',
+            dictionary_key_size_threshold='arrow',  # type: ignore[arg-type]
         )
     with pytest.raises(ValueError):
         orc.write_table(
@@ -541,14 +541,14 @@ def test_buffer_readwrite_with_bad_writeoptions():
         orc.write_table(
             table,
             buffer_output_stream,
-            bloom_filter_columns="string",
+            bloom_filter_columns="string",  # type: ignore[arg-type]
         )
 
     with pytest.raises(ValueError):
         orc.write_table(
             table,
             buffer_output_stream,
-            bloom_filter_columns=[0, 1.4],
+            bloom_filter_columns=[0, 1.4],  # type: ignore[list-item]
         )
 
     with pytest.raises(ValueError):
@@ -563,7 +563,7 @@ def test_buffer_readwrite_with_bad_writeoptions():
         orc.write_table(
             table,
             buffer_output_stream,
-            bloom_filter_fpp='arrow',
+            bloom_filter_fpp='arrow',  # type: ignore[arg-type]
         )
 
     with pytest.raises(ValueError):
@@ -666,7 +666,7 @@ def test_wrong_usage_orc_writer(tempdir):
     path = str(tempdir / 'test.orc')
     with orc.ORCWriter(path) as writer:
         with pytest.raises(AttributeError):
-            writer.test()
+            writer.test()  # type: ignore[attr-defined]
 
 
 def test_orc_writer_with_null_arrays(tempdir):
@@ -732,7 +732,7 @@ def test_iter_batches_projection(batch_file, stripes, columns):
     expected_rows = reader.nrows if stripes is None else 2 * 16384
     assert sum(batch.num_rows for batch in batches) == expected_rows
     assert all(0 < batch.num_rows <= 1000 for batch in batches)
-    names = reader._select_names(columns)
+    names = reader._select_names(columns)  # type: ignore[attr-defined]
     if columns == []:
         assert all(batch.num_columns == 0 for batch in batches)
     else:

@@ -34,7 +34,7 @@ import weakref
 try:
     import numpy as np
 except ImportError:
-    np = None
+    np = None  # type: ignore[assignment]
 
 from pyarrow.util import guid
 from pyarrow import Codec
@@ -235,7 +235,7 @@ def test_python_file_read_buffer():
             return memoryview(dst_buf)[:nbytes]
 
     duck_reader = DuckReader()
-    with pa.PythonFile(duck_reader, mode='r') as f:
+    with pa.PythonFile(duck_reader, mode='r') as f:  # type: ignore[arg-type]
         buf = f.read_buffer(length)
         assert len(buf) == length
         assert memoryview(buf).tobytes() == dst_buf[:length]
@@ -301,7 +301,7 @@ def test_bytes_reader():
 
 def test_bytes_reader_non_bytes():
     with pytest.raises(TypeError):
-        pa.BufferReader('some sample data')
+        pa.BufferReader('some sample data')  # type: ignore[arg-type]
 
 
 def test_bytes_reader_retains_parent_reference():
@@ -449,7 +449,7 @@ def test_buffer_bytearray(pickle_module):
 def test_buffer_invalid():
     with pytest.raises(TypeError,
                        match="(bytes-like object|buffer interface)"):
-        pa.py_buffer(None)
+        pa.py_buffer(None)  # type: ignore[arg-type]
 
 
 def test_buffer_weakref():
@@ -689,6 +689,7 @@ def test_non_cpu_buffer(pickle_module):
     cuda_buf = ctx.buffer_from_data(data)
     arr = pa.FixedSizeBinaryArray.from_buffers(pa.binary(7), 1, [None, cuda_buf])
     buf_on_gpu = arr.buffers()[1]
+    assert buf_on_gpu is not None
 
     assert buf_on_gpu.size == cuda_buf.size
     assert buf_on_gpu.address == cuda_buf.address
@@ -726,6 +727,7 @@ def test_non_cpu_buffer(pickle_module):
         pa.binary(5), 1, [None, cuda_buf_short]
     )
     buf_on_gpu_short = arr_short.buffers()[1]
+    assert buf_on_gpu_short is not None
     with pytest.raises(NotImplementedError, match=msg):
         buf_on_gpu_sliced.equals(buf_on_gpu_short)
 
@@ -927,6 +929,7 @@ def test_compression_level(compression):
     values = rng.integers(0, 100, 1000)
     arr = pa.array(values)
     hard_to_compress_buffer = arr.buffers()[1]
+    assert hard_to_compress_buffer is not None
 
     weak_codec = Codec(compression, min_level)
     weakly_compressed_buf = weak_codec.compress(hard_to_compress_buffer)
@@ -948,12 +951,12 @@ def test_buffer_memoryview_is_immutable():
     assert result.readonly
 
     with pytest.raises(TypeError) as exc:
-        result[0] = b'h'
+        result[0] = b'h'  # type: ignore[call-overload]
         assert 'cannot modify read-only' in str(exc.value)
 
     b = bytes(buf)
     with pytest.raises(TypeError) as exc:
-        b[0] = b'h'
+        b[0] = b'h'  # type: ignore[index]
         assert 'cannot modify read-only' in str(exc.value)
 
 
@@ -1017,7 +1020,7 @@ def test_nativefile_write_memoryview():
     f.write(bytearray(data))
     f.write(pa.py_buffer(data))
     with pytest.raises(TypeError):
-        f.write(data.decode('utf8'))
+        f.write(data.decode('utf8'))  # type: ignore[arg-type]
 
     buf = f.getvalue()
 
@@ -1211,7 +1214,7 @@ def test_memory_map_resize(tmpdir):
 
     path = os.path.join(str(tmpdir), guid())
 
-    mmap = pa.create_memory_map(path, SIZE / 2)
+    mmap = pa.create_memory_map(path, SIZE // 2)
     mmap.write(data1)
 
     mmap.resize(SIZE)
@@ -1317,7 +1320,7 @@ def test_native_file_write_reject_unicode():
     # ARROW-3227
     nf = pa.BufferOutputStream()
     with pytest.raises(TypeError):
-        nf.write('foo')
+        nf.write('foo')  # type: ignore[arg-type]
 
 
 def test_native_file_modes(tmpdir):
@@ -1441,24 +1444,24 @@ def test_native_file_TextIOWrapper(tmpdir):
     with open(path, 'wb') as f:
         f.write(data.encode('utf-8'))
 
-    with TextIOWrapper(pa.OSFile(path, mode='rb')) as fil:
+    with TextIOWrapper(pa.OSFile(path, mode='rb')) as fil:  # type: ignore[type-var]
         assert fil.readable()
         res = fil.read()
         assert res == data
     assert fil.closed
 
-    with TextIOWrapper(pa.OSFile(path, mode='rb')) as fil:
+    with TextIOWrapper(pa.OSFile(path, mode='rb')) as fil:  # type: ignore[type-var]
         # Iteration works
         lines = list(fil)
         assert ''.join(lines) == data
 
     # Writing
     path2 = os.path.join(str(tmpdir), guid())
-    with TextIOWrapper(pa.OSFile(path2, mode='wb')) as fil:
+    with TextIOWrapper(pa.OSFile(path2, mode='wb')) as fil:  # type: ignore[type-var]
         assert fil.writable()
         fil.write(data)
 
-    with TextIOWrapper(pa.OSFile(path2, mode='rb')) as fil:
+    with TextIOWrapper(pa.OSFile(path2, mode='rb')) as fil:  # type: ignore[type-var]
         res = fil.read()
         assert res == data
 
@@ -1472,7 +1475,7 @@ def test_native_file_TextIOWrapper_perf(tmpdir):
         f.write(data * 100_000)
 
     binary_file = pa.OSFile(path, mode='rb')
-    with TextIOWrapper(binary_file) as f:
+    with TextIOWrapper(binary_file) as f:  # type: ignore[type-var]
         assert binary_file.tell() == 0
         nbytes = 20_000
         lines = f.readlines(nbytes)
@@ -1697,7 +1700,7 @@ def test_compressed_input_invalid():
     with pytest.raises(ValueError):
         pa.CompressedInputStream(raw, "unknown_compression")
     with pytest.raises(TypeError):
-        pa.CompressedInputStream(raw, None)
+        pa.CompressedInputStream(raw, None)  # type: ignore[arg-type]
 
     with pa.CompressedInputStream(raw, "gzip") as compressed:
         with pytest.raises(IOError, match="zlib inflate failed"):
@@ -1770,7 +1773,7 @@ def test_unknown_compression_raises():
     with pytest.raises(ValueError):
         Codec.is_available('unknown')
     with pytest.raises(TypeError):
-        Codec(None)
+        Codec(None)  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         Codec('unknown')
 
@@ -1909,7 +1912,7 @@ def test_transcoding_decoding_error(src_encoding, dest_encoding):
 @pytest.mark.gzip
 def test_input_stream_buffer():
     data = b"some test data\n" * 10 + b"eof\n"
-    for arg in [pa.py_buffer(data), memoryview(data)]:
+    for arg in (pa.py_buffer(data), memoryview(data)):
         stream = pa.input_stream(arg)
         assert stream.read() == data
 
@@ -1996,7 +1999,7 @@ def test_input_stream_file_path_buffered(tmpdir):
     with pytest.raises(ValueError, match=msg):
         pa.input_stream(file_path, buffer_size=-1)
     with pytest.raises(TypeError):
-        pa.input_stream(file_path, buffer_size='million')
+        pa.input_stream(file_path, buffer_size='million')  # type: ignore[arg-type]
 
 
 @pytest.mark.gzip
@@ -2058,7 +2061,7 @@ def test_input_stream_errors(tmpdir):
 
     for arg in [bytearray(), StringIO()]:
         with pytest.raises(TypeError):
-            pa.input_stream(arg)
+            pa.input_stream(arg)  # type: ignore[arg-type]
 
     with assert_file_not_found():
         pa.input_stream("non_existent_file")
@@ -2235,7 +2238,7 @@ def test_output_stream_errors(tmpdir):
 
     for arg in [bytearray(), StringIO()]:
         with pytest.raises(TypeError):
-            pa.output_stream(arg)
+            pa.output_stream(arg)  # type: ignore[arg-type]
 
     fn = str(tmpdir / 'new_file')
     with open(fn, 'wb') as f:

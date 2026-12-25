@@ -20,7 +20,7 @@ import io
 try:
     import numpy as np
 except ImportError:
-    np = None
+    np = None  # type: ignore[assignment]
 
 import pyarrow as pa
 from pyarrow.tests import util
@@ -29,7 +29,7 @@ from pyarrow.tests import util
 def _write_table(table, path, **kwargs):
     # So we see the ImportError somewhere
     import pyarrow.parquet as pq
-    from pyarrow.pandas_compat import _pandas_api
+    from pyarrow.pandas_compat import _pandas_api  # type: ignore[attr-defined]
 
     if _pandas_api.is_data_frame(table):
         table = pa.Table.from_pandas(table)
@@ -175,5 +175,5 @@ def alltypes_sample(size=10000, seed=0, categorical=False):
         'null_list': [None] * 2 + [[None] * (x % 4) for x in range(size - 2)],
     }
     if categorical:
-        arrays['str_category'] = arrays['str'].astype('category')
+        arrays['str_category'] = arrays['str'].astype('category')  # type: ignore[attr-defined]  # noqa: E501
     return pd.DataFrame(arrays)

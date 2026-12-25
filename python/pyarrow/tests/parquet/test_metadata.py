@@ -23,7 +23,7 @@ import io
 try:
     import numpy as np
 except ImportError:
-    np = None
+    np = None  # type: ignore[assignment]
 import pytest
 
 import pyarrow as pa
@@ -35,7 +35,7 @@ try:
     import pyarrow.parquet as pq
     from pyarrow.tests.parquet.common import _write_table
 except ImportError:
-    pq = None
+    pq = None  # type: ignore[assignment]
 
 
 try:
@@ -44,7 +44,7 @@ try:
 
     from pyarrow.tests.parquet.common import alltypes_sample
 except ImportError:
-    pd = tm = None
+    pd = tm = None  # type: ignore[assignment]
 
 
 # Marks all of the tests in this module
@@ -271,6 +271,7 @@ def test_statistics_convert_logical_types(tempdir):
         pq.write_table(t, path, version='2.6')
         pf = pq.ParquetFile(path)
         stats = pf.metadata.row_group(0).column(0).statistics
+        assert stats is not None
         assert stats.min == min_val
         assert stats.max == max_val
 
@@ -352,10 +353,10 @@ def test_parquet_sorting_column():
         pq.SortingColumn.from_ordering(schema, (("a", "not a valid sort order")))
 
     with pytest.raises(TypeError, match="Argument 'schema' has incorrect type"):
-        pq.SortingColumn.from_ordering(None, ())
+        pq.SortingColumn.from_ordering(None, ())  # type: ignore[arg-type]
 
     with pytest.raises(TypeError, match="Argument 'schema' has incorrect type"):
-        pq.SortingColumn.to_ordering(None, ())
+        pq.SortingColumn.to_ordering(None, ())  # type: ignore[arg-type]
 
     with pytest.raises(ValueError, match="inconsistent null placement"):
         sorting_cols = (
@@ -435,28 +436,39 @@ def test_field_id_metadata():
     pf = pq.ParquetFile(pa.BufferReader(contents))
     schema = pf.schema_arrow
 
+    assert schema[0].metadata is not None
     assert schema[0].metadata[field_id] == b'1'
     assert schema[0].metadata[b'other'] == b'abc'
 
     list_field = schema[1]
+    assert list_field.metadata is not None
     assert list_field.metadata[field_id] == b'11'
 
+    assert isinstance(list_field.type, pa.ListType)
     list_item_field = list_field.type.value_field
+    assert list_item_field.metadata is not None
     assert list_item_field.metadata[field_id] == b'10'
 
     struct_field = schema[2]
+    assert struct_field.metadata is not None
     assert struct_field.metadata[field_id] == b'102'
 
+    assert isinstance(struct_field.type, pa.StructType)
     struct_middle_field = struct_field.type[0]
+    assert struct_middle_field.metadata is not None
     assert struct_middle_field.metadata[field_id] == b'101'
 
+    assert isinstance(struct_middle_field.type, pa.StructType)
     struct_inner_field = struct_middle_field.type[0]
+    assert struct_inner_field.metadata is not None
     assert struct_inner_field.metadata[field_id] == b'100'
 
     assert schema[3].metadata is None
     # Invalid input is passed through (ok) but does not
     # have field_id in parquet (not tested)
+    assert schema[4].metadata is not None
     assert schema[4].metadata[field_id] == b'xyz'
+    assert schema[5].metadata is not None
     assert schema[5].metadata[field_id] == b'-1000'
 
 
@@ -499,18 +511,19 @@ def test_multi_dataset_metadata(tempdir):
             _meta = meta[0]
         else:
             _meta.append_row_groups(meta[0])
+    assert _meta is not None
 
     # Write merged metadata-only file
     with open(metapath, "wb") as f:
         _meta.write_metadata_file(f)
 
     # Read back the metadata
-    meta = pq.read_metadata(metapath)
-    md = meta.to_dict()
+    file_meta = pq.read_metadata(metapath)
+    md = file_meta.to_dict()
     _md = _meta.to_dict()
     for key in _md:
         if key != 'serialized_size':
-            assert _md[key] == md[key]
+            assert _md[key] == md[key]  # type: ignore[literal-required]
     assert _md['num_columns'] == 3
     assert _md['num_rows'] == 6
     assert _md['num_row_groups'] == 2
@@ -642,6 +655,8 @@ def test_read_schema(tempdir):
     assert table.schema.equals(read1)
     assert table.schema.equals(read2)
 
+    assert table.schema.metadata is not None
+    assert read1.metadata is not None
     assert table.schema.metadata[b'pandas'] == read1.metadata[b'pandas']
 
 
@@ -727,7 +742,7 @@ def test_metadata_equals():
     original_metadata = pq.read_metadata(pa.BufferReader(buf))
     match = "Argument 'other' has incorrect type"
     with pytest.raises(TypeError, match=match):
-        original_metadata.equals(None)
+        original_metadata.equals(None)  # type: ignore[arg-type]
 
 
 def test_parquet_metadata_equals_none(tempdir):
@@ -748,7 +763,7 @@ def test_parquet_metadata_equals_none(tempdir):
 
     for obj in objects:
         with pytest.raises(TypeError):
-            obj.equals(None)
+            obj.equals(None)  # type: ignore[arg-type, union-attr]
 
 
 @pytest.mark.parametrize("t1,t2,expected_error", (
@@ -832,7 +847,7 @@ def test_bloom_filter_offset_in_metadata():
     pq.write_table(
         table,
         buf,
-        bloom_filter_options={"a": {"ndv": 1000}}  # apply bloom filter on col a
+        bloom_filter_options={"a": {"ndv": 1000}}  # type: ignore[arg-type]  # apply bloom filter on col a  # noqa: E501
     )
     metadata = pq.read_metadata(pa.BufferReader(buf.getvalue()))
 
@@ -878,10 +893,10 @@ def test_internal_class_instantiation():
         pq.FileMetaData()
 
     with pytest.raises(TypeError, match="Argument 'container'"):
-        pq.ParquetSchema(None)
+        pq.ParquetSchema(None)  # type: ignore[arg-type]
 
     with pytest.raises(TypeError, match="Argument 'schema'"):
-        pq.ColumnSchema(None, 0)
+        pq.ColumnSchema(None, 0)  # type: ignore[arg-type]
 
 
 def test_read_schema_uuid_extension_type(tmp_path):

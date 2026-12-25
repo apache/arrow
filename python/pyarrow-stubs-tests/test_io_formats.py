@@ -16,7 +16,7 @@
 # under the License.
 
 import io
-from collections.abc import Hashable
+from collections.abc import Generator, Hashable
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
 
@@ -28,11 +28,14 @@ import pyarrow.feather as feather
 import pyarrow.fs as fs
 import pyarrow.ipc as ipc
 import pyarrow.json as pa_json
+from pyarrow.lib import DEFAULT_BUFFER_SIZE
 
 from _check import assert_type, check
 
 
 def test_io_buffers_and_streams() -> None:
+    check(assert_type(DEFAULT_BUFFER_SIZE, int), int)
+
     buf = pa.allocate_buffer(8)
     check(assert_type(buf, pa.Buffer), pa.Buffer)
     check(assert_type(buf.size, int), int)
@@ -307,6 +310,9 @@ def test_orc(tmp_path: Path) -> None:
     # Unknown writers are reported by their numeric ID
     check(assert_type(orc_file.writer, str | int), str)
     check(assert_type(orc_file.metadata, pa.KeyValueMetadata), pa.KeyValueMetadata)
+    batches = orc_file.iter_batches()
+    check(assert_type(batches, Generator[pa.RecordBatch, None, None]), Generator)
+    batches.close()
     check(assert_type(orc_file.read(), pa.Table), pa.Table)
 
     path = tmp_path / "data.orc"

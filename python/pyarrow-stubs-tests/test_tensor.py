@@ -35,6 +35,8 @@ def test_tensor() -> None:
     tensor = pa.Tensor.from_numpy(DENSE, dim_names=("x", "y"))
     check(assert_type(tensor, pa.Tensor), pa.Tensor)
     check(assert_type(tensor.dim_names, list[str]), list)
+    # Tensors support the buffer protocol
+    check(assert_type(memoryview(tensor), memoryview), memoryview)
 
     from_dlpack = pa.Tensor.from_dlpack(DENSE)
     check(assert_type(from_dlpack, pa.Tensor), pa.Tensor)

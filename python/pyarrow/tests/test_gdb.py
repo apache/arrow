@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+from typing import Any
 
 import pytest
 
@@ -82,7 +83,7 @@ def skip_if_gdb_script_unavailable():
 
 
 class GdbSession:
-    proc = None
+    proc: Any = None
     verbose = True
 
     def __init__(self, *args, **env):

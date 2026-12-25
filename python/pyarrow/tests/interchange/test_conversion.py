@@ -22,7 +22,7 @@ import pytest
 try:
     import numpy as np
 except ImportError:
-    np = None
+    np = None  # type: ignore[assignment]
 
 import pyarrow.interchange as pi
 from pyarrow.interchange.column import (
@@ -30,7 +30,7 @@ from pyarrow.interchange.column import (
     ColumnNullType,
     DtypeKind,
 )
-from pyarrow.interchange.from_dataframe import _from_dataframe
+from pyarrow.interchange.from_dataframe import _from_dataframe  # type: ignore[attr-defined]  # noqa: E501
 
 try:
     import pandas as pd
@@ -69,7 +69,7 @@ def test_array_to_pyarrowcolumn(test_data, kind):
     arr = pa.array(test_data)
     arr_column = _PyArrowColumn(arr)
 
-    assert arr_column._col == arr
+    assert arr_column._col == arr  # type: ignore[attr-defined]
     assert arr_column.size() == len(test_data)
     assert arr_column.dtype[0] == kind
     assert arr_column.num_chunks() == 1
@@ -237,10 +237,14 @@ def test_pandas_roundtrip_categorical():
     assert result["weekday"].to_pylist() == table["weekday"].to_pylist()
     assert pa.types.is_dictionary(table["weekday"].type)
     assert pa.types.is_dictionary(result["weekday"].type)
-    assert pa.types.is_string(table["weekday"].chunk(0).dictionary.type)
-    assert pa.types.is_large_string(result["weekday"].chunk(0).dictionary.type)
-    assert pa.types.is_int32(table["weekday"].chunk(0).indices.type)
-    assert pa.types.is_int8(result["weekday"].chunk(0).indices.type)
+    table_chunk = table["weekday"].chunk(0)
+    result_chunk = result["weekday"].chunk(0)
+    assert isinstance(table_chunk, pa.DictionaryArray)
+    assert isinstance(result_chunk, pa.DictionaryArray)
+    assert pa.types.is_string(table_chunk.dictionary.type)
+    assert pa.types.is_large_string(result_chunk.dictionary.type)
+    assert pa.types.is_int32(table_chunk.indices.type)
+    assert pa.types.is_int8(result_chunk.indices.type)
 
     table_protocol = table.__dataframe__()
     result_protocol = result.__dataframe__()
@@ -263,7 +267,7 @@ def test_pandas_roundtrip_categorical():
 
     assert desc_cat_table["is_ordered"] == desc_cat_result["is_ordered"]
     assert desc_cat_table["is_dictionary"] == desc_cat_result["is_dictionary"]
-    assert isinstance(desc_cat_result["categories"]._col, pa.Array)
+    assert isinstance(desc_cat_result["categories"]._col, pa.Array)  # type: ignore[union-attr]  # noqa: E501
 
 
 @pytest.mark.pandas

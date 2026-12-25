@@ -83,6 +83,13 @@ def asarray(
     values: ArrayConstructorInput,
     type: Any | None = None,
 ) -> Array: ...
+def arange(
+    start: int,
+    stop: int,
+    step: int = 1,
+    *,
+    memory_pool: MemoryPool | None = None,
+) -> Int64Array: ...
 def nulls(
     size: int,
     type: Any | None = None,
@@ -218,7 +225,11 @@ class Array(_PandasConvertible[pd.Series]):
     def __getitem__(self, key: SupportsIndex, /) -> Scalar: ...
     @overload
     def __getitem__(self, key: builtins.slice, /) -> Self: ...
-    def slice(self, offset: int = 0, length: int | None = None) -> Self: ...
+    def slice(
+        self,
+        offset: SupportsIndex | Scalar = 0,
+        length: SupportsIndex | Scalar | None = None,
+    ) -> Self: ...
     @overload
     def take(self, indices: ChunkedArray) -> ChunkedArray: ...
     @overload
@@ -643,6 +654,7 @@ def concat_arrays(
 def _empty_array(type: DataType) -> Array: ...
 
 __all__ = [
+    "arange",
     "array",
     "asarray",
     "nulls",

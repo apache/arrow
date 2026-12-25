@@ -30,8 +30,8 @@ try:
     import pyarrow.parquet as pq
     import pyarrow.dataset as ds
 except ImportError:
-    pq = None
-    ds = None
+    pq = None  # type: ignore[assignment]
+    ds = None  # type: ignore[assignment]
 
 try:
     from pyarrow.tests.parquet.encryption import InMemoryKmsClient
@@ -371,7 +371,7 @@ def test_large_row_encryption_decryption():
             b = base64.b64encode(key_bytes)
             return b
 
-        def unwrap_key(self, wrapped_key: bytes, _: str) -> bytes:
+        def unwrap_key(self, wrapped_key: str, _: str) -> bytes:
             b = base64.b64decode(wrapped_key)
             return b
 
@@ -478,12 +478,14 @@ def test_dataset_encryption_with_selected_column_statistics():
             for rg_idx in range(parquet_file.metadata.num_row_groups):
                 row_group = parquet_file.metadata.row_group(rg_idx)
 
-                assert row_group.column(0).statistics is not None
-                assert row_group.column(0).statistics.min == 2019
-                assert row_group.column(0).statistics.max == 2022
+                statistics0 = row_group.column(0).statistics
+                assert statistics0 is not None
+                assert statistics0.min == 2019
+                assert statistics0.max == 2022
 
-                assert row_group.column(1).statistics is not None
-                assert row_group.column(1).statistics.min == 2
-                assert row_group.column(1).statistics.max == 100
+                statistics1 = row_group.column(1).statistics
+                assert statistics1 is not None
+                assert statistics1.min == 2
+                assert statistics1.max == 100
 
                 assert row_group.column(2).statistics is None

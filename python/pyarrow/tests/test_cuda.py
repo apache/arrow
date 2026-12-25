@@ -22,6 +22,7 @@ read_message
 
 import sys
 import sysconfig
+from typing import Any
 
 import pytest
 
@@ -32,7 +33,10 @@ except ImportError:
     pytestmark = pytest.mark.numpy
 
 
-cuda = pytest.importorskip("pyarrow.cuda", exc_type=ImportError)
+try:
+    import pyarrow.cuda as cuda
+except ImportError:
+    pytest.skip("pyarrow.cuda is not available", allow_module_level=True)
 
 platform = sysconfig.get_platform()
 # TODO: enable ppc64 when Arrow C++ supports IPC in ppc64 systems:
@@ -42,8 +46,8 @@ cuda_ipc = pytest.mark.skipif(
     not has_ipc_support,
     reason='CUDA IPC not supported in platform `%s`' % (platform))
 
-global_context = None  # for flake8
-global_context1 = None  # for flake8
+global_context: Any = None  # for flake8
+global_context1: Any = None  # for flake8
 
 
 def setup_module(module):
@@ -831,9 +835,11 @@ def test_copy_to():
     for dest in [mm_cuda, mm_cuda.device]:
         arr = pa.array([0, 1, 2])
         arr_cuda = arr.copy_to(dest)
-        assert not arr_cuda.buffers()[1].is_cpu
-        assert arr_cuda.buffers()[1].device_type == pa.DeviceAllocationType.CUDA
-        assert arr_cuda.buffers()[1].device == mm_cuda.device
+        arr_cuda_buf = arr_cuda.buffers()[1]
+        assert arr_cuda_buf is not None
+        assert not arr_cuda_buf.is_cpu
+        assert arr_cuda_buf.device_type == pa.DeviceAllocationType.CUDA
+        assert arr_cuda_buf.device == mm_cuda.device
 
         arr_roundtrip = arr_cuda.copy_to(pa.default_cpu_memory_manager())
         assert arr_roundtrip.equals(arr)
@@ -841,6 +847,7 @@ def test_copy_to():
         batch = pa.record_batch({"col": arr})
         batch_cuda = batch.copy_to(dest)
         buf_cuda = batch_cuda["col"].buffers()[1]
+        assert buf_cuda is not None
         assert not buf_cuda.is_cpu
         assert buf_cuda.device_type == pa.DeviceAllocationType.CUDA
         assert buf_cuda.device == mm_cuda.device

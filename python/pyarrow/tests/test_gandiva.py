@@ -183,7 +183,7 @@ def test_in_expr_todo():
 
     builder = gandiva.TreeExprBuilder()
     node_a = builder.make_field(table.schema.field("a"))
-    cond = builder.make_in_expression(node_a, [datetime_2], pa.timestamp('ms'))
+    cond = builder.make_in_expression(node_a, [datetime_2], pa.timestamp('ms'))  # type: ignore[arg-type]  # noqa: E501
     condition = builder.make_condition(cond)
 
     filter = gandiva.make_filter(table.schema, condition)
@@ -200,7 +200,7 @@ def test_in_expr_todo():
 
     builder = gandiva.TreeExprBuilder()
     node_a = builder.make_field(table.schema.field("a"))
-    cond = builder.make_in_expression(node_a, [time_2], pa.time64('ms'))
+    cond = builder.make_in_expression(node_a, [time_2], pa.time64('ms'))  # type: ignore[arg-type]  # noqa: E501
     condition = builder.make_condition(cond)
 
     filter = gandiva.make_filter(table.schema, condition)
@@ -217,7 +217,7 @@ def test_in_expr_todo():
 
     builder = gandiva.TreeExprBuilder()
     node_a = builder.make_field(table.schema.field("a"))
-    cond = builder.make_in_expression(node_a, [date_2], pa.date32())
+    cond = builder.make_in_expression(node_a, [date_2], pa.date32())  # type: ignore[arg-type]  # noqa: E501
     condition = builder.make_condition(cond)
 
     filter = gandiva.make_filter(table.schema, condition)
@@ -289,7 +289,7 @@ def test_literals():
     with pytest.raises(TypeError):
         builder.make_literal("hello", pa.int64())
     with pytest.raises(TypeError):
-        builder.make_literal(True, None)
+        builder.make_literal(True, None)  # type: ignore[arg-type]
 
 
 @pytest.mark.gandiva
@@ -404,31 +404,31 @@ def test_rejects_none():
     literal_true = builder.make_literal(True, pa.bool_())
 
     with pytest.raises(TypeError):
-        builder.make_field(None)
+        builder.make_field(None)  # type: ignore[arg-type]
 
     with pytest.raises(TypeError):
-        builder.make_if(literal_true, None, None, None)
+        builder.make_if(literal_true, None, None, None)  # type: ignore[arg-type]
 
     with pytest.raises(TypeError):
-        builder.make_and([literal_true, None])
+        builder.make_and([literal_true, None])  # type: ignore[list-item]
 
     with pytest.raises(TypeError):
-        builder.make_or([None, literal_true])
+        builder.make_or([None, literal_true])  # type: ignore[list-item]
 
     with pytest.raises(TypeError):
-        builder.make_in_expression(None, [1, 2, 3], pa.int32())
+        builder.make_in_expression(None, [1, 2, 3], pa.int32())  # type: ignore[arg-type]  # noqa: E501
 
     with pytest.raises(TypeError):
-        builder.make_expression(None, field_x)
+        builder.make_expression(None, field_x)  # type: ignore[arg-type]
 
     with pytest.raises(TypeError):
-        builder.make_condition(None)
+        builder.make_condition(None)  # type: ignore[arg-type]
 
     with pytest.raises(TypeError):
-        builder.make_function('less_than', [literal_true, None], pa.bool_())
+        builder.make_function('less_than', [literal_true, None], pa.bool_())  # type: ignore[list-item]  # noqa: E501
 
     with pytest.raises(TypeError):
-        gandiva.make_projector(schema, [None])
+        gandiva.make_projector(schema, [None])  # type: ignore[call-arg, list-item]
 
     with pytest.raises(TypeError):
-        gandiva.make_filter(schema, None)
+        gandiva.make_filter(schema, None)  # type: ignore[arg-type]

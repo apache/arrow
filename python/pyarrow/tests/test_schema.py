@@ -189,7 +189,7 @@ def test_time_types():
 
 @pytest.mark.numpy
 def test_from_numpy_dtype():
-    cases = [
+    cases = (
         (np.dtype('bool'), pa.bool_()),
         (np.dtype('int8'), pa.int8()),
         (np.dtype('int16'), pa.int16()),
@@ -212,7 +212,7 @@ def test_from_numpy_dtype():
         (np.dtype('timedelta64[us]'), pa.duration('us')),
         (np.dtype('timedelta64[ns]'), pa.duration('ns')),
         (np.dtypes.StringDType(), pa.string()),
-    ]
+    )
 
     for dt, pt in cases:
         result = pa.from_numpy_dtype(dt)
@@ -255,7 +255,7 @@ baz: list<item: int8>
   child 0, item: int8"""
 
     with pytest.raises(TypeError):
-        pa.schema([None])
+        pa.schema([None])  # type: ignore[list-item]
 
 
 def test_schema_weakref():
@@ -360,7 +360,7 @@ baz: list<item: int8>
   child 0, item: int8"""
 
     with pytest.raises(TypeError):
-        pa.schema([('foo', None)])
+        pa.schema([('foo', None)])  # type: ignore[list-item]
 
 
 def test_schema_from_mapping():
@@ -381,7 +381,7 @@ baz: list<item: int8>
 
     fields = OrderedDict([('foo', None)])
     with pytest.raises(TypeError):
-        pa.schema(fields)
+        pa.schema(fields)  # type: ignore[arg-type]
 
 
 def test_schema_duplicate_fields():
@@ -540,7 +540,7 @@ def test_schema_equals_invalid_type():
 
     for val in [None, 'string', pa.array([1, 2])]:
         with pytest.raises(TypeError):
-            schema.equals(val)
+            schema.equals(val)  # type: ignore[arg-type]
 
 
 def test_schema_equality_operators():
@@ -586,7 +586,7 @@ def test_schema_get_fields():
     with pytest.raises(KeyError):
         schema.field('other')
     with pytest.raises(TypeError):
-        schema.field(0.0)
+        schema.field(0.0)  # type: ignore[arg-type]
     with pytest.raises(IndexError):
         schema.field(4)
 
@@ -672,7 +672,7 @@ def test_type_schema_pickling(pickle_module):
         if isinstance(f, pa.Field):
             fields.append(f)
         else:
-            fields.append(pa.field(f'_f{i}', f))
+            fields.append(pa.field(f'_f{i}', f))  # type: ignore[call-overload]
 
     schema = pa.schema(fields, metadata={b'foo': b'bar'})
     roundtripped = pickle_module.loads(pickle_module.dumps(schema))
@@ -701,7 +701,7 @@ def test_empty_table():
 @pytest.mark.pandas
 def test_schema_from_pandas():
     import pandas as pd
-    inputs = [
+    inputs = (
         list(range(10)),
         pd.Categorical(list(range(10))),
         ['foo', 'bar', None, 'baz', 'qux'],
@@ -711,7 +711,7 @@ def test_schema_from_pandas():
             '2010-08-13T05:46:57.437699912'
         ], dtype='datetime64[ns]'),
         pd.array([1, 2, None], dtype=pd.Int32Dtype()),
-    ]
+    )
     for data in inputs:
         df = pd.DataFrame({'a': data}, index=data)
         schema = pa.Schema.from_pandas(df)
@@ -782,7 +782,7 @@ def test_schema_merge():
 
     # raise proper error when passing a non-Schema value
     with pytest.raises(TypeError):
-        pa.unify_schemas([a, 1])
+        pa.unify_schemas([a, 1])  # type: ignore[list-item]
 
 
 def test_undecodable_metadata():

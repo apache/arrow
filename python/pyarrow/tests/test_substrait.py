@@ -28,7 +28,7 @@ from pyarrow.lib import ArrowInvalid, ArrowNotImplementedError
 try:
     import pyarrow.substrait as substrait
 except ImportError:
-    substrait = None
+    substrait = None  # type: ignore[assignment]
 
 # Marks all of the tests in this module
 # Ignore these with pytest ... -m 'not substrait'
@@ -36,7 +36,7 @@ pytestmark = pytest.mark.substrait
 
 
 def mock_udf_context(batch_length=10):
-    from pyarrow._compute import _get_udf_context
+    from pyarrow._compute import _get_udf_context  # type: ignore[attr-defined]
     return _get_udf_context(pa.default_memory_pool(), batch_length)
 
 
@@ -85,7 +85,7 @@ def test_run_serialized_query(tmpdir, use_threads):
     query = tobytes(substrait_query.replace(
         "FILENAME_PLACEHOLDER", pathlib.Path(path).as_uri()))
 
-    buf = pa._substrait._parse_json_plan(query)
+    buf = pa._substrait._parse_json_plan(query)  # type: ignore[attr-defined]
 
     reader = substrait.run_query(buf, use_threads=use_threads)
     res_tb = reader.read_all()
@@ -116,7 +116,7 @@ def test_invalid_plan():
         ]
     }
     """
-    buf = pa._substrait._parse_json_plan(tobytes(query))
+    buf = pa._substrait._parse_json_plan(tobytes(query))  # type: ignore[attr-defined]
     exec_message = "Plan has no relations"
     with pytest.raises(ArrowInvalid, match=exec_message):
         substrait.run_query(buf)
@@ -162,7 +162,7 @@ def test_binary_conversion_with_json_options(tmpdir, use_threads):
     path = _write_dummy_data_to_disk(tmpdir, file_name, table)
     query = tobytes(substrait_query.replace(
         "FILENAME_PLACEHOLDER", pathlib.Path(path).as_uri()))
-    buf = pa._substrait._parse_json_plan(tobytes(query))
+    buf = pa._substrait._parse_json_plan(tobytes(query))  # type: ignore[attr-defined]
 
     reader = substrait.run_query(buf, use_threads=use_threads)
     res_tb = reader.read_all()
@@ -232,7 +232,7 @@ def test_named_table(use_threads):
     }
     """
 
-    buf = pa._substrait._parse_json_plan(tobytes(substrait_query))
+    buf = pa._substrait._parse_json_plan(tobytes(substrait_query))  # type: ignore[attr-defined]  # noqa: E501
     reader = pa.substrait.run_query(
         buf, table_provider=table_provider, use_threads=use_threads)
     res_tb = reader.read_all()
@@ -275,7 +275,7 @@ def test_named_table_invalid_table_name():
     }
     """
 
-    buf = pa._substrait._parse_json_plan(tobytes(substrait_query))
+    buf = pa._substrait._parse_json_plan(tobytes(substrait_query))  # type: ignore[attr-defined]  # noqa: E501
     exec_message = "Invalid NamedTable Source"
     with pytest.raises(ArrowInvalid, match=exec_message):
         substrait.run_query(buf, table_provider=table_provider)
@@ -317,7 +317,7 @@ def test_named_table_empty_names():
     }
     """
     query = tobytes(substrait_query)
-    buf = pa._substrait._parse_json_plan(tobytes(query))
+    buf = pa._substrait._parse_json_plan(tobytes(query))  # type: ignore[attr-defined]
     exec_message = "names for NamedTable not provided"
     with pytest.raises(ArrowInvalid, match=exec_message):
         substrait.run_query(buf, table_provider=table_provider)
@@ -436,7 +436,7 @@ def test_udf_via_substrait(unary_func_fixture, use_threads):
 }
     """
 
-    buf = pa._substrait._parse_json_plan(substrait_query)
+    buf = pa._substrait._parse_json_plan(substrait_query)  # type: ignore[attr-defined]
     reader = pa.substrait.run_query(
         buf, table_provider=table_provider, use_threads=use_threads)
     res_tb = reader.read_all()
@@ -559,7 +559,7 @@ def test_udf_via_substrait_wrong_udf_name():
 }
     """
 
-    buf = pa._substrait._parse_json_plan(substrait_query)
+    buf = pa._substrait._parse_json_plan(substrait_query)  # type: ignore[attr-defined]
     with pytest.raises(pa.ArrowKeyError) as excinfo:
         pa.substrait.run_query(buf, table_provider=table_provider)
     assert "No function registered" in str(excinfo.value)
@@ -598,7 +598,7 @@ def test_output_field_names(use_threads):
     }
     """
 
-    buf = pa._substrait._parse_json_plan(tobytes(substrait_query))
+    buf = pa._substrait._parse_json_plan(tobytes(substrait_query))  # type: ignore[attr-defined]  # noqa: E501
     reader = pa.substrait.run_query(
         buf, table_provider=table_provider, use_threads=use_threads)
     res_tb = reader.read_all()
@@ -744,7 +744,7 @@ def test_scalar_aggregate_udf_basic(varargs_agg_func_fixture):
   ],
 }
 """
-    buf = pa._substrait._parse_json_plan(substrait_query)
+    buf = pa._substrait._parse_json_plan(substrait_query)  # type: ignore[attr-defined]
     reader = pa.substrait.run_query(
         buf, table_provider=table_provider, use_threads=False)
     res_tb = reader.read_all()
@@ -913,7 +913,7 @@ def test_hash_aggregate_udf_basic(varargs_agg_func_fixture):
   ],
 }
 """
-    buf = pa._substrait._parse_json_plan(substrait_query)
+    buf = pa._substrait._parse_json_plan(substrait_query)  # type: ignore[attr-defined]
     reader = pa.substrait.run_query(
         buf, table_provider=table_provider, use_threads=False)
     res_tb = reader.read_all()
@@ -999,6 +999,7 @@ def test_arrow_one_way_types():
 
     def check_one_way(field):
         expr = pc.is_null(pc.field(field.name))
+        assert isinstance(expr, pc.Expression)
         buf = pa.substrait.serialize_expressions([expr], ["test_expr"], schema)
         returned = pa.substrait.deserialize_expressions(buf)
         assert alt_schema == returned.schema
@@ -1014,6 +1015,8 @@ def test_invalid_expression_ser_des():
     ])
     expr = pc.equal(pc.field("x"), 7)
     bad_expr = pc.equal(pc.field("z"), 7)
+    assert isinstance(expr, pc.Expression)
+    assert isinstance(bad_expr, pc.Expression)
     # Invalid number of names
     with pytest.raises(ValueError) as excinfo:
         pa.substrait.serialize_expressions([expr], [], schema)
@@ -1032,7 +1035,11 @@ def test_serializing_multiple_expressions():
         pa.field("x", pa.int32()),
         pa.field("y", pa.int32())
     ])
-    exprs = [pc.equal(pc.field("x"), 7), pc.equal(pc.field("x"), pc.field("y"))]
+    expr1 = pc.equal(pc.field("x"), 7)
+    expr2 = pc.equal(pc.field("x"), pc.field("y"))
+    assert isinstance(expr1, pc.Expression)
+    assert isinstance(expr2, pc.Expression)
+    exprs = [expr1, expr2]
     buf = pa.substrait.serialize_expressions(exprs, ["first", "second"], schema)
     returned = pa.substrait.deserialize_expressions(buf)
     assert schema == returned.schema
@@ -1049,6 +1056,7 @@ def test_serializing_with_compute():
         pa.field("y", pa.int32())
     ])
     expr = pc.equal(pc.field("x"), 7)
+    assert isinstance(expr, pc.Expression)
     expr_norm = pc.equal(pc.field(0), 7)
     buf = expr.to_substrait(schema)
     returned = pa.substrait.deserialize_expressions(buf)
@@ -1079,7 +1087,9 @@ def test_serializing_udfs():
     ])
     a = pc.scalar(10)
     b = pc.scalar(4)
-    exprs = [pc.shift_left(a, b)]
+    expr = pc.shift_left(a, b)
+    assert isinstance(expr, pc.Expression)
+    exprs = [expr]
 
     with pytest.raises(ArrowNotImplementedError):
         pa.substrait.serialize_expressions(exprs, ["expr"], schema)

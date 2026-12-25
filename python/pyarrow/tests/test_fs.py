@@ -49,12 +49,12 @@ class DummyHandler(FileSystemHandler):
 
     def __eq__(self, other):
         if isinstance(other, FileSystemHandler):
-            return self._value == other._value
+            return self._value == other._value  # type: ignore[attr-defined]
         return NotImplemented
 
     def __ne__(self, other):
         if isinstance(other, FileSystemHandler):
-            return self._value != other._value
+            return self._value != other._value  # type: ignore[attr-defined]
         return NotImplemented
 
     def get_type_name(self):
@@ -74,7 +74,7 @@ class DummyHandler(FileSystemHandler):
                 info.append(FileInfo(path, FileType.NotFound))
             elif "badtype" in path:
                 # Will raise when converting
-                info.append(object())
+                info.append(object())  # type: ignore[arg-type]
             else:
                 raise IOError
         return info
@@ -106,7 +106,7 @@ class DummyHandler(FileSystemHandler):
     def delete_dir(self, path):
         assert path == "delete_dir"
 
-    def delete_dir_contents(self, path, missing_dir_ok):
+    def delete_dir_contents(self, path, missing_dir_ok):  # type: ignore[override]
         if not path.strip("/"):
             raise ValueError
         assert path == "delete_dir_contents"
@@ -323,8 +323,8 @@ def azurefs(request, azure_server):
                          account_key=account_key,
                          blob_storage_authority=azurite_authority,
                          dfs_storage_authority=azurite_authority,
-                         blob_storage_scheme=azurite_scheme,
-                         dfs_storage_scheme=azurite_scheme)
+                         blob_storage_scheme=azurite_scheme,  # type: ignore[arg-type]
+                         dfs_storage_scheme=azurite_scheme)  # type: ignore[arg-type]
 
     fs.create_dir(container)
 
@@ -601,7 +601,7 @@ def test_filesystem_equals():
     assert fs0.equals(fs0)
     assert fs0.equals(fs1)
     with pytest.raises(TypeError):
-        fs0.equals('string')
+        fs0.equals('string')  # type: ignore[arg-type]
     assert fs0 == fs0 == fs1
     assert fs0 != 4
 
@@ -636,7 +636,7 @@ def test_subtree_filesystem():
                                   ' base_fs=<pyarrow._fs.LocalFileSystem')
 
     with pytest.raises(TypeError, match="Argument 'base_fs'"):
-        SubTreeFileSystem('/base', None)
+        SubTreeFileSystem('/base', None)  # type: ignore[arg-type]
 
 
 class _PickleModuleSubTreeFileSystemWrapper:
@@ -1151,7 +1151,7 @@ def test_localfs_options():
     LocalFileSystem(use_mmap=False)
 
     with pytest.raises(TypeError):
-        LocalFileSystem(xxx=False)
+        LocalFileSystem(xxx=False)  # type: ignore[call-arg]
 
 
 def test_localfs_errors(localfs):
@@ -1337,9 +1337,9 @@ def test_s3_options(pickle_with_and_without_subtree_filesystem):
     with pytest.raises(ValueError):
         S3FileSystem(role_arn="arn", anonymous=True)
     with pytest.raises(ValueError):
-        S3FileSystem(default_metadata=["foo", "bar"])
+        S3FileSystem(default_metadata=["foo", "bar"])  # type: ignore[list-item]
     with pytest.raises(ValueError):
-        S3FileSystem(retry_strategy=S3RetryStrategy())
+        S3FileSystem(retry_strategy=S3RetryStrategy())  # type: ignore[arg-type]
 
 
 @pytest.mark.s3
@@ -1465,7 +1465,7 @@ def test_s3_proxy_options(monkeypatch, pickle_with_and_without_subtree_filesyste
 
     # Only dict and str are supported
     with pytest.raises(TypeError):
-        S3FileSystem(proxy_options=('http', 'localhost', 9090))
+        S3FileSystem(proxy_options=('http', 'localhost', 9090))  # type: ignore[arg-type]  # noqa: E501
     # Missing scheme
     with pytest.raises(KeyError):
         S3FileSystem(proxy_options={'host': 'localhost', 'port': 9090})
@@ -1600,7 +1600,7 @@ def test_azurefs_options(pickle_with_and_without_subtree_filesystem):
                         sas_token='fakesastoken')
 
     with pytest.raises(TypeError):
-        AzureFileSystem()
+        AzureFileSystem()  # type: ignore[call-arg]
 
 
 @pytest.mark.hdfs
@@ -1657,9 +1657,9 @@ def test_hdfs_options(hdfs_connection, pickle_with_and_without_subtree_filesyste
     assert hdfs11 != hdfs8
 
     with pytest.raises(TypeError):
-        HadoopFileSystem()
+        HadoopFileSystem()  # type: ignore[call-arg]
     with pytest.raises(TypeError):
-        HadoopFileSystem.from_uri(3)
+        HadoopFileSystem.from_uri(3)  # type: ignore[arg-type]
 
     for fs in [hdfs1, hdfs2, hdfs3, hdfs4, hdfs5, hdfs6, hdfs7, hdfs8,
                hdfs9, hdfs10, hdfs11]:
@@ -1775,7 +1775,7 @@ def test_py_filesystem():
     assert fs.handler is handler
 
     with pytest.raises(TypeError):
-        PyFileSystem(None)
+        PyFileSystem(None)  # type: ignore[arg-type]
 
 
 def test_py_filesystem_equality():
@@ -1962,9 +1962,11 @@ def test_s3_real_aws():
 
 @pytest.mark.s3
 def test_s3_real_aws_region_selection():
+    from pyarrow.fs import S3FileSystem
     # Taken from a registry of open S3-hosted datasets
     # at https://github.com/awslabs/open-data-registry
     fs, path = FileSystem.from_uri('s3://mf-nwp-models/README.txt')
+    assert isinstance(fs, S3FileSystem)
     assert fs.region == 'eu-west-1'
     with fs.open_input_stream(path) as f:
         assert b"Meteo-France Atmospheric models on AWS" in f.read(50)
@@ -1972,6 +1974,7 @@ def test_s3_real_aws_region_selection():
     # Passing an explicit region disables auto-selection
     fs, path = FileSystem.from_uri(
         's3://mf-nwp-models/README.txt?region=us-east-2')
+    assert isinstance(fs, S3FileSystem)
     assert fs.region == 'us-east-2'
     # Reading from the wrong region may still work for public buckets...
 
@@ -1982,6 +1985,7 @@ def test_s3_real_aws_region_selection():
     with pytest.raises(IOError, match="Bucket '.*' not found"):
         FileSystem.from_uri('s3://x-arrow..nonexistent-bucket')
     fs, path = FileSystem.from_uri('s3://x-arrow-nonexistent-bucket?region=us-east-3')
+    assert isinstance(fs, S3FileSystem)
     assert fs.region == 'us-east-3'
 
     # allow_delayed_open has a side-effect of delaying errors until I/O is performed.

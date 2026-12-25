@@ -388,6 +388,7 @@ def test_dateutil_tzinfo_to_string():
     tz = dateutil.tz.UTC
     assert pa.lib.tzinfo_to_string(tz) == 'UTC'
     tz = dateutil.tz.gettz('Europe/Paris')
+    assert tz is not None
     assert pa.lib.tzinfo_to_string(tz) == 'Europe/Paris'
 
 
@@ -408,7 +409,7 @@ def test_zoneinfo_tzinfo_to_string():
 def test_tzinfo_to_string_errors():
     msg = "Not an instance of datetime.tzinfo"
     with pytest.raises(TypeError):
-        pa.lib.tzinfo_to_string("Europe/Budapest")
+        pa.lib.tzinfo_to_string("Europe/Budapest")  # type: ignore[arg-type]
 
     tz = datetime.timezone(datetime.timedelta(hours=1, seconds=30))
     msg = "Offset must represent whole number of minutes"
@@ -419,7 +420,7 @@ def test_tzinfo_to_string_errors():
 if tzst:
     timezones = tzst.timezones()
 else:
-    timezones = st.none()  # type: ignore[assignment]
+    timezones = st.none()
 
 
 @h.given(timezones)
@@ -487,12 +488,12 @@ def test_convert_custom_tzinfo_objects_to_string():
         def utcoffset(self, dt):
             return None
 
-    assert pa.lib.tzinfo_to_string(CorrectTimezone1()) == "-02:30"
-    assert pa.lib.tzinfo_to_string(CorrectTimezone2()) == "+03:00"
+    assert pa.lib.tzinfo_to_string(CorrectTimezone1()) == "-02:30"  # type: ignore[abstract]  # noqa: E501
+    assert pa.lib.tzinfo_to_string(CorrectTimezone2()) == "+03:00"  # type: ignore[abstract]  # noqa: E501
 
     msg = (r"Object returned by tzinfo.utcoffset\(None\) is not an instance "
            r"of datetime.timedelta")
-    for wrong in [BuggyTimezone1(), BuggyTimezone2(), BuggyTimezone3()]:
+    for wrong in [BuggyTimezone1(), BuggyTimezone2(), BuggyTimezone3()]:  # type: ignore[abstract]  # noqa: E501
         with pytest.raises(ValueError, match=msg):
             pa.lib.tzinfo_to_string(wrong)
 
@@ -621,7 +622,7 @@ def test_list_type():
     assert not ty.equals(ty_metadata, check_metadata=True)
 
     with pytest.raises(TypeError):
-        pa.list_(None)
+        pa.list_(None)  # type: ignore[call-overload]
 
 
 def test_large_list_type():
@@ -631,7 +632,7 @@ def test_large_list_type():
     assert ty.value_field == pa.field("item", pa.utf8(), nullable=True)
 
     with pytest.raises(TypeError):
-        pa.large_list(None)
+        pa.large_list(None)  # type: ignore[arg-type]
 
 
 def test_list_view_type():
@@ -656,7 +657,7 @@ def test_list_view_type():
     assert not ty.equals(ty_metadata, check_metadata=True)
 
     with pytest.raises(TypeError):
-        pa.list_view(None)
+        pa.list_view(None)  # type: ignore[arg-type]
 
 
 def test_large_list_view_type():
@@ -666,7 +667,7 @@ def test_large_list_view_type():
     assert ty.value_field == pa.field("item", pa.utf8(), nullable=True)
 
     with pytest.raises(TypeError):
-        pa.large_list_view(None)
+        pa.large_list_view(None)  # type: ignore[arg-type]
 
 
 def test_map_type():
@@ -699,9 +700,9 @@ def test_map_type():
                        keys_sorted=keys_sorted).keys_sorted == keys_sorted
 
     with pytest.raises(TypeError):
-        pa.map_(None)
+        pa.map_(None)  # type: ignore[arg-type,call-arg]
     with pytest.raises(TypeError):
-        pa.map_(pa.int32(), None)
+        pa.map_(pa.int32(), None)  # type: ignore[arg-type]
     with pytest.raises(TypeError):
         pa.map_(pa.field("name", pa.string(), nullable=True), pa.int64())
 
@@ -750,10 +751,10 @@ def test_struct_type():
 
     # Neither integer nor string
     with pytest.raises(TypeError):
-        ty[None]
+        ty[None]  # type: ignore[arg-type]
 
     with pytest.raises(TypeError):
-        ty.field(None)
+        ty.field(None)  # type: ignore[arg-type]
 
     for a, b in zip(ty, fields):
         assert a == b
@@ -777,7 +778,7 @@ def test_struct_type():
 
     # Invalid args
     with pytest.raises(TypeError):
-        pa.struct([('a', None)])
+        pa.struct([('a', None)])  # type: ignore[list-item]
 
 
 def test_struct_duplicate_field_names():
@@ -810,17 +811,17 @@ def test_union_type():
               pa.field('y', pa.binary())]
     type_codes = [5, 9]
 
-    sparse_factories = [
+    sparse_factories = (
         partial(pa.union, mode='sparse'),
         partial(pa.union, mode=pa.lib.UnionMode_SPARSE),
         pa.sparse_union,
-    ]
+    )
 
-    dense_factories = [
+    dense_factories = (
         partial(pa.union, mode='dense'),
         partial(pa.union, mode=pa.lib.UnionMode_DENSE),
         pa.dense_union,
-    ]
+    )
 
     for factory in sparse_factories:
         ty = factory(fields)
@@ -852,7 +853,7 @@ def test_union_type():
 
     for mode in ('unknown', 2):
         with pytest.raises(ValueError, match='Invalid union mode'):
-            pa.union(fields, mode=mode)
+            pa.union(fields, mode=mode)  # type: ignore[arg-type]
 
 
 def test_dictionary_type():
@@ -963,10 +964,10 @@ def test_run_end_encoded_type():
     assert ty.num_fields == 2
 
     with pytest.raises(TypeError):
-        pa.run_end_encoded(pa.int64(), None)
+        pa.run_end_encoded(pa.int64(), None)  # type: ignore[arg-type]
 
     with pytest.raises(TypeError):
-        pa.run_end_encoded(None, pa.utf8())
+        pa.run_end_encoded(None, pa.utf8())  # type: ignore[arg-type]
 
     with pytest.raises(ValueError):
         pa.run_end_encoded(pa.int8(), pa.utf8())
@@ -1147,11 +1148,11 @@ def test_key_value_metadata():
     assert m1 != {'a': 'A', 'b': 'C'}
 
     with pytest.raises(TypeError):
-        pa.KeyValueMetadata({'a': 1})
+        pa.KeyValueMetadata({'a': 1})  # type: ignore[arg-type]
     with pytest.raises(TypeError):
-        pa.KeyValueMetadata({1: 'a'})
+        pa.KeyValueMetadata({1: 'a'})  # type: ignore[arg-type]
     with pytest.raises(TypeError):
-        pa.KeyValueMetadata(a=1)
+        pa.KeyValueMetadata(a=1)  # type: ignore[arg-type]
 
     expected = [(b'a', b'A'), (b'b', b'B')]
     result = [(k, v) for k, v in m3.items()]
@@ -1219,7 +1220,7 @@ def test_field_basic():
     assert not f.nullable
 
     with pytest.raises(TypeError):
-        pa.field('foo', None)
+        pa.field('foo', None)  # type: ignore[call-overload]
 
 
 def test_field_datatype_alias():
@@ -1278,6 +1279,7 @@ def test_field_metadata():
 
     assert f1.metadata is None
     assert f2.metadata == {}
+    assert f3.metadata is not None
     assert f3.metadata[b'bizz'] == b'bazz'
 
 
@@ -1301,7 +1303,7 @@ def test_field_add_remove_metadata():
     assert f2.metadata == metadata2
 
     with pytest.raises(TypeError):
-        f0.with_metadata([1, 2, 3])
+        f0.with_metadata([1, 2, 3])  # type: ignore[list-item]
 
     f3 = f1.remove_metadata()
     assert f3.metadata is None
@@ -1456,7 +1458,7 @@ def test_field_import_c_schema_interface():
     assert pa.field(wrapped_field) == field
 
     with pytest.raises(ValueError, match="cannot specify 'type'"):
-        pa.field(wrapped_field, type=pa.int64())
+        pa.field(wrapped_field, type=pa.int64())  # type: ignore[call-overload]
 
     # override nullable or metadata
     assert pa.field(wrapped_field, nullable=False).nullable is False

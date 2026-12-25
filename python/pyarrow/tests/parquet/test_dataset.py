@@ -24,7 +24,7 @@ import sys
 try:
     import numpy as np
 except ImportError:
-    np = None
+    np = None  # type: ignore[assignment]
 import pytest
 import unittest.mock as mock
 
@@ -40,7 +40,7 @@ try:
     from pyarrow.tests.parquet.common import (
         _read_table, _test_dataframe, _test_table, _write_table)
 except ImportError:
-    pq = None
+    pq = None  # type: ignore[assignment]
 
 
 try:
@@ -48,7 +48,7 @@ try:
     import pandas.testing as tm
 
 except ImportError:
-    pd = tm = None
+    pd = tm = None  # type: ignore[assignment]
 
 
 # Marks all of the tests in this module
@@ -158,8 +158,8 @@ def test_filters_equivalency(tempdir):
     assert df_filter_2.sum() > 0
     assert result_df.shape[0] == (df_filter_1.sum() + df_filter_2.sum())
 
-    for filters in [[[('string', '==', b'1\0a')]],
-                    [[('string', '==', '1\0a')]]]:
+    for filters in ([[('string', '==', b'1\0a')]],
+                    [[('string', '==', '1\0a')]]):
         dataset = pq.ParquetDataset(
             base_path, filesystem=local, filters=filters)
         assert dataset.read().num_rows == 0

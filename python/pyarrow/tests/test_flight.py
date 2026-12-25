@@ -32,12 +32,13 @@ import tempfile
 import threading
 import time
 import traceback
+from typing import Any
 import weakref
 
 try:
     import numpy as np
 except ImportError:
-    np = None
+    np = None  # type: ignore[assignment]
 import pytest
 import pyarrow as pa
 
@@ -55,12 +56,12 @@ try:
         FlightCallOptions,
     )
 except ImportError:
-    flight = None
-    FlightClient, FlightServerBase = object, object
-    ServerAuthHandler, ClientAuthHandler = object, object
-    ServerMiddleware, ServerMiddlewareFactory = object, object
-    ClientMiddleware, ClientMiddlewareFactory = object, object
-    FlightCallOptions = object
+    flight = None  # type: ignore[assignment]
+    FlightClient, FlightServerBase = object, object  # type: ignore[assignment, misc]
+    ServerAuthHandler, ClientAuthHandler = object, object  # type: ignore[assignment, misc]  # noqa: E501
+    ServerMiddleware, ServerMiddlewareFactory = object, object  # type: ignore[assignment, misc]  # noqa: E501
+    ClientMiddleware, ClientMiddlewareFactory = object, object  # type: ignore[assignment, misc]  # noqa: E501
+    FlightCallOptions = object  # type: ignore[assignment, misc]
 
 # Marks all of the tests in this module
 # Ignore these with pytest ... -m 'not flight'
@@ -218,7 +219,7 @@ class EchoFlightServer(FlightServerBase):
 
     def __init__(self, location=None, expected_schema=None, **kwargs):
         super().__init__(location, **kwargs)
-        self.last_message = None
+        self.last_message: Any = None
         self.expected_schema = expected_schema
 
     def do_get(self, context, ticket):
@@ -348,7 +349,7 @@ class CheckTicketFlightServer(FlightServerBase):
         table = pa.Table.from_arrays(data1, names=['a'])
         return flight.RecordBatchStream(table)
 
-    def do_put(self, context, descriptor, reader):
+    def do_put(self, context, descriptor, reader, writer):
         self.last_message = reader.read_all()
 
 
@@ -360,7 +361,7 @@ class InvalidStreamFlightServer(FlightServerBase):
     def do_get(self, context, ticket):
         data1 = [pa.array([-10, -5, 0, 5, 10], type=pa.int32())]
         data2 = [pa.array([-10.0, -5.0, 0.0, 5.0, 10.0], type=pa.float64())]
-        assert data1.type != data2.type
+        assert data1[0].type != data2[0].type
         table1 = pa.Table.from_arrays(data1, names=['a'])
         table2 = pa.Table.from_arrays(data2, names=['a'])
         assert table1.schema == self.schema
@@ -382,7 +383,7 @@ class NeverSendsDataFlightServer(FlightServerBase):
                 self.schema.empty_table(),
                 pa.RecordBatch.from_arrays([range(5)], schema=self.schema),
             ]
-            return flight.GeneratorStream(self.schema, data)
+            return flight.GeneratorStream(self.schema, data)  # type: ignore[arg-type]
         return flight.GeneratorStream(
             self.schema, itertools.repeat(self.schema.empty_table()))
 
@@ -989,18 +990,18 @@ def test_repr():
     assert info.schema is None
 
     with pytest.raises(TypeError):
-        flight.Action("foo", None)
+        flight.Action("foo", None)  # type: ignore[arg-type]
 
     with pytest.raises(TypeError):
-        flight.FlightEndpoint(object(), [])
+        flight.FlightEndpoint(object(), [])  # type: ignore[arg-type]
     with pytest.raises(TypeError):
-        flight.FlightEndpoint("foo", ["grpc://test", b"grpc://test", object()])
+        flight.FlightEndpoint("foo", ["grpc://test", b"grpc://test", object()])  # type: ignore[list-item]  # noqa: E501
     with pytest.raises(TypeError):
-        flight.FlightEndpoint("foo", [], expiration_time="2023-04-05T01:02:03")
+        flight.FlightEndpoint("foo", [], expiration_time="2023-04-05T01:02:03")  # type: ignore[arg-type]  # noqa: E501
     with pytest.raises(TypeError):
-        flight.FlightEndpoint("foo", [], expiration_time=datetime(2023, 4, 5, 1, 2, 3))
+        flight.FlightEndpoint("foo", [], expiration_time=datetime(2023, 4, 5, 1, 2, 3))  # type: ignore[arg-type]  # noqa: E501
     with pytest.raises(TypeError):
-        flight.FlightEndpoint("foo", [], app_metadata=object())
+        flight.FlightEndpoint("foo", [], app_metadata=object())  # type: ignore[arg-type]  # noqa: E501
 
 
 def test_eq():
@@ -1180,7 +1181,7 @@ def test_client_wait_for_available():
     server = None
 
     def serve():
-        global server
+        nonlocal server
         time.sleep(0.5)
         server = FlightServerBase(location)
         server.serve()
@@ -1552,7 +1553,7 @@ def test_flight_invalid_generator_stream():
     """Try streaming data with mismatched schemas."""
     with InvalidStreamFlightServer() as server, \
             FlightClient(('localhost', server.port)) as client:
-        with pytest.raises(pa.ArrowException):
+        with pytest.raises(pa.ArrowException, match="schema does not match"):
             client.do_get(flight.Ticket(b'')).read_all()
 
 
@@ -1843,7 +1844,9 @@ def test_flight_do_get_metadata():
         reader = client.do_get(flight.Ticket(b''))
         idx = 0
         for batch, metadata in reader:
+            assert isinstance(batch, pa.RecordBatch)
             batches.append(batch)
+            assert isinstance(metadata, pa.Buffer)
             server_idx, = struct.unpack('<i', metadata.to_pybytes())
             assert idx == server_idx
             idx += 1
@@ -1864,6 +1867,7 @@ def test_flight_metadata_record_batch_reader_iterator():
             try:
                 batch, metadata = reader.read_chunk()
                 batches1.append(batch)
+                assert isinstance(metadata, pa.Buffer)
                 server_idx, = struct.unpack('<i', metadata.to_pybytes())
                 assert idx == server_idx
                 idx += 1
@@ -1876,6 +1880,7 @@ def test_flight_metadata_record_batch_reader_iterator():
         idx = 0
         for batch, metadata in reader:
             batches2.append(batch)
+            assert isinstance(metadata, pa.Buffer)
             server_idx, = struct.unpack('<i', metadata.to_pybytes())
             assert idx == server_idx
             idx += 1
@@ -2445,7 +2450,7 @@ def test_middleware_multi_header():
             client_headers = ast.literal_eval(raw_headers)
             # Don't directly compare; gRPC may add headers like User-Agent.
             for header, values in MultiHeaderClientMiddleware.EXPECTED.items():
-                header = header.lower()
+                header = header.lower()  # type: ignore[attr-defined]
                 if isinstance(header, bytes):
                     header = header.decode("ascii")
                 assert client_headers.get(header) == values
@@ -2779,7 +2784,7 @@ def test_do_put_does_not_crash_when_schema_is_none():
            r"\(expected pyarrow.lib.Schema, got NoneType\)")
     with pytest.raises(TypeError, match=msg):
         client.do_put(flight.FlightDescriptor.for_command('foo'),
-                      schema=None)
+                      schema=None)  # type: ignore[arg-type]
 
 
 def test_headers_trailers():

@@ -484,12 +484,20 @@ def test_chunked_array_unify_dictionaries():
         pa.array(["foo", "bar", None, "foo"]).dictionary_encode(),
         pa.array(["quux", None, "foo"]).dictionary_encode(),
     ])
-    assert arr.chunk(0).dictionary.equals(pa.array(["foo", "bar"]))
-    assert arr.chunk(1).dictionary.equals(pa.array(["quux", "foo"]))
+    chunk0 = arr.chunk(0)
+    chunk1 = arr.chunk(1)
+    assert isinstance(chunk0, pa.DictionaryArray)
+    assert isinstance(chunk1, pa.DictionaryArray)
+    assert chunk0.dictionary.equals(pa.array(["foo", "bar"]))
+    assert chunk1.dictionary.equals(pa.array(["quux", "foo"]))
     arr = arr.unify_dictionaries()
     expected_dict = pa.array(["foo", "bar", "quux"])
-    assert arr.chunk(0).dictionary.equals(expected_dict)
-    assert arr.chunk(1).dictionary.equals(expected_dict)
+    chunk0 = arr.chunk(0)
+    chunk1 = arr.chunk(1)
+    assert isinstance(chunk0, pa.DictionaryArray)
+    assert isinstance(chunk1, pa.DictionaryArray)
+    assert chunk0.dictionary.equals(expected_dict)
+    assert chunk1.dictionary.equals(expected_dict)
     assert arr.to_pylist() == ["foo", "bar", None, "foo", "quux", None, "foo"]
 
 
@@ -714,7 +722,7 @@ def test_recordbatch_take():
 def test_recordbatch_column_sets_private_name():
     # ARROW-6429
     rb = pa.record_batch([pa.array([1, 2, 3, 4])], names=['a0'])
-    assert rb[0]._name == 'a0'
+    assert rb[0]._name == 'a0'  # type: ignore[attr-defined]
 
 
 def test_recordbatch_from_arrays_validate_schema():
@@ -796,7 +804,7 @@ def test_recordbatch_get_field():
         batch.field('d')
 
     with pytest.raises(TypeError):
-        batch.field(None)
+        batch.field(None)  # type: ignore[arg-type]
 
     with pytest.raises(IndexError):
         batch.field(4)
@@ -817,7 +825,7 @@ def test_recordbatch_select_column():
         batch.column('d')
 
     with pytest.raises(TypeError):
-        batch.column(None)
+        batch.column(None)  # type: ignore[arg-type]
 
     with pytest.raises(IndexError):
         batch.column(4)
@@ -850,6 +858,7 @@ def test_recordbatch_select():
     # preserve metadata
     batch2 = batch.replace_schema_metadata({"a": "test"})
     result = batch2.select(["f1", "f2"])
+    assert result.schema.metadata is not None
     assert b"a" in result.schema.metadata
 
     # selecting non-existing column raises
@@ -876,7 +885,7 @@ def test_recordbatch_select():
 
 def test_recordbatch_from_struct_array_invalid():
     with pytest.raises(TypeError):
-        pa.RecordBatch.from_struct_array(pa.array(range(5)))
+        pa.RecordBatch.from_struct_array(pa.array(range(5)))  # type: ignore[arg-type]
 
 
 def test_recordbatch_from_struct_array():
@@ -884,6 +893,7 @@ def test_recordbatch_from_struct_array():
         [{"ints": 1}, {"floats": 1.0}],
         type=pa.struct([("ints", pa.int32()), ("floats", pa.float32())]),
     )
+    assert isinstance(struct_array, pa.StructArray)
     result = pa.RecordBatch.from_struct_array(struct_array)
     assert result.equals(pa.RecordBatch.from_arrays(
         [
@@ -903,6 +913,8 @@ def test_recordbatch_from_struct_array_with_list_offsets():
     arr = pa.array([list0, list1, list2], type=pa.list_(struct_type))
 
     elem0 = arr[0]
+    assert isinstance(elem0, pa.ListScalar)
+    assert isinstance(elem0.values, pa.StructArray)
     batch = pa.RecordBatch.from_struct_array(elem0.values)
 
     assert len(batch) == 2
@@ -926,7 +938,7 @@ def test_recordbatch_to_struct_array():
 
 def test_table_from_struct_array_invalid():
     with pytest.raises(TypeError, match="Argument 'struct_array' has incorrect type"):
-        pa.Table.from_struct_array(pa.array(range(5)))
+        pa.Table.from_struct_array(pa.array(range(5)))  # type: ignore[arg-type]
 
 
 def test_table_from_struct_array_empty_chunked_array_invalid():
@@ -939,6 +951,7 @@ def test_table_from_struct_array():
         [{"ints": 1}, {"floats": 1.0}],
         type=pa.struct([("ints", pa.int32()), ("floats", pa.float32())]),
     )
+    assert isinstance(struct_array, pa.StructArray)
     result = pa.Table.from_struct_array(struct_array)
     assert result.equals(pa.Table.from_arrays(
         [
@@ -1207,7 +1220,7 @@ def test_recordbatch_to_tensor_null():
         batch.to_tensor()
 
     result = batch.to_tensor(null_to_nan=True, row_major=False)
-    x = np.column_stack([arr1, arr2]).astype(np.float64, order="F")
+    x = np.column_stack([arr1, arr2]).astype(np.float64, order="F")  # type: ignore[arg-type]  # noqa: E501
     expected = pa.Tensor.from_numpy(x)
 
     np.testing.assert_equal(result.to_numpy(), x)
@@ -1241,7 +1254,7 @@ def test_recordbatch_to_tensor_null():
     )
 
     result = batch.to_tensor(null_to_nan=True, row_major=False)
-    x = np.column_stack([arr1, arr2]).astype(np.float32, order="F")
+    x = np.column_stack([arr1, arr2]).astype(np.float32, order="F")  # type: ignore[arg-type]  # noqa: E501
     expected = pa.Tensor.from_numpy(x)
 
     np.testing.assert_equal(result.to_numpy(), x)
@@ -1463,7 +1476,7 @@ def test_recordbatchlist_schema_equals():
 def test_table_column_sets_private_name():
     # ARROW-6429
     t = pa.table([pa.array([1, 2, 3, 4])], names=['a0'])
-    assert t[0]._name == 'a0'
+    assert t[0]._name == 'a0'  # type: ignore[attr-defined]
 
 
 def test_table_equals():
@@ -1624,7 +1637,9 @@ def test_table_from_arrays_preserves_column_metadata():
     field1 = pa.field('field2', pa.int64(), nullable=False)
     table = pa.Table.from_arrays([arr0, arr1],
                                  schema=pa.schema([field0, field1]))
-    assert b"a" in table.field(0).metadata
+    field0_metadata = table.field(0).metadata
+    assert field0_metadata is not None
+    assert b"a" in field0_metadata
     assert table.field(1).nullable is False
 
 
@@ -1689,7 +1704,7 @@ def test_table_get_field():
         table.field('d')
 
     with pytest.raises(TypeError):
-        table.field(None)
+        table.field(None)  # type: ignore[arg-type]
 
     with pytest.raises(IndexError):
         table.field(4)
@@ -1710,7 +1725,7 @@ def test_table_select_column():
         table.column('d')
 
     with pytest.raises(TypeError):
-        table.column(None)
+        table.column(None)  # type: ignore[arg-type]
 
     with pytest.raises(IndexError):
         table.column(4)
@@ -2003,22 +2018,34 @@ def test_table_unify_dictionaries():
 
     table = pa.Table.from_batches([batch1, batch2])
     table = table.replace_schema_metadata({b"key1": b"value1"})
-    assert table.column(0).chunk(0).dictionary.equals(
-        pa.array(["foo", "bar"]))
-    assert table.column(0).chunk(1).dictionary.equals(
-        pa.array(["quux", "foo"]))
-    assert table.column(1).chunk(0).dictionary.equals(
-        pa.array([123, 456, 789]))
-    assert table.column(1).chunk(1).dictionary.equals(
-        pa.array([456, 789]))
+    col0_chunk0 = table.column(0).chunk(0)
+    col0_chunk1 = table.column(0).chunk(1)
+    col1_chunk0 = table.column(1).chunk(0)
+    col1_chunk1 = table.column(1).chunk(1)
+    assert isinstance(col0_chunk0, pa.DictionaryArray)
+    assert isinstance(col0_chunk1, pa.DictionaryArray)
+    assert isinstance(col1_chunk0, pa.DictionaryArray)
+    assert isinstance(col1_chunk1, pa.DictionaryArray)
+    assert col0_chunk0.dictionary.equals(pa.array(["foo", "bar"]))
+    assert col0_chunk1.dictionary.equals(pa.array(["quux", "foo"]))
+    assert col1_chunk0.dictionary.equals(pa.array([123, 456, 789]))
+    assert col1_chunk1.dictionary.equals(pa.array([456, 789]))
 
     table = table.unify_dictionaries(pa.default_memory_pool())
     expected_dict_0 = pa.array(["foo", "bar", "quux"])
     expected_dict_1 = pa.array([123, 456, 789])
-    assert table.column(0).chunk(0).dictionary.equals(expected_dict_0)
-    assert table.column(0).chunk(1).dictionary.equals(expected_dict_0)
-    assert table.column(1).chunk(0).dictionary.equals(expected_dict_1)
-    assert table.column(1).chunk(1).dictionary.equals(expected_dict_1)
+    col0_chunk0 = table.column(0).chunk(0)
+    col0_chunk1 = table.column(0).chunk(1)
+    col1_chunk0 = table.column(1).chunk(0)
+    col1_chunk1 = table.column(1).chunk(1)
+    assert isinstance(col0_chunk0, pa.DictionaryArray)
+    assert isinstance(col0_chunk1, pa.DictionaryArray)
+    assert isinstance(col1_chunk0, pa.DictionaryArray)
+    assert isinstance(col1_chunk1, pa.DictionaryArray)
+    assert col0_chunk0.dictionary.equals(expected_dict_0)
+    assert col0_chunk1.dictionary.equals(expected_dict_0)
+    assert col1_chunk0.dictionary.equals(expected_dict_1)
+    assert col1_chunk1.dictionary.equals(expected_dict_1)
 
     assert table.to_pydict() == {
         'a': ["foo", "bar", None, "foo", "quux", "foo", None, "quux"],
@@ -2058,16 +2085,16 @@ def test_concat_tables():
         [1., 2., 3., 4., 5.]
     ]
 
-    t1 = pa.Table.from_arrays([pa.array(x) for x in data],
+    t1 = pa.Table.from_arrays([pa.array(x) for x in data],  # type: ignore[arg-type]
                               names=('a', 'b'))
-    t2 = pa.Table.from_arrays([pa.array(x) for x in data2],
+    t2 = pa.Table.from_arrays([pa.array(x) for x in data2],  # type: ignore[arg-type]
                               names=('a', 'b'))
 
     result = pa.concat_tables([t1, t2])
     result.validate()
     assert len(result) == 10
 
-    expected = pa.Table.from_arrays([pa.array(x + y)
+    expected = pa.Table.from_arrays([pa.array(x + y)  # type: ignore[operator]
                                      for x, y in zip(data, data2)],
                                     names=('a', 'b'))
 
@@ -2088,13 +2115,13 @@ def test_concat_tables_invalid_option():
     t = pa.Table.from_arrays([list(range(10))], names=('a',))
 
     with pytest.raises(ValueError, match="Invalid promote_options: invalid"):
-        pa.concat_tables([t, t], promote_options="invalid")
+        pa.concat_tables([t, t], promote_options="invalid")  # type: ignore[arg-type]
 
 
 def test_concat_tables_none_table():
     # ARROW-11997
     with pytest.raises(AttributeError):
-        pa.concat_tables([None])
+        pa.concat_tables([None])  # type: ignore[list-item]
 
 
 @pytest.mark.pandas
@@ -2128,9 +2155,9 @@ def test_concat_tables_removed_promote_option():
     t2 = pa.Table.from_arrays([pa.array([3, 4], type=pa.int64())], ["f"])
 
     with pytest.raises(TypeError, match="promote"):
-        pa.concat_tables([t1, t2], promote=True)
+        pa.concat_tables([t1, t2], promote=True)  # type: ignore[call-arg]
     with pytest.raises(TypeError, match="promote"):
-        pa.concat_tables([t1, t2], promote=False)
+        pa.concat_tables([t1, t2], promote=False)  # type: ignore[call-arg]
 
 
 def test_concat_tables_with_promotion():
@@ -2196,16 +2223,16 @@ def test_concat_batches():
         [1., 2., 3., 4., 5.]
     ]
 
-    t1 = pa.RecordBatch.from_arrays([pa.array(x) for x in data],
+    t1 = pa.RecordBatch.from_arrays([pa.array(x) for x in data],  # type: ignore[arg-type]  # noqa: E501
                                     names=('a', 'b'))
-    t2 = pa.RecordBatch.from_arrays([pa.array(x) for x in data2],
+    t2 = pa.RecordBatch.from_arrays([pa.array(x) for x in data2],  # type: ignore[arg-type]  # noqa: E501
                                     names=('a', 'b'))
 
     result = pa.concat_batches([t1, t2])
     result.validate()
     assert len(result) == 10
 
-    expected = pa.RecordBatch.from_arrays([pa.array(x + y)
+    expected = pa.RecordBatch.from_arrays([pa.array(x + y)  # type: ignore[operator]
                                            for x, y in zip(data, data2)],
                                           names=('a', 'b'))
 
@@ -2226,7 +2253,7 @@ def test_concat_batches_different_schema():
 def test_concat_batches_none_batches():
     # ARROW-11997
     with pytest.raises(AttributeError):
-        pa.concat_batches([None])
+        pa.concat_batches([None])  # type: ignore[list-item]
 
 
 @pytest.mark.parametrize(
@@ -2377,7 +2404,7 @@ def test_from_arrays_schema(data, klass):
     # with different and incompatible schema
     schema = pa.schema([('strs', pa.utf8()), ('floats', pa.timestamp('s'))])
     with pytest.raises((NotImplementedError, TypeError)):
-        pa.Table.from_pydict(data, schema=schema)
+        pa.Table.from_pydict(data, schema=schema)  # type: ignore[arg-type]
 
     # Cannot pass both schema and metadata / names
     with pytest.raises(ValueError):
@@ -2660,7 +2687,7 @@ def test_table_factory_function():
 
     # schema coerces type
     table1 = pa.table(d, schema=schema)
-    table2 = pa.Table.from_pydict(d, schema=schema)
+    table2 = pa.Table.from_pydict(d, schema=schema)  # type: ignore[arg-type]
     assert table1.equals(table2)
 
 
@@ -2703,10 +2730,10 @@ def test_table_factory_function_args_pandas():
 
 def test_factory_functions_invalid_input():
     with pytest.raises(TypeError, match="Expected pandas DataFrame, python"):
-        pa.table("invalid input")
+        pa.table("invalid input")  # type: ignore[arg-type]
 
     with pytest.raises(TypeError, match="Expected pandas DataFrame"):
-        pa.record_batch("invalid input")
+        pa.record_batch("invalid input")  # type: ignore[arg-type]
 
 
 def test_table_repr_to_string():
@@ -2908,6 +2935,7 @@ def test_table_select():
     # preserve metadata
     table2 = table.replace_schema_metadata({"a": "test"})
     result = table2.select(["f1", "f2"])
+    assert result.schema.metadata is not None
     assert b"a" in result.schema.metadata
 
     # selecting non-existing column raises

@@ -31,12 +31,12 @@ import textwrap
 try:
     import numpy as np
 except ImportError:
-    np = None
+    np = None  # type: ignore[assignment]
 
 try:
     import pandas as pd
 except ImportError:
-    pd = None
+    pd = None  # type: ignore[assignment]
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -45,7 +45,7 @@ from pyarrow.lib import ArrowNotImplementedError, ArrowIndexError
 try:
     import pyarrow.substrait as pas
 except ImportError:
-    pas = None
+    pas = None  # type: ignore[assignment]
 
 exported_functions = [
     func for (name, func) in sorted(pc.__dict__.items())
@@ -248,7 +248,7 @@ def test_call_tabular_function_rejects_invalid_registry():
     # fails only on registry validation and not on how args is handled.
     with pytest.raises(TypeError,
                        match="func_registry must be a FunctionRegistry"):
-        pc.call_tabular_function("", [], 1)
+        pc.call_tabular_function("", [], 1)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("register_function", [
@@ -310,7 +310,7 @@ def test_call_function_with_memory_pool():
     assert result2.equals(expected)
 
     result3 = pc.take(arr, indices, memory_pool=pa.default_memory_pool())
-    assert result3.equals(expected)
+    assert result3.equals(expected)  # type: ignore[arg-type]
 
 
 def test_pickle_functions(pickle_module):
@@ -342,7 +342,7 @@ def test_function_attributes():
         func = pc.get_function(name)
         assert isinstance(func, pc.Function)
         assert func.name == name
-        kernels = func.kernels
+        kernels = func.kernels  # type: ignore[attr-defined]
         assert func.num_kernels == len(kernels)
         assert all(isinstance(ker, pc.Kernel) for ker in kernels)
         repr(func)
@@ -353,12 +353,12 @@ def test_function_attributes():
 def test_input_type_conversion():
     # Automatic array conversion from Python
     arr = pc.add([1, 2], [4, None])
-    assert arr.to_pylist() == [5, None]
+    assert arr.to_pylist() == [5, None]  # type: ignore[union-attr]
     # Automatic scalar conversion from Python
     arr = pc.add([1, 2], 4)
-    assert arr.to_pylist() == [5, 6]
+    assert arr.to_pylist() == [5, 6]  # type: ignore[union-attr]
     # Other scalar type
-    assert pc.equal(["foo", "bar", None],
+    assert pc.equal(["foo", "bar", None],  # type: ignore[union-attr]
                     "foo").to_pylist() == [True, False, None]
 
 
@@ -605,73 +605,73 @@ def test_count_substring_regex():
 
         result = pc.count_substring_regex(arr, "a+")
         expected = pa.array([1, 1, 3, 1, 0, None], type=offset)
-        assert expected.equals(result)
+        assert expected.equals(result)  # type: ignore[arg-type]
 
         result = pc.count_substring_regex(arr, "a+", ignore_case=True)
         expected = pa.array([1, 1, 2, 1, 1, None], type=offset)
-        assert expected.equals(result)
+        assert expected.equals(result)  # type: ignore[arg-type]
 
 
 def test_find_substring():
     for ty in [pa.string(), pa.binary(), pa.large_string(), pa.large_binary()]:
         arr = pa.array(["ab", "cab", "ba", None], type=ty)
         result = pc.find_substring(arr, "ab")
-        assert result.to_pylist() == [0, 1, -1, None]
+        assert result.to_pylist() == [0, 1, -1, None]  # type: ignore[union-attr]
 
         result = pc.find_substring_regex(arr, "a?b")
-        assert result.to_pylist() == [0, 1, 0, None]
+        assert result.to_pylist() == [0, 1, 0, None]  # type: ignore[union-attr]
 
         arr = pa.array(["ab*", "cAB*", "ba", "aB?"], type=ty)
         result = pc.find_substring(arr, "aB*", ignore_case=True)
-        assert result.to_pylist() == [0, 1, -1, -1]
+        assert result.to_pylist() == [0, 1, -1, -1]  # type: ignore[union-attr]
 
         result = pc.find_substring_regex(arr, "a?b", ignore_case=True)
-        assert result.to_pylist() == [0, 1, 0, 0]
+        assert result.to_pylist() == [0, 1, 0, 0]  # type: ignore[union-attr]
 
 
 def test_match_like():
     arr = pa.array(["ab", "ba%", "ba", "ca%d", None])
     result = pc.match_like(arr, r"_a\%%")
     expected = pa.array([False, True, False, True, None])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
 
     arr = pa.array(["aB", "bA%", "ba", "ca%d", None])
     result = pc.match_like(arr, r"_a\%%", ignore_case=True)
     expected = pa.array([False, True, False, True, None])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
     result = pc.match_like(arr, r"_a\%%", ignore_case=False)
     expected = pa.array([False, False, False, True, None])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
 
 
 def test_match_substring():
     arr = pa.array(["ab", "abc", "ba", None])
     result = pc.match_substring(arr, "ab")
     expected = pa.array([True, True, False, None])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
 
     arr = pa.array(["áB", "Ábc", "ba", None])
     result = pc.match_substring(arr, "áb", ignore_case=True)
     expected = pa.array([True, True, False, None])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
     result = pc.match_substring(arr, "áb", ignore_case=False)
     expected = pa.array([False, False, False, None])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
 
 
 def test_match_substring_regex():
     arr = pa.array(["ab", "abc", "ba", "c", None])
     result = pc.match_substring_regex(arr, "^a?b")
     expected = pa.array([True, True, True, False, None])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
 
     arr = pa.array(["aB", "Abc", "BA", "c", None])
     result = pc.match_substring_regex(arr, "^a?b", ignore_case=True)
     expected = pa.array([True, True, True, False, None])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
     result = pc.match_substring_regex(arr, "^a?b", ignore_case=False)
     expected = pa.array([False, False, False, False, None])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
 
 
 def test_trim():
@@ -679,21 +679,21 @@ def test_trim():
     arr = pa.array([" foo", None, " \u3000foo bar \t"])
     result = pc.utf8_trim_whitespace(arr)
     expected = pa.array(["foo", None, "foo bar"])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
 
     arr = pa.array([" foo", None, " \u3000foo bar \t"])
     result = pc.ascii_trim_whitespace(arr)
     expected = pa.array(["foo", None, "\u3000foo bar"])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
 
     arr = pa.array([" foo", None, " \u3000foo bar \t"])
     result = pc.utf8_trim(arr, characters=' f\u3000')
     expected = pa.array(["oo", None, "oo bar \t"])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
     # Positional option
     result = pc.utf8_trim(arr, ' f\u3000')
     expected = pa.array(["oo", None, "oo bar \t"])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
 
 
 def test_slice_compatibility():
@@ -705,7 +705,7 @@ def test_slice_compatibility():
                                      for k in arr])
                 result = pc.utf8_slice_codeunits(
                     arr, start=start, stop=stop, step=step)
-                assert expected.equals(result)
+                assert expected.equals(result)  # type: ignore[arg-type]
                 # Positional options
                 assert pc.utf8_slice_codeunits(arr,
                                                start, stop, step) == result
@@ -723,7 +723,7 @@ def test_binary_slice_compatibility():
                              for k in arr])
         result = pc.binary_slice(
             arr, start=start, stop=stop, step=step)
-        assert expected.equals(result)
+        assert expected.equals(result)  # type: ignore[arg-type]
         # Positional options
         assert pc.binary_slice(arr, start, stop, step) == result
         # Fixed size binary input / output
@@ -731,64 +731,64 @@ def test_binary_slice_compatibility():
             fsb_scalar = pa.scalar(item, type=pa.binary(len(item)))
             expected = item[start:stop:step]
             actual = pc.binary_slice(fsb_scalar, start, stop, step)
-            assert actual.type == pa.binary(len(expected))
-            assert actual.as_py() == expected
+            assert actual.type == pa.binary(len(expected))  # type: ignore[union-attr]
+            assert actual.as_py() == expected  # type: ignore[union-attr]
 
 
 def test_split_pattern():
     arr = pa.array(["-foo---bar--", "---foo---b"])
     result = pc.split_pattern(arr, pattern="---")
     expected = pa.array([["-foo", "bar--"], ["", "foo", "b"]])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
 
     result = pc.split_pattern(arr, "---", max_splits=1)
     expected = pa.array([["-foo", "bar--"], ["", "foo---b"]])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
 
     result = pc.split_pattern(arr, "---", max_splits=1, reverse=True)
     expected = pa.array([["-foo", "bar--"], ["---foo", "b"]])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
 
 
 def test_split_whitespace_utf8():
     arr = pa.array(["foo bar", " foo  \u3000\tb"])
     result = pc.utf8_split_whitespace(arr)
     expected = pa.array([["foo", "bar"], ["", "foo", "b"]])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
 
     result = pc.utf8_split_whitespace(arr, max_splits=1)
     expected = pa.array([["foo", "bar"], ["", "foo  \u3000\tb"]])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
 
     result = pc.utf8_split_whitespace(arr, max_splits=1, reverse=True)
     expected = pa.array([["foo", "bar"], [" foo", "b"]])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
 
 
 def test_split_whitespace_ascii():
     arr = pa.array(["foo bar", " foo  \u3000\tb"])
     result = pc.ascii_split_whitespace(arr)
     expected = pa.array([["foo", "bar"], ["", "foo", "\u3000", "b"]])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
 
     result = pc.ascii_split_whitespace(arr, max_splits=1)
     expected = pa.array([["foo", "bar"], ["", "foo  \u3000\tb"]])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
 
     result = pc.ascii_split_whitespace(arr, max_splits=1, reverse=True)
     expected = pa.array([["foo", "bar"], [" foo  \u3000", "b"]])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
 
 
 def test_split_pattern_regex():
     arr = pa.array(["-foo---bar--", "---foo---b"])
     result = pc.split_pattern_regex(arr, pattern="-+")
     expected = pa.array([["", "foo", "bar", ""], ["", "foo", "b"]])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
 
     result = pc.split_pattern_regex(arr, "-+", max_splits=1)
     expected = pa.array([["", "foo---bar--"], ["", "foo---b"]])
-    assert expected.equals(result)
+    assert expected.equals(result)  # type: ignore[arg-type]
 
     with pytest.raises(NotImplementedError,
                        match="Cannot split in reverse with regex"):
@@ -809,7 +809,7 @@ def test_min_max():
     assert s.as_py() == {'min': None, 'max': None}
 
     # Options as dict of kwargs
-    s = pc.min_max(data, options={'skip_nulls': False})
+    s = pc.min_max(data, options={'skip_nulls': False})  # type: ignore[arg-type]
     assert s.as_py() == {'min': None, 'max': None}
     # Options as named functions arguments
     s = pc.min_max(data, skip_nulls=False)
@@ -823,11 +823,11 @@ def test_min_max():
     # Wrong options type
     options = pc.TakeOptions()
     with pytest.raises(TypeError):
-        s = pc.min_max(data, options=options)
+        s = pc.min_max(data, options=options)  # type: ignore[arg-type]
 
     # Missing argument
     with pytest.raises(TypeError, match="min_max takes 1 positional"):
-        s = pc.min_max()
+        s = pc.min_max()  # type: ignore[call-arg]
 
 
 def test_any():
@@ -879,10 +879,10 @@ def test_all():
 def test_is_valid():
     # An example generated function wrapper without options
     data = [4, 5, None]
-    assert pc.is_valid(data).to_pylist() == [True, True, False]
+    assert pc.is_valid(data).to_pylist() == [True, True, False]  # type: ignore[union-attr]  # noqa: E501
 
     with pytest.raises(TypeError):
-        pc.is_valid(data, options=None)
+        pc.is_valid(data, options=None)  # type: ignore[call-arg]
 
 
 def test_generated_docstrings():
@@ -1057,7 +1057,7 @@ def find_new_unicode_codepoints():
     new = set()
     characters = [chr(c) for c in range(0x80, 0x11000)
                   if not (0xD800 <= c < 0xE000)]
-    is_printable = pc.utf8_is_printable(pa.array(characters)).to_pylist()
+    is_printable = pc.utf8_is_printable(pa.array(characters)).to_pylist()  # type: ignore[union-attr]  # noqa: E501
     for i, c in enumerate(characters):
         if is_printable[i] != c.isprintable():
             new.add(ord(c))
@@ -1160,7 +1160,7 @@ def test_string_py_compat_boolean(function_name, variant):
     py_name = function_name.replace('_', '')
     ignore = codepoints_ignore.get(function_name, set()) | \
         find_new_unicode_codepoints()
-    for i in range(128 if ascii else 0x11000):
+    for i in range(128 if ascii else 0x11000):  # type: ignore[truthy-function]
         if i in range(0xD800, 0xE000):
             continue  # bug? pyarrow doesn't allow utf16 surrogates
         # the issues we know of, we skip
@@ -1177,20 +1177,20 @@ def test_string_py_compat_boolean(function_name, variant):
 
 def test_pad():
     arr = pa.array([None, 'a', 'abcd'])
-    assert pc.ascii_center(arr, width=3).tolist() == [None, ' a ', 'abcd']
-    assert pc.ascii_lpad(arr, width=3).tolist() == [None, '  a', 'abcd']
-    assert pc.ascii_rpad(arr, width=3).tolist() == [None, 'a  ', 'abcd']
-    assert pc.ascii_center(arr, 3).tolist() == [None, ' a ', 'abcd']
-    assert pc.ascii_lpad(arr, 3).tolist() == [None, '  a', 'abcd']
-    assert pc.ascii_rpad(arr, 3).tolist() == [None, 'a  ', 'abcd']
+    assert pc.ascii_center(arr, width=3).tolist() == [None, ' a ', 'abcd']  # type: ignore[union-attr]  # noqa: E501
+    assert pc.ascii_lpad(arr, width=3).tolist() == [None, '  a', 'abcd']  # type: ignore[union-attr]  # noqa: E501
+    assert pc.ascii_rpad(arr, width=3).tolist() == [None, 'a  ', 'abcd']  # type: ignore[union-attr]  # noqa: E501
+    assert pc.ascii_center(arr, 3).tolist() == [None, ' a ', 'abcd']  # type: ignore[union-attr]  # noqa: E501
+    assert pc.ascii_lpad(arr, 3).tolist() == [None, '  a', 'abcd']  # type: ignore[union-attr]  # noqa: E501
+    assert pc.ascii_rpad(arr, 3).tolist() == [None, 'a  ', 'abcd']  # type: ignore[union-attr]  # noqa: E501
 
     arr = pa.array([None, 'á', 'abcd'])
-    assert pc.utf8_center(arr, width=3).tolist() == [None, ' á ', 'abcd']
-    assert pc.utf8_lpad(arr, width=3).tolist() == [None, '  á', 'abcd']
-    assert pc.utf8_rpad(arr, width=3).tolist() == [None, 'á  ', 'abcd']
-    assert pc.utf8_center(arr, 3).tolist() == [None, ' á ', 'abcd']
-    assert pc.utf8_lpad(arr, 3).tolist() == [None, '  á', 'abcd']
-    assert pc.utf8_rpad(arr, 3).tolist() == [None, 'á  ', 'abcd']
+    assert pc.utf8_center(arr, width=3).tolist() == [None, ' á ', 'abcd']  # type: ignore[union-attr]  # noqa: E501
+    assert pc.utf8_lpad(arr, width=3).tolist() == [None, '  á', 'abcd']  # type: ignore[union-attr]  # noqa: E501
+    assert pc.utf8_rpad(arr, width=3).tolist() == [None, 'á  ', 'abcd']  # type: ignore[union-attr]  # noqa: E501
+    assert pc.utf8_center(arr, 3).tolist() == [None, ' á ', 'abcd']  # type: ignore[union-attr]  # noqa: E501
+    assert pc.utf8_lpad(arr, 3).tolist() == [None, '  á', 'abcd']  # type: ignore[union-attr]  # noqa: E501
+    assert pc.utf8_rpad(arr, 3).tolist() == [None, 'á  ', 'abcd']  # type: ignore[union-attr]  # noqa: E501
 
 
 def test_utf8_zfill():
@@ -1200,28 +1200,28 @@ def test_utf8_zfill():
     examples = ['A', 'AB', 'ABC', '', '-1', '+1', '1', None]
     for width in range(0, 6):
         arr = pa.array(examples)
-        result = pc.utf8_zero_fill(arr, width=width).to_pylist()
+        result = pc.utf8_zero_fill(arr, width=width).to_pylist()  # type: ignore[union-attr]  # noqa: E501
         expected = [x.zfill(width) if x is not None else None for x in examples]
         assert result == expected, f"Mismatch at width={width}: {result} vs {expected}"
 
     # unicode padding character
     arr = pa.array(["1", "-2", "+3"])
-    result = pc.utf8_zero_fill(arr, options=pc.ZeroFillOptions(
+    result = pc.utf8_zero_fill(arr, options=pc.ZeroFillOptions(  # type: ignore[call-arg, union-attr]  # noqa: E501
         width=5, padding="💠")).to_pylist()
     assert result == ["💠💠💠💠1", "-💠💠💠2", "+💠💠💠3"]
 
     # custom ASCII padding character
     arr = pa.array(["1", "-2", "+3"])
-    result = pc.utf8_zero_fill(arr, options=pc.ZeroFillOptions(
+    result = pc.utf8_zero_fill(arr, options=pc.ZeroFillOptions(  # type: ignore[call-arg, union-attr]  # noqa: E501
         width=4, padding="x")).to_pylist()
     assert result == ["xxx1", "-xx2", "+xx3"]
 
     # multi-codepoint padding — should raise
     arr = pa.array(["foo"])
     with pytest.raises(pa.ArrowInvalid, match="Padding must be one codepoint"):
-        pc.utf8_zero_fill(arr, options=pc.ZeroFillOptions(width=4, padding="spam"))
+        pc.utf8_zero_fill(arr, options=pc.ZeroFillOptions(width=4, padding="spam"))  # type: ignore[call-arg]  # noqa: E501
     with pytest.raises(pa.ArrowInvalid, match="Padding must be one codepoint"):
-        pc.utf8_zero_fill(arr, options=pc.ZeroFillOptions(width=4, padding=""))
+        pc.utf8_zero_fill(arr, options=pc.ZeroFillOptions(width=4, padding=""))  # type: ignore[call-arg]  # noqa: E501
 
 
 @pytest.mark.pandas
@@ -1235,7 +1235,7 @@ def test_replace_slice():
             expected = series.str.slice_replace(start, stop, 'XX')
             actual = pc.binary_replace_slice(
                 arr, start=start, stop=stop, replacement='XX')
-            assert actual.tolist() == expected.tolist()
+            assert actual.tolist() == expected.tolist()  # type: ignore[union-attr]
             # Positional options
             assert pc.binary_replace_slice(arr, start, stop, 'XX') == actual
 
@@ -1246,41 +1246,41 @@ def test_replace_slice():
             expected = series.str.slice_replace(start, stop, 'XX')
             actual = pc.utf8_replace_slice(
                 arr, start=start, stop=stop, replacement='XX')
-            assert actual.tolist() == expected.tolist()
+            assert actual.tolist() == expected.tolist()  # type: ignore[union-attr]
 
 
 def test_replace_plain():
     data = pa.array(['foozfoo', 'food', None])
     ar = pc.replace_substring(data, pattern='foo', replacement='bar')
-    assert ar.tolist() == ['barzbar', 'bard', None]
+    assert ar.tolist() == ['barzbar', 'bard', None]  # type: ignore[union-attr]
     ar = pc.replace_substring(data, 'foo', 'bar')
-    assert ar.tolist() == ['barzbar', 'bard', None]
+    assert ar.tolist() == ['barzbar', 'bard', None]  # type: ignore[union-attr]
 
     ar = pc.replace_substring(data, pattern='foo', replacement='bar',
                               max_replacements=1)
-    assert ar.tolist() == ['barzfoo', 'bard', None]
+    assert ar.tolist() == ['barzfoo', 'bard', None]  # type: ignore[union-attr]
     ar = pc.replace_substring(data, 'foo', 'bar', max_replacements=1)
-    assert ar.tolist() == ['barzfoo', 'bard', None]
+    assert ar.tolist() == ['barzfoo', 'bard', None]  # type: ignore[union-attr]
 
 
 def test_replace_regex():
     data = pa.array(['foo', 'mood', None])
     expected = ['f00', 'm00d', None]
     ar = pc.replace_substring_regex(data, pattern='(.)oo', replacement=r'\100')
-    assert ar.tolist() == expected
+    assert ar.tolist() == expected  # type: ignore[union-attr]
     ar = pc.replace_substring_regex(data, '(.)oo', replacement=r'\100')
-    assert ar.tolist() == expected
+    assert ar.tolist() == expected  # type: ignore[union-attr]
     ar = pc.replace_substring_regex(data, '(.)oo', r'\100')
-    assert ar.tolist() == expected
+    assert ar.tolist() == expected  # type: ignore[union-attr]
 
 
 def test_extract_regex():
     ar = pa.array(['a1', 'zb2z'])
     expected = [{'letter': 'a', 'digit': '1'}, {'letter': 'b', 'digit': '2'}]
     struct = pc.extract_regex(ar, pattern=r'(?P<letter>[ab])(?P<digit>\d)')
-    assert struct.tolist() == expected
+    assert struct.tolist() == expected  # type: ignore[union-attr]
     struct = pc.extract_regex(ar, r'(?P<letter>[ab])(?P<digit>\d)')
-    assert struct.tolist() == expected
+    assert struct.tolist() == expected  # type: ignore[union-attr]
 
 
 def test_extract_regex_span():
@@ -1288,9 +1288,9 @@ def test_extract_regex_span():
     expected = [{'letter': [0, 1], 'digit': [1, 1]},
                 {'letter': [1, 1], 'digit': [2, 3]}]
     struct = pc.extract_regex_span(ar, pattern=r'(?P<letter>[ab])(?P<digit>\d+)')
-    assert struct.tolist() == expected
+    assert struct.tolist() == expected  # type: ignore[union-attr]
     struct = pc.extract_regex_span(ar, r'(?P<letter>[ab])(?P<digit>\d+)')
-    assert struct.tolist() == expected
+    assert struct.tolist() == expected  # type: ignore[union-attr]
 
 
 def test_replace_with_mask_null_type():
@@ -1328,7 +1328,7 @@ def test_replace_with_mask_basic():
     replacements = pa.array([10, 20, 30])
     expected = pa.array([10, 2, 20, 4, 30])
     result = pc.replace_with_mask(arr, mask, replacements)
-    assert result.equals(expected)
+    assert result.equals(expected)  # type: ignore[arg-type]
 
 
 def test_replace_with_mask_scalar_mask_true():
@@ -1338,7 +1338,7 @@ def test_replace_with_mask_scalar_mask_true():
     replacements = pa.array([10, 20, 30])
     expected = pa.array([10, 20, 30])
     result = pc.replace_with_mask(arr, mask, replacements)
-    assert result.equals(expected)
+    assert result.equals(expected)  # type: ignore[arg-type]
 
 
 def test_replace_with_mask_scalar_mask_false():
@@ -1348,7 +1348,7 @@ def test_replace_with_mask_scalar_mask_false():
     replacements = pa.array([], type=pa.int64())
     expected = pa.array([1, 2, 3])
     result = pc.replace_with_mask(arr, mask, replacements)
-    assert result.equals(expected)
+    assert result.equals(expected)  # type: ignore[arg-type]
 
 
 def test_replace_with_mask_scalar_replacement():
@@ -1358,7 +1358,7 @@ def test_replace_with_mask_scalar_replacement():
     replacements = pa.scalar(99)
     expected = pa.array([99, 2, 99, 4])
     result = pc.replace_with_mask(arr, mask, replacements)
-    assert result.equals(expected)
+    assert result.equals(expected)  # type: ignore[arg-type]
 
 
 def test_replace_with_mask_null_in_array():
@@ -1368,7 +1368,7 @@ def test_replace_with_mask_null_in_array():
     replacements = pa.array([10, 20, 30])
     expected = pa.array([1, 10, 3, 20, 30])
     result = pc.replace_with_mask(arr, mask, replacements)
-    assert result.equals(expected)
+    assert result.equals(expected)  # type: ignore[arg-type]
 
 
 def test_replace_with_mask_null_in_mask():
@@ -1378,7 +1378,7 @@ def test_replace_with_mask_null_in_mask():
     replacements = pa.array([10, None])
     expected = pa.array([1, 2, None, None, 10, None])
     result = pc.replace_with_mask(arr, mask, replacements)
-    assert result.equals(expected)
+    assert result.equals(expected)  # type: ignore[arg-type]
 
 
 def test_replace_with_mask_string_type():
@@ -1388,7 +1388,7 @@ def test_replace_with_mask_string_type():
     replacements = pa.array(['x', 'y'])
     expected = pa.array(['x', 'b', 'y', 'd'])
     result = pc.replace_with_mask(arr, mask, replacements)
-    assert result.equals(expected)
+    assert result.equals(expected)  # type: ignore[arg-type]
 
 
 def test_replace_with_mask_float_type():
@@ -1398,7 +1398,7 @@ def test_replace_with_mask_float_type():
     replacements = pa.array([10.5, 20.5])
     expected = pa.array([10.5, 2.2, 20.5, 4.4])
     result = pc.replace_with_mask(arr, mask, replacements)
-    assert result.equals(expected)
+    assert result.equals(expected)  # type: ignore[arg-type]
 
 
 def test_replace_with_mask_chunked_array_multiple_chunks():
@@ -1408,7 +1408,7 @@ def test_replace_with_mask_chunked_array_multiple_chunks():
     replacements = pa.array([10, 20])
     expected = pa.chunked_array([[10, 2, 3], [4, 20, 6]])
     result = pc.replace_with_mask(arr, mask, replacements)
-    assert result.equals(expected)
+    assert result.equals(expected)  # type: ignore[arg-type]
 
 
 def test_replace_with_mask_chunked_array_empty_chunks():
@@ -1418,7 +1418,7 @@ def test_replace_with_mask_chunked_array_empty_chunks():
     replacements = pa.array([10, 20])
     expected = pa.chunked_array([[10, 2], [20, 4]])
     result = pc.replace_with_mask(arr, mask, replacements)
-    assert result.equals(expected)
+    assert result.equals(expected)  # type: ignore[arg-type]
 
 
 def test_replace_with_mask_error_replacement_count_mismatch():
@@ -1442,41 +1442,41 @@ def test_replace_with_mask_error_mask_length_mismatch():
 def test_binary_join():
     ar_list = pa.array([['foo', 'bar'], None, []])
     expected = pa.array(['foo-bar', None, ''])
-    assert pc.binary_join(ar_list, '-').equals(expected)
+    assert pc.binary_join(ar_list, '-').equals(expected)  # type: ignore[arg-type]
 
     separator_array = pa.array(['1', '2'], type=pa.binary())
     expected = pa.array(['a1b', 'c2d'], type=pa.binary())
     ar_list = pa.array([['a', 'b'], ['c', 'd']], type=pa.list_(pa.binary()))
-    assert pc.binary_join(ar_list, separator_array).equals(expected)
+    assert pc.binary_join(ar_list, separator_array).equals(expected)  # type: ignore[arg-type]  # noqa: E501
 
 
 def test_binary_join_element_wise():
     null = pa.scalar(None, type=pa.string())
     arrs = [[None, 'a', 'b'], ['c', None, 'd'], [None, '-', '--']]
-    assert pc.binary_join_element_wise(*arrs).to_pylist() == \
-        [None, None, 'b--d']
-    assert pc.binary_join_element_wise('a', 'b', '-').as_py() == 'a-b'
-    assert pc.binary_join_element_wise('a', null, '-').as_py() is None
-    assert pc.binary_join_element_wise('a', 'b', null).as_py() is None
+    assert (pc.binary_join_element_wise(*arrs).to_pylist() ==  # type: ignore[union-attr]  # noqa: E501
+            [None, None, 'b--d'])
+    assert pc.binary_join_element_wise('a', 'b', '-').as_py() == 'a-b'  # type: ignore[union-attr]  # noqa: E501
+    assert pc.binary_join_element_wise('a', null, '-').as_py() is None  # type: ignore[union-attr]  # noqa: E501
+    assert pc.binary_join_element_wise('a', 'b', null).as_py() is None  # type: ignore[union-attr]  # noqa: E501
 
     skip = pc.JoinOptions(null_handling='skip')
-    assert pc.binary_join_element_wise(*arrs, options=skip).to_pylist() == \
-        [None, 'a', 'b--d']
-    assert pc.binary_join_element_wise(
+    assert (pc.binary_join_element_wise(*arrs, options=skip).to_pylist() ==  # type: ignore[union-attr]  # noqa: E501
+            [None, 'a', 'b--d'])
+    assert pc.binary_join_element_wise(  # type: ignore[union-attr]
         'a', 'b', '-', options=skip).as_py() == 'a-b'
-    assert pc.binary_join_element_wise(
+    assert pc.binary_join_element_wise(  # type: ignore[union-attr]
         'a', null, '-', options=skip).as_py() == 'a'
-    assert pc.binary_join_element_wise(
+    assert pc.binary_join_element_wise(  # type: ignore[union-attr]
         'a', 'b', null, options=skip).as_py() is None
 
     replace = pc.JoinOptions(null_handling='replace', null_replacement='spam')
-    assert pc.binary_join_element_wise(*arrs, options=replace).to_pylist() == \
-        [None, 'a-spam', 'b--d']
-    assert pc.binary_join_element_wise(
+    assert (pc.binary_join_element_wise(*arrs, options=replace).to_pylist() ==  # type: ignore[union-attr]  # noqa: E501
+            [None, 'a-spam', 'b--d'])
+    assert pc.binary_join_element_wise(  # type: ignore[union-attr]
         'a', 'b', '-', options=replace).as_py() == 'a-b'
-    assert pc.binary_join_element_wise(
+    assert pc.binary_join_element_wise(  # type: ignore[union-attr]
         'a', null, '-', options=replace).as_py() == 'a-spam'
-    assert pc.binary_join_element_wise(
+    assert pc.binary_join_element_wise(  # type: ignore[union-attr]
         'a', 'b', null, options=replace).as_py() is None
 
 
@@ -1569,6 +1569,7 @@ def test_take_dictionary(ordered):
     result.validate()
     assert result.to_pylist() == ['a', 'b', 'a']
     assert result.dictionary.to_pylist() == ['a', 'b', 'c']
+    assert isinstance(result.type, pa.DictionaryType)
     assert result.type.ordered is ordered
 
 
@@ -1701,14 +1702,14 @@ def test_filter_chunked_array():
     expected_drop = pa.chunked_array([["a"], ["e"]])
     expected_null = pa.chunked_array([["a"], [None, "e"]])
 
-    for mask in [
+    for mask in (
         # mask is array
         pa.array([True, False, None, False, True]),
         # mask is chunked array
         pa.chunked_array([[True, False, None], [False, True]]),
         # mask is python object
         [True, False, None, False, True]
-    ]:
+    ):
         result = arr.filter(mask)
         assert result.equals(expected_drop)
         result = arr.filter(mask, null_selection_behavior="emit_null")
@@ -1740,14 +1741,14 @@ def test_filter_table():
     expected_drop = pa.table([pa.array(["a", "e"])], names=["a"])
     expected_null = pa.table([pa.array(["a", None, "e"])], names=["a"])
 
-    for mask in [
+    for mask in (
         # mask is array
         pa.array([True, False, None, False, True]),
         # mask is chunked array
         pa.chunked_array([[True, False], [None, False, True]]),
         # mask is python object
         [True, False, None, False, True]
-    ]:
+    ):
         result = table.filter(mask)
         assert result.equals(expected_drop)
         result = table.filter(mask, null_selection_behavior="emit_null")
@@ -1760,7 +1761,7 @@ def test_filter_errors():
         [pa.array(["a", None, "c", "d", "e"])], names=["a'"])
     table = pa.table([pa.array(["a", None, "c", "d", "e"])], names=["a"])
 
-    for obj in [arr, batch, table]:
+    for obj in (arr, batch, table):
         # non-boolean dtype
         mask = pa.array([0, 1, 0, 1, 0])
         with pytest.raises(NotImplementedError):
@@ -1775,7 +1776,7 @@ def test_filter_errors():
     scalar = pa.scalar(True)
     for filt in [batch, table, scalar]:
         with pytest.raises(TypeError):
-            table.filter(filt)
+            table.filter(filt)  # type: ignore[arg-type]
 
 
 def test_filter_null_type():
@@ -1798,11 +1799,11 @@ def test_inverse_permutation():
         arr0, [9, 7, 5, 3, 1], [0], [2, 4, 6], [8], arr0,
     ])
     expected = pa.chunked_array([[5, 4, 6, 3, 7, 2, 8, 1, 9, 0]], type=pa.int32())
-    assert pc.inverse_permutation(arr).equals(expected)
+    assert pc.inverse_permutation(arr).equals(expected)  # type: ignore[arg-type]
 
     options = pc.InversePermutationOptions(max_index=9, output_type=pa.int32())
-    assert pc.inverse_permutation(arr, options=options).equals(expected)
-    assert pc.inverse_permutation(arr, max_index=-1).equals(expected)
+    assert pc.inverse_permutation(arr, options=options).equals(expected)  # type: ignore[arg-type]  # noqa: E501
+    assert pc.inverse_permutation(arr, max_index=-1).equals(expected)  # type: ignore[arg-type]  # noqa: E501
 
     with pytest.raises(ArrowIndexError, match="Index out of bounds: 9"):
         pc.inverse_permutation(arr, max_index=4)
@@ -1814,11 +1815,11 @@ def test_scatter():
     expected = pa.array([False, True, True, True, False,
                         False, True, True, False, True])
     result = pc.scatter(values, indices)
-    assert result.equals(expected)
+    assert result.equals(expected)  # type: ignore[arg-type]
 
     options = pc.ScatterOptions(max_index=-1)
-    assert pc.scatter(values, indices, options=options).equals(expected)
-    assert pc.scatter(values, indices, max_index=9).equals(expected)
+    assert pc.scatter(values, indices, options=options).equals(expected)  # type: ignore[arg-type]  # noqa: E501
+    assert pc.scatter(values, indices, max_index=9).equals(expected)  # type: ignore[arg-type]  # noqa: E501
 
     with pytest.raises(ArrowIndexError, match="Index out of bounds: 9"):
         pc.scatter(values, indices, max_index=4)
@@ -1910,7 +1911,7 @@ def test_compare_scalar(typ):
     if typ == "array":
         nascalar = pa.scalar(None, type="int64")
         result = pc.equal(arr, nascalar)
-        assert result.to_pylist() == [None, None, None, None]
+        assert result.to_pylist() == [None, None, None, None]  # type: ignore[union-attr]  # noqa: E501
 
     result = pc.not_equal(arr, scalar)
     assert result.equals(con([True, False, True, None]))
@@ -1935,13 +1936,13 @@ def test_compare_chunked_array_mixed():
 
     expected = pa.chunked_array([[True, True, True, True, None]])
 
-    for left, right in [
+    for left, right in (
         (arr, arr_chunked),
         (arr_chunked, arr),
         (arr_chunked, arr_chunked2),
-    ]:
+    ):
         result = pc.equal(left, right)
-        assert result.equals(expected)
+        assert result.equals(expected)  # type: ignore[arg-type]
 
 
 def test_arithmetic_add():
@@ -1949,7 +1950,7 @@ def test_arithmetic_add():
     right = pa.array([0, -1, 1, 2, 3])
     result = pc.add(left, right)
     expected = pa.array([1, 1, 4, 6, 8])
-    assert result.equals(expected)
+    assert result.equals(expected)  # type: ignore[arg-type]
 
 
 def test_arithmetic_subtract():
@@ -1957,7 +1958,7 @@ def test_arithmetic_subtract():
     right = pa.array([0, -1, 1, 2, 3])
     result = pc.subtract(left, right)
     expected = pa.array([1, 3, 2, 2, 2])
-    assert result.equals(expected)
+    assert result.equals(expected)  # type: ignore[arg-type]
 
 
 def test_arithmetic_multiply():
@@ -1965,7 +1966,7 @@ def test_arithmetic_multiply():
     right = pa.array([0, -1, 1, 2, 3])
     result = pc.multiply(left, right)
     expected = pa.array([0, -2, 3, 8, 15])
-    assert result.equals(expected)
+    assert result.equals(expected)  # type: ignore[arg-type]
 
 
 def test_arithmetic_remainder_modulo():
@@ -1974,10 +1975,10 @@ def test_arithmetic_remainder_modulo():
     expected_remainder = [1, -1, 1, -1, None]
     expected_modulo = [1, 2, -2, -1, None]
 
-    assert pc.remainder(left, right).to_pylist() == expected_remainder
-    assert pc.remainder_checked(left, right).to_pylist() == expected_remainder
-    assert pc.modulo(left, right).to_pylist() == expected_modulo
-    assert pc.modulo_checked(left, right).to_pylist() == expected_modulo
+    assert pc.remainder(left, right).to_pylist() == expected_remainder  # type: ignore[union-attr]  # noqa: E501
+    assert pc.remainder_checked(left, right).to_pylist() == expected_remainder  # type: ignore[union-attr]  # noqa: E501
+    assert pc.modulo(left, right).to_pylist() == expected_modulo  # type: ignore[union-attr]  # noqa: E501
+    assert pc.modulo_checked(left, right).to_pylist() == expected_modulo  # type: ignore[union-attr]  # noqa: E501
 
 
 @pytest.mark.parametrize("ty", ["round", "round_to_multiple"])
@@ -2003,10 +2004,10 @@ def test_round_to_integer(ty):
         "half_to_odd": [3, 3, 4, 5, -3, -3, -4, None],
     }
     for round_mode, expected in rmode_and_expected.items():
-        options = RoundOptions(round_mode=round_mode)
-        result = round(values, options=options)
+        options = RoundOptions(round_mode=round_mode)  # type: ignore[arg-type]
+        result = round(values, options=options)  # type: ignore[arg-type]
         expected_array = pa.array(expected, type=pa.float64())
-        assert expected_array.equals(result)
+        assert expected_array.equals(result)  # type: ignore[arg-type]
 
 
 @pytest.mark.numpy
@@ -2022,7 +2023,7 @@ def test_round():
     for ndigits, expected in ndigits_and_expected.items():
         options = pc.RoundOptions(ndigits, "half_towards_infinity")
         result = pc.round(values, options=options)
-        np.testing.assert_allclose(result, pa.array(expected), equal_nan=True)
+        np.testing.assert_allclose(result, pa.array(expected), equal_nan=True)  # type: ignore[arg-type]  # noqa: E501
         assert pc.round(values, ndigits,
                         round_mode="half_towards_infinity") == result
         assert pc.round(values, ndigits, "half_towards_infinity") == result
@@ -2040,20 +2041,20 @@ def test_round_to_multiple():
             [300, 0, 0, 0, -0, -0, -0, None],
     }
     for multiple, expected in multiple_and_expected.items():
-        options = pc.RoundToMultipleOptions(multiple, "half_towards_infinity")
+        options = pc.RoundToMultipleOptions(multiple, "half_towards_infinity")  # type: ignore[arg-type]  # noqa: E501
         result = pc.round_to_multiple(values, options=options)
-        np.testing.assert_allclose(result, pa.array(expected), equal_nan=True)
-        assert pc.round_to_multiple(values, multiple,
+        np.testing.assert_allclose(result, pa.array(expected), equal_nan=True)  # type: ignore[arg-type]  # noqa: E501
+        assert pc.round_to_multiple(values, multiple,  # type: ignore[arg-type]
                                     "half_towards_infinity") == result
 
-    for multiple in [0, -2, pa.scalar(-10.4)]:
+    for multiple in (0, -2, pa.scalar(-10.4)):
         with pytest.raises(pa.ArrowInvalid,
                            match="Rounding multiple must be positive"):
             pc.round_to_multiple(values, multiple=multiple)
 
     for multiple in [object, 99999999999999999999999]:
         with pytest.raises(TypeError, match="is not a valid multiple type"):
-            pc.round_to_multiple(values, multiple=multiple)
+            pc.round_to_multiple(values, multiple=multiple)  # type: ignore[arg-type]
 
 
 def test_round_binary():
@@ -2078,11 +2079,11 @@ def test_is_null():
     result = arr.is_null()
     expected = pa.array([False, False, False, True])
     assert result.equals(expected)
-    assert result.equals(pc.is_null(arr))
+    assert result.equals(pc.is_null(arr))  # type: ignore[arg-type]
     result = arr.is_valid()
     expected = pa.array([True, True, True, False])
     assert result.equals(expected)
-    assert result.equals(pc.is_valid(arr))
+    assert result.equals(pc.is_valid(arr))  # type: ignore[arg-type]
 
     arr = pa.chunked_array([[1, 2], [3, None]])
     result = arr.is_null()
@@ -2418,7 +2419,7 @@ def check_cast_float_to_decimal(float_ty, float_val, decimal_ty, decimal_ctx,
     # Round `expected` to `scale` digits after the decimal point
     expected = expected.quantize(decimal.Decimal(1).scaleb(-decimal_ty.scale))
     s = pa.scalar(float_val, type=float_ty)
-    actual = pc.cast(s, decimal_ty).as_py()
+    actual = pc.cast(s, decimal_ty).as_py()  # type: ignore[union-attr]
     if actual != expected:
         # Allow the last digit to vary. The tolerance is higher for
         # very high precisions as rounding errors can accumulate in
@@ -2500,7 +2501,7 @@ def test_cast_float_to_decimal_random(float_ty, decimal_traits):
             assert float_exp_min <= float_exp <= float_exp_max
             for i in range(5):
                 mantissa = r.randrange(0, 2**mantissa_bits)
-                float_val = np.ldexp(np_float_ty(mantissa), float_exp)
+                float_val = np.ldexp(np_float_ty(mantissa), float_exp)  # type: ignore[call-overload]  # noqa: E501
                 assert isinstance(float_val, np_float_ty)
                 # Make sure we compute the exact expected value and
                 # round by half-to-even when converting to the expected precision.
@@ -2509,7 +2510,7 @@ def test_cast_float_to_decimal_random(float_ty, decimal_traits):
                 else:
                     expected = decimal.Decimal(mantissa) / 2**-float_exp
                 expected_as_int = round(expected.scaleb(scale))
-                actual = pc.cast(
+                actual = pc.cast(  # type: ignore[union-attr]
                     pa.scalar(float_val, type=float_ty), decimal_ty).as_py()
                 actual_as_int = round(actual.scaleb(scale))
                 # We allow for a minor rounding error between expected and actual
@@ -2553,15 +2554,15 @@ def _compare_strftime_strings_on_windows(result, expected):
     p = "(UTC|GMT[+-]?[0-9]*|[A-Z]{2,5})$"
 
     ends_with_tz = pc.match_substring_regex(result, p)
-    all_end_with_tz = pc.all(ends_with_tz, skip_nulls=True).as_py()
+    all_end_with_tz = pc.all(ends_with_tz, skip_nulls=True).as_py()  # type: ignore[arg-type]  # noqa: E501
     assert all_end_with_tz, "All timezone values should be GMT offset format, "\
                             f"UTC, or timezone abbreviation\nActual: {result}"
 
     result_substring = pc.replace_substring_regex(result, pattern=p, replacement="")
     expected_substring = pc.replace_substring_regex(expected, pattern=p, replacement="")
-    assert result_substring.equals(expected_substring), \
-        f"Expected: {expected}, \nActual: {result} " \
-        "\nNote: tz suffix is not being compared"
+    assert result_substring.equals(expected_substring), (  # type: ignore[arg-type]
+        f"Expected: {expected}, \nActual: {result} "
+        "\nNote: tz suffix is not being compared")
 
 
 @pytest.mark.pandas
@@ -2577,68 +2578,68 @@ def test_strftime():
         formats.extend(["%c", "%x", "%X"])
 
     for timezone in timezones:
-        ts = pd.to_datetime(times).tz_localize(timezone)
+        ts = pd.to_datetime(times).tz_localize(timezone)  # type: ignore[arg-type]
         for unit in ["s", "ms", "us", "ns"]:
             tsa = pa.array(ts, type=pa.timestamp(unit, timezone))
             for fmt in formats:
                 options = pc.StrftimeOptions(fmt)
                 result = pc.strftime(tsa, options=options)
                 # cast to the same type as result to ignore string vs large_string
-                expected = pa.array(ts.strftime(fmt)).cast(result.type)
+                expected = pa.array(ts.strftime(fmt)).cast(result.type)  # type: ignore[union-attr]  # noqa: E501
                 if sys.platform == "win32" and fmt == "%Z":
                     _compare_strftime_strings_on_windows(result, expected)
                 else:
-                    assert result.equals(expected)
+                    assert result.equals(expected)  # type: ignore[arg-type]
 
         fmt = "%Y-%m-%dT%H:%M:%S"
 
         # Default format
         tsa = pa.array(ts, type=pa.timestamp("s", timezone))
         result = pc.strftime(tsa, options=pc.StrftimeOptions())
-        expected = pa.array(ts.strftime(fmt)).cast(result.type)
-        assert result.equals(expected)
+        expected = pa.array(ts.strftime(fmt)).cast(result.type)  # type: ignore[union-attr]  # noqa: E501
+        assert result.equals(expected)  # type: ignore[arg-type]
 
         # Default format plus timezone
         tsa = pa.array(ts, type=pa.timestamp("s", timezone))
         result = pc.strftime(tsa, options=pc.StrftimeOptions(fmt + "%Z"))
-        expected = pa.array(ts.strftime(fmt + "%Z")).cast(result.type)
+        expected = pa.array(ts.strftime(fmt + "%Z")).cast(result.type)  # type: ignore[union-attr]  # noqa: E501
         if sys.platform == "win32":
             _compare_strftime_strings_on_windows(result, expected)
         else:
-            assert result.equals(expected)
+            assert result.equals(expected)  # type: ignore[arg-type]
 
         # Pandas %S is equivalent to %S in arrow for unit="s"
         tsa = pa.array(ts, type=pa.timestamp("s", timezone))
         options = pc.StrftimeOptions("%S")
         result = pc.strftime(tsa, options=options)
-        expected = pa.array(ts.strftime("%S")).cast(result.type)
-        assert result.equals(expected)
+        expected = pa.array(ts.strftime("%S")).cast(result.type)  # type: ignore[union-attr]  # noqa: E501
+        assert result.equals(expected)  # type: ignore[arg-type]
 
         # Pandas %S.%f is equivalent to %S in arrow for unit="us"
         tsa = pa.array(ts, type=pa.timestamp("us", timezone))
         options = pc.StrftimeOptions("%S")
         result = pc.strftime(tsa, options=options)
-        expected = pa.array(ts.strftime("%S.%f")).cast(result.type)
-        assert result.equals(expected)
+        expected = pa.array(ts.strftime("%S.%f")).cast(result.type)  # type: ignore[union-attr]  # noqa: E501
+        assert result.equals(expected)  # type: ignore[arg-type]
 
         # Test setting locale
         tsa = pa.array(ts, type=pa.timestamp("s", timezone))
         options = pc.StrftimeOptions(fmt, locale="C")
         result = pc.strftime(tsa, options=options)
-        expected = pa.array(ts.strftime(fmt)).cast(result.type)
-        assert result.equals(expected)
+        expected = pa.array(ts.strftime(fmt)).cast(result.type)  # type: ignore[union-attr]  # noqa: E501
+        assert result.equals(expected)  # type: ignore[arg-type]
 
     # Test timestamps without timezone
     fmt = "%Y-%m-%dT%H:%M:%S"
-    ts = pd.to_datetime(times)
+    ts = pd.to_datetime(times)  # type: ignore[arg-type]
     tsa = pa.array(ts, type=pa.timestamp("s"))
     result = pc.strftime(tsa, options=pc.StrftimeOptions(fmt))
-    expected = pa.array(ts.strftime(fmt)).cast(result.type)
+    expected = pa.array(ts.strftime(fmt)).cast(result.type)  # type: ignore[union-attr]
 
     # Positional format
     assert pc.strftime(tsa, fmt) == result
 
-    assert result.equals(expected)
+    assert result.equals(expected)  # type: ignore[arg-type]
     with pytest.raises(pa.ArrowInvalid,
                        match="Timezone not present, cannot convert to string"):
         pc.strftime(tsa, options=pc.StrftimeOptions(fmt + "%Z"))
@@ -2684,24 +2685,24 @@ def _check_datetime_components(timestamps, timezone=None):
     microsecond = ts.dt.microsecond.astype("int64")
     nanosecond = ts.dt.nanosecond.astype("int64")
 
-    assert pc.year(tsa).equals(pa.array(year))
-    assert pc.is_leap_year(tsa).equals(pa.array(ts.dt.is_leap_year))
-    assert pc.month(tsa).equals(pa.array(month))
-    assert pc.day(tsa).equals(pa.array(day))
-    assert pc.day_of_week(tsa).equals(pa.array(dayofweek))
-    assert pc.day_of_year(tsa).equals(pa.array(dayofyear))
-    assert pc.iso_year(tsa).equals(pa.array(iso_year))
-    assert pc.iso_week(tsa).equals(pa.array(iso_week))
-    assert pc.iso_calendar(tsa).equals(iso_calendar)
-    assert pc.quarter(tsa).equals(pa.array(quarter))
-    assert pc.hour(tsa).equals(pa.array(hour))
-    assert pc.minute(tsa).equals(pa.array(minute))
-    assert pc.second(tsa).equals(pa.array(second))
-    assert pc.millisecond(tsa).equals(pa.array(microsecond // 10 ** 3))
-    assert pc.microsecond(tsa).equals(pa.array(microsecond % 10 ** 3))
-    assert pc.nanosecond(tsa).equals(pa.array(nanosecond))
-    assert pc.subsecond(tsa).equals(pa.array(subseconds))
-    assert pc.local_timestamp(tsa).equals(pa.array(ts.dt.tz_localize(None)))
+    assert pc.year(tsa).equals(pa.array(year))  # type: ignore[arg-type]
+    assert pc.is_leap_year(tsa).equals(pa.array(ts.dt.is_leap_year))  # type: ignore[arg-type]  # noqa: E501
+    assert pc.month(tsa).equals(pa.array(month))  # type: ignore[arg-type]
+    assert pc.day(tsa).equals(pa.array(day))  # type: ignore[arg-type]
+    assert pc.day_of_week(tsa).equals(pa.array(dayofweek))  # type: ignore[arg-type]
+    assert pc.day_of_year(tsa).equals(pa.array(dayofyear))  # type: ignore[arg-type]
+    assert pc.iso_year(tsa).equals(pa.array(iso_year))  # type: ignore[arg-type]
+    assert pc.iso_week(tsa).equals(pa.array(iso_week))  # type: ignore[arg-type]
+    assert pc.iso_calendar(tsa).equals(iso_calendar)  # type: ignore[arg-type]
+    assert pc.quarter(tsa).equals(pa.array(quarter))  # type: ignore[arg-type]
+    assert pc.hour(tsa).equals(pa.array(hour))  # type: ignore[arg-type]
+    assert pc.minute(tsa).equals(pa.array(minute))  # type: ignore[arg-type]
+    assert pc.second(tsa).equals(pa.array(second))  # type: ignore[arg-type]
+    assert pc.millisecond(tsa).equals(pa.array(microsecond // 10 ** 3))  # type: ignore[arg-type]  # noqa: E501
+    assert pc.microsecond(tsa).equals(pa.array(microsecond % 10 ** 3))  # type: ignore[arg-type]  # noqa: E501
+    assert pc.nanosecond(tsa).equals(pa.array(nanosecond))  # type: ignore[arg-type]
+    assert pc.subsecond(tsa).equals(pa.array(subseconds))  # type: ignore[arg-type]
+    assert pc.local_timestamp(tsa).equals(pa.array(ts.dt.tz_localize(None)))  # type: ignore[arg-type]  # noqa: E501
 
     if ts.dt.tz:
         if ts.dt.tz is datetime.timezone.utc:
@@ -2709,17 +2710,17 @@ def _check_datetime_components(timestamps, timezone=None):
             is_dst = [False] * len(ts)
         else:
             is_dst = ts.apply(lambda x: x.dst().seconds > 0)
-        assert pc.is_dst(tsa).equals(pa.array(is_dst))
+        assert pc.is_dst(tsa).equals(pa.array(is_dst))  # type: ignore[arg-type]
 
     day_of_week_options = pc.DayOfWeekOptions(
         count_from_zero=False, week_start=1)
     assert pc.day_of_week(tsa, options=day_of_week_options).equals(
-        pa.array(dayofweek + 1))
+        pa.array(dayofweek + 1))  # type: ignore[arg-type]
 
     week_options = pc.WeekOptions(
         week_starts_monday=True, count_from_zero=False,
         first_week_is_fully_in_year=False)
-    assert pc.week(tsa, options=week_options).equals(pa.array(iso_week))
+    assert pc.week(tsa, options=week_options).equals(pa.array(iso_week))  # type: ignore[arg-type]  # noqa: E501
 
 
 @pytest.mark.pandas
@@ -2756,8 +2757,12 @@ def test_extract_datetime_components(request):
 def test_offset_timezone():
     arr = pc.strptime(["2012-12-12T12:12:12"], format="%Y-%m-%dT%H:%M:%S", unit="s")
     zoned_arr = arr.cast(pa.timestamp("s", tz="+05:30"))
-    assert pc.hour(zoned_arr)[0].as_py() == 17
-    assert pc.minute(zoned_arr)[0].as_py() == 42
+    hour = pc.hour(zoned_arr)
+    assert isinstance(hour, pa.Array)
+    assert hour[0].as_py() == 17
+    minute = pc.minute(zoned_arr)
+    assert isinstance(minute, pa.Array)
+    assert minute[0].as_py() == 42
 
 
 @pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
@@ -2770,7 +2775,7 @@ def test_iso_calendar_longer_array(unit):
         [[2021]*50, [52]*50, [7]*50],
         names=['iso_year', 'iso_week', 'iso_day_of_week']
     )
-    assert result.equals(expected)
+    assert result.equals(expected)  # type: ignore[arg-type]
 
 
 @pytest.mark.pandas
@@ -2804,20 +2809,20 @@ def test_assume_timezone():
         options = pc.AssumeTimezoneOptions(timezone)
         ta = pa.array(timestamps, type=ts_type)
         expected = timestamps.tz_localize(timezone)
-        result = pc.assume_timezone(ta, options=options)
-        assert result.equals(pa.array(expected))
+        result = pc.assume_timezone(ta, options=options)  # type: ignore[call-arg]
+        assert result.equals(pa.array(expected))  # type: ignore[arg-type]
         result = pc.assume_timezone(ta, timezone)  # Positional option
-        assert result.equals(pa.array(expected))
+        assert result.equals(pa.array(expected))  # type: ignore[arg-type]
 
         ta_zoned = pa.array(timestamps, type=pa.timestamp("ns", timezone))
         with pytest.raises(pa.ArrowInvalid, match="already have a timezone:"):
-            pc.assume_timezone(ta_zoned, options=options)
+            pc.assume_timezone(ta_zoned, options=options)  # type: ignore[call-arg]
 
     invalid_options = pc.AssumeTimezoneOptions("Europe/Brusselsss")
     with pytest.raises(ValueError,
                        match="not found in timezone database|"
                              "unable to locate time_zone"):
-        pc.assume_timezone(ta, options=invalid_options)
+        pc.assume_timezone(ta, options=invalid_options)  # type: ignore[call-arg]
 
     timezone = "Europe/Brussels"
 
@@ -2830,20 +2835,20 @@ def test_assume_timezone():
     with pytest.raises(ValueError,
                        match="Timestamp doesn't exist in "
                        f"timezone '{timezone}'"):
-        pc.assume_timezone(nonexistent_array,
+        pc.assume_timezone(nonexistent_array,  # type: ignore[call-arg]
                            options=options_nonexistent_raise)
 
     expected = pa.array(nonexistent.tz_localize(
         timezone, nonexistent="shift_forward"))
-    result = pc.assume_timezone(
+    result = pc.assume_timezone(  # type: ignore[call-arg]
         nonexistent_array, options=options_nonexistent_latest)
-    expected.equals(result)
+    expected.equals(result)  # type: ignore[arg-type]
 
     expected = pa.array(nonexistent.tz_localize(
         timezone, nonexistent="shift_backward"))
-    result = pc.assume_timezone(
+    result = pc.assume_timezone(  # type: ignore[call-arg]
         nonexistent_array, options=options_nonexistent_earliest)
-    expected.equals(result)
+    expected.equals(result)  # type: ignore[arg-type]
 
     options_ambiguous_raise = pc.AssumeTimezoneOptions(timezone)
     options_ambiguous_latest = pc.AssumeTimezoneOptions(
@@ -2854,17 +2859,17 @@ def test_assume_timezone():
     with pytest.raises(ValueError,
                        match="Timestamp is ambiguous in "
                              f"timezone '{timezone}'"):
-        pc.assume_timezone(ambiguous_array, options=options_ambiguous_raise)
+        pc.assume_timezone(ambiguous_array, options=options_ambiguous_raise)  # type: ignore[call-arg]  # noqa: E501
 
-    expected = ambiguous.tz_localize(timezone, ambiguous=[True, True, True])
-    result = pc.assume_timezone(
+    expected = ambiguous.tz_localize(timezone, ambiguous=[True, True, True])  # type: ignore[arg-type]  # noqa: E501
+    result = pc.assume_timezone(  # type: ignore[call-arg]
         ambiguous_array, options=options_ambiguous_earliest)
-    result.equals(pa.array(expected))
+    result.equals(pa.array(expected))  # type: ignore[arg-type]
 
-    expected = ambiguous.tz_localize(timezone, ambiguous=[False, False, False])
-    result = pc.assume_timezone(
+    expected = ambiguous.tz_localize(timezone, ambiguous=[False, False, False])  # type: ignore[arg-type]  # noqa: E501
+    result = pc.assume_timezone(  # type: ignore[call-arg]
         ambiguous_array, options=options_ambiguous_latest)
-    result.equals(pa.array(expected))
+    result.equals(pa.array(expected))  # type: ignore[arg-type]
 
 
 def _check_temporal_rounding(ts, values, unit):
@@ -2887,19 +2892,20 @@ def _check_temporal_rounding(ts, values, unit):
     }
     ta = pa.array(ts)
 
+    assert isinstance(ta.type, pa.TimestampType)
     for value in values:
         frequency = str(value) + unit_shorthand[unit]
         options = pc.RoundTemporalOptions(value, unit)
 
-        result = pc.ceil_temporal(ta, options=options).to_pandas()
+        result = pc.ceil_temporal(ta, options=options).to_pandas()  # type: ignore[union-attr]  # noqa: E501
         expected = ts.dt.ceil(frequency)
         np.testing.assert_array_equal(result, expected)
 
-        result = pc.floor_temporal(ta, options=options).to_pandas()
+        result = pc.floor_temporal(ta, options=options).to_pandas()  # type: ignore[union-attr]  # noqa: E501
         expected = ts.dt.floor(frequency)
         np.testing.assert_array_equal(result, expected)
 
-        result = pc.round_temporal(ta, options=options).to_pandas()
+        result = pc.round_temporal(ta, options=options).to_pandas()  # type: ignore[union-attr]  # noqa: E501
         expected = ts.dt.round(frequency)
         np.testing.assert_array_equal(result, expected)
 
@@ -2912,29 +2918,29 @@ def _check_temporal_rounding(ts, values, unit):
             origin = ts.dt.floor(greater_unit[unit])
 
             if ta.type.tz is None:
-                result = pc.ceil_temporal(ta, options=options).to_pandas()
+                result = pc.ceil_temporal(ta, options=options).to_pandas()  # type: ignore[union-attr]  # noqa: E501
                 expected = (ts - origin).dt.ceil(frequency) + origin
                 np.testing.assert_array_equal(result, expected)
 
-            result = pc.floor_temporal(ta, options=options).to_pandas()
+            result = pc.floor_temporal(ta, options=options).to_pandas()  # type: ignore[union-attr]  # noqa: E501
             expected = (ts - origin).dt.floor(frequency) + origin
             np.testing.assert_array_equal(result, expected)
 
-            result = pc.round_temporal(ta, options=options).to_pandas()
+            result = pc.round_temporal(ta, options=options).to_pandas()  # type: ignore[union-attr]  # noqa: E501
             expected = (ts - origin).dt.round(frequency) + origin
             np.testing.assert_array_equal(result, expected)
 
         # Check RoundTemporalOptions partial defaults
         if unit == "day":
-            result = pc.ceil_temporal(ta, multiple=value).to_pandas()
+            result = pc.ceil_temporal(ta, multiple=value).to_pandas()  # type: ignore[union-attr]  # noqa: E501
             expected = ts.dt.ceil(frequency)
             np.testing.assert_array_equal(result, expected)
 
-            result = pc.floor_temporal(ta, multiple=value).to_pandas()
+            result = pc.floor_temporal(ta, multiple=value).to_pandas()  # type: ignore[union-attr]  # noqa: E501
             expected = ts.dt.floor(frequency)
             np.testing.assert_array_equal(result, expected)
 
-            result = pc.round_temporal(ta, multiple=value).to_pandas()
+            result = pc.round_temporal(ta, multiple=value).to_pandas()  # type: ignore[union-attr]  # noqa: E501
             expected = ts.dt.round(frequency)
             np.testing.assert_array_equal(result, expected)
 
@@ -2950,7 +2956,7 @@ def _check_temporal_rounding(ts, values, unit):
 
         expected = np.where(
             expected == ts,
-            expected + pd.Timedelta(value, unit_shorthand[unit]),
+            expected + pd.Timedelta(value, unit_shorthand[unit]),  # type: ignore[arg-type]  # noqa: E501
             expected)
         np.testing.assert_array_equal(result, expected)
 
@@ -2958,15 +2964,15 @@ def _check_temporal_rounding(ts, values, unit):
     if unit == "day":
         frequency = "1D"
 
-        result = pc.ceil_temporal(ta).to_pandas()
+        result = pc.ceil_temporal(ta).to_pandas()  # type: ignore[union-attr]
         expected = ts.dt.ceil(frequency)
         np.testing.assert_array_equal(result, expected)
 
-        result = pc.floor_temporal(ta).to_pandas()
+        result = pc.floor_temporal(ta).to_pandas()  # type: ignore[union-attr]
         expected = ts.dt.floor(frequency)
         np.testing.assert_array_equal(result, expected)
 
-        result = pc.round_temporal(ta).to_pandas()
+        result = pc.round_temporal(ta).to_pandas()  # type: ignore[union-attr]
         expected = ts.dt.round(frequency)
         np.testing.assert_array_equal(result, expected)
 
@@ -3052,7 +3058,7 @@ def test_round_temporal_duration(unit, base_frequency, round_frequency):
         (pc.floor_temporal, values.dt.floor),
         (pc.round_temporal, values.dt.round),
     ):
-        result = arrow_round(
+        result = arrow_round(  # type: ignore[union-attr]
             arrow_values, options=options
         ).to_pandas()
         expected = pandas_round(round_frequency)
@@ -3069,7 +3075,7 @@ def test_count():
 
     with pytest.raises(ValueError,
                        match='"something else" is not a valid count mode'):
-        pc.count(arr, 'something else')
+        pc.count(arr, 'something else')  # type: ignore[arg-type]
 
 
 def test_count_run_end_encoded_nulls():
@@ -3170,7 +3176,7 @@ def test_partition_nth():
     with pytest.raises(
             ValueError,
             match="'partition_nth_indices' cannot be called without options"):
-        pc.partition_nth_indices(data)
+        pc.partition_nth_indices(data)  # type: ignore[call-arg]
 
 
 def test_partition_nth_null_placement():
@@ -3198,8 +3204,8 @@ def test_select_k_array():
             assert actual == expected
 
     arr = pa.array([1, 2, None, 0])
-    for k in [0, 2, 4]:
-        for order in ["descending", "ascending"]:
+    for k in (0, 2, 4):
+        for order in ("descending", "ascending"):
             result = pc.select_k_unstable(
                 arr, k=k, sort_keys=[("dummy", order, "at_end")])
             validate_select_k(result, arr, order, "at_end")
@@ -3210,13 +3216,13 @@ def test_select_k_array():
         result = pc.bottom_k_unstable(arr, k=k)
         validate_select_k(result, arr, "ascending")
 
-    result = pc.select_k_unstable(
+    result = pc.select_k_unstable(  # type: ignore[call-arg]
         arr, options=pc.SelectKOptions(
             k=2, sort_keys=[("dummy", "descending", "at_end")])
     )
     validate_select_k(result, arr, "descending")
 
-    result = pc.select_k_unstable(
+    result = pc.select_k_unstable(  # type: ignore[call-arg]
         arr, options=pc.SelectKOptions(
             k=2, sort_keys=[("dummy", "ascending", "at_end")])
     )
@@ -3265,7 +3271,7 @@ def test_select_k_table():
     with pytest.raises(
             ValueError,
             match="'select_k_unstable' cannot be called without options"):
-        pc.select_k_unstable(table)
+        pc.select_k_unstable(table)  # type: ignore[call-arg]
 
     with pytest.raises(ValueError,
                        match="select_k_unstable requires a nonnegative `k`"):
@@ -3277,7 +3283,7 @@ def test_select_k_table():
         pc.select_k_unstable(table, k=2, sort_keys=[])
 
     with pytest.raises(ValueError, match="not a valid sort order"):
-        pc.select_k_unstable(table, k=k, sort_keys=[("a", "nonscending", "at_end")])
+        pc.select_k_unstable(table, k=k, sort_keys=[("a", "nonscending", "at_end")])  # type: ignore[list-item]  # noqa: E501
 
     with pytest.raises(ValueError,
                        match="Invalid sort key column: No match for.*unknown"):
@@ -3315,32 +3321,32 @@ def test_top_k_bottom_k():
                                 "at_start"]).to_pylist() == [2, 3]
 
     # lists are supported
-    assert pc.top_k_unstable([1, 2, None, 0], k=2).to_pylist() == [1, 0]
-    assert pc.bottom_k_unstable([1, 2, None, 0], k=2).to_pylist() == [3, 0]
+    assert pc.top_k_unstable([1, 2, None, 0], k=2).to_pylist() == [1, 0]  # type: ignore[arg-type]  # noqa: E501
+    assert pc.bottom_k_unstable([1, 2, None, 0], k=2).to_pylist() == [3, 0]  # type: ignore[arg-type]  # noqa: E501
 
     for func in [pc.top_k_unstable, pc.bottom_k_unstable]:
         sort_keys = ["a"]
         with pytest.raises(ValueError, match="only supported for table-like"):
             func(arr, k=2, sort_keys=sort_keys)
         with pytest.raises(ValueError, match="only supported for table-like"):
-            func([1, 2, None, 0], 2, sort_keys=["a"])
+            func([1, 2, None, 0], 2, sort_keys=["a"])  # type: ignore[arg-type]
         with pytest.raises(ValueError, match="only supported for table-like"):
             func(arr, k=2, sort_keys="a")
         with pytest.raises(ValueError, match="must have one element"):
             func(arr, k=2, null_placements=["at_start", "at_end"])
         with pytest.raises(TypeError, match="must be list-like"):
-            func(arr, k=2, null_placements="at_start")
+            func(arr, k=2, null_placements="at_start")  # type: ignore[arg-type]
         assert sort_keys == ["a"]  # list is not mutated
         with pytest.raises(TypeError, match="must be list-like"):
             func(table, k=2, sort_keys="a")
         with pytest.raises(TypeError, match="must be list-like"):
-            func(table, k=2, sort_keys=b"a")
+            func(table, k=2, sort_keys=b"a")  # type: ignore[arg-type]
         with pytest.raises(TypeError, match="must be list-like"):
-            func(table, k=2, sort_keys=["a"], null_placements="at_end")
+            func(table, k=2, sort_keys=["a"], null_placements="at_end")  # type: ignore[arg-type]  # noqa: E501
         with pytest.raises(ValueError, match="same length"):
             func(table, k=2, sort_keys=["a", "b"], null_placements=["at_end"])
         with pytest.raises(TypeError, match="'int' object is not iterable"):
-            func(arr, k=2, null_placements=1)
+            func(arr, k=2, null_placements=1)  # type: ignore[arg-type]
 
 
 def test_array_sort_indices():
@@ -3359,7 +3365,7 @@ def test_array_sort_indices():
     assert result.to_pylist() == [2, 1, 0, 3]
 
     with pytest.raises(ValueError, match="not a valid sort order"):
-        pc.array_sort_indices(arr, order="nonscending")
+        pc.array_sort_indices(arr, order="nonscending")  # type: ignore[arg-type]
 
 
 def test_search_sorted():
@@ -3369,15 +3375,15 @@ def test_search_sorted():
     expected_left = pa.array([0, 0, 2, 3, 3, 4, 5], type=pa.uint64())
     expected_right = pa.array([0, 2, 3, 3, 4, 5, 5], type=pa.uint64())
 
-    assert pc.search_sorted(values, needles).equals(expected_left)
-    assert pc.search_sorted(values, needles, side="left").equals(expected_left)
-    assert pc.search_sorted(values, needles, "right").equals(expected_right)
+    assert pc.search_sorted(values, needles).equals(expected_left)  # type: ignore[arg-type]  # noqa: E501
+    assert pc.search_sorted(values, needles, side="left").equals(expected_left)  # type: ignore[arg-type]  # noqa: E501
+    assert pc.search_sorted(values, needles, "right").equals(expected_right)  # type: ignore[arg-type]  # noqa: E501
     assert pc.search_sorted(
         values, needles, options=pc.SearchSortedOptions(side="right")
-    ).equals(expected_right)
+    ).equals(expected_right)  # type: ignore[arg-type]
 
-    assert pc.search_sorted(values, pa.scalar(5, type=pa.int64())).as_py() == 3
-    assert pc.search_sorted(
+    assert pc.search_sorted(values, pa.scalar(5, type=pa.int64())).as_py() == 3  # type: ignore[union-attr]  # noqa: E501
+    assert pc.search_sorted(  # type: ignore[union-attr]
         values, pa.scalar(5, type=pa.int64()), side="right"
     ).as_py() == 4
 
@@ -3388,14 +3394,14 @@ def test_search_sorted_null_values():
     values = pa.array([None, 200, 300, 300], type=pa.int64())
     expected_left = pa.array([1, 1, 2, 4], type=pa.uint64())
     expected_right = pa.array([1, 2, 2, 4], type=pa.uint64())
-    assert pc.search_sorted(values, needles, side="left").equals(expected_left)
-    assert pc.search_sorted(values, needles, side="right").equals(expected_right)
+    assert pc.search_sorted(values, needles, side="left").equals(expected_left)  # type: ignore[arg-type]  # noqa: E501
+    assert pc.search_sorted(values, needles, side="right").equals(expected_right)  # type: ignore[arg-type]  # noqa: E501
 
     values = pa.array([200, 300, 300, None, None], type=pa.int64())
     expected_left = pa.array([0, 0, 1, 3], type=pa.uint64())
     expected_right = pa.array([0, 1, 1, 3], type=pa.uint64())
-    assert pc.search_sorted(values, needles, side="left").equals(expected_left)
-    assert pc.search_sorted(values, needles, side="right").equals(expected_right)
+    assert pc.search_sorted(values, needles, side="left").equals(expected_left)  # type: ignore[arg-type]  # noqa: E501
+    assert pc.search_sorted(values, needles, side="right").equals(expected_right)  # type: ignore[arg-type]  # noqa: E501
 
 
 def test_search_sorted_null_needles_emit_null():
@@ -3405,11 +3411,11 @@ def test_search_sorted_null_needles_emit_null():
     expected_left = pa.array([None, 1, 1, None, 4], type=pa.uint64())
     expected_right = pa.array([None, 1, 2, None, 4], type=pa.uint64())
 
-    assert pc.search_sorted(values, needles, side="left").equals(expected_left)
-    assert pc.search_sorted(values, needles, side="right").equals(expected_right)
+    assert pc.search_sorted(values, needles, side="left").equals(expected_left)  # type: ignore[arg-type]  # noqa: E501
+    assert pc.search_sorted(values, needles, side="right").equals(expected_right)  # type: ignore[arg-type]  # noqa: E501
 
     scalar_result = pc.search_sorted(values, pa.scalar(None, type=pa.int64()))
-    assert scalar_result.as_py() is None
+    assert scalar_result.as_py() is None  # type: ignore[union-attr]
 
 
 def test_search_sorted_run_end_encoded():
@@ -3419,7 +3425,7 @@ def test_search_sorted_run_end_encoded():
     needles = pa.array([0, 1, 3, 4, 5, 8, 9], type=pa.int64())
 
     expected_left = pa.array([0, 0, 2, 3, 3, 4, 5], type=pa.uint64())
-    assert pc.search_sorted(values, needles).equals(expected_left)
+    assert pc.search_sorted(values, needles).equals(expected_left)  # type: ignore[arg-type]  # noqa: E501
 
     ree_needles = pa.RunEndEncodedArray.from_arrays(
         pa.array([2, 4, 6], type=pa.int16()),
@@ -3427,7 +3433,7 @@ def test_search_sorted_run_end_encoded():
     )
     expected_right = pa.array([2, 2, 3, 3, 5, 5], type=pa.uint64())
     assert pc.search_sorted(values, ree_needles, side="right").equals(
-        expected_right
+        expected_right  # type: ignore[arg-type]
     )
 
 
@@ -3442,14 +3448,14 @@ def test_search_sorted_run_end_encoded_nulls():
     )
 
     expected = pa.array([None, None, 2, 3, 3, None], type=pa.uint64())
-    assert pc.search_sorted(values, needles, side="left").equals(expected)
+    assert pc.search_sorted(values, needles, side="left").equals(expected)  # type: ignore[arg-type]  # noqa: E501
 
 
 def test_search_sorted_errors():
     values = pa.array([1, 1, 3, 5, 8])
 
     with pytest.raises(ValueError, match='"middle" is not a valid search sorted side'):
-        pc.search_sorted(values, pa.array([1]), side="middle")
+        pc.search_sorted(values, pa.array([1]), side="middle")  # type: ignore[arg-type]
 
 
 def test_sort_indices_array():
@@ -3506,44 +3512,44 @@ def test_sort_indices_table():
         pc.sort_indices(table, sort_keys=[("unknown", "ascending", "at_end")])
 
     with pytest.raises(ValueError, match="not a valid sort order"):
-        pc.sort_indices(table, sort_keys=[("a", "nonscending", "at_end")])
+        pc.sort_indices(table, sort_keys=[("a", "nonscending", "at_end")])  # type: ignore[list-item]  # noqa: E501
 
 
 def test_is_in():
     arr = pa.array([1, 2, None, 1, 2, 3])
 
     result = pc.is_in(arr, value_set=pa.array([1, 3, None]))
-    assert result.to_pylist() == [True, False, True, True, False, True]
+    assert result.to_pylist() == [True, False, True, True, False, True]  # type: ignore[union-attr]  # noqa: E501
 
     result = pc.is_in(arr, value_set=pa.array([1, 3, None]), skip_nulls=True)
-    assert result.to_pylist() == [True, False, False, True, False, True]
+    assert result.to_pylist() == [True, False, False, True, False, True]  # type: ignore[union-attr]  # noqa: E501
 
     result = pc.is_in(arr, value_set=pa.array([1, 3]))
-    assert result.to_pylist() == [True, False, False, True, False, True]
+    assert result.to_pylist() == [True, False, False, True, False, True]  # type: ignore[union-attr]  # noqa: E501
 
     result = pc.is_in(arr, value_set=pa.array([1, 3]), skip_nulls=True)
-    assert result.to_pylist() == [True, False, False, True, False, True]
+    assert result.to_pylist() == [True, False, False, True, False, True]  # type: ignore[union-attr]  # noqa: E501
 
 
 def test_index_in():
     arr = pa.array([1, 2, None, 1, 2, 3])
 
     result = pc.index_in(arr, value_set=pa.array([1, 3, None]))
-    assert result.to_pylist() == [0, None, 2, 0, None, 1]
+    assert result.to_pylist() == [0, None, 2, 0, None, 1]  # type: ignore[union-attr]
 
     result = pc.index_in(arr, value_set=pa.array([1, 3, None]),
                          skip_nulls=True)
-    assert result.to_pylist() == [0, None, None, 0, None, 1]
+    assert result.to_pylist() == [0, None, None, 0, None, 1]  # type: ignore[union-attr]
 
     result = pc.index_in(arr, value_set=pa.array([1, 3]))
-    assert result.to_pylist() == [0, None, None, 0, None, 1]
+    assert result.to_pylist() == [0, None, None, 0, None, 1]  # type: ignore[union-attr]
 
     result = pc.index_in(arr, value_set=pa.array([1, 3]), skip_nulls=True)
-    assert result.to_pylist() == [0, None, None, 0, None, 1]
+    assert result.to_pylist() == [0, None, None, 0, None, 1]  # type: ignore[union-attr]
 
     # Positional value_set
     result = pc.index_in(arr, pa.array([1, 3]), skip_nulls=True)
-    assert result.to_pylist() == [0, None, None, 0, None, 1]
+    assert result.to_pylist() == [0, None, None, 0, None, 1]  # type: ignore[union-attr]
 
 
 def test_quantile():
@@ -3586,7 +3592,7 @@ def test_quantile():
     with pytest.raises(ValueError, match="Quantile must be between 0 and 1"):
         pc.quantile(arr, q=1.1)
     with pytest.raises(ValueError, match="not a valid quantile interpolation"):
-        pc.quantile(arr, interpolation='zzz')
+        pc.quantile(arr, interpolation='zzz')  # type: ignore[arg-type]
 
 
 def test_tdigest():
@@ -3670,11 +3676,11 @@ def test_cumulative_sum(start, skip_nulls):
             if skip_nulls else pa.chunked_array([[0, None, None, None]])
         ]
         for i, arr in enumerate(arrays):
-            result = pc.cumulative_sum(arr, start=strt, skip_nulls=skip_nulls)
+            result = pc.cumulative_sum(arr, start=strt, skip_nulls=skip_nulls)  # type: ignore[arg-type]  # noqa: E501
             # Add `start` offset to expected array before comparing
-            expected = pc.add(expected_arrays[i], strt if strt is not None
+            expected = pc.add(expected_arrays[i], strt if strt is not None  # type: ignore[arg-type]  # noqa: E501
                               else 0)
-            assert result.equals(expected)
+            assert result.equals(expected)  # type: ignore[arg-type]
 
     starts = [None, start, pa.scalar(start, type=pa.float32()),
               pa.scalar(start, type=pa.float64())]
@@ -3696,11 +3702,11 @@ def test_cumulative_sum(start, skip_nulls):
             expected = pc.add(expected_arrays[i], strt if strt is not None
                               else 0)
             np.testing.assert_array_almost_equal(result.to_numpy(
-                zero_copy_only=False), expected.to_numpy(zero_copy_only=False))
+                zero_copy_only=False), expected.to_numpy(zero_copy_only=False))  # type: ignore[union-attr]  # noqa: E501
 
     for strt in ['a', pa.scalar('arrow'), 1.1]:
         with pytest.raises(pa.ArrowInvalid):
-            pc.cumulative_sum([1, 2, 3], start=strt)
+            pc.cumulative_sum([1, 2, 3], start=strt)  # type: ignore[arg-type]
 
 
 @pytest.mark.numpy
@@ -3725,11 +3731,11 @@ def test_cumulative_prod(start, skip_nulls):
             if skip_nulls else pa.chunked_array([[1, None, None, None]])
         ]
         for i, arr in enumerate(arrays):
-            result = pc.cumulative_prod(arr, start=strt, skip_nulls=skip_nulls)
+            result = pc.cumulative_prod(arr, start=strt, skip_nulls=skip_nulls)  # type: ignore[arg-type]  # noqa: E501
             # Multiply `start` offset to expected array before comparing
-            expected = pc.multiply(expected_arrays[i], strt if strt is not None
+            expected = pc.multiply(expected_arrays[i], strt if strt is not None  # type: ignore[arg-type]  # noqa: E501
                                    else 1)
-            assert result.equals(expected)
+            assert result.equals(expected)  # type: ignore[arg-type]
 
     starts = [None, start, pa.scalar(start, type=pa.float32()),
               pa.scalar(start, type=pa.float64())]
@@ -3751,11 +3757,11 @@ def test_cumulative_prod(start, skip_nulls):
             expected = pc.multiply(expected_arrays[i], strt if strt is not None
                                    else 1)
             np.testing.assert_array_almost_equal(result.to_numpy(
-                zero_copy_only=False), expected.to_numpy(zero_copy_only=False))
+                zero_copy_only=False), expected.to_numpy(zero_copy_only=False))  # type: ignore[union-attr]  # noqa: E501
 
     for strt in ['a', pa.scalar('arrow'), 1.1]:
         with pytest.raises(pa.ArrowInvalid):
-            pc.cumulative_prod([1, 2, 3], start=strt)
+            pc.cumulative_prod([1, 2, 3], start=strt)  # type: ignore[arg-type]
 
 
 @pytest.mark.numpy
@@ -3781,12 +3787,12 @@ def test_cumulative_max(start, skip_nulls):
             pa.chunked_array([[2, 2, None, None, None, None]])
         ]
         for i, arr in enumerate(arrays):
-            result = pc.cumulative_max(arr, start=strt, skip_nulls=skip_nulls)
+            result = pc.cumulative_max(arr, start=strt, skip_nulls=skip_nulls)  # type: ignore[arg-type]  # noqa: E501
             # Max `start` offset with expected array before comparing
             expected = pc.max_element_wise(
-                expected_arrays[i], strt if strt is not None else int(-1e9),
+                expected_arrays[i], strt if strt is not None else int(-1e9),  # type: ignore[arg-type]  # noqa: E501
                 skip_nulls=False)
-            assert result.equals(expected)
+            assert result.equals(expected)  # type: ignore[arg-type]
 
     starts = [None, start, pa.scalar(start, type=pa.float32()),
               pa.scalar(start, type=pa.float64())]
@@ -3809,11 +3815,11 @@ def test_cumulative_max(start, skip_nulls):
                 expected_arrays[i], strt if strt is not None else -1e9,
                 skip_nulls=False)
             np.testing.assert_array_almost_equal(result.to_numpy(
-                zero_copy_only=False), expected.to_numpy(zero_copy_only=False))
+                zero_copy_only=False), expected.to_numpy(zero_copy_only=False))  # type: ignore[union-attr]  # noqa: E501
 
     for strt in ['a', pa.scalar('arrow'), 1.1]:
         with pytest.raises(pa.ArrowInvalid):
-            pc.cumulative_max([1, 2, 3], start=strt)
+            pc.cumulative_max([1, 2, 3], start=strt)  # type: ignore[arg-type]
 
 
 @pytest.mark.numpy
@@ -3861,12 +3867,12 @@ def test_cumulative_min(start, skip_nulls):
             pa.chunked_array([[5, 5, None, None, None, None]])
         ]
         for i, arr in enumerate(arrays):
-            result = pc.cumulative_min(arr, start=strt, skip_nulls=skip_nulls)
+            result = pc.cumulative_min(arr, start=strt, skip_nulls=skip_nulls)  # type: ignore[arg-type]  # noqa: E501
             # Min `start` offset with expected array before comparing
             expected = pc.min_element_wise(
-                expected_arrays[i], strt if strt is not None else int(1e9),
+                expected_arrays[i], strt if strt is not None else int(1e9),  # type: ignore[arg-type]  # noqa: E501
                 skip_nulls=False)
-            assert result.equals(expected)
+            assert result.equals(expected)  # type: ignore[arg-type]
 
     starts = [None, start, pa.scalar(start, type=pa.float32()),
               pa.scalar(start, type=pa.float64())]
@@ -3889,17 +3895,17 @@ def test_cumulative_min(start, skip_nulls):
                 expected_arrays[i], strt if strt is not None else 1e9,
                 skip_nulls=False)
             np.testing.assert_array_almost_equal(result.to_numpy(
-                zero_copy_only=False), expected.to_numpy(zero_copy_only=False))
+                zero_copy_only=False), expected.to_numpy(zero_copy_only=False))  # type: ignore[union-attr]  # noqa: E501
 
     for strt in ['a', pa.scalar('arrow'), 1.1]:
         with pytest.raises(pa.ArrowInvalid):
-            pc.cumulative_max([1, 2, 3], start=strt)
+            pc.cumulative_max([1, 2, 3], start=strt)  # type: ignore[arg-type]
 
 
 def test_make_struct():
-    assert pc.make_struct(1, 'a').as_py() == {'0': 1, '1': 'a'}
+    assert pc.make_struct(1, 'a').as_py() == {'0': 1, '1': 'a'}  # type: ignore[union-attr]  # noqa: E501
 
-    assert pc.make_struct(1, 'a', field_names=['i', 's']).as_py() == {
+    assert pc.make_struct(1, 'a', field_names=['i', 's']).as_py() == {  # type: ignore[union-attr]  # noqa: E501
         'i': 1, 's': 'a'}
 
     assert pc.make_struct([1, 2, 3],
@@ -3967,7 +3973,7 @@ def test_struct_fields_options():
         pc.struct_field(arr, '.a.foo')
 
     with pytest.raises(pa.ArrowInvalid, match="cannot be called without options"):
-        pc.struct_field(arr)
+        pc.struct_field(arr)  # type: ignore[call-arg]
 
 
 def test_case_when():
@@ -3987,12 +3993,12 @@ def test_list_element():
     index = 1
     result = pa.compute.list_element(lists, index)
     expected = pa.array([None, {'a': 0.52, 'b': 3}], element_type)
-    assert result.equals(expected)
+    assert result.equals(expected)  # type: ignore[arg-type]
 
     index = 4
     result = pa.compute.list_element(lists, index)
     expected = pa.array([{'a': 5.6, 'b': 6}, {'a': .6, 'b': 8}], element_type)
-    assert result.equals(expected)
+    assert result.equals(expected)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("list_type", [
@@ -4001,29 +4007,29 @@ def test_list_element():
 ])
 def test_list_contains(list_type):
     lists = pa.array([[1, 2, None], [3], [], None], list_type)
-    assert pc.list_contains(lists, 2).to_pylist() == [True, False, False, None]
-    assert pc.list_contains(lists, 2.0).to_pylist() == [True, False, False, None]
-    assert pc.list_contains(lists, 4).to_pylist() == [False, False, False, None]
+    assert pc.list_contains(lists, 2).to_pylist() == [True, False, False, None]  # type: ignore[union-attr]  # noqa: E501
+    assert pc.list_contains(lists, 2.0).to_pylist() == [True, False, False, None]  # type: ignore[union-attr]  # noqa: E501
+    assert pc.list_contains(lists, 4).to_pylist() == [False, False, False, None]  # type: ignore[union-attr]  # noqa: E501
     # A null value matches null list values
-    assert pc.list_contains(lists, None).to_pylist() == [True, False, False, None]
+    assert pc.list_contains(lists, None).to_pylist() == [True, False, False, None]  # type: ignore[arg-type, union-attr]  # noqa: E501
 
 
 def test_list_contains_nan():
     lists = pa.array([[1.5, None], [float("nan")], []])
     result = pc.list_contains(lists, float("nan"))
-    assert result.to_pylist() == [False, True, False]
+    assert result.to_pylist() == [False, True, False]  # type: ignore[union-attr]
 
 
 def test_list_contains_fixed_size_list():
     lists = pa.array([["a", "b"], ["c", None], None], pa.list_(pa.string(), 2))
-    assert pc.list_contains(lists, "c").to_pylist() == [False, True, None]
+    assert pc.list_contains(lists, "c").to_pylist() == [False, True, None]  # type: ignore[union-attr]  # noqa: E501
 
 
 def test_list_contains_array():
     lists = pa.array([[1, 2], [3, None], [4], None])
     values = pa.array([2, None, 5, 1])
     result = pc.list_contains(lists, values)
-    assert result.to_pylist() == [True, True, False, None]
+    assert result.to_pylist() == [True, True, False, None]  # type: ignore[union-attr]
 
 
 @pytest.mark.parametrize("value_type, values, query_type, queries", [
@@ -4082,16 +4088,16 @@ def test_list_contains_matches_decoded(value_type, values, query_type, queries):
         decoded = form.to_pylist()
         for query in queries + [None]:
             result = pc.list_contains(form, pa.scalar(query, query_type))
-            assert result.to_pylist() == [search(x, query) for x in decoded]
+            assert result.to_pylist() == [search(x, query) for x in decoded]  # type: ignore[union-attr]  # noqa: E501
         expected = [search(x, q) for x, q in zip(decoded, query_array.to_pylist())]
         q = query_array.slice(0, len(form))
-        assert pc.list_contains(form, q).to_pylist() == expected
-        assert pc.list_contains(form, pa.chunked_array(
+        assert pc.list_contains(form, q).to_pylist() == expected  # type: ignore[union-attr]  # noqa: E501
+        assert pc.list_contains(form, pa.chunked_array(  # type: ignore[union-attr]
             [q.slice(0, 3), q.slice(3)])).to_pylist() == expected
-        assert pc.list_contains(form, q.dictionary_encode()).to_pylist() == expected
+        assert pc.list_contains(form, q.dictionary_encode()).to_pylist() == expected  # type: ignore[union-attr]  # noqa: E501
     for x in lists[:10]:
         result = pc.list_contains(x, query_array)
-        assert result.to_pylist() == [search(x.as_py(), q)
+        assert result.to_pylist() == [search(x.as_py(), q)  # type: ignore[union-attr]
                                       for q in query_array.to_pylist()]
 
 
@@ -4141,12 +4147,12 @@ def test_utf8_normalize():
         assert pc.utf8_normalize(decomposed, form=form) == composed
         assert pc.utf8_normalize(composed, form=form) == composed
     for form in ("NFD", "NFKD"):
-        assert pc.utf8_normalize(composed, form=form) == decomposed
-        assert pc.utf8_normalize(decomposed, form=form) == decomposed
+        assert pc.utf8_normalize(composed, form=form) == decomposed  # type: ignore[arg-type]  # noqa: E501
+        assert pc.utf8_normalize(decomposed, form=form) == decomposed  # type: ignore[arg-type]  # noqa: E501
     with pytest.raises(
             ValueError,
             match='"NFZ" is not a valid Unicode normalization form'):
-        pc.utf8_normalize(arr, form="NFZ")
+        pc.utf8_normalize(arr, form="NFZ")  # type: ignore[arg-type]
 
 
 def test_random():
@@ -4173,7 +4179,7 @@ def test_random():
     with pytest.raises(TypeError,
                        match=r"initializer should be 'system', an integer, "
                              r"or a hashable object; got \[\]"):
-        pc.random(100, initializer=[])
+        pc.random(100, initializer=[])  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -4221,7 +4227,7 @@ def test_rank_options():
     with pytest.raises(ValueError,
                        match=r'"NonExisting" is not a valid tiebreaker'):
         pc.RankOptions(sort_keys=[("", "descending", "at_end")],
-                       tiebreaker="NonExisting")
+                       tiebreaker="NonExisting")  # type: ignore[arg-type]
 
 
 def test_rank_quantile_options():
@@ -4251,7 +4257,7 @@ def test_rank_quantile_options():
     assert result.equals(expected_descending)
 
     with pytest.raises(ValueError, match="not a valid sort order"):
-        pc.rank_quantile(arr, sort_keys="XXX")
+        pc.rank_quantile(arr, sort_keys="XXX")  # type: ignore[arg-type]
 
 
 def test_rank_normal_options():
@@ -4285,10 +4291,10 @@ def test_hypot():
     y = np.array([4.0, 0.0, 12.0, -2.0, 0.0])
     result = pc.hypot(pa.array(x), pa.array(y))
     np.testing.assert_array_almost_equal(
-        result.to_numpy(zero_copy_only=False), np.hypot(x, y))
+        result.to_numpy(zero_copy_only=False), np.hypot(x, y))  # type: ignore[union-attr]  # noqa: E501
 
     # scalar inputs
-    assert pc.hypot(pa.scalar(3.0), pa.scalar(4.0)).as_py() == pytest.approx(5.0)
+    assert pc.hypot(pa.scalar(3.0), pa.scalar(4.0)).as_py() == pytest.approx(5.0)  # type: ignore[union-attr]  # noqa: E501
 
 
 def create_sample_expressions():
@@ -4351,7 +4357,7 @@ def create_sample_expressions():
     ]
 
     all_exprs = literal_exprs.copy()
-    all_exprs += exprs_with_call
+    all_exprs += exprs_with_call  # type: ignore[arg-type]
     all_exprs += exprs_with_ref
     all_exprs += special_cases
 
@@ -4461,10 +4467,10 @@ def test_expression_construction():
     nested_field2.isin(["foo", "bar"])
 
     with pytest.raises(TypeError):
-        field.isin(1)
+        field.isin(1)  # type: ignore[arg-type]
 
     with pytest.raises(TypeError, match="Argument 'other' has incorrect type"):
-        field.equals(None)
+        field.equals(None)  # type: ignore[arg-type]
 
     with pytest.raises(pa.ArrowInvalid):
         field != object()
@@ -4507,14 +4513,14 @@ def test_expression_call_function():
     # Invalid pc.scalar input gives original error message
     msg = "only other expressions allowed as arguments"
     with pytest.raises(TypeError, match=msg):
-        pc.add(field, object)
+        pc.add(field, object)  # type: ignore[arg-type]
 
 
 def test_cast_table_raises():
     table = pa.table({'a': [1, 2]})
 
     with pytest.raises(pa.lib.ArrowTypeError):
-        pc.cast(table, pa.int64())
+        pc.cast(table, pa.int64())  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("start,stop,expected", (
@@ -4544,8 +4550,8 @@ def test_list_slice_output_fixed(start, stop, step, expected, value_type,
             pc.list_slice(*args)
     else:
         result = pc.list_slice(*args)
-        pylist = result.cast(pa.list_(pa.int8(),
-                             result.type.list_size)).to_pylist()
+        pylist = result.cast(pa.list_(pa.int8(),  # type: ignore[union-attr]
+                             result.type.list_size)).to_pylist()  # type: ignore[union-attr]  # noqa: E501
         assert pylist == [e[::step] if e else e for e in expected]
 
 
@@ -4577,12 +4583,12 @@ def test_list_slice_output_variable(start, stop, step, value_type, list_type):
 
     result = pc.list_slice(arr, start, stop, step,
                            return_fixed_size_list=False)
-    assert result.type == list_type(value_type())
+    assert result.type == list_type(value_type())  # type: ignore[union-attr]
 
-    pylist = result.cast(pa.list_(pa.int8())).to_pylist()
+    pylist = result.cast(pa.list_(pa.int8())).to_pylist()  # type: ignore[union-attr]
 
     # Variable output slicing follows Python's slice semantics
-    expected = [d[start:stop:step] if d is not None else None for d in data]
+    expected = [d[start:stop:step] if d is not None else None for d in data]  # type: ignore[index]  # noqa: E501
     assert pylist == expected
 
 
@@ -4594,11 +4600,11 @@ def test_list_slice_output_variable(start, stop, step, value_type, list_type):
 def test_list_slice_field_names_retained(return_fixed_size, type):
     arr = pa.array([[1]], type())
     out = pc.list_slice(arr, 0, 1, return_fixed_size_list=return_fixed_size)
-    assert arr.type.field(0).name == out.type.field(0).name
+    assert arr.type.field(0).name == out.type.field(0).name  # type: ignore[union-attr]
 
     # Verify out type matches in type if return_fixed_size_list==None
     if return_fixed_size is None:
-        assert arr.type == out.type
+        assert arr.type == out.type  # type: ignore[union-attr]
 
 
 def test_list_slice_bad_parameters():
@@ -4626,7 +4632,7 @@ def check_run_end_encode_decode(value_type, run_end_encode_opts=None):
     encoded = pc.run_end_encode(arr, options=run_end_encode_opts)
     decoded = pc.run_end_decode(encoded)
     assert decoded.type == arr.type
-    assert decoded.equals(arr)
+    assert decoded.equals(arr)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -4691,14 +4697,16 @@ def test_pairwise_diff():
 def test_pivot_wider():
     key_names = ["width", "height"]
 
-    result = pc.pivot_wider(["height", "width", "depth"], [10, None, 11])
+    result = pc.pivot_wider(["height", "width", "depth"], [10, None, 11])  # type: ignore[call-arg]  # noqa: E501
     assert result.as_py() == {}
 
     result = pc.pivot_wider(["height", "width", "depth"], [10, None, 11],
                             key_names)
     assert result.as_py() == {"width": None, "height": 10}
     # check key order
-    assert list(result.as_py()) == ["width", "height"]
+    result_dict = result.as_py()
+    assert result_dict is not None
+    assert list(result_dict) == ["width", "height"]
 
     result = pc.pivot_wider(["height", "width", "depth"], [10, None, 11],
                             key_names=key_names)
@@ -4720,7 +4728,7 @@ def test_winsorize():
     result = pc.winsorize(arr, 0.1, 0.8)
     assert result.to_pylist() == [8, 4, 8, 8, 5, 3, 7, 2, 2, 6]
 
-    result = pc.winsorize(
+    result = pc.winsorize(  # type: ignore[call-arg]
         arr, options=pc.WinsorizeOptions(lower_limit=0.1, upper_limit=0.8))
     assert result.to_pylist() == [8, 4, 8, 8, 5, 3, 7, 2, 2, 6]
 
@@ -4748,7 +4756,7 @@ def test_interval_between():
     assert result[:0].to_pylist() == []
 
     result = pc.month_interval_between(arr2, arr1)
-    assert result.to_pylist() == [pa.Month([-4]), None, pa.Month([-1429])]
+    assert result.to_pylist() == [pa.Month([-4]), None, pa.Month([-1429])]  # type: ignore[union-attr]  # noqa: E501
 
     result = pc.day_time_interval_between(arr1, arr2)
     assert isinstance(result, pa.DayTimeIntervalArray)
@@ -4761,6 +4769,6 @@ def test_interval_between():
     assert result[:0].to_pylist() == []
 
     result = pc.day_time_interval_between(arr2, arr1)
-    assert result.to_pylist() == [pa.DayTime([-125, 0]),
+    assert result.to_pylist() == [pa.DayTime([-125, 0]),  # type: ignore[union-attr]
                                   None,
                                   pa.DayTime([-43483, 0])]

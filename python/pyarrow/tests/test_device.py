@@ -36,6 +36,7 @@ def test_device_memory_manager():
 def test_buffer_device():
     arr = pa.array([0, 1, 2])
     buf = arr.buffers()[1]
+    assert buf is not None
     assert buf.device_type == pa.DeviceAllocationType.CPU
     assert isinstance(buf.device, pa.Device)
     assert isinstance(buf.memory_manager, pa.MemoryManager)
@@ -50,20 +51,26 @@ def test_copy_to():
 
     arr = pa.array([0, 1, 2])
     batch = pa.record_batch({"col": arr})
+    arr_buf = arr.buffers()[1]
+    assert arr_buf is not None
 
-    for dest in [mm, mm.device]:
+    for dest in (mm, mm.device):
         arr_copied = arr.copy_to(dest)
         assert arr_copied.equals(arr)
-        assert arr_copied.buffers()[1].device == mm.device
-        assert arr_copied.buffers()[1].address != arr.buffers()[1].address
+        arr_copied_buf = arr_copied.buffers()[1]
+        assert arr_copied_buf is not None
+        assert arr_copied_buf.device == mm.device
+        assert arr_copied_buf.address != arr_buf.address
 
         batch_copied = batch.copy_to(dest)
         assert batch_copied.equals(batch)
-        assert batch_copied["col"].buffers()[1].device == mm.device
-        assert batch_copied["col"].buffers()[1].address != arr.buffers()[1].address
+        batch_copied_buf = batch_copied["col"].buffers()[1]
+        assert batch_copied_buf is not None
+        assert batch_copied_buf.device == mm.device
+        assert batch_copied_buf.address != arr_buf.address
 
     with pytest.raises(TypeError, match="Argument 'destination' has incorrect type"):
-        arr.copy_to(mm.device.device_type)
+        arr.copy_to(mm.device.device_type)  # type: ignore[arg-type]
 
     with pytest.raises(TypeError, match="Argument 'destination' has incorrect type"):
-        batch.copy_to(mm.device.device_type)
+        batch.copy_to(mm.device.device_type)  # type: ignore[arg-type]

@@ -52,6 +52,7 @@ def allocate_bytes(pool, nbytes):
     # to get the desired allocation amount
     buf = arr.buffers()[2]
     arr = None
+    assert buf is not None
     assert len(buf) == nbytes
     try:
         yield

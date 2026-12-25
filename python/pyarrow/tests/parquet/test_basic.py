@@ -36,7 +36,7 @@ try:
     import pyarrow.parquet as pq
     from pyarrow.tests.parquet.common import _read_table, _write_table
 except ImportError:
-    pq = None
+    pq = None  # type: ignore[assignment]
 
 
 try:
@@ -46,12 +46,12 @@ try:
     from pyarrow.tests.pandas_examples import dataframe_with_lists
     from pyarrow.tests.parquet.common import alltypes_sample
 except ImportError:
-    pd = tm = None
+    pd = tm = None  # type: ignore[assignment]
 
 try:
     import numpy as np
 except ImportError:
-    np = None
+    np = None  # type: ignore[assignment]
 
 # Marks all of the tests in this module
 # Ignore these with pytest ... -m 'not parquet'
@@ -180,10 +180,10 @@ def test_invalid_source():
     # Test that we provide an helpful error message pointing out
     # that None wasn't expected when trying to open a Parquet None file.
     with pytest.raises(TypeError, match="None"):
-        pq.read_table(None)
+        pq.read_table(None)  # type: ignore[arg-type]
 
     with pytest.raises(TypeError, match="None"):
-        pq.ParquetFile(None)
+        pq.ParquetFile(None)  # type: ignore[arg-type]
 
 
 def test_read_table_without_dataset(tempdir):
@@ -264,7 +264,7 @@ def test_write_nested_zero_length_array_chunk_failure():
     # ]
     #
     # Each column is a ChunkedArray with 2 elements
-    my_arrays = [pa.array(batch, type=pa.struct(cols)).flatten()
+    my_arrays = [pa.array(batch, type=pa.struct(cols)).flatten()  # type: ignore[attr-defined]  # noqa: E501
                  for batch in data]
     my_batches = [pa.RecordBatch.from_arrays(batch, schema=pa.schema(cols))
                   for batch in my_arrays]
@@ -841,6 +841,7 @@ def test_buffer_contents(
     for col in table.columns:
         [chunk] = col.chunks
         buf = chunk.buffers()[1]
+        assert buf is not None
         assert buf.to_pybytes() == buf.size * b"\0"
 
 
@@ -876,7 +877,7 @@ def test_empty_row_groups(tempdir):
 
 def test_reads_over_batch(tempdir):
     data = [None] * (1 << 20)
-    data.append([1])
+    data.append([1])  # type: ignore[arg-type]
     # Large list<int64> with mostly nones and one final
     # value.  This should force batched reads when
     # reading back.

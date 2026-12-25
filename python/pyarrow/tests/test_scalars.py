@@ -25,7 +25,7 @@ from collections.abc import Sequence, Mapping
 try:
     import numpy as np
 except ImportError:
-    np = None
+    np = None  # type: ignore[assignment]
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -161,7 +161,7 @@ def test_null_singleton():
 def test_nulls(pickle_module):
     null = pa.scalar(None)
     assert null is pa.NA
-    assert null.as_py() is None
+    assert null.as_py() is None  # type: ignore[func-returns-value]
     assert null != "something"
     assert (null == pa.scalar(None)) is True
     assert (null == 0) is False
@@ -171,7 +171,7 @@ def test_nulls(pickle_module):
     arr = pa.array([None, None])
     for v in arr:
         assert v is pa.NA
-        assert v.as_py() is None
+        assert v.as_py() is None  # type: ignore[func-returns-value]
 
     # test pickle roundtrip
     restored = pickle_module.loads(pickle_module.dumps(null))
@@ -369,6 +369,9 @@ def test_time_from_datetime_time():
 def test_temporal_values(value, time_type: pa.DataType):
     time_scalar = pa.scalar(value, type=time_type)
     time_scalar.validate(full=True)
+    assert isinstance(time_scalar, (
+        pa.Time32Scalar, pa.Time64Scalar, pa.Date32Scalar, pa.Date64Scalar,
+        pa.TimestampScalar, pa.DurationScalar, pa.MonthDayNanoIntervalScalar))
     assert time_scalar.value == value
 
 
@@ -431,6 +434,8 @@ def test_timestamp():
         expected = pd.Timestamp('2000-01-01 12:34:56')
 
         assert arrow_arr[0].as_py() == expected
+        assert isinstance(arrow_arr[0], pa.TimestampScalar)
+        assert arrow_arr[0].value is not None
         assert arrow_arr[0].value * 1000**i == expected.value
 
         tz = 'America/New_York'
@@ -443,6 +448,8 @@ def test_timestamp():
                     .tz_convert(tz))
 
         assert arrow_arr[0].as_py() == expected
+        assert isinstance(arrow_arr[0], pa.TimestampScalar)
+        assert arrow_arr[0].value is not None
         assert arrow_arr[0].value * 1000**i == expected.value
 
 
@@ -505,6 +512,8 @@ def test_duration():
         expected = datetime.timedelta(seconds=60*60)
         assert isinstance(arrow_arr[1].as_py(), datetime.timedelta)
         assert arrow_arr[1].as_py() == expected
+        assert isinstance(arrow_arr[1], pa.DurationScalar)
+        assert arrow_arr[1].value is not None
         assert (arrow_arr[1].value * 1000**(i+1) ==
                 expected.total_seconds() * 1e9)
 
@@ -516,6 +525,7 @@ def test_duration_nanos_pandas():
     expected = pd.Timedelta('1 hour')
     assert isinstance(arr[1].as_py(), pd.Timedelta)
     assert arr[1].as_py() == expected
+    assert isinstance(arr[1], pa.DurationScalar)
     assert arr[1].value == expected.value
 
     # Non-zero nanos work fine
@@ -529,6 +539,7 @@ def test_duration_nanos_nopandas():
     expected = datetime.timedelta(seconds=60*60)
     assert isinstance(arr[1].as_py(), datetime.timedelta)
     assert arr[1].as_py() == expected
+    assert isinstance(arr[1], pa.DurationScalar)
     assert arr[1].value == expected.total_seconds() * 1e9
 
     # Non-zero nanos yields ValueError
@@ -543,8 +554,10 @@ def test_day_time_and_month_interval():
     assert isinstance(arr[0].as_py(), pa.Month)
     assert arr[0].as_py() == single
     assert arr[0].as_py().months == 4
+    assert isinstance(arr[0], pa.MonthIntervalScalar)
     assert arr[0].value == arr[0].as_py()
     assert arr[1].as_py(maps_as_pydicts="strict") is None
+    assert isinstance(arr[1], pa.MonthIntervalScalar)
     assert arr[1].value is None
     assert repr(arr[1]) == "<pyarrow.MonthIntervalScalar: None>"
 
@@ -554,8 +567,10 @@ def test_day_time_and_month_interval():
     assert arr[0].as_py() == double
     assert arr[0].as_py().days == 125
     assert arr[0].as_py().milliseconds == 5400000
+    assert isinstance(arr[0], pa.DayTimeIntervalScalar)
     assert arr[0].value == arr[0].as_py()
     assert arr[1].as_py(maps_as_pydicts="strict") is None
+    assert isinstance(arr[1], pa.DayTimeIntervalScalar)
     assert arr[1].value is None
     assert repr(arr[1]) == "<pyarrow.DayTimeIntervalScalar: None>"
 
@@ -565,6 +580,7 @@ def test_month_day_nano_interval():
     arr = pa.array([triple])
     assert isinstance(arr[0].as_py(), pa.MonthDayNano)
     assert arr[0].as_py() == triple
+    assert isinstance(arr[0], pa.MonthDayNanoIntervalScalar)
     assert arr[0].value == triple
 
 
@@ -642,6 +658,7 @@ def test_list(ty, klass):
     v = ['foo', None]
     s = pa.scalar(v, type=ty)
     assert s.type == ty
+    assert isinstance(s, pa.ListScalar)
     assert len(s) == 2
     assert isinstance(s.values, pa.Array)
     assert s.values.to_pylist() == v
@@ -708,8 +725,8 @@ def test_list_from_pandas(factory):
 def test_fixed_size_list():
     s = pa.scalar([1, None, 3], type=pa.list_(pa.int64(), 3))
 
-    assert len(s) == 3
     assert isinstance(s, pa.FixedSizeListScalar)
+    assert len(s) == 3
     assert repr(s) == "<pyarrow.FixedSizeListScalar: [1, None, 3]>"
     assert s.as_py() == [1, None, 3]
     assert s[0].as_py() == 1
@@ -729,6 +746,7 @@ def test_struct():
 
     v = {'x': 2, 'y': 3.5}
     s = pa.scalar(v, type=ty)
+    assert isinstance(s, pa.StructScalar)
     assert list(s) == list(s.keys()) == ['x', 'y']
 
     assert list(s.values()) == [
@@ -758,6 +776,7 @@ def test_struct():
         s['nonexistent']
 
     s = pa.scalar(None, type=ty)
+    assert isinstance(s, pa.StructScalar)
     assert list(s) == list(s.keys()) == ['x', 'y']
     assert s.as_py() is None
     assert 'x' in s
@@ -781,6 +800,7 @@ def test_struct_duplicate_fields():
     ])
     s = pa.scalar([('x', 1), ('y', 2.0), ('x', 3)], type=ty)
 
+    assert isinstance(s, pa.StructScalar)
     assert list(s) == list(s.keys()) == ['x', 'y', 'x']
     assert len(s) == 3
     assert s == s
@@ -821,8 +841,8 @@ def test_map(pickle_module):
     v = [('a', 1), ('b', 2)]
     s = pa.scalar(v, type=ty)
 
-    assert len(s) == 2
     assert isinstance(s, pa.MapScalar)
+    assert len(s) == 2
     assert isinstance(s.values, pa.Array)
     assert repr(s) == "<pyarrow.MapScalar: [('a', 1), ('b', 2)]>"
     assert s.values.to_pylist() == [
@@ -835,7 +855,9 @@ def test_map(pickle_module):
         assert i == j
 
     # test iteration with missing values
-    for _ in pa.scalar(None, type=ty):
+    null_s = pa.scalar(None, type=ty)
+    assert isinstance(null_s, pa.MapScalar)
+    for _ in null_s:
         pass
 
     assert s.as_py() == v
@@ -886,6 +908,7 @@ def test_dictionary(pickle_module):
     for j, (i, v) in enumerate(zip(indices, expected)):
         s = arr[j]
 
+        assert isinstance(s, pa.DictionaryScalar)
         assert s.as_py() == v
         assert s.value.as_py() == v
         assert s.index.equals(i)
@@ -908,6 +931,7 @@ def test_run_end_encoded():
 
     # null -> .value is still a scalar, as_py returns None
     scalar = arr[10]
+    assert isinstance(scalar, pa.RunEndEncodedScalar)
     assert isinstance(scalar.value, pa.Int64Scalar)
     assert scalar.as_py() is None
 
@@ -933,12 +957,16 @@ def test_union(pickle_module):
         with pytest.raises(pa.ArrowNotImplementedError):
             pickle_module.loads(pickle_module.dumps(s))
 
+    assert isinstance(arr[0], pa.UnionScalar)
     assert arr[0].type_code == 0
     assert arr[0].as_py() == "a"
+    assert isinstance(arr[1], pa.UnionScalar)
     assert arr[1].type_code == 0
     assert arr[1].as_py() == "b"
+    assert isinstance(arr[2], pa.UnionScalar)
     assert arr[2].type_code == 1
     assert arr[2].as_py() == 3
+    assert isinstance(arr[3], pa.UnionScalar)
     assert arr[3].type_code == 1
     assert arr[3].as_py() == 4
 
@@ -959,8 +987,10 @@ def test_union(pickle_module):
         with pytest.raises(pa.ArrowNotImplementedError):
             pickle_module.loads(pickle_module.dumps(s))
 
+    assert isinstance(arr[0], pa.UnionScalar)
     assert arr[0].type_code == 0
     assert arr[0].as_py() == b'a'
+    assert isinstance(arr[5], pa.UnionScalar)
     assert arr[5].type_code == 1
     assert arr[5].as_py() == 3
 
@@ -1034,12 +1064,12 @@ def test_arithmetic_dunders():
     scl1 = pa.scalar(42)
     scl2 = pa.scalar(-17)
 
-    assert (scl1 + scl2).equals(pc.add_checked(scl1, scl2))
-    assert (scl2 / scl1).equals(pc.divide_checked(scl2, scl1))
-    assert (scl1 * scl2).equals(pc.multiply_checked(scl1, scl2))
-    assert (-scl1).equals(pc.negate_checked(scl1))
-    assert (scl1 ** 2).equals(pc.power_checked(scl1, 2))
-    assert (scl1 - scl2).equals(pc.subtract_checked(scl1, scl2))
+    assert (scl1 + scl2).equals(pc.add_checked(scl1, scl2))  # type: ignore[arg-type]
+    assert (scl2 / scl1).equals(pc.divide_checked(scl2, scl1))  # type: ignore[arg-type]
+    assert (scl1 * scl2).equals(pc.multiply_checked(scl1, scl2))  # type: ignore[arg-type]  # noqa: E501
+    assert (-scl1).equals(pc.negate_checked(scl1))  # type: ignore[arg-type]
+    assert (scl1 ** 2).equals(pc.power_checked(scl1, 2))  # type: ignore[arg-type]
+    assert (scl1 - scl2).equals(pc.subtract_checked(scl1, scl2))  # type: ignore[arg-type]  # noqa: E501
 
 
 def test_bitwise_dunders():
@@ -1047,11 +1077,11 @@ def test_bitwise_dunders():
     scl1 = pa.scalar(42)
     scl2 = pa.scalar(-17)
 
-    assert (scl1 & scl2).equals(pc.bit_wise_and(scl1, scl2))
-    assert (scl1 | scl2).equals(pc.bit_wise_or(scl1, scl2))
-    assert (scl1 ^ scl2).equals(pc.bit_wise_xor(scl1, scl2))
-    assert (scl2 << scl1).equals(pc.shift_left_checked(scl2, scl1))
-    assert (scl2 >> scl1).equals(pc.shift_right_checked(scl2, scl1))
+    assert (scl1 & scl2).equals(pc.bit_wise_and(scl1, scl2))  # type: ignore[arg-type]
+    assert (scl1 | scl2).equals(pc.bit_wise_or(scl1, scl2))  # type: ignore[arg-type]
+    assert (scl1 ^ scl2).equals(pc.bit_wise_xor(scl1, scl2))  # type: ignore[arg-type]
+    assert (scl2 << scl1).equals(pc.shift_left_checked(scl2, scl1))  # type: ignore[arg-type]  # noqa: E501
+    assert (scl2 >> scl1).equals(pc.shift_right_checked(scl2, scl1))  # type: ignore[arg-type]  # noqa: E501
 
 
 def test_dunders_unmatching_types():

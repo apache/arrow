@@ -21,7 +21,7 @@ import pytest
 try:
     import numpy as np
 except ImportError:
-    np = None
+    np = None  # type: ignore[assignment]
 
 import pyarrow as pa
 from pyarrow import compute as pc
@@ -35,11 +35,11 @@ empty_udf_doc = {"summary": "", "description": ""}
 try:
     import pyarrow.dataset as ds
 except ImportError:
-    ds = None
+    ds = None  # type: ignore[assignment]
 
 
 def mock_udf_context(batch_length=10):
-    from pyarrow._compute import _get_udf_context
+    from pyarrow._compute import _get_udf_context  # type: ignore[attr-defined]
     return _get_udf_context(pa.default_memory_pool(), batch_length)
 
 
@@ -393,7 +393,7 @@ def check_scalar_function(func_fixture,
         dataset = ds.dataset(table)
         func_args = [ds.field(field_name) for field_name in field_names]
         result_table = dataset.to_table(
-            columns={'result': ds.field('')._call(name, func_args)})
+            columns={'result': ds.field('')._call(name, func_args)})  # type: ignore[attr-defined]  # noqa: E501
         assert result_table.column(0).chunks[0] == expected_output
 
 
@@ -450,12 +450,12 @@ def test_registration_errors():
 
     with pytest.raises(TypeError):
         pc.register_scalar_function(test_reg_function,
-                                    None, doc, in_types,
+                                    None, doc, in_types,  # type: ignore[arg-type]
                                     out_type)
 
     # validate function
     with pytest.raises(TypeError, match="func must be a callable"):
-        pc.register_scalar_function(None, "test_none_function", doc, in_types,
+        pc.register_scalar_function(None, "test_none_function", doc, in_types,  # type: ignore[arg-type]  # noqa: E501
                                     out_type)
 
     # validate output type
@@ -463,13 +463,13 @@ def test_registration_errors():
     with pytest.raises(TypeError, match=expected_expr):
         pc.register_scalar_function(test_reg_function,
                                     "test_output_function", doc, in_types,
-                                    None)
+                                    None)  # type: ignore[arg-type]
 
     # validate input type
     expected_expr = "in_types must be a dictionary of DataType"
     with pytest.raises(TypeError, match=expected_expr):
         pc.register_scalar_function(test_reg_function,
-                                    "test_input_function", doc, None,
+                                    "test_input_function", doc, None,  # type: ignore[arg-type]  # noqa: E501
                                     out_type)
 
     # register an already registered function
@@ -581,7 +581,7 @@ def test_wrong_datatype_declaration():
     with pytest.raises(TypeError,
                        match="DataType expected, got <class 'dict'>"):
         pc.register_scalar_function(identity, func_name,
-                                    doc, in_types, out_type)
+                                    doc, in_types, out_type)  # type: ignore[arg-type]
 
 
 def test_wrong_input_type_declaration():
@@ -598,7 +598,7 @@ def test_wrong_input_type_declaration():
     with pytest.raises(TypeError,
                        match="DataType expected, got <class 'NoneType'>"):
         pc.register_scalar_function(identity, func_name, doc,
-                                    in_types, out_type)
+                                    in_types, out_type)  # type: ignore[arg-type]
 
 
 def test_scalar_udf_context(unary_func_fixture):

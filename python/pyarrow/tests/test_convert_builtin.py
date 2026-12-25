@@ -29,7 +29,7 @@ try:
 except ImportError:
     np = None  # type: ignore[assignment]
 
-from pyarrow.pandas_compat import _pandas_api  # noqa
+from pyarrow.pandas_compat import _pandas_api  # type: ignore[attr-defined]  # noqa
 import pyarrow as pa
 import pyarrow.tests.strategies as past
 
@@ -160,7 +160,7 @@ def test_object_with_getitem():
     # https://github.com/apache/arrow/issues/34944
     # considered as sequence because of __getitem__, but has no length
     with pytest.raises(TypeError, match="has no len()"):
-        pa.array(ObjectWithOnlyGetitem())
+        pa.array(ObjectWithOnlyGetitem())  # type: ignore[arg-type]
 
 
 def _as_list(xs):
@@ -868,7 +868,9 @@ def test_large_binary_value(ty):
     assert isinstance(arr, pa.Array)
     assert arr.type == ty
     assert len(arr) == 4
+    assert isinstance(arr[1], pa.BinaryScalar)
     buf = arr[1].as_buffer()
+    assert buf is not None
     assert len(buf) == len(s) * nrepeats
 
 
@@ -1382,10 +1384,10 @@ def test_datetime_subclassing():
 @pytest.mark.xfail(not _pandas_api.have_pandas,
                    reason="pandas required for nanosecond conversion")
 def test_sequence_timestamp_nanoseconds():
-    inputs = [
+    inputs = (
         [datetime.datetime(2007, 7, 13, 1, 23, 34, 123456)],
         [MyDatetime(2007, 7, 13, 1, 23, 34, 123456)]
-    ]
+    )
 
     for data in inputs:
         ns = pa.timestamp('ns')
@@ -1550,6 +1552,7 @@ def test_sequence_duration_from_int_with_unit(unit):
     arr = pa.array(data, type=ty)
     assert len(arr) == 1
     assert arr.type == ty
+    assert isinstance(arr[0], pa.DurationScalar)
     assert arr[0].value == 5
 
 
@@ -2082,7 +2085,7 @@ def test_structarray_from_arrays_coerce():
     ints_nonnull = [1, 2, 3]
 
     arrays = [ints, strs, bools, ints_nonnull]
-    result = pa.StructArray.from_arrays(arrays,
+    result = pa.StructArray.from_arrays(arrays,  # type: ignore[arg-type]
                                         ['ints', 'strs', 'bools',
                                          'int_nonnull'])
     expected = pa.StructArray.from_arrays(
@@ -2093,7 +2096,7 @@ def test_structarray_from_arrays_coerce():
         ['ints', 'strs', 'bools', 'int_nonnull'])
 
     with pytest.raises(ValueError):
-        pa.StructArray.from_arrays(arrays)
+        pa.StructArray.from_arrays(arrays)  # type: ignore[arg-type]
 
     assert result.equals(expected)
 
@@ -2119,7 +2122,7 @@ def test_map_from_dicts():
             [{'key': b'd', 'value': 4}, {'key': b'e', 'value': 5},
              {'key': b'f', 'value': None}],
             [{'key': b'g', 'value': 7}]]
-    expected = [[(d['key'], d['value']) for d in entry] for entry in data]
+    expected = [[(d['key'], d['value']) for d in entry] for entry in data]  # type: ignore[attr-defined]  # noqa: E501
 
     arr = pa.array(expected, type=pa.map_(pa.binary(), pa.int32()))
 
@@ -2127,7 +2130,7 @@ def test_map_from_dicts():
 
     # With omitted values
     data[1] = None
-    expected[1] = None
+    expected[1] = None  # type: ignore[call-overload]
 
     arr = pa.array(expected, type=pa.map_(pa.binary(), pa.int32()))
 
@@ -2170,6 +2173,7 @@ def test_map_from_tuples():
 def test_dictionary_from_boolean():
     typ = pa.dictionary(pa.int8(), value_type=pa.bool_())
     a = pa.array([False, False, True, False, True], type=typ)
+    assert isinstance(a, pa.DictionaryArray)
     assert isinstance(a.type, pa.DictionaryType)
     assert a.type.equals(typ)
 
@@ -2194,6 +2198,7 @@ def test_dictionary_from_boolean():
 def test_dictionary_from_integers(value_type):
     typ = pa.dictionary(pa.int8(), value_type=value_type)
     a = pa.array([1, 2, 1, 1, 2, 3], type=typ)
+    assert isinstance(a, pa.DictionaryArray)
     assert isinstance(a.type, pa.DictionaryType)
     assert a.type.equals(typ)
 
@@ -2238,6 +2243,7 @@ def test_dictionary_from_strings():
         typ = pa.dictionary(pa.int8(), value_type)
         a = pa.array(["", "a", "bb", "a", "bb", "ccc"], type=typ)
 
+        assert isinstance(a, pa.DictionaryArray)
         assert isinstance(a.type, pa.DictionaryType)
 
         expected_indices = pa.array([0, 1, 2, 1, 2, 3], type=pa.int8())
@@ -2248,6 +2254,7 @@ def test_dictionary_from_strings():
     # fixed size binary type
     typ = pa.dictionary(pa.int8(), pa.binary(3))
     a = pa.array(["aaa", "aaa", "bbb", "ccc", "bbb"], type=typ)
+    assert isinstance(a, pa.DictionaryArray)
     assert isinstance(a.type, pa.DictionaryType)
 
     expected_indices = pa.array([0, 0, 1, 2, 1], type=pa.int8())
