@@ -1054,6 +1054,56 @@ class DictDecoderImpl : public TypedDecoderImpl<Type>, public DictDecoder<Type> 
     return true;
   }
 
+  [[nodiscard]] bool DecodeFixedLenByteArrays(uint8_t* buffer, int num_values,
+                                              int null_count, const uint8_t* valid_bits,
+                                              int64_t valid_bits_offset)
+    requires std::same_as<Type, FLBAType>
+  {
+    if (null_count == 0) {
+      return DecodeFixedLenByteArrays(buffer, num_values);
+    }
+
+    const int num_valid = num_values - null_count;
+    const auto* dict_values = dictionary_->data_as<FLBA>();
+    const int width = this->type_length_;
+    constexpr int kBatchSize = 128;
+    int32_t indices[kBatchSize];
+    ::arrow::internal::SetBitRunReader reader(valid_bits, valid_bits_offset, num_values);
+    ::arrow::internal::SetBitRun run{.position = 0, .length = 0};
+
+    // A batch may cross multiple valid runs, and a run may span multiple batches.
+    for (int offset = 0; offset < num_valid;) {
+      const int count = std::min(kBatchSize, num_valid - offset);
+      if (ARROW_PREDICT_FALSE(idx_decoder_.GetBatch(indices, count) != count)) {
+        return false;
+      }
+
+      int copied = 0;
+      while (copied < count) {
+        if (run.length == 0) {
+          const auto end = run.position;
+          run = reader.NextRun();
+          DCHECK_GT(run.length, 0);
+          std::memset(buffer + end * width, 0, (run.position - end) * width);
+        }
+        const int take = static_cast<int>(std::min<int64_t>(run.length, count - copied));
+        auto* dest = buffer + run.position * width;
+        for (int i = 0; i < take; ++i) {
+          const auto index = indices[copied + i];
+          PARQUET_THROW_NOT_OK(IndexInBounds(index));
+          std::memcpy(dest, dict_values[index].ptr, width);
+          dest += width;
+        }
+        copied += take;
+        run.position += take;
+        run.length -= take;
+      }
+      offset += count;
+    }
+    std::memset(buffer + run.position * width, 0, (num_values - run.position) * width);
+    return true;
+  }
+
   Status IndexInBounds(int32_t index) const {
     if (ARROW_PREDICT_TRUE(0 <= index && index < dictionary_length_)) {
       return Status::OK();
@@ -1214,21 +1264,13 @@ inline int DictDecoderImpl<FLBAType>::DecodeArrow(
 
   PARQUET_THROW_NOT_OK(builder->Reserve(num_values));
 
-  PARQUET_THROW_NOT_OK(VisitBitRuns(
-      valid_bits, valid_bits_offset, num_values,
-      [&](int64_t position, int64_t run_length, bool is_valid) {
-        if (is_valid) {
-          if (!DecodeFixedLenByteArrays(builder->GetMutableValue(builder->length()),
-                                        static_cast<int>(run_length))) {
-            return Status::Invalid("Dict decoding failed");
-          }
-          builder->UnsafeAdvance(run_length);
-          return Status::OK();
-        } else {
-          return UnsafeAppendNullRun(*builder, run_length);
-        }
-      }));
-
+  auto* out = builder->GetMutableValue(builder->length());
+  if (ARROW_PREDICT_FALSE(!DecodeFixedLenByteArrays(out, num_values, null_count,
+                                                    valid_bits, valid_bits_offset))) {
+    throw ParquetStatusException(Status::Invalid("Dict decoding failed"));
+  }
+  builder->UnsafeAdvance(num_values, null_count == 0 ? nullptr : valid_bits,
+                         valid_bits_offset);
   return num_values - null_count;
 }
 
