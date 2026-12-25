@@ -1046,8 +1046,11 @@ static bool RescaleWouldCauseDataLoss(const DecimalClass& value, int32_t delta_s
     return remainder != 0;
   }
 
+  // The product may wrap around, so verify that it can be divided back to `value`.
   *result = value * multiplier;
-  return (value < 0) ? *result > value : *result < value;
+  DecimalClass quotient, remainder;
+  const auto status = result->Divide(multiplier, &quotient, &remainder);
+  return status != DecimalStatus::kSuccess || quotient != value;
 }
 
 template <class DecimalClass>

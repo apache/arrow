@@ -1601,6 +1601,32 @@ TYPED_TEST(TestBasicDecimalFunctionality, Rescale) {
   }
 }
 
+TEST(Decimal32Test, RescaleOverflow) {
+  // Multiplying by 10 overflows 32 bits and wraps to a value that looks valid.
+  ASSERT_RAISES(Invalid, Decimal32(484091167).Rescale(0, 1));
+  ASSERT_RAISES(Invalid, Decimal32(-958889391).Rescale(0, 1));
+  ASSERT_OK_AND_EQ(Decimal32(2147483640), Decimal32(214748364).Rescale(0, 1));
+}
+
+TEST(Decimal64Test, RescaleOverflow) {
+  // Multiplying by 1000 overflows 64 bits and wraps to a value that looks valid.
+  ASSERT_RAISES(Invalid, Decimal64(-92990619240830468).Rescale(0, 3));
+  ASSERT_RAISES(Invalid, Decimal64(92990619240830468).Rescale(0, 3));
+}
+
+TEST(Decimal128Test, RescaleOverflow) {
+  // Multiplying by 10^10 overflows 128 bits and wraps to a value that looks valid.
+  ASSERT_RAISES(Invalid, Decimal128("35312443972574548776135033080").Rescale(0, 10));
+  ASSERT_RAISES(Invalid, Decimal128("-35312443972574548776135033080").Rescale(0, 10));
+  ASSERT_RAISES(Invalid, Decimal128("1574640075827649251946438506000").Rescale(0, 10));
+
+  // 2^127 is 170141183460469231731687303715884105728
+  ASSERT_OK_AND_EQ(Decimal128("17014118346046923173168730371588410570"),
+                   Decimal128("1701411834604692317316873037158841057").Rescale(0, 1));
+  ASSERT_RAISES(Invalid,
+                Decimal128("17014118346046923173168730371588410573").Rescale(0, 1));
+}
+
 TYPED_TEST(TestBasicDecimalFunctionality, Mod) {
   ASSERT_EQ(TypeParam(234), TypeParam(20100) % TypeParam(301));
 
@@ -2393,6 +2419,16 @@ TEST(Decimal256Test, Rescale) {
       ASSERT_OK_AND_EQ(Decimal256(-1), negative_value.Rescale(new_scale, original_scale));
     }
   }
+}
+
+TEST(Decimal256Test, RescaleOverflow) {
+  // Multiplying by 10^20 overflows 256 bits and wraps to a value that looks valid.
+  const Decimal256 value("3" + std::string(59, '0'));
+  ASSERT_OK_AND_EQ(Decimal256("3" + std::string(75, '0')), value.Rescale(0, 16));
+  ASSERT_RAISES(Invalid, value.Rescale(0, 20));
+  Decimal256 negative_value = value;
+  negative_value.Negate();
+  ASSERT_RAISES(Invalid, negative_value.Rescale(0, 20));
 }
 
 TEST(Decimal256Test, IncreaseScale) {
