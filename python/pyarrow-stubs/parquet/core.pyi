@@ -205,6 +205,7 @@ class ParquetWriter:
         bloom_filter_options: _BloomFilterOptions | None = None,
         use_content_defined_chunking: bool | _ContentDefinedChunkingOptions = False,
         min_compression_savings: float = 0.01,
+        use_finite_vector_logical_type: bool = False,
         **options: Any,
     ) -> None: ...
     def __enter__(self) -> Self: ...
@@ -333,6 +334,7 @@ def write_table(
     bloom_filter_options: _BloomFilterOptions | None = None,
     use_content_defined_chunking: bool | _ContentDefinedChunkingOptions = False,
     min_compression_savings: float = 0.01,
+    use_finite_vector_logical_type: bool = False,
     **kwargs: Any,
 ) -> None: ...
 def write_to_dataset(
