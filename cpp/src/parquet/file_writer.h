@@ -205,14 +205,22 @@ class PARQUET_EXPORT ParquetFileWriter {
   /// Construct a RowGroupWriter with an arbitrary number of rows.
   ///
   /// Ownership is solely within the ParquetFileWriter. The RowGroupWriter is only valid
-  /// until the next call to AppendRowGroup or AppendBufferedRowGroup or Close.
+  /// until the next call to AppendRowGroup or AppendBufferedRowGroup or Close, including
+  /// one that fails while closing the row group or appending the next one. After such a
+  /// failure, or a failure of RowGroupWriter::Close, later AppendRowGroup and
+  /// AppendBufferedRowGroup calls throw, and the footer that Close writes may contain an
+  /// incomplete row group.
   RowGroupWriter* AppendRowGroup();
 
   /// Construct a RowGroupWriter that buffers all the values until the RowGroup is ready.
   /// Use this if you want to write a RowGroup based on a certain size
   ///
   /// Ownership is solely within the ParquetFileWriter. The RowGroupWriter is only valid
-  /// until the next call to AppendRowGroup or AppendBufferedRowGroup or Close.
+  /// until the next call to AppendRowGroup or AppendBufferedRowGroup or Close, including
+  /// one that fails while closing the row group or appending the next one. After such a
+  /// failure, or a failure of RowGroupWriter::Close, later AppendRowGroup and
+  /// AppendBufferedRowGroup calls throw, and the footer that Close writes may contain an
+  /// incomplete row group.
   RowGroupWriter* AppendBufferedRowGroup();
 
   /// \brief Add key-value metadata to the file.

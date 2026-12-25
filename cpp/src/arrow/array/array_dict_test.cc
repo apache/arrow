@@ -1122,10 +1122,10 @@ TEST(TestDictionaryBuilderIndexType, FinishDeltaPreservesUnsignedIndexType) {
 }
 
 TEST(TestDictionaryBuilderIndexType, SuppliedDictionaryPreservesUnsignedIndexType) {
-  // The supplied-dictionary constructor starts the adaptive builder at its default width
-  // rather than the requested one, so a requested uint32 reports uint8. The width is not
-  // honoured on this path (a signed request behaves the same way), but the signedness
-  // must survive regardless: uint8, not int8.
+  // MakeDictionaryBuilder() with a supplied dictionary starts the adaptive builder at its
+  // default width rather than the requested one, so a requested uint32 reports uint8.
+  // The width is not honoured on this path (a signed request behaves the same way), but
+  // the signedness must survive regardless: uint8, not int8.
   auto dict_values = ArrayFromJSON(utf8(), R"(["a", "b"])");
   ASSERT_OK_AND_ASSIGN(auto builder,
                        MakeDictionaryBuilder(dictionary(uint32(), utf8()), dict_values));
@@ -1139,6 +1139,53 @@ TEST(TestDictionaryBuilderIndexType, SuppliedDictionaryPreservesUnsignedIndexTyp
   ASSERT_OK(result->ValidateFull());
   AssertTypeEqual(*uint8(),
                   *checked_cast<const DictionaryType&>(*result->type()).index_type());
+}
+
+TEST(TestDictionaryBuilderSuppliedDictionary, InsertionError) {
+  // GH-56244: MakeDictionaryBuilder() returns the error of inserting the supplied
+  // dictionary instead of aborting
+  auto type = dictionary(int8(), utf8());
+  ASSERT_RAISES(Invalid,
+                MakeDictionaryBuilder(type, ArrayFromJSON(utf8(), R"(["a", null])")));
+  ASSERT_RAISES(Invalid, MakeDictionaryBuilder(type, ArrayFromJSON(int32(), "[1, 2]")));
+  // The dictionary is checked before anything is allocated
+  CappedMemoryPool empty_pool(default_memory_pool(), /*bytes_allocated_limit=*/0);
+  ASSERT_RAISES(Invalid,
+                MakeDictionaryBuilder(dictionary(int8(), int32()),
+                                      ArrayFromJSON(int8(), "[1, 2]"), &empty_pool));
+  ASSERT_RAISES(Invalid,
+                MakeDictionaryBuilder(dictionary(int8(), int32()),
+                                      ArrayFromJSON(int32(), "[1, null]"), &empty_pool));
+
+  StringBuilder values_builder;
+  for (int i = 0; i < 100; ++i) {
+    ASSERT_OK(values_builder.Append(std::to_string(i)));
+  }
+  ASSERT_OK_AND_ASSIGN(auto values, values_builder.Finish());
+  // A memory pool that can hold an empty builder, but not the dictionary values
+  ProxyMemoryPool proxy_pool(default_memory_pool());
+  int64_t empty_builder_bytes;
+  {
+    ASSERT_OK_AND_ASSIGN(
+        auto builder, MakeDictionaryBuilder(type, /*dictionary=*/nullptr, &proxy_pool));
+    empty_builder_bytes = proxy_pool.bytes_allocated();
+  }
+  CappedMemoryPool pool(&proxy_pool, empty_builder_bytes);
+  ASSERT_RAISES(OutOfMemory, MakeDictionaryBuilder(type, values, &pool));
+}
+
+TEST(TestDictionaryBuilderSuppliedDictionary, FixedSizeBinary) {
+  auto value_type = fixed_size_binary(3);
+  ASSERT_OK_AND_ASSIGN(auto builder,
+                       MakeDictionaryBuilder(dictionary(int8(), value_type),
+                                             ArrayFromJSON(value_type, R"(["abc"])")));
+  auto& dict_builder = checked_cast<DictionaryBuilder<FixedSizeBinaryType>&>(*builder);
+  ASSERT_EQ(3, dict_builder.byte_width());
+  ASSERT_OK(dict_builder.AppendArray(*ArrayFromJSON(value_type, R"(["def", "abc"])")));
+  ASSERT_OK_AND_ASSIGN(auto result, dict_builder.Finish());
+  ASSERT_OK(result->ValidateFull());
+  CheckDictionaryArray(result, ArrayFromJSON(value_type, R"(["abc", "def"])"),
+                       ArrayFromJSON(int8(), "[1, 0]"));
 }
 
 TEST(TestDictionaryBuilderIndexType, ExactIndexBuilderPreservesUnsignedIndexType) {

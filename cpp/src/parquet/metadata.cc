@@ -1709,13 +1709,17 @@ class ColumnChunkMetaDataBuilder::ColumnChunkMetaDataBuilderImpl {
               const std::map<Encoding::type, int32_t>& dict_encoding_stats,
               const std::map<Encoding::type, int32_t>& data_encoding_stats,
               const std::shared_ptr<Encryptor>& encryptor) {
+    const auto& encrypt_md = encryption_properties_;
+    const bool encrypted = encrypt_md != nullptr && encrypt_md->is_encrypted();
+    // The metadata of an encrypted column is marked as present only at the end, so that
+    // a failure leaves none of it unredacted in a plaintext footer
+    column_chunk_->__isset.meta_data = !encrypted;
     if (dictionary_page_offset > 0) {
       column_chunk_->meta_data.__set_dictionary_page_offset(dictionary_page_offset);
     }
     // The `file_offset` field is deprecated and should be set to 0.
     // See https://github.com/apache/parquet-format/pull/440 for detail.
     column_chunk_->__set_file_offset(0);
-    column_chunk_->__isset.meta_data = true;
     column_chunk_->meta_data.__set_num_values(num_values);
     if (index_page_offset >= 0) {
       column_chunk_->meta_data.__set_index_page_offset(index_page_offset);
@@ -1769,10 +1773,9 @@ class ColumnChunkMetaDataBuilder::ColumnChunkMetaDataBuilderImpl {
       ToThriftKeyValueMetadata(*key_value_metadata_, &column_chunk_->meta_data);
     }
 
-    const auto& encrypt_md =
-        properties_->column_encryption_properties(column_->path()->ToDotString());
+    bool has_meta_data = true;
     // column is encrypted
-    if (encrypt_md != nullptr && encrypt_md->is_encrypted()) {
+    if (encrypted) {
       column_chunk_->__isset.crypto_metadata = true;
       format::ColumnCryptoMetaData ccmd;
       if (encrypt_md->is_encrypted_with_footer_key()) {
@@ -1811,15 +1814,15 @@ class ColumnChunkMetaDataBuilder::ColumnChunkMetaDataBuilderImpl {
         column_chunk_->__set_encrypted_column_metadata(std::move(encrypted_metadata));
 
         if (encrypted_footer) {
-          column_chunk_->__isset.meta_data = false;
+          has_meta_data = false;
         } else {
           // Keep redacted metadata version for old readers
-          column_chunk_->__isset.meta_data = true;
           column_chunk_->meta_data.__isset.statistics = false;
           column_chunk_->meta_data.__isset.encoding_stats = false;
         }
       }
     }
+    column_chunk_->__isset.meta_data = has_meta_data;
   }
 
   void WriteTo(::arrow::io::OutputStream* sink) {
@@ -1844,12 +1847,19 @@ class ColumnChunkMetaDataBuilder::ColumnChunkMetaDataBuilderImpl {
     column_chunk_->meta_data.__set_path_in_schema(column_->path()->ToDotVector());
     column_chunk_->meta_data.__set_codec(
         ToThrift(properties_->compression(column_->path())));
+    if (properties_->file_encryption_properties() != nullptr) {
+      encryption_properties_ =
+          properties_->column_encryption_properties(column_->path()->ToDotString());
+    }
   }
 
   format::ColumnChunk* column_chunk_;
   std::unique_ptr<format::ColumnChunk> owned_column_chunk_;
   const std::shared_ptr<WriterProperties> properties_;
   const ColumnDescriptor* column_;
+  // Looked up before the column is written, so that Finish() needs no allocation to
+  // know whether the column is encrypted
+  std::shared_ptr<ColumnEncryptionProperties> encryption_properties_;
   std::shared_ptr<const KeyValueMetadata> key_value_metadata_;
 };
 
@@ -1944,9 +1954,10 @@ class RowGroupMetaDataBuilder::RowGroupMetaDataBuilderImpl {
     }
     auto column = schema_->Column(next_column_);
     auto column_builder = ColumnChunkMetaDataBuilder::Make(
-        properties_, column, &row_group_->columns[next_column_++]);
+        properties_, column, &row_group_->columns[next_column_]);
     auto column_builder_ptr = column_builder.get();
     column_builders_.push_back(std::move(column_builder));
+    ++next_column_;
     return column_builder_ptr;
   }
 
@@ -1955,7 +1966,7 @@ class RowGroupMetaDataBuilder::RowGroupMetaDataBuilderImpl {
   void Finish(int64_t total_bytes_written, int16_t row_group_ordinal) {
     if (!(next_column_ == schema_->num_columns())) {
       std::stringstream ss;
-      ss << "Only " << next_column_ - 1 << " out of " << schema_->num_columns()
+      ss << "Only " << next_column_ << " out of " << schema_->num_columns()
          << " columns are initialized";
       throw ParquetException(ss.str());
     }
