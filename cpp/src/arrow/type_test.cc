@@ -40,6 +40,7 @@
 #include "arrow/type_traits.h"
 #include "arrow/util/checked_cast.h"
 #include "arrow/util/key_value_metadata.h"
+#include "arrow/visit_type_inline.h"
 
 namespace arrow {
 
@@ -66,6 +67,40 @@ TEST(TestTypeId, AllTypeIds) {
         return Status::Invalid("Unexpectedly got DataType* for id ", id);
       }
     }));
+  }
+}
+
+TEST(TestVisitIntegerType, AllIntegerTypes) {
+  for (const auto& type :
+       {int8(), uint8(), int16(), uint16(), int32(), uint32(), int64(), uint64()}) {
+    ARROW_SCOPED_TRACE("type = ", type->ToString());
+    auto id = VisitIntegerType(*type, []<typename T>(T*) {
+      static_assert(is_integer_type<T>::value);
+      return T::type_id;
+    });
+    ASSERT_EQ(id, type->id());
+  }
+}
+
+TEST(TestVisitIntegerType, ExtraArgsAndVoidReturn) {
+  int width = 0;
+  VisitIntegerType(
+      *int32(),
+      []<typename T>(const T*, int* out) {
+        *out = static_cast<int>(sizeof(typename T::c_type));
+      },
+      &width);
+  ASSERT_EQ(width, 4);
+}
+
+TEST(TestVisitRunEndType, AllRunEndTypes) {
+  for (const auto& type : {int16(), int32(), int64()}) {
+    ARROW_SCOPED_TRACE("type = ", type->ToString());
+    auto id = VisitRunEndType(*type, []<typename T>(T*) {
+      static_assert(is_run_end_type(T::type_id));
+      return T::type_id;
+    });
+    ASSERT_EQ(id, type->id());
   }
 }
 

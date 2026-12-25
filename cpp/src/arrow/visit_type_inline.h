@@ -140,4 +140,48 @@ inline auto VisitTypeId(Type::type id, VISITOR&& visitor, ARGS&&... args)
 
 #undef TYPE_ID_VISIT_INLINE
 
+#define TYPE_ID_VISIT_INLINE(TYPE_CLASS)                                              \
+  case TYPE_CLASS##Type::type_id: {                                                   \
+    TYPE_CLASS##Type* concrete_ptr = NULLPTR;                                         \
+    return std::forward<VISITOR>(visitor)(concrete_ptr, std::forward<ARGS>(args)...); \
+  }
+
+/// \brief Calls `visitor` with a nullptr of the concrete integer type class
+///
+/// `type` must be an integer type (Int8 ... UInt64); otherwise behaviour is
+/// undefined (Unreachable). Useful for dictionary indices, take indices, etc.
+///
+/// Example:
+/// ```
+/// return VisitIntegerType(*index_type, [&]<typename IndexType>(IndexType*) {
+///   return DoSomething<IndexType>(...);
+/// });
+/// ```
+template <typename VISITOR, typename... ARGS>
+inline auto VisitIntegerType(const DataType& type, VISITOR&& visitor, ARGS&&... args)
+    -> decltype(std::forward<VISITOR>(visitor)(std::declval<Int8Type*>(), args...)) {
+  switch (type.id()) {
+    ARROW_GENERATE_FOR_ALL_INTEGER_TYPES(TYPE_ID_VISIT_INLINE);
+    default:
+      Unreachable("VisitIntegerType: type is not an integer type");
+  }
+}
+
+/// \brief Calls `visitor` with a nullptr of the concrete run-end type class
+///
+/// `type` must be one of the valid run-end types: Int16, Int32, Int64.
+template <typename VISITOR, typename... ARGS>
+inline auto VisitRunEndType(const DataType& type, VISITOR&& visitor, ARGS&&... args)
+    -> decltype(std::forward<VISITOR>(visitor)(std::declval<Int16Type*>(), args...)) {
+  switch (type.id()) {
+    TYPE_ID_VISIT_INLINE(Int16);
+    TYPE_ID_VISIT_INLINE(Int32);
+    TYPE_ID_VISIT_INLINE(Int64);
+    default:
+      Unreachable("VisitRunEndType: invalid run-end type");
+  }
+}
+
+#undef TYPE_ID_VISIT_INLINE
+
 }  // namespace arrow
