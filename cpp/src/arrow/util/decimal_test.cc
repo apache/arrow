@@ -912,6 +912,11 @@ TYPED_TEST(TestDecimalFromReal, TestSuccess) { this->TestSuccess(); }
 
 TYPED_TEST(TestDecimalFromReal, TestErrors) { this->TestErrors(); }
 
+TEST(Decimal64Test, FromSmallReal) {
+  CheckDecimalFromReal<Decimal64>(1e-5, 18, 3, "0.000");
+  CheckDecimalFromReal<Decimal64>(1e-20f, 18, 3, "0.000");
+}
+
 // Tests for Decimal128::FromReal(float, ...) and Decimal256::FromReal(float, ...)
 template <typename T>
 class TestDecimalFromRealFloat : public ::testing::Test {
