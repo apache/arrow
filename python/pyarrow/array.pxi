@@ -1366,6 +1366,10 @@ cdef class Array(_PandasConvertible):
 
         children = children or []
 
+        if type.id == Type_DICTIONARY:
+            raise ValueError("Use DictionaryArray.from_buffers to create "
+                             "a dictionary array")
+
         if type.num_fields != len(children):
             raise ValueError("Type's expected number of children "
                              f"({type.num_fields}) did not match the passed number "
@@ -4395,7 +4399,7 @@ cdef class DictionaryArray(Array):
         return self._indices
 
     @staticmethod
-    def from_buffers(DataType type not None, int64_t length, buffers,
+    def from_buffers(DictionaryType type not None, int64_t length, buffers,
                      Array dictionary not None, int64_t null_count=-1,
                      int64_t offset=0):
         """
