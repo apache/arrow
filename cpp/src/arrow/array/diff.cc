@@ -743,11 +743,11 @@ class MakeFormatterImpl {
         const auto& struct_array = checked_cast<const StructArray&>(array);
         *os << "{";
         for (int i = 0, printed = 0; i < struct_array.num_fields(); ++i) {
-          if (printed != 0) {
-            *os << ", ";
-          }
           if (struct_array.field(i)->IsNull(index)) {
             continue;
+          }
+          if (printed != 0) {
+            *os << ", ";
           }
           ++printed;
           *os << struct_array.struct_type()->field(i)->name() << ": ";

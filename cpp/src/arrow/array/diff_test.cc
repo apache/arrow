@@ -723,6 +723,22 @@ TEST_F(DiffTest, UnifiedDiffFormatter) {
   }
 }
 
+TEST_F(DiffTest, UnifiedDiffFormatterStructNullFields) {
+  auto type = struct_({field("first", int32()), field("middle1", int32()),
+                       field("middle2", int32()), field("last", int32()),
+                       field("trailing", int32())});
+  base_ = ArrayFromJSON(
+      type, R"([{"first": 1, "middle1": 2, "middle2": 3, "last": 4, "trailing": 5}])");
+  target_ = ArrayFromJSON(
+      type, R"([{"first": 1, "middle1": null, "middle2": null, "last": 4, "trailing": null}])");
+
+  AssertDiffAndFormat(R"(
+@@ -0, +0 @@
+-{first: 1, middle1: 2, middle2: 3, last: 4, trailing: 5}
++{first: 1, last: 4}
+)");
+}
+
 TEST_F(DiffTest, DictionaryDiffFormatter) {
   std::stringstream formatted;
 
