@@ -602,3 +602,43 @@ def test_scan(tempdir):
 
     with pytest.raises(TypeError, match="Argument 'dataset'"):
         ScanNodeOptions(None)
+
+
+def test_declaration_invalid_options():
+    src = Declaration(
+        "table_source", TableSourceNodeOptions(pa.table({"a": [1, 2, 3]}))
+    )
+
+    with pytest.raises(TypeError):
+        Declaration("filter", None, [src])
+
+    with pytest.raises(TypeError):
+        Declaration("filter", FilterNodeOptions(field("a") > 1), [None])
+
+    with pytest.raises(TypeError):
+        Declaration.from_sequence([src, None])
+
+    with pytest.raises(TypeError):
+        Declaration("filter", pa.acero.ExecNodeOptions.__new__(pa.acero.ExecNodeOptions), [src])
+
+    base_decl = Declaration("filter", pa.acero.ExecNodeOptions(), [src])
+    with pytest.raises(pa.ArrowInvalid):
+        str(base_decl)
+    with pytest.raises(pa.ArrowInvalid):
+        base_decl.to_table()
+
+    wrong_filter = Declaration(
+        "filter", ProjectNodeOptions([field("a")]), [src]
+    )
+    with pytest.raises(pa.ArrowInvalid):
+        str(wrong_filter)
+    with pytest.raises(pa.ArrowInvalid):
+        wrong_filter.to_table()
+
+    wrong_project = Declaration(
+        "project", FilterNodeOptions(field("a") > 1), [src]
+    )
+    with pytest.raises(pa.ArrowInvalid):
+        str(wrong_project)
+    with pytest.raises(pa.ArrowInvalid):
+        wrong_project.to_table()

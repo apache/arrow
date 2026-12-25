@@ -51,9 +51,11 @@ class FilterNode : public MapNode {
     RETURN_NOT_OK(ValidateExecNodeInputs(plan, inputs, 1, "FilterNode"));
     auto schema = inputs[0]->output_schema();
 
-    const auto& filter_options = checked_cast<const FilterNodeOptions&>(options);
+    ARROW_ASSIGN_OR_RAISE(
+        const auto* filter_options,
+        ValidateExecNodeOptions<FilterNodeOptions>(options, "FilterNode"));
 
-    auto filter_expression = filter_options.filter_expression;
+    auto filter_expression = filter_options->filter_expression;
     if (!filter_expression.IsBound()) {
       ARROW_ASSIGN_OR_RAISE(
           filter_expression,

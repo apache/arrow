@@ -164,10 +164,12 @@ Result<ExecNode*> ScalarAggregateNode::Make(ExecPlan* plan, std::vector<ExecNode
                                             const ExecNodeOptions& options) {
   RETURN_NOT_OK(ValidateExecNodeInputs(plan, inputs, 1, "ScalarAggregateNode"));
 
-  const auto& aggregate_options = checked_cast<const AggregateNodeOptions&>(options);
-  auto aggregates = aggregate_options.aggregates;
-  const auto& keys = aggregate_options.keys;
-  const auto& segment_keys = aggregate_options.segment_keys;
+  ARROW_ASSIGN_OR_RAISE(
+      const auto* aggregate_options,
+      ValidateExecNodeOptions<AggregateNodeOptions>(options, "ScalarAggregateNode"));
+  auto aggregates = aggregate_options->aggregates;
+  const auto& keys = aggregate_options->keys;
+  const auto& segment_keys = aggregate_options->segment_keys;
   const auto concurrency = plan->query_context()->max_concurrency();
   // We can't use concurrency == 1 because that include I/O concurrency
   const bool is_cpu_parallel = plan->query_context()->executor()->GetCapacity() > 1;
