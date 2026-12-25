@@ -2692,6 +2692,51 @@ TEST(Expression, SimplifyThenExecute) {
   AssertDatumsEqual(evaluated, simplified_evaluated, /*verbose=*/true);
 }
 
+TEST(Expression, SimplifyIsInMixedTypes) {
+  auto is_in = [](Expression argument, std::shared_ptr<DataType> value_set_type,
+                  std::string json_array) {
+    return call("is_in", {std::move(argument)},
+                SetLookupOptions{ArrayFromJSON(std::move(value_set_type), json_array),
+                                 SetLookupOptions::MATCH});
+  };
+  auto f32 = field_ref("f32");
+  auto i32_as_float = cast(field_ref("i32"), float32());
+
+  // float64 0.1 is less than float32 0.1, but is_in considers them equal
+  Simplify{is_in(f32, float64(), "[0.1, 5.0]")}
+      .WithGuarantee(greater_equal(f32, literal(0.1f)))
+      .ExpectUnchanged();
+  // The remaining values keep their type
+  Simplify{is_in(f32, float64(), "[0.1, 5.0]")}
+      .WithGuarantee(less_equal(f32, literal(0.1f)))
+      .Expect(is_in(f32, float64(), "[0.1]"));
+  Simplify{is_in(f32, float64(), "[0.1]")}
+      .WithGuarantee(greater(f32, literal(0.1f)))
+      .Expect(false);
+
+  // The value set cannot be cast to the type of the argument
+  Simplify{is_in(f32, int64(), "[16777217]")}
+      .WithGuarantee(greater_equal(f32, literal(1.0f)))
+      .ExpectUnchanged();
+
+  // 16777217 and 16777216 are the same float32
+  for (auto guarantee : {greater_equal, greater}) {
+    Simplify{is_in(i32_as_float, float32(), "[16777216]")}
+        .WithGuarantee(guarantee(field_ref("i32"), literal(16777217)))
+        .ExpectUnchanged();
+  }
+  Simplify{is_in(i32_as_float, float32(), "[16777216]")}
+      .WithGuarantee(less(field_ref("i32"), literal(16777217)))
+      .ExpectUnchanged();
+  // The bound overflows when cast to the type of the argument
+  Simplify{is_in(cast(field_ref("u32"), int32()), int32(), "[1]")}
+      .WithGuarantee(less(field_ref("u32"), literal(UINT32_MAX)))
+      .ExpectUnchanged();
+  Simplify{is_in(i32_as_float, float32(), "[1, 5]")}
+      .WithGuarantee(greater(field_ref("i32"), literal(3)))
+      .Expect(is_in(i32_as_float, float32(), "[5]"));
+}
+
 TEST(Expression, SimplifyIsInThenExecute) {
   auto input = RecordBatchFromJSON(kBoringSchema, R"([
       {"i64": 2, "i32": 5},
