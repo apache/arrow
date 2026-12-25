@@ -1944,6 +1944,55 @@ def test_compare_chunked_array_mixed():
         assert result.equals(expected)
 
 
+@pytest.mark.parametrize("typ", ["array", "chunked_array"])
+def test_compare_boolean_numeric(typ):
+    if typ == "array":
+        def con(values):
+            return pa.array(values)
+    else:
+        def con(values):
+            return pa.chunked_array([values])
+
+    # GH-56160 example
+    a = pa.array([True, False])
+    b = pc.cast(a, pa.uint8())
+    assert pc.equal(a, b).to_pylist() == [True, True]
+
+    bools = con([True, False, True, None])
+    ints = con([2, 0, 1, 0])
+
+    assert pc.equal(bools, ints).equals(con([False, True, True, None]))
+    assert pc.not_equal(bools, ints).equals(con([True, False, False, None]))
+    assert pc.less(bools, ints).equals(con([True, False, False, None]))
+    assert pc.less_equal(bools, ints).equals(con([True, True, True, None]))
+    assert pc.greater(bools, ints).equals(con([False, False, False, None]))
+    assert pc.greater_equal(bools, ints).equals(con([False, True, True, None]))
+
+    # Reversed operand order
+    assert pc.equal(ints, bools).equals(con([False, True, True, None]))
+    assert pc.less(ints, bools).equals(con([False, False, False, None]))
+    assert pc.greater(ints, bools).equals(con([True, False, False, None]))
+
+
+def test_compare_boolean_numeric_float():
+    result = pc.equal(pa.array([True, False]), pa.array([1.0, 0.0]))
+    assert result.to_pylist() == [True, True]
+
+    result = pc.less(pa.array([False, True]), pa.array([0.5, 1.5]))
+    assert result.to_pylist() == [True, True]
+
+
+def test_compare_boolean_unsupported():
+    from decimal import Decimal
+
+    with pytest.raises(pa.ArrowNotImplementedError):
+        pc.equal(pa.array([True]),
+                 pa.array([Decimal("1.00")], type=pa.decimal128(3, 2)))
+
+    with pytest.raises(pa.ArrowNotImplementedError):
+        pc.equal(pa.array([True]), pa.array(["1"]))
+
+
 def test_arithmetic_add():
     left = pa.array([1, 2, 3, 4, 5])
     right = pa.array([0, -1, 1, 2, 3])
