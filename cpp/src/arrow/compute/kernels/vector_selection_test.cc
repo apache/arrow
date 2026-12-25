@@ -16,6 +16,7 @@
 // under the License.
 
 #include <algorithm>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -28,6 +29,7 @@
 #include "arrow/chunked_array.h"
 #include "arrow/compute/api.h"
 #include "arrow/compute/kernels/test_util_internal.h"
+#include "arrow/compute/kernels/vector_selection_take_internal.h"
 #include "arrow/scalar.h"
 #include "arrow/table.h"
 #include "arrow/testing/builder.h"
@@ -1706,15 +1708,32 @@ TEST_F(TestTakeKernelFSB, TakeFixedSizeBinary) {
                 TakeCAC(type, {kABNullDE, kABC}, "[4, 10]").Value(&chunked_arr));
 }
 
+// Checks that `out` is valid and split into two chunks, of `num_indices - 1` slots
+// and of one, each slot equal to `value`
+void CheckSplitInTwo(const ChunkedArray& out, const Scalar& value, int64_t num_indices) {
+  ASSERT_OK(out.ValidateFull());
+  ASSERT_EQ(out.num_chunks(), 2);
+  ASSERT_EQ(out.chunk(0)->length(), num_indices - 1);
+  ASSERT_EQ(out.chunk(1)->length(), 1);
+  for (const auto& chunk : out.chunks()) {
+    for (int64_t i = 0; i < chunk->length(); ++i) {
+      ASSERT_OK_AND_ASSIGN(auto slot, chunk->GetScalar(i));
+      ASSERT_TRUE(slot->Equals(value));
+    }
+  }
+}
+
 // GH-50840: taking more data than a 32-bit offset can address must raise
 // instead of silently overflowing the offsets buffer.
+// GH-56247: a chunked output is split into chunks that fit instead.
 TEST_F(TestTakeKernel, LARGE_MEMORY_TEST(TakeBinaryOffsetOverflow)) {
   // 2048 * 1 MiB = 2 GiB of output, one value past the int32 offset limit.
   constexpr int64_t kValueSize = 1 << 20;
   constexpr int64_t kNumIndices = 2048;
+  const std::string value(kValueSize, 'x');
 
   StringBuilder values_builder;
-  ASSERT_OK(values_builder.Append(std::string(kValueSize, 'x')));
+  ASSERT_OK(values_builder.Append(value));
   ASSERT_OK_AND_ASSIGN(auto values, values_builder.Finish());
 
   Int32Builder indices_builder;
@@ -1727,6 +1746,294 @@ TEST_F(TestTakeKernel, LARGE_MEMORY_TEST(TakeBinaryOffsetOverflow)) {
   EXPECT_RAISES_WITH_MESSAGE_THAT(
       Invalid, ::testing::HasSubstr("Take operation overflowed binary array capacity"),
       TakeAAA(*values, *indices));
+
+  auto chunked_values = std::make_shared<ChunkedArray>(values);
+  auto chunked_indices = std::make_shared<ChunkedArray>(indices);
+  const StringScalar expected(value);
+  for (const auto& [values_datum, indices_datum] :
+       std::vector<std::pair<Datum, Datum>>{{values, chunked_indices},
+                                            {chunked_values, indices},
+                                            {chunked_values, chunked_indices}}) {
+    ASSERT_OK_AND_ASSIGN(Datum out, Take(values_datum, indices_datum));
+    ASSERT_NO_FATAL_FAILURE(CheckSplitInTwo(*out.chunked_array(), expected, kNumIndices));
+  }
+  auto table = Table::Make(schema({field("f", utf8())}), {chunked_values});
+  for (const Datum& indices_datum : {Datum(indices), Datum(chunked_indices)}) {
+    ASSERT_OK_AND_ASSIGN(Datum out, Take(table, indices_datum));
+    ASSERT_NO_FATAL_FAILURE(
+        CheckSplitInTwo(*out.table()->column(0), expected, kNumIndices));
+  }
+}
+
+Result<std::vector<int64_t>> SplitTakeOutput(const std::shared_ptr<Array>& values,
+                                             const std::shared_ptr<Array>& indices,
+                                             int64_t limit) {
+  internal::TakeOutputSplitter splitter(ArraySpan(*values->data()), indices->length(),
+                                        default_memory_pool(), limit);
+  std::vector<int64_t> ends;
+  RETURN_NOT_OK(splitter.Split(ArraySpan(*indices->data()), /*boundscheck=*/true, &ends));
+  return ends;
+}
+
+TEST(TakeOutputSplitter, CutsBeforeTheLimit) {
+  // Sizes of the selected slots: 3, 1, 2, 2, 3, 0, 1
+  auto values = ArrayFromJSON(utf8(), R"(["a", "bb", "ccc", ""])");
+  for (const auto& index_type : {int8(), uint16(), int32(), uint64()}) {
+    ARROW_SCOPED_TRACE(index_type->ToString());
+    auto indices = ArrayFromJSON(index_type, "[2, 0, 1, 1, 2, 3, 0]");
+    ASSERT_OK_AND_EQ(std::vector<int64_t>({2, 4, 7}),
+                     SplitTakeOutput(values, indices, /*limit=*/4));
+    ASSERT_OK_AND_EQ(std::vector<int64_t>({7}),
+                     SplitTakeOutput(values, indices, /*limit=*/12));
+  }
+}
+
+TEST(TakeOutputSplitter, NullsTakeNothing) {
+  // A null index, and a null value slot of 3 bytes, add nothing to the output
+  auto values = std::make_shared<StringArray>(
+      2, Buffer::FromVector(std::vector<int32_t>{0, 3, 6}), Buffer::FromString("aaabbb"),
+      Buffer::FromVector(std::vector<uint8_t>{0b01}));
+  auto indices = ArrayFromJSON(int32(), "[0, 1, 1, null, 0]");
+  ASSERT_OK_AND_EQ(std::vector<int64_t>({4, 5}),
+                   SplitTakeOutput(values, indices, /*limit=*/3));
+}
+
+TEST(TakeOutputSplitter, NestedLimits) {
+  struct Case {
+    std::shared_ptr<DataType> type;
+    std::string values;
+    std::string indices;
+    std::vector<int64_t> ends;
+    // A slot over the limit, to put in front of the values before slicing them
+    std::string large_slot;
+  };
+  const int64_t limit = 3;
+  for (const auto& c : std::vector<Case>{
+           // The elements of the list and the bytes of its strings are limited
+           {list(utf8()),
+            R"([["aa", "b"], [], ["ccc"]])",
+            "[0, 0, 1, 2, 2]",
+            {1, 3, 4, 5},
+            R"(["xxxx"])"},
+           {list(int8()), "[[1], [2], [3], [4]]", "[0, 1, 2, 3]", {3, 4}, "[1, 2, 3, 4]"},
+           {large_list(utf8()),
+            R"([["aa", "b"], [], ["ccc"]])",
+            "[0, 0, 1, 2, 2]",
+            {1, 3, 4, 5},
+            R"(["xxxx"])"},
+           {map(utf8(), int8()),
+            R"([[["ab", 1]], [["c", 2], ["d", 3]]])",
+            "[0, 1, 0]",
+            {1, 2, 3},
+            R"([["xxxx", 1]])"},
+           {fixed_size_list(utf8(), 2),
+            R"([["a", "b"], ["cc", "d"]])",
+            "[0, 1, 0]",
+            {1, 2, 3},
+            R"(["xxxx", "y"])"},
+           // Each field is limited on its own
+           {struct_({field("a", utf8()), field("b", utf8())}),
+            R"([{"a": "aa", "b": ""}, {"a": "", "b": "bb"}])",
+            "[0, 1, 0, 1]",
+            {2, 4},
+            R"({"a": "xxxx", "b": "xxxx"})"},
+           {struct_({field("a", utf8()), field("b", utf8())}),
+            R"([{"a": "a", "b": "bb"}, {"a": "", "b": "bb"}])",
+            "[0, 1, 0]",
+            {1, 2, 3},
+            R"({"a": "xxxx", "b": "xxxx"})"},
+           // List views keep their child: nothing is limited
+           {list_view(utf8()),
+            R"([["aaa"], ["bbb"]])",
+            "[0, 1, 0, 1]",
+            {4},
+            R"(["xxxx"])"},
+           // A dense union slot counts its own child slot, and a list slot each of
+           // its union slots' child slots
+           {dense_union({field("s", utf8()), field("i", int32())}, {0, 1}),
+            R"([[0, "aa"], [1, 5], [0, "b"]])",
+            "[0, 1, 2, 0, 2]",
+            {3, 5},
+            R"([0, "xxxx"])"},
+           {list(dense_union({field("s", utf8()), field("i", int32())}, {0, 1})),
+            R"([[[0, "a"], [1, 5]], [[0, "bb"]], []])",
+            "[0, 1, 2, 0, 1]",
+            {3, 5},
+            R"([[0, "xxxx"]])"},
+           // A dense union below a struct, and below another dense union, has limits
+           // too; "a" cuts at every slot
+           {struct_({field("a", utf8()),
+                     field("u", dense_union(
+                                    {field("v", dense_union({field("s", utf8())}, {0}))},
+                                    {0}))}),
+            R"([{"a": "aaa", "u": [0, [0, "b"]]}, {"a": "aaa", "u": [0, [0, "b"]]}])",
+            "[0, 1, 0, 1]",
+            {1, 2, 3, 4},
+            R"({"a": "xxxx", "u": [0, [0, "b"]]})"},
+       }) {
+    ARROW_SCOPED_TRACE(c.type->ToString(), " ", c.values, " ", c.indices);
+    auto values = ArrayFromJSON(c.type, c.values);
+    auto indices = ArrayFromJSON(int32(), c.indices);
+    ASSERT_OK_AND_EQ(c.ends, SplitTakeOutput(values, indices, limit));
+    // The same, from a slice of the values: the slots over the limit in front of
+    // the slice would raise if the values' offset were ignored
+    std::string padded = "[";
+    for (int64_t i = 0; i < values->length(); ++i) {
+      padded += c.large_slot + ", ";
+    }
+    padded += c.values.substr(1);
+    ASSERT_OK_AND_EQ(
+        c.ends, SplitTakeOutput(ArrayFromJSON(c.type, padded)->Slice(values->length()),
+                                indices, limit));
+  }
+}
+
+TEST(TakeOutputSplitter, FewIndicesOfManyValues) {
+  // Values over 8 times longer than the indices: each selected slot's size is
+  // computed on its own, with the same cuts and errors as from all the sizes
+  auto values = ArrayFromJSON(struct_({field("a", utf8()), field("b", utf8())}),
+                              R"([{"a": "aa", "b": "b"}, {"a": "", "b": "bbbb"}])");
+  ASSERT_OK_AND_ASSIGN(auto many_values,
+                       Concatenate(ArrayVector(16, values), default_memory_pool()));
+  ASSERT_OK_AND_EQ(std::vector<int64_t>({1, 2, 3}),
+                   SplitTakeOutput(many_values, ArrayFromJSON(int32(), "[0, 30, 2]"),
+                                   /*limit=*/3));
+  EXPECT_RAISES_WITH_MESSAGE_THAT(
+      Invalid, ::testing::HasSubstr("Take operation overflowed binary array capacity"),
+      SplitTakeOutput(many_values, ArrayFromJSON(int32(), "[0, 31, 0]"), /*limit=*/3));
+}
+
+TEST(TakeOutputSplitter, DenseUnionCountsEachSlotsChildSlot) {
+  // A union slot counts only the child slot it points to: the int32 slots count no
+  // bytes of the string child
+  auto values =
+      ArrayFromJSON(dense_union({field("s", utf8()), field("i", int32())}, {0, 1}),
+                    R"([[0, "aaa"], [1, 5], [1, 6]])");
+  ASSERT_OK_AND_EQ(std::vector<int64_t>({4}),
+                   SplitTakeOutput(values, ArrayFromJSON(int32(), "[1, 2, 1, 2]"),
+                                   /*limit=*/3));
+  ASSERT_OK_AND_EQ(std::vector<int64_t>({2, 3}),
+                   SplitTakeOutput(values, ArrayFromJSON(int32(), "[0, 1, 0]"),
+                                   /*limit=*/3));
+}
+
+TEST(TakeOutputSplitter, DenseUnionChildSlotOverTheLimit) {
+  // A string slot over the limit changes nothing for the union slots that do not
+  // point to it, and raises when selected
+  auto values =
+      ArrayFromJSON(dense_union({field("s", utf8()), field("i", int32())}, {0, 1}),
+                    R"([[0, "aaaaaaa"], [1, 5], [1, 6]])");
+  ASSERT_OK_AND_EQ(std::vector<int64_t>({2}),
+                   SplitTakeOutput(values, ArrayFromJSON(int32(), "[1, 2]"),
+                                   /*limit=*/5));
+  EXPECT_RAISES_WITH_MESSAGE_THAT(
+      Invalid, ::testing::HasSubstr("Take operation overflowed binary array capacity"),
+      SplitTakeOutput(values, ArrayFromJSON(int32(), "[1, 0, 2]"), /*limit=*/5));
+}
+
+TEST(TakeOutputSplitter, ListSlotOverTheLimit) {
+  // A list slot over the limit still fits its 32-bit offsets, and the list take
+  // builds it: it gets a chunk of its own (with the empty slot after it), at the
+  // top level and nested
+  for (const auto& [type, json, ends] : std::vector<
+           std::tuple<std::shared_ptr<DataType>, std::string, std::vector<int64_t>>>{
+           {list(int8()), "[[1, 2, 3, 4], [5], []]", {1, 3, 4}},
+           {list(list(int8())), "[[[1, 2, 3, 4]], [[5]], []]", {1, 3, 4}}}) {
+    ARROW_SCOPED_TRACE(type->ToString());
+    ASSERT_OK_AND_EQ(ends, SplitTakeOutput(ArrayFromJSON(type, json),
+                                           ArrayFromJSON(int32(), "[1, 0, 2, 1]"),
+                                           /*limit=*/3));
+  }
+}
+
+TEST(TakeOutputSplitter, ListSlotOverThe32BitOffsets) {
+  // Two dense union slots in one list slot point to the same child slot, a list of
+  // 2^30 elements: together 2^31, which no 32-bit offsets hold
+  constexpr int64_t kLength = int64_t{1} << 30;
+  ASSERT_OK_AND_ASSIGN(auto lists,
+                       ListArray::FromArrays(*ArrayFromJSON(int32(), "[0, 1073741824]"),
+                                             NullArray(kLength)));
+  ASSERT_OK_AND_ASSIGN(auto unions,
+                       DenseUnionArray::Make(*ArrayFromJSON(int8(), "[0, 0]"),
+                                             *ArrayFromJSON(int32(), "[0, 0]"), {lists}));
+  ASSERT_OK_AND_ASSIGN(auto values,
+                       ListArray::FromArrays(*ArrayFromJSON(int32(), "[0, 2]"), *unions));
+  ASSERT_OK(values->ValidateFull());
+  EXPECT_RAISES_WITH_MESSAGE_THAT(
+      Invalid, ::testing::HasSubstr("Take operation overflowed list<item: null> array"),
+      SplitTakeOutput(values, ArrayFromJSON(int32(), "[0]"), internal::kTakeOffsetLimit));
+}
+
+TEST(TakeOutputSplitter, Errors) {
+  auto values = ArrayFromJSON(utf8(), R"(["a", "bcde"])");
+  EXPECT_RAISES_WITH_MESSAGE_THAT(
+      Invalid, ::testing::HasSubstr("Take operation overflowed binary array capacity"),
+      SplitTakeOutput(values, ArrayFromJSON(int32(), "[0, 1]"), /*limit=*/3));
+  EXPECT_RAISES_WITH_MESSAGE_THAT(
+      IndexError, ::testing::HasSubstr("out of bounds"),
+      SplitTakeOutput(values, ArrayFromJSON(int32(), "[0, 2]"), /*limit=*/3));
+}
+
+TEST(TakeOutputSplitter, EmptyArraysWithoutOffsets) {
+  // An empty binary or list array may have no offsets buffer
+  auto strings = std::make_shared<StringArray>(0, nullptr, Buffer::FromString(""));
+  ASSERT_OK(strings->ValidateFull());
+  ASSERT_OK_AND_EQ(std::vector<int64_t>({2}),
+                   SplitTakeOutput(strings, ArrayFromJSON(int32(), "[null, null]"),
+                                   /*limit=*/3));
+  ASSERT_OK_AND_ASSIGN(
+      auto lists, ListArray::FromArrays(*ArrayFromJSON(int32(), "[0, 0]"), *strings));
+  ASSERT_OK(lists->ValidateFull());
+  ASSERT_OK_AND_EQ(std::vector<int64_t>({4}),
+                   SplitTakeOutput(lists, ArrayFromJSON(int32(), "[0, 0, 0, 0]"),
+                                   /*limit=*/3));
+}
+
+TEST_F(TestTakeKernel, LARGE_MEMORY_TEST(TakeChunkedNestedBinaryOffsetOverflow)) {
+  // As TakeBinaryOffsetOverflow, with the strings nested in other types
+  constexpr int64_t kValueSize = 1 << 20;
+  constexpr int64_t kNumIndices = 2048;
+  StringBuilder strings_builder;
+  ASSERT_OK(strings_builder.Append(std::string(kValueSize, 'x')));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<Array> strings, strings_builder.Finish());
+  auto offsets = ArrayFromJSON(int32(), "[0, 1]");
+  ASSERT_OK_AND_ASSIGN(auto list, ListArray::FromArrays(*offsets, *strings));
+  ASSERT_OK_AND_ASSIGN(auto large_list, LargeListArray::FromArrays(
+                                            *ArrayFromJSON(int64(), "[0, 1]"), *strings));
+  ASSERT_OK_AND_ASSIGN(auto fixed_size_list, FixedSizeListArray::FromArrays(strings, 1));
+  ASSERT_OK_AND_ASSIGN(auto struct_array, StructArray::Make({strings}, {"f"}));
+  ASSERT_OK_AND_ASSIGN(
+      auto dense_union,
+      DenseUnionArray::Make(*ArrayFromJSON(int8(), "[0]"), *ArrayFromJSON(int32(), "[0]"),
+                            ArrayVector{strings, ArrayFromJSON(int32(), "[7]")},
+                            std::vector<std::string>{"s", "i"}));
+  ASSERT_OK_AND_ASSIGN(auto list_of_dense_union,
+                       ListArray::FromArrays(*offsets, *dense_union));
+  ASSERT_OK_AND_ASSIGN(auto indices, MakeArrayFromScalar(Int32Scalar(0), kNumIndices));
+
+  for (const auto& values : ArrayVector{list, large_list, fixed_size_list, struct_array,
+                                        dense_union, list_of_dense_union}) {
+    ARROW_SCOPED_TRACE(values->type()->ToString());
+    ASSERT_OK_AND_ASSIGN(
+        Datum out, Take(Datum(std::make_shared<ChunkedArray>(values)), Datum(indices)));
+    ASSERT_OK_AND_ASSIGN(auto expected, values->GetScalar(0));
+    ASSERT_NO_FATAL_FAILURE(
+        CheckSplitInTwo(*out.chunked_array(), *expected, kNumIndices));
+  }
+}
+
+TEST_F(TestTakeKernel, LARGE_MEMORY_TEST(TakeChunkedBinaryValueOverflow)) {
+  // A single value of INT32_MAX bytes does not fit in a chunk of its own
+  constexpr int32_t kValueSize = std::numeric_limits<int32_t>::max();
+  ASSERT_OK_AND_ASSIGN(auto data, AllocateBuffer(kValueSize));
+  std::memset(data->mutable_data(), 'x', kValueSize);
+  auto values = std::make_shared<StringArray>(
+      1, Buffer::FromVector(std::vector<int32_t>{0, kValueSize}), std::move(data));
+  auto indices = ArrayFromJSON(int32(), "[0, 0]");
+
+  EXPECT_RAISES_WITH_MESSAGE_THAT(
+      Invalid, ::testing::HasSubstr("Take operation overflowed binary array capacity"),
+      Take(Datum(std::make_shared<ChunkedArray>(values)), Datum(indices)));
 }
 
 using ListAndListViewArrowTypes =

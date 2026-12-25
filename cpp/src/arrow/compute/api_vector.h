@@ -531,6 +531,10 @@ Result<Datum> FillNullBackward(const Datum& values, ExecContext* ctx = NULLPTR);
 /// = [values[2], values[1], null, values[3]]
 /// = ["c", "b", null, null]
 ///
+/// When the output is chunked (ChunkedArray or Table values, or ChunkedArray
+/// indices), a chunk that would exceed the capacity of one array of its type,
+/// such as more than 2 GiB of string data, is split into several chunks.
+///
 /// \param[in] values datum from which to take
 /// \param[in] indices which values to take
 /// \param[in] options options
