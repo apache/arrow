@@ -33,6 +33,7 @@ import subprocess
 import sys
 import time
 from packaging import tags
+from urllib.parse import quote
 
 import pytest
 
@@ -230,10 +231,11 @@ def disabled_gc():
 
 def _filesystem_uri(path):
     # URIs on Windows must follow 'file:///C:...' or 'file:/C:...' patterns.
+    path = os.fsdecode(path).replace('\\', '/')
     if os.name == 'nt':
-        uri = f'file:///{path}'
+        uri = f'file:///{quote(path, safe="/:")}'
     else:
-        uri = f'file://{path}'
+        uri = f'file://{quote(path, safe="/")}'
     return uri
 
 
