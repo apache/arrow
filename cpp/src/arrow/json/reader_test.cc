@@ -15,6 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -217,6 +218,40 @@ TEST_P(ReaderTest, MultipleChunks) {
                           {"[\"thing\"]", "[null]", "[\"\xe5\xbf\x8d\", null]", "[]"}),
       });
   AssertTablesEqual(*expected_table, *table_);
+}
+
+// GH-55833: this used to crash or return wrong values
+TEST_P(ReaderTest, FailOnTypeChangeAcrossBlocks) {
+  read_options_.use_threads = GetParam();
+
+  const std::vector<std::pair<std::string, std::string>> cases = {
+      {R"([1])", R"(true)"},
+      {R"([1])", R"(1)"},
+      {R"([1])", R"("a")"},
+      {R"([1])", R"({"x": 1})"},
+      {R"({"x": 1})", R"(true)"},
+      {R"({"x": 1})", R"(1)"},
+      {R"({"x": 1})", R"("a")"},
+      // Nested in a list or an object
+      {R"([[1]])", R"([1])"},
+      {R"({"x": [1]})", R"({"x": 1})"},
+  };
+
+  for (const auto& [a, b] : cases) {
+    for (const auto& [first, second] : {std::pair(a, b), std::pair(b, a)}) {
+      ARROW_SCOPED_TRACE(first, " then ", second);
+      // Pad the rows to the same length, so that each block holds one row
+      const auto width = std::max(first.size(), second.size());
+      std::string json;
+      for (const auto& value : {first, second}) {
+        json += R"({"c": )" + value + "}" + std::string(width - value.size(), ' ') + "\n";
+      }
+      read_options_.block_size = static_cast<int32_t>(json.size() / 2);
+      EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid,
+                                      ::testing::HasSubstr("Failed to convert JSON to"),
+                                      ReadToTable(json, read_options_, parse_options_));
+    }
+  }
 }
 
 TEST_P(ReaderTest, UnquotedDecimal) {

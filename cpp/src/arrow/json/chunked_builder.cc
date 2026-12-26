@@ -221,7 +221,11 @@ class ChunkedListArrayBuilder : public ChunkedArrayBuilder {
       return;
     }
 
-    DCHECK_EQ(unconverted->type_id(), Type::LIST);
+    if (unconverted->type_id() != Type::LIST) {
+      auto st =
+          Status::Invalid("Failed to convert JSON to list from ", *unconverted->type());
+      return task_group_->Append([st] { return st; });
+    }
     const auto& list_array = checked_cast<const ListArray&>(*unconverted);
 
     null_bitmap_chunks_[block_index] = unconverted->null_bitmap();
@@ -315,6 +319,11 @@ class ChunkedStructArrayBuilder : public ChunkedArrayBuilder {
       return;
     }
 
+    if (unconverted->type_id() != Type::STRUCT) {
+      auto st =
+          Status::Invalid("Failed to convert JSON to struct from ", *unconverted->type());
+      return task_group_->Append([st] { return st; });
+    }
     const auto& struct_array = checked_cast<const StructArray&>(*unconverted);
     if (promotion_graph_ == nullptr) {
       // If unexpected fields are ignored or result in an error then all parsers will emit
