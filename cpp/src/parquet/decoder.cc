@@ -52,6 +52,7 @@
 #include "arrow/util/ubsan.h"
 #include "arrow/visit_data_inline.h"
 
+#include "parquet/delta_bit_pack_simd_internal.h"
 #include "parquet/exception.h"
 #include "parquet/platform.h"
 #include "parquet/schema.h"
@@ -1738,12 +1739,8 @@ class DeltaBitPackDecoder : public TypedDecoderImpl<DType> {
             num_values_to_decode) {
           ParquetException::EofException();
         }
-        for (int j = 0; j < num_values_to_decode; ++j) {
-          // Reconstruct in unsigned arithmetic so overflow wraps as specified.
-          last += min_delta + static_cast<UT>(buffer[i + j]);
-          buffer[i + j] = static_cast<T>(last);
-        }
-        last_value_ = static_cast<T>(last);
+        last_value_ = static_cast<T>(internal::ReconstructDeltaValues(
+            buffer + i, num_values_to_decode, min_delta, last));
         mini_block_idx_ += additional_mini_blocks;
         values_remaining_current_mini_block_ -= values_this_mini_block;
         i += num_values_to_decode;

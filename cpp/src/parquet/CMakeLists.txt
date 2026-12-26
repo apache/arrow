@@ -149,6 +149,7 @@ set(PARQUET_SRCS
     column_scanner.cc
     column_writer.cc
     decoder.cc
+    delta_bit_pack_simd.cc
     encoder.cc
     encryption/encryption.cc
     encryption/internal_file_decryptor.cc
@@ -176,13 +177,14 @@ set(PARQUET_SRCS
     types.cc)
 
 # guards itself: Neon on aarch64, SSE4.2 on x86, empty elsewhere
-list(APPEND PARQUET_SRCS level_comparison_simd_128.cc)
+list(APPEND PARQUET_SRCS level_comparison_simd_128.cc delta_bit_pack_simd_128.cc)
 if(ARROW_CPU_FLAG STREQUAL "x86" AND ARROW_HAVE_RUNTIME_SSE4_2)
-  set_source_files_properties(level_comparison_simd_128.cc
+  set_source_files_properties(level_comparison_simd_128.cc delta_bit_pack_simd_128.cc
                               PROPERTIES COMPILE_OPTIONS "${ARROW_SSE4_2_FLAG}")
 endif()
 
 append_runtime_avx2_src(PARQUET_SRCS level_comparison_simd_256.cc)
+append_runtime_avx2_src(PARQUET_SRCS delta_bit_pack_simd_256.cc)
 
 if(ARROW_HAVE_RUNTIME_AVX2)
   # AVX2 is used as a proxy for BMI2.
@@ -216,8 +218,9 @@ if(ARROW_HAVE_RUNTIME_AVX2)
   endif()
 elseif(ARROW_SIMD_LEVEL MATCHES "^(AVX2|AVX512)$")
   # AVX2 baseline without runtime dispatch: the dispatch table still references
-  # FindHashBlockAvx2, so the kernel must be built (no extra flags needed here).
-  list(APPEND PARQUET_SRCS bloom_filter_avx2.cc)
+  # FindHashBlockAvx2 and ReconstructDeltaValues*Avx2, so the kernels must be built
+  # (no extra flags needed here).
+  list(APPEND PARQUET_SRCS bloom_filter_avx2.cc delta_bit_pack_simd_256.cc)
 endif()
 
 set(PARQUET_SHARED_LINK_LIBS)

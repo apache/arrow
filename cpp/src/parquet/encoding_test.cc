@@ -23,6 +23,7 @@
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <set>
 #include <span>
 #include <type_traits>
 #include <utility>
@@ -42,11 +43,13 @@
 #include "arrow/type_traits.h"
 #include "arrow/util/alp/alp_codec_internal.h"
 #include "arrow/util/alp/alp_constants_internal.h"
+#include "arrow/util/bit_stream_utils_internal.h"
 #include "arrow/util/bit_util.h"
 #include "arrow/util/bitmap_writer.h"
 #include "arrow/util/checked_cast.h"
 #include "arrow/util/endian.h"
 #include "arrow/util/string.h"
+#include "parquet/delta_bit_pack_simd_internal.h"
 #include "parquet/encoding.h"
 #include "parquet/platform.h"
 #include "parquet/schema.h"
@@ -2209,6 +2212,104 @@ TYPED_TEST(TestDeltaBitPackEncoding, MiniblockBitWidthRuns) {
       ARROW_SCOPED_TRACE("case = ", c.name, ", frame = ", static_cast<int64_t>(frame));
       this->CheckRoundtripWithValues(make_values(c.widths, frame, c.trailing_values));
     }
+  }
+}
+
+TYPED_TEST(TestDeltaBitPackEncoding, ReconstructDeltaValuesMatchesScalar) {
+  using T = typename TypeParam::c_type;
+  using UT = std::make_unsigned_t<T>;
+
+  const std::vector<UT> min_deltas = {
+      UT{0},
+      UT{1},
+      static_cast<UT>(static_cast<T>(-5)),
+      static_cast<UT>(std::numeric_limits<T>::max()),
+      static_cast<UT>(std::numeric_limits<T>::min()),
+  };
+  const std::vector<UT> starts = {
+      UT{0},
+      static_cast<UT>(std::numeric_limits<T>::max() - 3),
+      static_cast<UT>(std::numeric_limits<T>::min()),
+      ~UT{0},
+  };
+
+  for (int length = 0; length <= 131; ++length) {
+    std::vector<T> base(length);
+    for (int i = 0; i < length; ++i) {
+      // Mix small, large, and sign-bit-set residuals to exercise unsigned wraparound.
+      base[i] = static_cast<T>(static_cast<UT>(i) * UT{2654435761U} ^
+                               (UT{1} << (i % (sizeof(T) * 8))));
+    }
+    for (UT min_delta : min_deltas) {
+      for (UT start : starts) {
+        std::vector<T> expected = base;
+        std::vector<T> actual = base;
+        const UT expected_last = internal::ReconstructDeltaValuesScalar(
+            expected.data(), length, min_delta, start);
+        const UT actual_last =
+            internal::ReconstructDeltaValues(actual.data(), length, min_delta, start);
+        ASSERT_EQ(actual_last, expected_last);
+        ASSERT_EQ(actual, expected);
+      }
+    }
+  }
+}
+
+TYPED_TEST(TestDeltaBitPackEncoding, AllDeltaBitWidthsAndBatchTails) {
+  // Cover every residual width, SIMD batch tail, block boundary, and unsigned wrap.
+  using T = typename TypeParam::c_type;
+  using UT = std::make_unsigned_t<T>;
+  constexpr int kBits = static_cast<int>(sizeof(T) * 8);
+  constexpr int kValuesPerBlock = TestFixture::kValuesPerBlock;
+
+  auto make_values = [](int width, T frame, int num_deltas) {
+    std::vector<T> values;
+    values.reserve(num_deltas + 1);
+    const UT spread = width == kBits ? ~UT{0} : static_cast<UT>((UT{1} << width) - 1);
+    // Two deltas in three sit at the frame, so it is the smallest in every miniblock.
+    UT current = 0;
+    values.push_back(static_cast<T>(current));
+    for (int i = 0; i < num_deltas; ++i) {
+      current = static_cast<UT>(current + static_cast<UT>(frame) +
+                                (i % 3 == 0 ? spread : UT{0}));
+      values.push_back(static_cast<T>(current));
+    }
+    return values;
+  };
+
+  auto widest_miniblock = [](const Buffer& encoded) {
+    ::arrow::bit_util::BitReader reader(encoded.data(), static_cast<int>(encoded.size()));
+    uint32_t block_size = 0, miniblocks = 0, count = 0;
+    int64_t first_value = 0, min_delta = 0;
+    EXPECT_TRUE(reader.GetVlqInt(&block_size) && reader.GetVlqInt(&miniblocks) &&
+                reader.GetVlqInt(&count) && reader.GetZigZagVlqInt(&first_value) &&
+                reader.GetZigZagVlqInt(&min_delta));
+    int widest = 0;
+    for (uint32_t i = 0; i < miniblocks; ++i) {
+      uint8_t w = 0;
+      EXPECT_TRUE(reader.GetAligned<uint8_t>(1, &w));
+      widest = std::max<int>(widest, w);
+    }
+    return widest;
+  };
+
+  std::set<int> widths_seen;
+  for (int width = 0; width <= kBits; ++width) {
+    for (const T frame :
+         {T{0}, static_cast<T>(-5), T{7}, std::numeric_limits<T>::min()}) {
+      // 16-23 leaves every remainder for SIMD widths up to 8 lanes; the last length
+      // crosses a block boundary with a non-zero remainder.
+      for (const int num_deltas :
+           {16, 17, 18, 19, 20, 21, 22, 23, kValuesPerBlock + 73}) {
+        ARROW_SCOPED_TRACE("width = ", width, ", frame = ", static_cast<int64_t>(frame),
+                           ", num_deltas = ", num_deltas);
+        this->CheckRoundtripWithValues(make_values(width, frame, num_deltas));
+        widths_seen.insert(widest_miniblock(*this->encode_buffer_));
+      }
+    }
+  }
+  for (int width = 0; width <= kBits; ++width) {
+    EXPECT_TRUE(widths_seen.count(width)) << "no input reached width " << width;
   }
 }
 
