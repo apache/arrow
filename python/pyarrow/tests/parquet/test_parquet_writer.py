@@ -185,6 +185,32 @@ def test_validate_schema_write_table(tempdir):
             w.write_table(simple_table)
 
 
+def test_spark_writer_validates_schema_before_sanitizing():
+    table = pa.table({'account id': [1001], 'amount': [75]})
+    sanitized = table.rename_columns(['account_id', 'amount'])
+    reordered = pa.table({'amount': [250], 'account id': [1002]})
+    sink = pa.BufferOutputStream()
+
+    with pq.ParquetWriter(sink, table.schema, flavor='spark') as writer:
+        writer.write_table(table)
+        with pytest.raises(ValueError, match="Table schema does not match"):
+            writer.write_table(reordered)
+        writer.write_table(sanitized)
+
+    buf = sink.getvalue()
+    assert pq.read_table(buf).equals(pa.concat_tables([sanitized, sanitized]))
+
+
+def test_spark_writer_rejects_castable_batch_schema():
+    schema = pa.schema([('account id', pa.int64())])
+    batch = pa.record_batch({'account id': pa.array([1], type=pa.int32())})
+
+    sink = pa.BufferOutputStream()
+    with pq.ParquetWriter(sink, schema, flavor='spark') as writer:
+        with pytest.raises(ValueError, match="Table schema does not match"):
+            writer.write_batch(batch)
+
+
 def test_parquet_invalid_writer(tempdir):
     # avoid segfaults with invalid construction
     with pytest.raises(TypeError):
