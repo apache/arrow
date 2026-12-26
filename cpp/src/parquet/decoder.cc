@@ -52,6 +52,7 @@
 #include "arrow/util/ubsan.h"
 #include "arrow/visit_data_inline.h"
 
+#include "parquet/delta_bit_pack_simd_internal.h"
 #include "parquet/exception.h"
 #include "parquet/platform.h"
 #include "parquet/schema.h"
@@ -1649,6 +1650,24 @@ class DeltaBitPackDecoder : public TypedDecoderImpl<DType> {
     values_remaining_current_mini_block_ = values_per_mini_block_;
   }
 
+  // Counts additional equal-width miniblocks that can join the current unpack call.
+  // Miniblocks form one contiguous bitstream because each holds a multiple of 32 values.
+  uint32_t NumAdditionalCoalescibleMiniBlocks(uint32_t values_available) const {
+    if (values_available < values_remaining_current_mini_block_) {
+      return 0;
+    }
+    const uint8_t* bit_widths = delta_bit_widths_->data();
+    uint32_t values_needed = values_remaining_current_mini_block_;
+    uint32_t count = 0;
+    while (mini_block_idx_ + count + 1 < mini_blocks_per_block_ &&
+           values_available - values_needed >= values_per_mini_block_ &&
+           bit_widths[mini_block_idx_ + count + 1] == delta_bit_width_) {
+      values_needed += values_per_mini_block_;
+      ++count;
+    }
+    return count;
+  }
+
   int GetInternal(T* buffer, int max_values) {
     max_values = static_cast<int>(std::min<int64_t>(max_values, total_values_remaining_));
     if (max_values == 0) {
@@ -1690,32 +1709,42 @@ class DeltaBitPackDecoder : public TypedDecoderImpl<DType> {
         }
       }
 
-      int values_decode = std::min(values_remaining_current_mini_block_,
-                                   static_cast<uint32_t>(max_values - i));
+      const uint32_t values_available = static_cast<uint32_t>(max_values - i);
+      const uint32_t values_this_mini_block =
+          std::min(values_remaining_current_mini_block_, values_available);
+      // Keep running state in locals: `buffer` has type `T*` and may alias member
+      // fields, forcing reloads on every store.
+      UT last = static_cast<UT>(last_value_);
+      const UT min_delta = static_cast<UT>(min_delta_);
       if (delta_bit_width_ == 0) {
         // Fast path that avoids a back-to-back dependency between two consecutive
-        // computations: we know all deltas decode to zero. We actually don't
-        // even need to decode them.
-        for (int j = 0; j < values_decode; ++j) {
-          buffer[i + j] = static_cast<UT>(last_value_) +
-                          static_cast<UT>(j + 1) * static_cast<UT>(min_delta_);
+        // computations: all deltas are zero, so no bits need to be unpacked.
+        const int num_values_to_decode = static_cast<int>(values_this_mini_block);
+        for (int j = 0; j < num_values_to_decode; ++j) {
+          buffer[i + j] = static_cast<T>(last + static_cast<UT>(j + 1) * min_delta);
         }
-        last_value_ += static_cast<UT>(values_decode) * static_cast<UT>(min_delta_);
+        last_value_ =
+            static_cast<T>(last + static_cast<UT>(num_values_to_decode) * min_delta);
+        values_remaining_current_mini_block_ -= values_this_mini_block;
+        i += num_values_to_decode;
       } else {
-        if (decoder_->GetBatch(delta_bit_width_, buffer + i, values_decode) !=
-            values_decode) {
+        const uint32_t additional_mini_blocks =
+            NumAdditionalCoalescibleMiniBlocks(values_available);
+        // Joining another miniblock requires draining the current one.
+        DCHECK(additional_mini_blocks == 0 ||
+               values_this_mini_block == values_remaining_current_mini_block_);
+        const int num_values_to_decode = static_cast<int>(
+            values_this_mini_block + additional_mini_blocks * values_per_mini_block_);
+        if (decoder_->GetBatch(delta_bit_width_, buffer + i, num_values_to_decode) !=
+            num_values_to_decode) {
           ParquetException::EofException();
         }
-        for (int j = 0; j < values_decode; ++j) {
-          // Addition between min_delta, packed int and last_value should be treated as
-          // unsigned addition. Overflow is as expected.
-          buffer[i + j] = static_cast<UT>(min_delta_) + static_cast<UT>(buffer[i + j]) +
-                          static_cast<UT>(last_value_);
-          last_value_ = buffer[i + j];
-        }
+        last_value_ = static_cast<T>(internal::ReconstructDeltaValues(
+            buffer + i, num_values_to_decode, min_delta, last));
+        mini_block_idx_ += additional_mini_blocks;
+        values_remaining_current_mini_block_ -= values_this_mini_block;
+        i += num_values_to_decode;
       }
-      values_remaining_current_mini_block_ -= values_decode;
-      i += values_decode;
     }
     total_values_remaining_ -= max_values;
     this->num_values_ -= max_values;
