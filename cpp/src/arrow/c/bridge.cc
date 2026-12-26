@@ -2624,11 +2624,16 @@ class AsyncRecordBatchIterator {
   static int on_schema(struct ArrowAsyncDeviceStreamHandler* self,
                        struct ArrowSchema* stream_schema) {
     auto* private_data = reinterpret_cast<PrivateData*>(self->private_data);
-    if (self->producer != nullptr) {
-      private_data->state_->producer_ = self->producer;
-      private_data->state_->device_type_ =
-          static_cast<DeviceAllocationType>(self->producer->device_type);
+    if (self->producer == nullptr) {
+      ArrowSchemaRelease(stream_schema);
+      private_data->fut_iterator_.MarkFinished(
+          Status::Invalid("ArrowAsyncDeviceStreamHandler producer is null"));
+      return EINVAL;
     }
+
+    private_data->state_->producer_ = self->producer;
+    private_data->state_->device_type_ =
+        static_cast<DeviceAllocationType>(self->producer->device_type);
 
     auto maybe_schema = ImportSchema(stream_schema);
     if (!maybe_schema.ok()) {
