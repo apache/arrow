@@ -46,6 +46,7 @@
 #include "arrow/util/converter.h"
 #include "arrow/util/decimal.h"
 #include "arrow/util/int_util_overflow.h"
+#include "arrow/util/io_util.h"
 #include "arrow/util/logging.h"
 
 #include "arrow/python/datetime.h"
@@ -322,9 +323,22 @@ class PyValue {
     return value;
   }
 
-  static Result<int32_t> Convert(const Time32Type* type, const O&, I obj) {
+  static Status CheckTimeZone(const O& options, I obj) {
+    if (!options.ignore_timezone && PyDateTime_TIME_GET_TZINFO(obj) != Py_None) {
+      OwnedRef offset(PyObject_CallMethod(obj, "utcoffset", nullptr));
+      RETURN_IF_PYERROR();
+      if (offset.obj() != Py_None) {
+        return Status::Invalid("Cannot convert timezone-aware datetime.time to an "
+                               "Arrow time type");
+      }
+    }
+    return Status::OK();
+  }
+
+  static Result<int32_t> Convert(const Time32Type* type, const O& options, I obj) {
     int32_t value;
     if (PyTime_Check(obj)) {
+      RETURN_NOT_OK(CheckTimeZone(options, obj));
       switch (type->unit()) {
         case TimeUnit::SECOND:
           value = static_cast<int32_t>(internal::PyTime_to_s(obj));
@@ -341,9 +355,10 @@ class PyValue {
     return value;
   }
 
-  static Result<int64_t> Convert(const Time64Type* type, const O&, I obj) {
+  static Result<int64_t> Convert(const Time64Type* type, const O& options, I obj) {
     int64_t value;
     if (PyTime_Check(obj)) {
+      RETURN_NOT_OK(CheckTimeZone(options, obj));
       switch (type->unit()) {
         case TimeUnit::MICRO:
           value = internal::PyTime_to_us(obj);
@@ -701,6 +716,18 @@ class PyPrimitiveConverter<
       this->primitive_builder_->UnsafeAppend(converted);
     }
     return Status::OK();
+  }
+
+ protected:
+  Status Init(MemoryPool* pool) override {
+    if constexpr (is_time_type<T>::value) {
+      // NumPy object arrays bypass the Python sequence wrapper.
+      auto flag = arrow::internal::GetEnvVar("PYARROW_IGNORE_TIMEZONE");
+      if (flag.ok() && !flag->empty()) {
+        this->options_.ignore_timezone = true;
+      }
+    }
+    return PrimitiveConverter<T, PyConverter>::Init(pool);
   }
 };
 
