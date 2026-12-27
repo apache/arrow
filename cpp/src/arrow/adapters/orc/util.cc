@@ -600,11 +600,36 @@ struct TimestampAppender {
   Status VisitValue(int64_t v) {
     int64_t data = array.Value(running_arrow_offset);
     batch->notNull[running_orc_offset] = true;
-    batch->data[running_orc_offset] =
-        static_cast<int64_t>(std::floor(data / conversion_factor_from_second));
-    batch->nanoseconds[running_orc_offset] =
-        (data - conversion_factor_from_second * batch->data[running_orc_offset]) *
-        conversion_factor_to_nano;
+    // Floor division, so that the nanoseconds remainder is never negative
+    // for timestamps before the epoch with a fractional part. Plain integer
+    // division truncates toward zero and would leave a negative remainder,
+    // which the unsigned ORC nanoseconds stream cannot represent.
+    int64_t seconds = data / conversion_factor_from_second;
+    int64_t remainder = data - conversion_factor_from_second * seconds;
+    if (remainder < 0) {
+      seconds -= 1;
+      remainder += conversion_factor_from_second;
+    }
+    int64_t nanoseconds = remainder * conversion_factor_to_nano;
+    if (seconds == -1 && nanoseconds > 999999) {
+      // The ORC timestamp encoding cannot represent this interval
+      // ([-999ms, 0) since the epoch) unambiguously: liborc adds one second
+      // to negative seconds with a nanosecond component of at least 1ms
+      // when writing (ORC-763 compensation) and subtracts it again when
+      // reading only if the stored seconds are still negative, so the
+      // floor pair (-1, nanoseconds) would be stored as (0, nanoseconds)
+      // and read back as a time after the epoch, identical to the
+      // corresponding positive timestamp. Keep the previous
+      // truncating pair (0, negative nanoseconds) for this interval so
+      // that Arrow reads the value back unchanged instead of silently
+      // returning the wrong time. Other readers may reject the negative
+      // nanoseconds, as they did before; there is no spec-valid encoding
+      // of this interval that round-trips through liborc.
+      seconds = 0;
+      nanoseconds -= 1000000000;
+    }
+    batch->data[running_orc_offset] = seconds;
+    batch->nanoseconds[running_orc_offset] = nanoseconds;
     running_orc_offset++;
     running_arrow_offset++;
     return Status::OK();

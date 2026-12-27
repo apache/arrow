@@ -1378,6 +1378,40 @@ TEST(TestWriteReadORCBatch, TimestampOutOfRangeIsRejected) {
                              /*offset=*/0, /*length=*/1, builder.get()));
 }
 
+TEST(TestWriteReadORCBatch, TimestampBeforeEpochFractionalNanoseconds) {
+  // 1964-07-28 01:02:03.500000 UTC in microseconds. The ORC nanoseconds
+  // stream is unsigned, so the writer must store floor seconds and a
+  // non-negative nanoseconds remainder.
+  auto array = ArrayFromJSON(timestamp(TimeUnit::MICRO), "[-171327477500000]");
+  ChunkedArray chunked(array);
+  auto orc_type = liborc::Type::buildTypeFromString("timestamp");
+  auto orc_batch = orc_type->createRowBatch(1);
+  int chunk_offset = 0;
+  int64_t index_offset = 0;
+  ASSERT_OK(adapters::orc::WriteBatch(chunked, /*length=*/1, &chunk_offset,
+                                      &index_offset, orc_batch.get()));
+  auto ts_batch =
+      internal::checked_cast<liborc::TimestampVectorBatch*>(orc_batch.get());
+  EXPECT_EQ(ts_batch->data[0], -171327478);
+  EXPECT_EQ(ts_batch->nanoseconds[0], 500000000);
+}
+
+TEST(TestWriteReadORCBatch, TimestampAroundEpochRoundTrip) {
+  // File round-trip around the epoch, in microseconds: a pre-epoch
+  // fractional timestamp, the ambiguous [-999ms, 0) interval that liborc's
+  // ORC-763 compensation cannot represent unambiguously (see
+  // TimestampAppender), and the corresponding positive timestamp, which
+  // must not be confused with its negative counterpart on disk.
+  auto input = ArrayFromJSON(
+      timestamp(TimeUnit::MICRO),
+      "[-171327477500000, -1500000, -999500, -999000, -500000, 500000]");
+  auto expected = ArrayFromJSON(
+      timestamp(TimeUnit::NANO),
+      "[-171327477500000000, -1500000000, -999500000, -999000000, -500000000, "
+      "500000000]");
+  AssertArrayWriteReadEqual(input, expected);
+}
+
 class TestORCWriterMultipleWrite : public ::testing::Test {
  public:
   TestORCWriterMultipleWrite() : rand(kRandomSeed) {}
