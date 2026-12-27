@@ -66,6 +66,10 @@ size_t FlightSqlResultSet::Move(size_t rows, size_t bind_offset, size_t bind_typ
   // Consider it might be the first call to Move() and current_chunk is not
   // populated yet
   assert(rows > 0);
+  // Mark the whole call, not just whichever GetNext() calls happen inside it, as an
+  // in-progress fetch: Cancel() must be able to interrupt rows being read out of an
+  // already-buffered chunk too, not only a GetNext() blocked waiting for the next one.
+  FlightStreamChunkBuffer::FetchGuard fetch_guard(chunk_buffer_);
   if (current_chunk_.data == nullptr) {
     if (!chunk_buffer_.GetNext(&current_chunk_)) {
       return 0;
@@ -212,8 +216,9 @@ void FlightSqlResultSet::Close() {
 }
 
 void FlightSqlResultSet::Cancel() {
-  chunk_buffer_.Close();
-  current_chunk_.data = nullptr;
+  // GH-55800 TODO: Cancel the query on the server via the Flight SQL protocol's
+  // CancelFlightInfo, instead of only cancelling the client-side stream below.
+  chunk_buffer_.Cancel();
 }
 
 SQLRETURN FlightSqlResultSet::GetData(int column_n, int16_t target_type, int precision,

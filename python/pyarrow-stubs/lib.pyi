@@ -23,15 +23,30 @@ from typing import Any, Self, final
 
 from pyarrow.__lib.array import *  # noqa: F401,F403
 from pyarrow.__lib.builder import *  # noqa: F401,F403
+from pyarrow.__lib.compat import *  # noqa: F401,F403
 from pyarrow.__lib.config import *  # noqa: F401,F403
 from pyarrow.__lib.device import *  # noqa: F401,F403
 from pyarrow.__lib.error import *  # noqa: F401,F403
 from pyarrow.__lib.io import *  # noqa: F401,F403
+from pyarrow.__lib.ipc import *  # noqa: F401,F403
 from pyarrow.__lib.memory import *  # noqa: F401,F403
 from pyarrow.__lib.scalar import *  # noqa: F401,F403
 from pyarrow.__lib.table import *  # noqa: F401,F403
 from pyarrow.__lib.tensor import *  # noqa: F401,F403
 from pyarrow.__lib.types import *  # noqa: F401,F403
+
+@final
+class Month(tuple[int]):
+    months: int
+
+    def __new__(cls, sequence: tuple[int] | list[int]) -> Self: ...
+
+@final
+class DayTime(tuple[int, int]):
+    days: int
+    milliseconds: int
+
+    def __new__(cls, sequence: tuple[int, int] | list[int]) -> Self: ...
 
 @final
 class MonthDayNano(tuple[int, int, int]):

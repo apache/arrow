@@ -241,13 +241,16 @@ tasks:
     params:
       custom_version: Unset
     artifacts:
-      - r-libarrow-windows-x86_64-{no_rc_r_version}\.zip
+      - r-libarrow-windows-x86_64-rtools40-{no_rc_r_version}\.zip
+      - r-libarrow-windows-x86_64-rtools45-{no_rc_r_version}\.zip
+      - r-libarrow-windows-arm64-rtools45-{no_rc_r_version}\.zip
       - r-libarrow-linux-x86_64-{no_rc_r_version}\.zip
       - r-libarrow-linux-arm64-{no_rc_r_version}\.zip
       - r-libarrow-darwin-arm64-{no_rc_r_version}\.zip
       - r-libarrow-darwin-x86_64-{no_rc_r_version}\.zip
       - r-pkg__bin__windows__contrib__4.5__arrow_{no_rc_r_version}\.zip
       - r-pkg__bin__windows__contrib__4.6__arrow_{no_rc_r_version}\.zip
+      - r-pkg__bin__windows__arm64__contrib__4.6__arrow_{no_rc_r_version}\.zip
       - r-pkg__bin__macosx__big-sur-x86_64__contrib__4.5__arrow_{no_rc_r_version}\.tgz
       - r-pkg__bin__macosx__big-sur-x86_64__contrib__4.6__arrow_{no_rc_r_version}\.tgz
       - r-pkg__bin__macosx__big-sur-arm64__contrib__4.5__arrow_{no_rc_r_version}\.tgz
@@ -784,7 +787,7 @@ tasks:
       image: conda-python-hdfs
 {% endfor %}
 
-{% for python_version, spark_version, test_pyarrow_only, numpy_version, jdk_version in [("3.11", "master", "false", "latest", "17")] %}
+{% for python_version, spark_version, test_pyarrow_only, numpy_version, jdk_version in [("3.11", "master", "false", "latest", "21")] %}
   test-conda-python-{{ python_version }}-spark-{{ spark_version }}:
     ci: github
     template: docker-tests/github.linux.yml
@@ -796,7 +799,7 @@ tasks:
         NUMPY: "{{ numpy_version }}"
         JDK: "{{ jdk_version }}"
       fetch_depth: 0
-      # use the branch-3.0 of spark, so prevent reusing any layers
+      # Fetch the latest Spark master instead of reusing a cached checkout
       flags: --no-leaf-cache
       image: conda-python-spark
       timeout: 90

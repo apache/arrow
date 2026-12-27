@@ -1097,8 +1097,22 @@ function(build_boost)
   list(APPEND CMAKE_MESSAGE_INDENT "Boost: ")
   message(STATUS "Building from source")
 
+  # Boost.Locale 1.92.0 fails to configure with CMake 4.5.0.
+  #
+  # TODO: Once we use a Boost release that includes
+  # https://github.com/boostorg/locale/pull/273,
+  # remove this workaround and boost-locale-source-group.patch.
+  # https://github.com/boostorg/boost/issues/1162
+  find_program(PATCH patch)
+  set(BOOST_PATCH_COMMAND)
+  if(PATCH)
+    set(BOOST_PATCH_COMMAND ${PATCH} -p1 -i
+                            ${CMAKE_CURRENT_LIST_DIR}/boost-locale-source-group.patch)
+  endif()
+
   fetchcontent_declare(boost
                        ${FC_DECLARE_COMMON_OPTIONS} OVERRIDE_FIND_PACKAGE
+                       PATCH_COMMAND ${BOOST_PATCH_COMMAND}
                        URL ${BOOST_SOURCE_URL}
                        URL_HASH "SHA256=${ARROW_BOOST_BUILD_SHA256_CHECKSUM}")
 
@@ -3000,15 +3014,16 @@ macro(build_zlib)
     set(ZLIB_PREFIX "${CMAKE_CURRENT_BINARY_DIR}/zlib_ep/src/zlib_ep-install")
     if(MSVC)
       if(${UPPERCASE_BUILD_TYPE} STREQUAL "DEBUG")
-        set(ZLIB_STATIC_LIB_NAME zlibstaticd.lib)
+        set(ZLIB_STATIC_LIB_NAME libzsd.lib)
       else()
-        set(ZLIB_STATIC_LIB_NAME zlibstatic.lib)
+        set(ZLIB_STATIC_LIB_NAME libzs.lib)
       endif()
     else()
       set(ZLIB_STATIC_LIB_NAME libz.a)
     endif()
     set(ZLIB_STATIC_LIB "${ZLIB_PREFIX}/lib/${ZLIB_STATIC_LIB_NAME}")
-    set(ZLIB_CMAKE_ARGS ${EP_COMMON_CMAKE_ARGS} "-DCMAKE_INSTALL_PREFIX=${ZLIB_PREFIX}")
+    set(ZLIB_CMAKE_ARGS ${EP_COMMON_CMAKE_ARGS} "-DCMAKE_INSTALL_PREFIX=${ZLIB_PREFIX}"
+                        -DZLIB_BUILD_SHARED=OFF -DZLIB_BUILD_TESTING=OFF)
 
     externalproject_add(zlib_ep
                         ${EP_COMMON_OPTIONS}
@@ -3106,6 +3121,20 @@ macro(build_zstd)
     endif()
   else()
     set(ZSTD_STATIC_LIB "${ZSTD_PREFIX}/lib/libzstd.a")
+  endif()
+
+  if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+    # Pyodide's main module exports its own zstd, and the dynamic linker
+    # resolves function pointers to that copy. Hide our symbols so that
+    # the two copies do not mix.
+    list(APPEND
+         ZSTD_CMAKE_ARGS
+         "-DCMAKE_C_FLAGS=${EP_C_FLAGS} -fvisibility=hidden"
+         -DZSTDLIB_VISIBLE=hidden
+         -DZSTDLIB_STATIC_API=hidden
+         -DZSTDERRORLIB_VISIBLE=hidden
+         -DZDICTLIB_VISIBLE=hidden
+         -DZDICTLIB_STATIC_API=hidden)
   endif()
 
   externalproject_add(zstd_ep
@@ -3752,12 +3781,25 @@ function(build_google_cloud_cpp_storage)
       TRUE
       PARENT_SCOPE)
 
-  # Workaround missing BCRYPT_RSA_ALG_HANDLE macro in older MinGW-w64 headers.
-  # google-cloud-cpp v3+ uses it without guards in sign_using_sha256.cc.
+  # Workaround missing BCRYPT_RSA_ALG_HANDLE and BCRYPT_MD5_ALG_HANDLE macros
+  # in the MinGW-w64 headers of RTools 40 to 45 (MinGW-w64 11.0 in RTools 45).
+  # google-cloud-cpp v3+ uses them without guards.
   set(GOOGLE_CLOUD_CPP_PATCH_COMMAND)
   find_program(PATCH patch)
-  if(MINGW AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS "11")
-    # This is for RTools 40.
+  if(MINGW)
+    include(CheckCXXSymbolExists)
+    include(CMakePushCheckState)
+    cmake_push_check_state()
+    # The macros are Windows 10+ only, so match google-cloud-cpp's _WIN32_WINNT
+    list(APPEND CMAKE_REQUIRED_DEFINITIONS -D_WIN32_WINNT=0x0A01)
+    check_cxx_symbol_exists(BCRYPT_RSA_ALG_HANDLE "windows.h;bcrypt.h"
+                            ARROW_HAVE_BCRYPT_RSA_HANDLE)
+    check_cxx_symbol_exists(BCRYPT_MD5_ALG_HANDLE "windows.h;bcrypt.h"
+                            ARROW_HAVE_BCRYPT_MD5_HANDLE)
+    cmake_pop_check_state()
+  endif()
+  if(MINGW AND NOT (ARROW_HAVE_BCRYPT_RSA_HANDLE AND ARROW_HAVE_BCRYPT_MD5_HANDLE))
+    # This is for the MinGW-w64 headers in RTools 40 to 45.
     if(PATCH)
       set(GOOGLE_CLOUD_CPP_PATCH_COMMAND
           ${PATCH} -p1 -i ${CMAKE_CURRENT_LIST_DIR}/google-cloud-cpp-bcrypt-mingw.patch)

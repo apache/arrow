@@ -17,27 +17,35 @@
 
 import builtins
 from collections.abc import Collection, Iterable, Iterator, Sequence
-from typing import Any, ClassVar, Self, SupportsIndex, TypeAlias, overload
+from typing import (
+    Any,
+    ClassVar,
+    Generic,
+    Self,
+    SupportsIndex,
+    TypeVar,
+    overload,
+)
 
 import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
-# Placeholders (Any) until scalar.pyi is annotated; mypy rejects them as
-# types when imported through pyarrow.lib.
-from pyarrow.__lib.scalar import Int64Scalar, Scalar
 from pyarrow._compute import CastOptions
 from pyarrow._stubs_typing import (
+    ArrayConstructorInput,
+    ArrayOrChunkedArray,
     Indices,
     MapsAsPydicts,
     Mask,
+    NonChunkedIndices,
+    NonChunkedMask,
     NullEncoding,
     NullPlacement,
     NullSelectionBehavior,
+    NumericLiteral,
     Order,
-    SupportsArrowArray,
-    SupportsArrowDeviceArray,
-    SupportsPyArrowArray,
+    TemporalLiteral,
 )
 from pyarrow.lib import (
     BaseExtensionType,
@@ -47,26 +55,20 @@ from pyarrow.lib import (
     Device,
     DeviceAllocationType,
     Field,
+    Int64Scalar,
     MemoryManager,
     MemoryPool,
+    Scalar,
     Tensor,
     _Weakrefable,
 )
 from typing_extensions import CapsuleType
 
-_ArrayConstructorInput: TypeAlias = (
-    Array
-    | Iterable[Any]
-    | SupportsArrowArray
-    | SupportsArrowDeviceArray
-    | SupportsPyArrowArray
-)
-
 # Return type Array, as most callers get that.
 # At runtime it returns ChunkedArray only for binary overflow or when
 # __arrow_array__ returns 2+ chunks (GH-55499)
 def array(
-    obj: _ArrayConstructorInput,
+    obj: ArrayConstructorInput,
     type: Any | None = None,
     mask: Array | Iterable[bool] | NDArray[np.bool_] | None = None,
     size: int | None = None,
@@ -75,12 +77,10 @@ def array(
     memory_pool: MemoryPool | None = None,
 ) -> Array: ...
 @overload
-def asarray(  # type: ignore[overload-overlap]
-    values: ChunkedArray, type: Any | None = None
-) -> ChunkedArray: ...
+def asarray(values: ChunkedArray, type: Any | None = None) -> ChunkedArray: ...
 @overload
 def asarray(
-    values: _ArrayConstructorInput,
+    values: ArrayConstructorInput,
     type: Any | None = None,
 ) -> Array: ...
 def nulls(
@@ -117,7 +117,10 @@ class ArrayStatistics(_Weakrefable):
     @property
     def is_max_exact(self) -> bool | None: ...
 
-class _PandasConvertible(_Weakrefable):
+# to_pandas() arrays return Series, tables return DataFrame
+_PandasT = TypeVar("_PandasT", pd.Series, pd.DataFrame)
+
+class _PandasConvertible(_Weakrefable, Generic[_PandasT]):
     def to_pandas(
         self,
         memory_pool: MemoryPool | None = None,
@@ -136,9 +139,9 @@ class _PandasConvertible(_Weakrefable):
         maps_as_pydicts: MapsAsPydicts | None = None,
         types_mapper: Any = None,  # Callable[[DataType], ExtensionDtype | None] | None
         coerce_temporal_nanoseconds: bool = False,
-    ) -> pd.Series | pd.DataFrame: ...
+    ) -> _PandasT: ...
 
-class Array(_PandasConvertible):
+class Array(_PandasConvertible[pd.Series]):
     __hash__: ClassVar[None]  # type: ignore[assignment]
     def diff(self, other: Array) -> str: ...
     def cast(
@@ -159,7 +162,7 @@ class Array(_PandasConvertible):
     def value_counts(self) -> StructArray: ...
     @staticmethod
     def from_pandas(
-        obj: _ArrayConstructorInput,
+        obj: ArrayConstructorInput,
         mask: Array | Iterable[bool] | NDArray[np.bool_] | None = None,
         type: DataType | str | None = None,
         safe: bool = True,
@@ -196,17 +199,42 @@ class Array(_PandasConvertible):
     def is_null(self, *, nan_is_null: bool = False) -> BooleanArray: ...
     def is_nan(self) -> BooleanArray: ...
     def is_valid(self) -> BooleanArray: ...
-    def fill_null(self, fill_value: Any) -> Self: ...
     @overload
-    def __getitem__(self, key: SupportsIndex) -> Scalar: ...
+    def fill_null(self, fill_value: ChunkedArray) -> ChunkedArray: ...
     @overload
-    def __getitem__(self, key: builtins.slice) -> Self: ...
+    def fill_null(
+        self,
+        fill_value: Array
+        | Scalar
+        | str
+        | bytes
+        | NumericLiteral
+        | TemporalLiteral
+        | None,
+    ) -> Self: ...
+    @overload
+    def fill_null(self, fill_value: Any) -> Self | ChunkedArray: ...
+    @overload
+    def __getitem__(self, key: SupportsIndex, /) -> Scalar: ...
+    @overload
+    def __getitem__(self, key: builtins.slice, /) -> Self: ...
     def slice(self, offset: int = 0, length: int | None = None) -> Self: ...
-    def take(self, indices: Indices) -> Self: ...
+    @overload
+    def take(self, indices: ChunkedArray) -> ChunkedArray: ...
+    @overload
+    def take(self, indices: NonChunkedIndices) -> Self: ...
     def drop_null(self) -> Self: ...
+    @overload
     def filter(
         self,
-        mask: Mask,
+        mask: ChunkedArray,
+        *,
+        null_selection_behavior: NullSelectionBehavior = "drop",
+    ) -> ChunkedArray: ...
+    @overload
+    def filter(
+        self,
+        mask: NonChunkedMask,
         *,
         null_selection_behavior: NullSelectionBehavior = "drop",
     ) -> Self: ...
@@ -293,9 +321,9 @@ class Array(_PandasConvertible):
     @overload
     def __add__(self, other: ChunkedArray, /) -> ChunkedArray: ...
     @overload
-    def __add__(self, other: Array | float, /) -> Array: ...
+    def __add__(self, other: Array | Scalar | float, /) -> Array: ...
     @overload
-    def __add__(self, other: Any, /) -> Array | ChunkedArray: ...
+    def __add__(self, other: Any, /) -> ArrayOrChunkedArray: ...
     __sub__ = __add__
     __mul__ = __add__
     __truediv__ = __add__
@@ -307,9 +335,9 @@ class Array(_PandasConvertible):
     @overload
     def __pow__(self, other: ChunkedArray, mod: None = None, /) -> ChunkedArray: ...
     @overload
-    def __pow__(self, other: Array | float, mod: None = None, /) -> Array: ...
+    def __pow__(self, other: Array | Scalar | float, mod: None = None, /) -> Array: ...
     @overload
-    def __pow__(self, other: Any, mod: None = None, /) -> Array | ChunkedArray: ...
+    def __pow__(self, other: Any, mod: None = None, /) -> ArrayOrChunkedArray: ...
 
 class NullArray(Array): ...
 
@@ -336,6 +364,8 @@ class TimestampArray(NumericArray): ...
 class Time32Array(NumericArray): ...
 class Time64Array(NumericArray): ...
 class DurationArray(NumericArray): ...
+class MonthIntervalArray(Array): ...
+class DayTimeIntervalArray(Array): ...
 class MonthDayNanoIntervalArray(Array): ...
 class HalfFloatArray(FloatingPointArray): ...
 class FloatArray(FloatingPointArray): ...
@@ -640,6 +670,8 @@ __all__ = [
     "Time32Array",
     "Time64Array",
     "DurationArray",
+    "MonthIntervalArray",
+    "DayTimeIntervalArray",
     "MonthDayNanoIntervalArray",
     "HalfFloatArray",
     "FloatArray",

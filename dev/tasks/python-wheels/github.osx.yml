@@ -50,21 +50,26 @@ jobs:
 
       - name: Install System Dependencies
         run: |
-          brew install bash bison coreutils mono ninja
+          brew install bash bison
           echo "$(brew --prefix bison)/bin" >> $GITHUB_PATH
+
+      {% if arch == "x86_64" %}
+      # Homebrew 7 has no macOS x86_64 bottles; brew's mono builds llvm from source (~5h).
+      - name: Install Mono
+        run: |
+          curl -fsSL -o mono.pkg \
+            https://download.mono-project.com/archive/6.12.0/macos-10-universal/MonoFramework-MDK-6.12.0.206.macos10.xamarin.universal.pkg
+          sudo installer -pkg mono.pkg -target /
+          rm mono.pkg
+          echo "/Library/Frameworks/Mono.framework/Versions/Current/Commands" >> $GITHUB_PATH
+      {% else %}
+      - name: Install Mono
+        run: brew install mono
+      {% endif %}
 
       - name: Homebrew packages
         run: |
           brew list
-
-      # vcpkg uses the first CMake on PATH that meets its minimum version.
-      # Pin it so Homebrew's CMake (4.5.0 fails to configure boost-locale 1.92)
-      # isn't picked up. See GH-55737.
-      - name: Install CMake 4.4.5
-        shell: bash
-        run: |
-          arrow/ci/scripts/install_cmake.sh 4.4.5 ${PWD}/local
-          echo "${PWD}/local/bin" >> $GITHUB_PATH
 
       - name: Retrieve VCPKG version from arrow/.env
         run: |

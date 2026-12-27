@@ -39,13 +39,13 @@
 #
 # * Installing a released version from source, as from CRAN, with
 #   no other prior setup
-#   * On macOS and Linux, the nixlibs.R build script will download
+#   * On macOS and Linux, the get-libarrow.R build script will download
 #     or build libarrow and dependencies
 # * Installing a released version but first installing libarrow.
 #   It will use pkg-config and brew to search for libraries.
 # * Installing a development version from source as a user.
 #   Any libarrow found on the system corresponding to a release will not match
-#   the dev version and will thus be skipped. nixlibs.R will be used to build libarrow.
+#   the dev version and will thus be skipped. get-libarrow.R will be used to build libarrow.
 # * TODO(GH-35049): Installing a dev version as an infrequent contributor.
 #   Currently the configure script doesn't offer much to make this easy.
 #   If you expect to rebuild multiple times, you should set up a dev
@@ -109,7 +109,7 @@ fi
 ## Find openssl
 # Arrow's cmake process uses this same process to find openssl,
 # but doing it now allows us to catch it in
-# nixlibs.R and activate S3 and GCS support for the source build.
+# get-libarrow.R and activate S3 and GCS support for the source build.
 
 # macOS ships with libressl. openssl is installable with brew, but it is
 # generally not linked. We can over-ride this and find
@@ -186,10 +186,10 @@ find_arrow () {
 }
 
 do_bundled_build () {
-  ${R_HOME}/bin/Rscript tools/nixlibs.R $VERSION
+  ${R_HOME}/bin/Rscript tools/get-libarrow.R $VERSION
 
   if [ $? -ne 0 ]; then
-    # If the nixlibs.R script failed, we can't continue
+    # If the get-libarrow.R script failed, we can't continue
     echo "------------------------- NOTE ---------------------------"
     echo "There was an issue building the Arrow C++ libraries."
     echo "See https://arrow.apache.org/docs/r/articles/install.html"

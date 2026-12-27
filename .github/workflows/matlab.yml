@@ -44,11 +44,11 @@ permissions:
   contents: read
 
 jobs:
-
   ubuntu:
     name: AMD64 Ubuntu 22.04 MATLAB
     runs-on: ubuntu-22.04
     if: ${{ !contains(github.event.pull_request.title, 'WIP') }}
+    timeout-minutes: 40
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -89,7 +89,7 @@ jobs:
           # Add the installation directory to the MATLAB Search Path by
           # setting the MATLABPATH environment variable.
           MATLABPATH: matlab/install/arrow_matlab
-        uses: matlab-actions/run-tests@214a16e600ef2c705a4b2dd6c0794dc6957682a9 # v3.3.0
+        uses: matlab-actions/run-tests@8ab5568e6cc4a7b38dfedb9b9cbbcbeeb75889d0 # v3.5.1
         with:
           select-by-folder: matlab/test
           strict: true
@@ -97,6 +97,7 @@ jobs:
     name: ${{ matrix.architecture }} macOS ${{ matrix.macos-version }} MATLAB
     runs-on: macos-${{ matrix.macos-version }}
     if: ${{ !contains(github.event.pull_request.title, 'WIP') }}
+    timeout-minutes: 40
     strategy:
       matrix:
         include:
@@ -110,14 +111,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Install ninja-build
-        run: brew install ninja
       - name: Install MATLAB
         uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d # v3.1.0
         with:
           release: R2025b
       - name: Install ccache
-        run: brew install ccache
+        run: sudo ci/scripts/install_ccache.sh 4.14.4 /usr/local
       - name: Setup ccache
         shell: bash
         run: ci/scripts/ccache_setup.sh
@@ -144,7 +143,7 @@ jobs:
           # Add the installation directory to the MATLAB Search Path by
           # setting the MATLABPATH environment variable.
           MATLABPATH: matlab/install/arrow_matlab
-        uses: matlab-actions/run-tests@214a16e600ef2c705a4b2dd6c0794dc6957682a9 # v3.3.0
+        uses: matlab-actions/run-tests@8ab5568e6cc4a7b38dfedb9b9cbbcbeeb75889d0 # v3.5.1
         with:
           select-by-folder: matlab/test
           strict: true
@@ -152,6 +151,7 @@ jobs:
     name: AMD64 Windows 2022 MATLAB
     runs-on: windows-2022
     if: ${{ !contains(github.event.pull_request.title, 'WIP') }}
+    timeout-minutes: 40
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -198,7 +198,7 @@ jobs:
           # Add the installation directory to the MATLAB Search Path by
           # setting the MATLABPATH environment variable.
           MATLABPATH: matlab/install/arrow_matlab
-        uses: matlab-actions/run-tests@214a16e600ef2c705a4b2dd6c0794dc6957682a9 # v3.3.0
+        uses: matlab-actions/run-tests@8ab5568e6cc4a7b38dfedb9b9cbbcbeeb75889d0 # v3.5.1
         with:
           select-by-folder: matlab/test
           strict: true
