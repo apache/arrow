@@ -425,6 +425,7 @@ class ARROW_EXPORT BinaryBuilder : public BaseBinaryBuilder<BinaryType> {
 /// \brief Builder class for UTF8 strings
 class ARROW_EXPORT StringBuilder : public BinaryBuilder {
  public:
+  using TypeClass = StringType;
   using BinaryBuilder::BinaryBuilder;
 
   /// \cond FALSE
@@ -455,6 +456,7 @@ class ARROW_EXPORT LargeBinaryBuilder : public BaseBinaryBuilder<LargeBinaryType
 /// \brief Builder class for large UTF8 strings
 class ARROW_EXPORT LargeStringBuilder : public LargeBinaryBuilder {
  public:
+  using TypeClass = LargeStringType;
   using LargeBinaryBuilder::LargeBinaryBuilder;
 
   /// \cond FALSE
@@ -721,6 +723,7 @@ class ARROW_EXPORT BinaryViewBuilder : public ArrayBuilder {
 
 class ARROW_EXPORT StringViewBuilder : public BinaryViewBuilder {
  public:
+  using TypeClass = StringViewType;
   using BinaryViewBuilder::BinaryViewBuilder;
   std::shared_ptr<DataType> type() const override { return utf8_view(); }
 };

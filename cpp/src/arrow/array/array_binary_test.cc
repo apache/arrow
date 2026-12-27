@@ -813,6 +813,20 @@ TYPED_TEST(TestStringBuilder, TestZeroLength) { this->TestZeroLength(); }
 
 TYPED_TEST(TestStringBuilder, TestOverflowCheck) { this->TestOverflowCheck(); }
 
+TEST(TestStringBuilderTypeClass, MatchesUtf8Types) {
+  // String builders must expose the UTF8 TypeClass, not their binary parents'.
+  static_assert(std::is_same_v<StringBuilder::TypeClass, StringType>);
+  static_assert(std::is_same_v<LargeStringBuilder::TypeClass, LargeStringType>);
+  static_assert(std::is_same_v<StringViewBuilder::TypeClass, StringViewType>);
+
+  ASSERT_TRUE(
+      TypeTraits<StringBuilder::TypeClass>::type_singleton()->Equals(*utf8()));
+  ASSERT_TRUE(TypeTraits<LargeStringBuilder::TypeClass>::type_singleton()->Equals(
+      *large_utf8()));
+  ASSERT_TRUE(TypeTraits<StringViewBuilder::TypeClass>::type_singleton()->Equals(
+      *utf8_view()));
+}
+
 // ----------------------------------------------------------------------
 // ChunkedBinaryBuilder tests
 
