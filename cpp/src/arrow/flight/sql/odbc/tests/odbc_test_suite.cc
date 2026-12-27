@@ -499,8 +499,7 @@ bool CompareConnPropertyMap(Connection::ConnPropertyMap map1,
   return true;
 }
 
-void VerifyOdbcErrorState(SQLSMALLINT handle_type, SQLHANDLE handle,
-                          std::string_view expected_state) {
+std::string GetOdbcErrorState(SQLSMALLINT handle_type, SQLHANDLE handle) {
   using ODBC::SqlWcharToString;
 
   SQLWCHAR sql_state[7] = {};
@@ -514,7 +513,12 @@ void VerifyOdbcErrorState(SQLSMALLINT handle_type, SQLHANDLE handle,
   SQLGetDiagRec(handle_type, handle, 1, sql_state, &native_code, message, kOdbcBufferSize,
                 &real_len);
 
-  EXPECT_EQ(expected_state, SqlWcharToString(sql_state));
+  return SqlWcharToString(sql_state);
+}
+
+void VerifyOdbcErrorState(SQLSMALLINT handle_type, SQLHANDLE handle,
+                          std::string_view expected_state) {
+  EXPECT_EQ(expected_state, GetOdbcErrorState(handle_type, handle));
 }
 
 std::string GetOdbcErrorMessage(SQLSMALLINT handle_type, SQLHANDLE handle) {

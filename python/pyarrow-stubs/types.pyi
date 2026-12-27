@@ -30,6 +30,7 @@ from pyarrow._stubs_typing import (
     BoolType,
     Date32Type,
     Date64Type,
+    DayTimeIntervalType,
     Float16Type,
     Float32Type,
     Float64Type,
@@ -41,6 +42,7 @@ from pyarrow._stubs_typing import (
     LargeBinaryType,
     LargeStringType,
     MonthDayNanoIntervalType,
+    MonthIntervalType,
     NullType,
     StringType,
     StringViewType,
@@ -79,7 +81,9 @@ _Floating: TypeAlias = Float16Type | Float32Type | Float64Type
 _Decimal: TypeAlias = Decimal32Type | Decimal64Type | Decimal128Type | Decimal256Type
 _Date: TypeAlias = Date32Type | Date64Type
 _Time: TypeAlias = Time32Type | Time64Type
-_Interval: TypeAlias = MonthDayNanoIntervalType
+_Interval: TypeAlias = (
+    MonthIntervalType | DayTimeIntervalType | MonthDayNanoIntervalType
+)
 _Temporal: TypeAlias = TimestampType | DurationType | _Time | _Date | _Interval
 _Union: TypeAlias = SparseUnionType | DenseUnionType
 _Nested: TypeAlias = (

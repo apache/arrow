@@ -1326,7 +1326,9 @@ class TestConvertArrowSchema : public ::testing::Test {
     for (int i = 0; i < expected_schema_node->field_count(); i++) {
       auto lhs = result_schema_node->field(i);
       auto rhs = expected_schema_node->field(i);
-      EXPECT_TRUE(lhs->Equals(rhs.get()));
+      EXPECT_TRUE(lhs->Equals(rhs.get()))
+          << "unequal schema node, result = " << lhs->ToString()
+          << ", expected = " << rhs->ToString();
     }
   }
 

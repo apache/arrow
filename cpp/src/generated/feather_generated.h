@@ -8,9 +8,9 @@
 
 // Ensure the included flatbuffers.h is the same version as when this file was
 // generated, otherwise it may not be compatible.
-static_assert(FLATBUFFERS_VERSION_MAJOR == 24 &&
-              FLATBUFFERS_VERSION_MINOR == 3 &&
-              FLATBUFFERS_VERSION_REVISION == 6,
+static_assert(FLATBUFFERS_VERSION_MAJOR == 26 &&
+              FLATBUFFERS_VERSION_MINOR == 12 &&
+              FLATBUFFERS_VERSION_REVISION == 11,
              "Non-compatible flatbuffers version included");
 
 namespace arrow {
@@ -45,51 +45,51 @@ struct CTableBuilder;
 /// R. It enabled the developers to sidestep some of the open design questions
 /// in Arrow from early 2016 and instead create something simple and useful for
 /// the intended use cases.
-enum Type : int8_t {
-  Type_BOOL = 0,
-  Type_INT8 = 1,
-  Type_INT16 = 2,
-  Type_INT32 = 3,
-  Type_INT64 = 4,
-  Type_UINT8 = 5,
-  Type_UINT16 = 6,
-  Type_UINT32 = 7,
-  Type_UINT64 = 8,
-  Type_FLOAT = 9,
-  Type_DOUBLE = 10,
-  Type_UTF8 = 11,
-  Type_BINARY = 12,
-  Type_CATEGORY = 13,
-  Type_TIMESTAMP = 14,
-  Type_DATE = 15,
-  Type_TIME = 16,
-  Type_LARGE_UTF8 = 17,
-  Type_LARGE_BINARY = 18,
-  Type_MIN = Type_BOOL,
-  Type_MAX = Type_LARGE_BINARY
+enum class Type : int8_t {
+  BOOL = 0,
+  INT8 = 1,
+  INT16 = 2,
+  INT32 = 3,
+  INT64 = 4,
+  UINT8 = 5,
+  UINT16 = 6,
+  UINT32 = 7,
+  UINT64 = 8,
+  FLOAT = 9,
+  DOUBLE = 10,
+  UTF8 = 11,
+  BINARY = 12,
+  CATEGORY = 13,
+  TIMESTAMP = 14,
+  DATE = 15,
+  TIME = 16,
+  LARGE_UTF8 = 17,
+  LARGE_BINARY = 18,
+  MIN = BOOL,
+  MAX = LARGE_BINARY
 };
 
 inline const Type (&EnumValuesType())[19] {
   static const Type values[] = {
-    Type_BOOL,
-    Type_INT8,
-    Type_INT16,
-    Type_INT32,
-    Type_INT64,
-    Type_UINT8,
-    Type_UINT16,
-    Type_UINT32,
-    Type_UINT64,
-    Type_FLOAT,
-    Type_DOUBLE,
-    Type_UTF8,
-    Type_BINARY,
-    Type_CATEGORY,
-    Type_TIMESTAMP,
-    Type_DATE,
-    Type_TIME,
-    Type_LARGE_UTF8,
-    Type_LARGE_BINARY
+    Type::BOOL,
+    Type::INT8,
+    Type::INT16,
+    Type::INT32,
+    Type::INT64,
+    Type::UINT8,
+    Type::UINT16,
+    Type::UINT32,
+    Type::UINT64,
+    Type::FLOAT,
+    Type::DOUBLE,
+    Type::UTF8,
+    Type::BINARY,
+    Type::CATEGORY,
+    Type::TIMESTAMP,
+    Type::DATE,
+    Type::TIME,
+    Type::LARGE_UTF8,
+    Type::LARGE_BINARY
   };
   return values;
 }
@@ -121,28 +121,28 @@ inline const char * const *EnumNamesType() {
 }
 
 inline const char *EnumNameType(Type e) {
-  if (::flatbuffers::IsOutRange(e, Type_BOOL, Type_LARGE_BINARY)) return "";
+  if (::flatbuffers::IsOutRange(e, Type::BOOL, Type::LARGE_BINARY)) return "";
   const size_t index = static_cast<size_t>(e);
   return EnumNamesType()[index];
 }
 
-enum Encoding : int8_t {
-  Encoding_PLAIN = 0,
+enum class Encoding : int8_t {
+  PLAIN = 0,
   /// Data is stored dictionary-encoded
   /// dictionary size: <INT32 Dictionary size>
   /// dictionary data: <TYPE primitive array>
   /// dictionary index: <INT32 primitive array>
   ///
   /// TODO: do we care about storing the index values in a smaller typeclass
-  Encoding_DICTIONARY = 1,
-  Encoding_MIN = Encoding_PLAIN,
-  Encoding_MAX = Encoding_DICTIONARY
+  DICTIONARY = 1,
+  MIN = PLAIN,
+  MAX = DICTIONARY
 };
 
 inline const Encoding (&EnumValuesEncoding())[2] {
   static const Encoding values[] = {
-    Encoding_PLAIN,
-    Encoding_DICTIONARY
+    Encoding::PLAIN,
+    Encoding::DICTIONARY
   };
   return values;
 }
@@ -157,26 +157,26 @@ inline const char * const *EnumNamesEncoding() {
 }
 
 inline const char *EnumNameEncoding(Encoding e) {
-  if (::flatbuffers::IsOutRange(e, Encoding_PLAIN, Encoding_DICTIONARY)) return "";
+  if (::flatbuffers::IsOutRange(e, Encoding::PLAIN, Encoding::DICTIONARY)) return "";
   const size_t index = static_cast<size_t>(e);
   return EnumNamesEncoding()[index];
 }
 
-enum TimeUnit : int8_t {
-  TimeUnit_SECOND = 0,
-  TimeUnit_MILLISECOND = 1,
-  TimeUnit_MICROSECOND = 2,
-  TimeUnit_NANOSECOND = 3,
-  TimeUnit_MIN = TimeUnit_SECOND,
-  TimeUnit_MAX = TimeUnit_NANOSECOND
+enum class TimeUnit : int8_t {
+  SECOND = 0,
+  MILLISECOND = 1,
+  MICROSECOND = 2,
+  NANOSECOND = 3,
+  MIN = SECOND,
+  MAX = NANOSECOND
 };
 
 inline const TimeUnit (&EnumValuesTimeUnit())[4] {
   static const TimeUnit values[] = {
-    TimeUnit_SECOND,
-    TimeUnit_MILLISECOND,
-    TimeUnit_MICROSECOND,
-    TimeUnit_NANOSECOND
+    TimeUnit::SECOND,
+    TimeUnit::MILLISECOND,
+    TimeUnit::MICROSECOND,
+    TimeUnit::NANOSECOND
   };
   return values;
 }
@@ -193,28 +193,28 @@ inline const char * const *EnumNamesTimeUnit() {
 }
 
 inline const char *EnumNameTimeUnit(TimeUnit e) {
-  if (::flatbuffers::IsOutRange(e, TimeUnit_SECOND, TimeUnit_NANOSECOND)) return "";
+  if (::flatbuffers::IsOutRange(e, TimeUnit::SECOND, TimeUnit::NANOSECOND)) return "";
   const size_t index = static_cast<size_t>(e);
   return EnumNamesTimeUnit()[index];
 }
 
-enum TypeMetadata : uint8_t {
-  TypeMetadata_NONE = 0,
-  TypeMetadata_CategoryMetadata = 1,
-  TypeMetadata_TimestampMetadata = 2,
-  TypeMetadata_DateMetadata = 3,
-  TypeMetadata_TimeMetadata = 4,
-  TypeMetadata_MIN = TypeMetadata_NONE,
-  TypeMetadata_MAX = TypeMetadata_TimeMetadata
+enum class TypeMetadata : uint8_t {
+  NONE = 0,
+  CategoryMetadata = 1,
+  TimestampMetadata = 2,
+  DateMetadata = 3,
+  TimeMetadata = 4,
+  MIN = NONE,
+  MAX = TimeMetadata
 };
 
 inline const TypeMetadata (&EnumValuesTypeMetadata())[5] {
   static const TypeMetadata values[] = {
-    TypeMetadata_NONE,
-    TypeMetadata_CategoryMetadata,
-    TypeMetadata_TimestampMetadata,
-    TypeMetadata_DateMetadata,
-    TypeMetadata_TimeMetadata
+    TypeMetadata::NONE,
+    TypeMetadata::CategoryMetadata,
+    TypeMetadata::TimestampMetadata,
+    TypeMetadata::DateMetadata,
+    TypeMetadata::TimeMetadata
   };
   return values;
 }
@@ -232,36 +232,39 @@ inline const char * const *EnumNamesTypeMetadata() {
 }
 
 inline const char *EnumNameTypeMetadata(TypeMetadata e) {
-  if (::flatbuffers::IsOutRange(e, TypeMetadata_NONE, TypeMetadata_TimeMetadata)) return "";
+  if (::flatbuffers::IsOutRange(e, TypeMetadata::NONE, TypeMetadata::TimeMetadata)) return "";
   const size_t index = static_cast<size_t>(e);
   return EnumNamesTypeMetadata()[index];
 }
 
 template<typename T> struct TypeMetadataTraits {
-  static const TypeMetadata enum_value = TypeMetadata_NONE;
+  static const TypeMetadata enum_value = TypeMetadata::NONE;
 };
 
 template<> struct TypeMetadataTraits<arrow::ipc::feather::fbs::CategoryMetadata> {
-  static const TypeMetadata enum_value = TypeMetadata_CategoryMetadata;
+  static const TypeMetadata enum_value = TypeMetadata::CategoryMetadata;
 };
 
 template<> struct TypeMetadataTraits<arrow::ipc::feather::fbs::TimestampMetadata> {
-  static const TypeMetadata enum_value = TypeMetadata_TimestampMetadata;
+  static const TypeMetadata enum_value = TypeMetadata::TimestampMetadata;
 };
 
 template<> struct TypeMetadataTraits<arrow::ipc::feather::fbs::DateMetadata> {
-  static const TypeMetadata enum_value = TypeMetadata_DateMetadata;
+  static const TypeMetadata enum_value = TypeMetadata::DateMetadata;
 };
 
 template<> struct TypeMetadataTraits<arrow::ipc::feather::fbs::TimeMetadata> {
-  static const TypeMetadata enum_value = TypeMetadata_TimeMetadata;
+  static const TypeMetadata enum_value = TypeMetadata::TimeMetadata;
 };
 
-bool VerifyTypeMetadata(::flatbuffers::Verifier &verifier, const void *obj, TypeMetadata type);
-bool VerifyTypeMetadataVector(::flatbuffers::Verifier &verifier, const ::flatbuffers::Vector<::flatbuffers::Offset<void>> *values, const ::flatbuffers::Vector<uint8_t> *types);
+template <bool B = false>
+bool VerifyTypeMetadata(::flatbuffers::VerifierTemplate<B> &verifier, const void *obj, TypeMetadata type);
+template <bool B = false>
+bool VerifyTypeMetadataVector(::flatbuffers::VerifierTemplate<B> &verifier, const ::flatbuffers::Vector<::flatbuffers::Offset<void>> *values, const ::flatbuffers::Vector<TypeMetadata> *types);
 
 struct PrimitiveArray FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   typedef PrimitiveArrayBuilder Builder;
+  struct Traits;
   enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
     VT_TYPE = 4,
     VT_ENCODING = 6,
@@ -293,7 +296,8 @@ struct PrimitiveArray FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   int64_t total_bytes() const {
     return GetField<int64_t>(VT_TOTAL_BYTES, 0);
   }
-  bool Verify(::flatbuffers::Verifier &verifier) const {
+  template <bool B = false>
+  bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<int8_t>(verifier, VT_TYPE, 1) &&
            VerifyField<int8_t>(verifier, VT_ENCODING, 1) &&
@@ -340,8 +344,8 @@ struct PrimitiveArrayBuilder {
 
 inline ::flatbuffers::Offset<PrimitiveArray> CreatePrimitiveArray(
     ::flatbuffers::FlatBufferBuilder &_fbb,
-    arrow::ipc::feather::fbs::Type type = arrow::ipc::feather::fbs::Type_BOOL,
-    arrow::ipc::feather::fbs::Encoding encoding = arrow::ipc::feather::fbs::Encoding_PLAIN,
+    arrow::ipc::feather::fbs::Type type = arrow::ipc::feather::fbs::Type::BOOL,
+    arrow::ipc::feather::fbs::Encoding encoding = arrow::ipc::feather::fbs::Encoding::PLAIN,
     int64_t offset = 0,
     int64_t length = 0,
     int64_t null_count = 0,
@@ -356,8 +360,14 @@ inline ::flatbuffers::Offset<PrimitiveArray> CreatePrimitiveArray(
   return builder_.Finish();
 }
 
+struct PrimitiveArray::Traits {
+  using type = PrimitiveArray;
+  static auto constexpr Create = CreatePrimitiveArray;
+};
+
 struct CategoryMetadata FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   typedef CategoryMetadataBuilder Builder;
+  struct Traits;
   enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
     VT_LEVELS = 4,
     VT_ORDERED = 6
@@ -370,7 +380,8 @@ struct CategoryMetadata FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   bool ordered() const {
     return GetField<uint8_t>(VT_ORDERED, 0) != 0;
   }
-  bool Verify(::flatbuffers::Verifier &verifier) const {
+  template <bool B = false>
+  bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyOffset(verifier, VT_LEVELS) &&
            verifier.VerifyTable(levels()) &&
@@ -410,8 +421,14 @@ inline ::flatbuffers::Offset<CategoryMetadata> CreateCategoryMetadata(
   return builder_.Finish();
 }
 
+struct CategoryMetadata::Traits {
+  using type = CategoryMetadata;
+  static auto constexpr Create = CreateCategoryMetadata;
+};
+
 struct TimestampMetadata FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   typedef TimestampMetadataBuilder Builder;
+  struct Traits;
   enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
     VT_UNIT = 4,
     VT_TIMEZONE = 6
@@ -424,7 +441,8 @@ struct TimestampMetadata FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table 
   const ::flatbuffers::String *timezone() const {
     return GetPointer<const ::flatbuffers::String *>(VT_TIMEZONE);
   }
-  bool Verify(::flatbuffers::Verifier &verifier) const {
+  template <bool B = false>
+  bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<int8_t>(verifier, VT_UNIT, 1) &&
            VerifyOffset(verifier, VT_TIMEZONE) &&
@@ -456,7 +474,7 @@ struct TimestampMetadataBuilder {
 
 inline ::flatbuffers::Offset<TimestampMetadata> CreateTimestampMetadata(
     ::flatbuffers::FlatBufferBuilder &_fbb,
-    arrow::ipc::feather::fbs::TimeUnit unit = arrow::ipc::feather::fbs::TimeUnit_SECOND,
+    arrow::ipc::feather::fbs::TimeUnit unit = arrow::ipc::feather::fbs::TimeUnit::SECOND,
     ::flatbuffers::Offset<::flatbuffers::String> timezone = 0) {
   TimestampMetadataBuilder builder_(_fbb);
   builder_.add_timezone(timezone);
@@ -464,9 +482,14 @@ inline ::flatbuffers::Offset<TimestampMetadata> CreateTimestampMetadata(
   return builder_.Finish();
 }
 
+struct TimestampMetadata::Traits {
+  using type = TimestampMetadata;
+  static auto constexpr Create = CreateTimestampMetadata;
+};
+
 inline ::flatbuffers::Offset<TimestampMetadata> CreateTimestampMetadataDirect(
     ::flatbuffers::FlatBufferBuilder &_fbb,
-    arrow::ipc::feather::fbs::TimeUnit unit = arrow::ipc::feather::fbs::TimeUnit_SECOND,
+    arrow::ipc::feather::fbs::TimeUnit unit = arrow::ipc::feather::fbs::TimeUnit::SECOND,
     const char *timezone = nullptr) {
   auto timezone__ = timezone ? _fbb.CreateString(timezone) : 0;
   return arrow::ipc::feather::fbs::CreateTimestampMetadata(
@@ -477,7 +500,9 @@ inline ::flatbuffers::Offset<TimestampMetadata> CreateTimestampMetadataDirect(
 
 struct DateMetadata FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   typedef DateMetadataBuilder Builder;
-  bool Verify(::flatbuffers::Verifier &verifier) const {
+  struct Traits;
+  template <bool B = false>
+  bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
     return VerifyTableStart(verifier) &&
            verifier.EndTable();
   }
@@ -504,15 +529,22 @@ inline ::flatbuffers::Offset<DateMetadata> CreateDateMetadata(
   return builder_.Finish();
 }
 
+struct DateMetadata::Traits {
+  using type = DateMetadata;
+  static auto constexpr Create = CreateDateMetadata;
+};
+
 struct TimeMetadata FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   typedef TimeMetadataBuilder Builder;
+  struct Traits;
   enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
     VT_UNIT = 4
   };
   arrow::ipc::feather::fbs::TimeUnit unit() const {
     return static_cast<arrow::ipc::feather::fbs::TimeUnit>(GetField<int8_t>(VT_UNIT, 0));
   }
-  bool Verify(::flatbuffers::Verifier &verifier) const {
+  template <bool B = false>
+  bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<int8_t>(verifier, VT_UNIT, 1) &&
            verifier.EndTable();
@@ -539,14 +571,20 @@ struct TimeMetadataBuilder {
 
 inline ::flatbuffers::Offset<TimeMetadata> CreateTimeMetadata(
     ::flatbuffers::FlatBufferBuilder &_fbb,
-    arrow::ipc::feather::fbs::TimeUnit unit = arrow::ipc::feather::fbs::TimeUnit_SECOND) {
+    arrow::ipc::feather::fbs::TimeUnit unit = arrow::ipc::feather::fbs::TimeUnit::SECOND) {
   TimeMetadataBuilder builder_(_fbb);
   builder_.add_unit(unit);
   return builder_.Finish();
 }
 
+struct TimeMetadata::Traits {
+  using type = TimeMetadata;
+  static auto constexpr Create = CreateTimeMetadata;
+};
+
 struct Column FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   typedef ColumnBuilder Builder;
+  struct Traits;
   enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
     VT_NAME = 4,
     VT_VALUES = 6,
@@ -568,22 +606,23 @@ struct Column FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   }
   template<typename T> const T *metadata_as() const;
   const arrow::ipc::feather::fbs::CategoryMetadata *metadata_as_CategoryMetadata() const {
-    return metadata_type() == arrow::ipc::feather::fbs::TypeMetadata_CategoryMetadata ? static_cast<const arrow::ipc::feather::fbs::CategoryMetadata *>(metadata()) : nullptr;
+    return metadata_type() == arrow::ipc::feather::fbs::TypeMetadata::CategoryMetadata ? static_cast<const arrow::ipc::feather::fbs::CategoryMetadata *>(metadata()) : nullptr;
   }
   const arrow::ipc::feather::fbs::TimestampMetadata *metadata_as_TimestampMetadata() const {
-    return metadata_type() == arrow::ipc::feather::fbs::TypeMetadata_TimestampMetadata ? static_cast<const arrow::ipc::feather::fbs::TimestampMetadata *>(metadata()) : nullptr;
+    return metadata_type() == arrow::ipc::feather::fbs::TypeMetadata::TimestampMetadata ? static_cast<const arrow::ipc::feather::fbs::TimestampMetadata *>(metadata()) : nullptr;
   }
   const arrow::ipc::feather::fbs::DateMetadata *metadata_as_DateMetadata() const {
-    return metadata_type() == arrow::ipc::feather::fbs::TypeMetadata_DateMetadata ? static_cast<const arrow::ipc::feather::fbs::DateMetadata *>(metadata()) : nullptr;
+    return metadata_type() == arrow::ipc::feather::fbs::TypeMetadata::DateMetadata ? static_cast<const arrow::ipc::feather::fbs::DateMetadata *>(metadata()) : nullptr;
   }
   const arrow::ipc::feather::fbs::TimeMetadata *metadata_as_TimeMetadata() const {
-    return metadata_type() == arrow::ipc::feather::fbs::TypeMetadata_TimeMetadata ? static_cast<const arrow::ipc::feather::fbs::TimeMetadata *>(metadata()) : nullptr;
+    return metadata_type() == arrow::ipc::feather::fbs::TypeMetadata::TimeMetadata ? static_cast<const arrow::ipc::feather::fbs::TimeMetadata *>(metadata()) : nullptr;
   }
   /// This should (probably) be JSON
   const ::flatbuffers::String *user_metadata() const {
     return GetPointer<const ::flatbuffers::String *>(VT_USER_METADATA);
   }
-  bool Verify(::flatbuffers::Verifier &verifier) const {
+  template <bool B = false>
+  bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyOffset(verifier, VT_NAME) &&
            verifier.VerifyString(name()) &&
@@ -648,7 +687,7 @@ inline ::flatbuffers::Offset<Column> CreateColumn(
     ::flatbuffers::FlatBufferBuilder &_fbb,
     ::flatbuffers::Offset<::flatbuffers::String> name = 0,
     ::flatbuffers::Offset<arrow::ipc::feather::fbs::PrimitiveArray> values = 0,
-    arrow::ipc::feather::fbs::TypeMetadata metadata_type = arrow::ipc::feather::fbs::TypeMetadata_NONE,
+    arrow::ipc::feather::fbs::TypeMetadata metadata_type = arrow::ipc::feather::fbs::TypeMetadata::NONE,
     ::flatbuffers::Offset<void> metadata = 0,
     ::flatbuffers::Offset<::flatbuffers::String> user_metadata = 0) {
   ColumnBuilder builder_(_fbb);
@@ -660,11 +699,16 @@ inline ::flatbuffers::Offset<Column> CreateColumn(
   return builder_.Finish();
 }
 
+struct Column::Traits {
+  using type = Column;
+  static auto constexpr Create = CreateColumn;
+};
+
 inline ::flatbuffers::Offset<Column> CreateColumnDirect(
     ::flatbuffers::FlatBufferBuilder &_fbb,
     const char *name = nullptr,
     ::flatbuffers::Offset<arrow::ipc::feather::fbs::PrimitiveArray> values = 0,
-    arrow::ipc::feather::fbs::TypeMetadata metadata_type = arrow::ipc::feather::fbs::TypeMetadata_NONE,
+    arrow::ipc::feather::fbs::TypeMetadata metadata_type = arrow::ipc::feather::fbs::TypeMetadata::NONE,
     ::flatbuffers::Offset<void> metadata = 0,
     const char *user_metadata = nullptr) {
   auto name__ = name ? _fbb.CreateString(name) : 0;
@@ -680,6 +724,7 @@ inline ::flatbuffers::Offset<Column> CreateColumnDirect(
 
 struct CTable FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   typedef CTableBuilder Builder;
+  struct Traits;
   enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
     VT_DESCRIPTION = 4,
     VT_NUM_ROWS = 6,
@@ -708,7 +753,8 @@ struct CTable FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   const ::flatbuffers::String *metadata() const {
     return GetPointer<const ::flatbuffers::String *>(VT_METADATA);
   }
-  bool Verify(::flatbuffers::Verifier &verifier) const {
+  template <bool B = false>
+  bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyOffset(verifier, VT_DESCRIPTION) &&
            verifier.VerifyString(description()) &&
@@ -769,6 +815,11 @@ inline ::flatbuffers::Offset<CTable> CreateCTable(
   return builder_.Finish();
 }
 
+struct CTable::Traits {
+  using type = CTable;
+  static auto constexpr Create = CreateCTable;
+};
+
 inline ::flatbuffers::Offset<CTable> CreateCTableDirect(
     ::flatbuffers::FlatBufferBuilder &_fbb,
     const char *description = nullptr,
@@ -788,24 +839,25 @@ inline ::flatbuffers::Offset<CTable> CreateCTableDirect(
       metadata__);
 }
 
-inline bool VerifyTypeMetadata(::flatbuffers::Verifier &verifier, const void *obj, TypeMetadata type) {
+template <bool B>
+inline bool VerifyTypeMetadata(::flatbuffers::VerifierTemplate<B> &verifier, const void *obj, TypeMetadata type) {
   switch (type) {
-    case TypeMetadata_NONE: {
+    case TypeMetadata::NONE: {
       return true;
     }
-    case TypeMetadata_CategoryMetadata: {
+    case TypeMetadata::CategoryMetadata: {
       auto ptr = reinterpret_cast<const arrow::ipc::feather::fbs::CategoryMetadata *>(obj);
       return verifier.VerifyTable(ptr);
     }
-    case TypeMetadata_TimestampMetadata: {
+    case TypeMetadata::TimestampMetadata: {
       auto ptr = reinterpret_cast<const arrow::ipc::feather::fbs::TimestampMetadata *>(obj);
       return verifier.VerifyTable(ptr);
     }
-    case TypeMetadata_DateMetadata: {
+    case TypeMetadata::DateMetadata: {
       auto ptr = reinterpret_cast<const arrow::ipc::feather::fbs::DateMetadata *>(obj);
       return verifier.VerifyTable(ptr);
     }
-    case TypeMetadata_TimeMetadata: {
+    case TypeMetadata::TimeMetadata: {
       auto ptr = reinterpret_cast<const arrow::ipc::feather::fbs::TimeMetadata *>(obj);
       return verifier.VerifyTable(ptr);
     }
@@ -813,7 +865,8 @@ inline bool VerifyTypeMetadata(::flatbuffers::Verifier &verifier, const void *ob
   }
 }
 
-inline bool VerifyTypeMetadataVector(::flatbuffers::Verifier &verifier, const ::flatbuffers::Vector<::flatbuffers::Offset<void>> *values, const ::flatbuffers::Vector<uint8_t> *types) {
+template <bool B>
+inline bool VerifyTypeMetadataVector(::flatbuffers::VerifierTemplate<B> &verifier, const ::flatbuffers::Vector<::flatbuffers::Offset<void>> *values, const ::flatbuffers::Vector<TypeMetadata> *types) {
   if (!values || !types) return !values && !types;
   if (values->size() != types->size()) return false;
   for (::flatbuffers::uoffset_t i = 0; i < values->size(); ++i) {
@@ -833,14 +886,16 @@ inline const arrow::ipc::feather::fbs::CTable *GetSizePrefixedCTable(const void 
   return ::flatbuffers::GetSizePrefixedRoot<arrow::ipc::feather::fbs::CTable>(buf);
 }
 
+template <bool B = false>
 inline bool VerifyCTableBuffer(
-    ::flatbuffers::Verifier &verifier) {
-  return verifier.VerifyBuffer<arrow::ipc::feather::fbs::CTable>(nullptr);
+    ::flatbuffers::VerifierTemplate<B> &verifier) {
+  return verifier.template VerifyBuffer<arrow::ipc::feather::fbs::CTable>(nullptr);
 }
 
+template <bool B = false>
 inline bool VerifySizePrefixedCTableBuffer(
-    ::flatbuffers::Verifier &verifier) {
-  return verifier.VerifySizePrefixedBuffer<arrow::ipc::feather::fbs::CTable>(nullptr);
+    ::flatbuffers::VerifierTemplate<B> &verifier) {
+  return verifier.template VerifySizePrefixedBuffer<arrow::ipc::feather::fbs::CTable>(nullptr);
 }
 
 inline void FinishCTableBuffer(

@@ -33,7 +33,7 @@ jobs:
   publish:
     name: Publish
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Get Tag Name of Latest Release Candidate
         run: |

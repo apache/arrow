@@ -420,10 +420,9 @@ def test_to_pandas_empty_table():
     tm.assert_frame_equal(result, df.iloc[:0])
 
 
-@pytest.mark.pandas
-@pytest.mark.nopandas
+@pytest.mark.numpy
 def test_chunked_array_asarray():
-    # ensure this is tested both when pandas is present or not (ARROW-6564)
+    # Run with or without pandas (ARROW-6564).
 
     data = [
         pa.array([0]),
