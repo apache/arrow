@@ -841,7 +841,7 @@ class FileMetaData::FileMetaDataImpl {
   }
 
   inline int64_t size() const { return metadata_len_; }
-  inline int num_columns() const { return schema_.num_columns(); }
+  inline int num_columns() const { return schema_->num_columns(); }
   inline int64_t num_rows() const { return metadata_->num_rows; }
   inline int num_row_groups() const {
     return static_cast<int>(metadata_->row_groups.size());
@@ -899,7 +899,7 @@ class FileMetaData::FileMetaDataImpl {
          << " row groups, requested metadata for row group: " << i;
       throw ParquetException(ss.str());
     }
-    return RowGroupMetaData::Make(&metadata_->row_groups[i], &schema_, properties_,
+    return RowGroupMetaData::Make(&metadata_->row_groups[i], schema_.get(), properties_,
                                   &writer_version_, file_decryptor_);
   }
 
@@ -907,7 +907,7 @@ class FileMetaData::FileMetaDataImpl {
     return *metadata_ == *other.metadata_;
   }
 
-  const SchemaDescriptor* schema() const { return &schema_; }
+  const SchemaDescriptor* schema() const { return schema_.get(); }
 
   const std::shared_ptr<const KeyValueMetadata>& key_value_metadata() const {
     return key_value_metadata_;
@@ -984,6 +984,7 @@ class FileMetaData::FileMetaDataImpl {
     metadata->footer_signing_key_metadata = metadata_->footer_signing_key_metadata;
     metadata->__isset = metadata_->__isset;
 
+    // Preserve the descriptor's address across subsets without retaining all row groups.
     out->impl_->schema_ = schema_;
     out->impl_->writer_version_ = writer_version_;
     out->impl_->key_value_metadata_ = key_value_metadata_;
@@ -1017,7 +1018,7 @@ class FileMetaData::FileMetaDataImpl {
   friend FileMetaDataBuilder;
   int64_t metadata_len_ = 0;
   std::unique_ptr<format::FileMetaData> metadata_;
-  SchemaDescriptor schema_;
+  std::shared_ptr<SchemaDescriptor> schema_;
   ApplicationVersion writer_version_;
   std::shared_ptr<const KeyValueMetadata> key_value_metadata_;
   const ReaderProperties properties_;
@@ -1027,8 +1028,9 @@ class FileMetaData::FileMetaDataImpl {
     if (metadata_->schema.empty()) {
       throw ParquetException("Empty file schema (no root)");
     }
-    schema_.Init(schema::Unflatten(metadata_->schema,
-                                   /*max_depth=*/properties_.schema_depth_limit()));
+    schema_ = std::make_shared<SchemaDescriptor>();
+    schema_->Init(schema::Unflatten(metadata_->schema,
+                                    /*max_depth=*/properties_.schema_depth_limit()));
   }
 
   void InitColumnOrders() {
@@ -1044,10 +1046,10 @@ class FileMetaData::FileMetaDataImpl {
         }
       }
     } else {
-      column_orders.resize(schema_.num_columns(), ColumnOrder::undefined_);
+      column_orders.resize(schema_->num_columns(), ColumnOrder::undefined_);
     }
 
-    schema_.updateColumnOrders(column_orders);
+    schema_->updateColumnOrders(column_orders);
   }
 
   void InitKeyValueMetadata() {
