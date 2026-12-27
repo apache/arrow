@@ -721,6 +721,14 @@ Future<std::shared_ptr<Buffer>> MemoryMappedFile::ReadAsync(const IOContext&,
   return Future<std::shared_ptr<Buffer>>::MakeFinished(ReadAt(position, nbytes));
 }
 
+Future<std::shared_ptr<Buffer>> MemoryMappedFile::ReadAsync(const IOContext&,
+                                                            int64_t position,
+                                                            int64_t nbytes,
+                                                            bool allow_short_read) {
+  return Future<std::shared_ptr<Buffer>>::MakeFinished(
+      RandomAccessFile::ReadAt(position, nbytes, allow_short_read));
+}
+
 Status MemoryMappedFile::WillNeed(const std::vector<ReadRange>& ranges) {
   using ::arrow::internal::MemoryRegion;
 
