@@ -21,6 +21,7 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "arrow/array/builder_nested.h"
 #include "arrow/array/builder_primitive.h"
@@ -32,6 +33,7 @@
 #include "arrow/util/logging_internal.h"
 #include "arrow/util/macros.h"
 #include "arrow/util/string.h"
+#include "arrow/util/utf8_internal.h"
 #include "arrow/util/value_parsing.h"
 
 #ifdef ARROW_WITH_RE2
@@ -44,6 +46,17 @@ namespace compute {
 namespace internal {
 
 namespace {
+
+// Number of bytes to step over after a zero-length match at `pos`: one code point
+// for UTF-8 input, one byte otherwise.
+int64_t ZeroLengthMatchStep(std::string_view s, size_t pos, bool is_utf8) {
+  if (!is_utf8) {
+    return 1;
+  }
+  const int64_t size = ::arrow::util::ValidUtf8CodepointByteSize(
+      reinterpret_cast<const uint8_t*>(s.data() + pos));
+  return std::min<int64_t>(size, static_cast<int64_t>(s.size() - pos));
+}
 
 // ----------------------------------------------------------------------
 // re2 utilities
@@ -2082,14 +2095,13 @@ struct PlainSubstringReplacer {
 #ifdef ARROW_WITH_RE2
 struct RegexSubstringReplacer {
   const ReplaceSubstringOptions& options_;
-  const RE2 regex_find_;
   const RE2 regex_replacement_;
+  const bool is_utf8_;
 
   static Result<std::unique_ptr<RegexSubstringReplacer>> Make(
       const ReplaceSubstringOptions& options, bool is_utf8) {
     auto replacer = std::make_unique<RegexSubstringReplacer>(options, is_utf8);
 
-    RETURN_NOT_OK(RegexStatus(replacer->regex_find_));
     RETURN_NOT_OK(RegexStatus(replacer->regex_replacement_));
 
     std::string replacement_error;
@@ -2102,12 +2114,10 @@ struct RegexSubstringReplacer {
     return replacer;
   }
 
-  // Using RE2::FindAndConsume we can only find the pattern if it is a group, therefore
-  // we have 2 regexes, one with () around it, one without.
   explicit RegexSubstringReplacer(const ReplaceSubstringOptions& options, bool is_utf8)
       : options_(options),
-        regex_find_("(" + options_.pattern + ")", MakeRE2Options(is_utf8)),
-        regex_replacement_(options_.pattern, MakeRE2Options(is_utf8)) {}
+        regex_replacement_(options_.pattern, MakeRE2Options(is_utf8)),
+        is_utf8_(is_utf8) {}
 
   Status ReplaceString(std::string_view s, TypedBufferBuilder<uint8_t>* builder) const {
     re2::StringPiece piece(s.data(), s.length());
@@ -2118,48 +2128,50 @@ struct RegexSubstringReplacer {
                            TypedBufferBuilder<uint8_t>* builder) const {
     re2::StringPiece replacement(options_.replacement);
 
-    // If s is empty, then it's essentially global
-    if (options_.max_replacements == -1 || s.empty()) {
+    if (options_.max_replacements == -1) {
       std::string s_copy{s.data(), s.length()};
       RE2::GlobalReplace(&s_copy, regex_replacement_, replacement);
       return builder->Append(reinterpret_cast<const uint8_t*>(s_copy.data()),
                              s_copy.length());
     }
 
-    // Since RE2 does not have the concept of max_replacements, we have to do some work
-    // ourselves.
-    // We might do this faster similar to RE2::GlobalReplace using Match and Rewrite
-    const char* i = s.data();
-    const char* end = s.data() + s.length();
-    re2::StringPiece mutable_s{s};
-
+    // RE2 has no notion of max_replacements, so this follows the loop of
+    // RE2::GlobalReplace and stops after max_replacements matches.
+    const int nvec = 1 + RE2::MaxSubmatch(options_.replacement);
+    std::vector<re2::StringPiece> vec(nvec);
+    std::string rewritten;
+    // Search position, end of the input already appended, end of the last match
+    size_t pos = 0;
+    size_t copied = 0;
+    const char* last_end = nullptr;
     int64_t max_replacements = options_.max_replacements;
-    while ((i < end) && (max_replacements != 0)) {
-      std::string found;
-      if (!RE2::FindAndConsume(&mutable_s, regex_find_, &found)) {
-        RETURN_NOT_OK(builder->Append(reinterpret_cast<const uint8_t*>(i),
-                                      static_cast<int64_t>(end - i)));
-        i = end;
-      } else {
-        // wind back to the beginning of the match
-        const char* pos = mutable_s.data() - found.length();
-        // the string before the pattern
-        RETURN_NOT_OK(builder->Append(reinterpret_cast<const uint8_t*>(i),
-                                      static_cast<int64_t>(pos - i)));
-        // replace the pattern in what we found
-        if (!RE2::Replace(&found, regex_replacement_, replacement)) {
-          return Status::Invalid("Regex found, but replacement failed");
+    while (max_replacements != 0 && pos <= s.size() &&
+           regex_replacement_.Match(s, pos, s.size(), RE2::UNANCHORED, vec.data(),
+                                    nvec)) {
+      const re2::StringPiece match = vec[0];
+      if (match.empty() && match.data() == last_end) {
+        // No empty match right after the previous match: step over one character
+        if (pos == s.size()) {
+          break;
         }
-        RETURN_NOT_OK(builder->Append(reinterpret_cast<const uint8_t*>(found.data()),
-                                      static_cast<int64_t>(found.length())));
-        // skip pattern
-        i = mutable_s.data();
-        max_replacements--;
+        pos += ZeroLengthMatchStep(ToStringView(s), pos, is_utf8_);
+        continue;
       }
+      const auto match_begin = static_cast<size_t>(match.data() - s.data());
+      RETURN_NOT_OK(builder->Append(reinterpret_cast<const uint8_t*>(s.data() + copied),
+                                    static_cast<int64_t>(match_begin - copied)));
+      rewritten.clear();
+      if (!regex_replacement_.Rewrite(&rewritten, replacement, vec.data(), nvec)) {
+        return Status::Invalid("Regex found, but replacement failed");
+      }
+      RETURN_NOT_OK(builder->Append(reinterpret_cast<const uint8_t*>(rewritten.data()),
+                                    static_cast<int64_t>(rewritten.length())));
+      pos = copied = match_begin + match.size();
+      last_end = match.data() + match.size();
+      max_replacements--;
     }
-    // If we exited early due to max_replacements, add the trailing part
-    return builder->Append(reinterpret_cast<const uint8_t*>(i),
-                           static_cast<int64_t>(end - i));
+    return builder->Append(reinterpret_cast<const uint8_t*>(s.data() + copied),
+                           static_cast<int64_t>(s.size() - copied));
   }
 };
 #endif
