@@ -603,6 +603,14 @@ TYPED_TEST(TestBaseBinaryKernels, CountSubstring) {
   MatchSubstringOptions options_empty{""};
   this->CheckUnary("count_substring", R"(["", null, "abc"])", this->offset_type(),
                    "[1, null, 4]", &options_empty);
+  // GH-56396: in UTF-8 strings the empty pattern matches once per code point
+  if (is_string_or_string_view(this->type()->id())) {
+    this->CheckUnary("count_substring", R"(["aé", "Σ", "日本", "🙂"])",
+                     this->offset_type(), "[3, 2, 3, 2]", &options_empty);
+  } else {
+    this->CheckUnary("count_substring", R"(["aé", "Σ", "日本", "🙂"])",
+                     this->offset_type(), "[4, 3, 7, 5]", &options_empty);
+  }
 
   MatchSubstringOptions options_repeated{"aaa"};
   this->CheckUnary("count_substring", R"(["", "aaaa", "aaaaa", "aaaaaa", "aaá"])",
@@ -630,6 +638,30 @@ TYPED_TEST(TestBaseBinaryKernels, CountSubstringRegex) {
   this->CheckUnary("count_substring_regex", R"(["", "bacaaadaaaa", "c", "AAA"])",
                    // 7 is because it matches at |b|a|c|aaa|d|aaaa|
                    this->offset_type(), "[1, 7, 2, 4]", &options_empty_match);
+
+  // GH-56396: zero-length matches step over one code point in UTF-8 strings
+  if (is_string_or_string_view(this->type()->id())) {
+    this->CheckUnary("count_substring_regex", R"(["aé", "Σ", "日本", "🙂"])",
+                     this->offset_type(), "[3, 2, 3, 2]", &options_empty);
+    this->CheckUnary("count_substring_regex", R"(["aé", "Σ", "日本", "🙂"])",
+                     this->offset_type(), "[3, 2, 3, 2]", &options_empty_match);
+  } else {
+    this->CheckUnary("count_substring_regex", R"(["aé", "Σ", "日本", "🙂"])",
+                     this->offset_type(), "[4, 3, 7, 5]", &options_empty);
+    this->CheckUnary("count_substring_regex", R"(["aé", "Σ", "日本", "🙂"])",
+                     this->offset_type(), "[4, 3, 7, 5]", &options_empty_match);
+  }
+
+  // GH-56396: anchors refer to the whole string, not to what is left of it
+  MatchSubstringOptions options_start{"^"};
+  this->CheckUnary("count_substring_regex", R"(["", "ab", "abc"])", this->offset_type(),
+                   "[1, 1, 1]", &options_start);
+  MatchSubstringOptions options_end{"$"};
+  this->CheckUnary("count_substring_regex", R"(["", "ab", "abc"])", this->offset_type(),
+                   "[1, 1, 1]", &options_end);
+  MatchSubstringOptions options_word_start{"\\bb"};
+  this->CheckUnary("count_substring_regex", R"(["bb", "b b", "abb"])",
+                   this->offset_type(), "[1, 2, 0]", &options_word_start);
 
   MatchSubstringOptions options_repeated{"aaa"};
   this->CheckUnary("count_substring", R"(["", "aaaa", "aaaaa", "aaaaaa", "aaá"])",
