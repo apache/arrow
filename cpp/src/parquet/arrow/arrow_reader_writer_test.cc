@@ -4134,7 +4134,17 @@ static const std::vector<FixedSizeListTestCase> kFixedSizeListTestCases = {
           {"root": [[1, 2], null, [3, 4]]},
           {"root": null},
           {"root": [null, [5, 6]]},
-          {"root": []}])"}};
+          {"root": []}])"},
+    // Non-nullable fixed-size list under a nullable struct: null struct slots
+    // carry no child values
+    {.type = ::arrow::struct_(
+         {::arrow::field("v", ::arrow::fixed_size_list(::arrow::int16(), /*list_size=*/2),
+                         /*nullable=*/false)}),
+     .json = R"([
+          {"root": {"v": [1, 2]}},
+          {"root": null},
+          {"root": {"v": [3, 4]}},
+          {"root": null}])"}};
 
 TEST_P(TestFixedSizeListRoundTrip, RoundTrip) {
   const auto& test_case = GetParam();
