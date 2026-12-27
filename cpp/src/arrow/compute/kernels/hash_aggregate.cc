@@ -15,6 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+#include <algorithm>
 #include <cmath>
 #include <concepts>
 #include <functional>
@@ -40,6 +41,7 @@
 #include "arrow/stl_allocator.h"
 #include "arrow/util/bit_run_reader.h"
 #include "arrow/util/bit_util.h"
+#include "arrow/util/bitmap_generate.h"
 #include "arrow/util/bitmap_ops.h"
 #include "arrow/util/bitmap_writer.h"
 #include "arrow/util/checked_cast.h"
@@ -326,6 +328,21 @@ struct MinMaxOp<CType> {
   static constexpr CType max(CType a, CType b) { return std::fmax(a, b); }
 };
 
+// Build the validity bitmap for min/max/first/last: a group is valid if it has at least
+// `min_count` non-null values. As in the scalar kernels, at least one value is always
+// required.
+Result<std::shared_ptr<Buffer>> MakeMinCountBitmap(
+    const TypedBufferBuilder<int64_t>& counts, const ScalarAggregateOptions& options,
+    MemoryPool* pool) {
+  const int64_t min_count = std::max<int64_t>(1, options.min_count);
+  const int64_t* count = counts.data();
+  ARROW_ASSIGN_OR_RAISE(auto bitmap, AllocateBitmap(counts.length(), pool));
+  arrow::internal::GenerateBitsUnrolled(bitmap->mutable_data(), /*start_offset=*/0,
+                                        counts.length(),
+                                        [&] { return *count++ >= min_count; });
+  return bitmap;
+}
+
 template <typename Type, typename Enable = void>
 struct GroupedMinMaxImpl final : public GroupedAggregator {
   using CType = typename TypeTraits<Type>::CType;
@@ -334,11 +351,12 @@ struct GroupedMinMaxImpl final : public GroupedAggregator {
       typename std::conditional<is_boolean_type<Type>::value, uint8_t, CType>::type;
 
   Status Init(ExecContext* ctx, const KernelInitArgs& args) override {
+    pool_ = ctx->memory_pool();
     options_ = *checked_cast<const ScalarAggregateOptions*>(args.options);
     // type_ initialized by MinMaxInit
     mins_ = TypedBufferBuilder<CType>(ctx->memory_pool());
     maxes_ = TypedBufferBuilder<CType>(ctx->memory_pool());
-    has_values_ = TypedBufferBuilder<bool>(ctx->memory_pool());
+    counts_ = TypedBufferBuilder<int64_t>(ctx->memory_pool());
     has_nulls_ = TypedBufferBuilder<bool>(ctx->memory_pool());
     return Status::OK();
   }
@@ -348,7 +366,7 @@ struct GroupedMinMaxImpl final : public GroupedAggregator {
     num_groups_ = new_num_groups;
     RETURN_NOT_OK(mins_.Append(added_groups, AntiExtrema<CType>::anti_min()));
     RETURN_NOT_OK(maxes_.Append(added_groups, AntiExtrema<CType>::anti_max()));
-    RETURN_NOT_OK(has_values_.Append(added_groups, false));
+    RETURN_NOT_OK(counts_.Append(added_groups, 0));
     RETURN_NOT_OK(has_nulls_.Append(added_groups, false));
     return Status::OK();
   }
@@ -356,13 +374,14 @@ struct GroupedMinMaxImpl final : public GroupedAggregator {
   Status Consume(const ExecSpan& batch) override {
     auto raw_mins = mins_.mutable_data();
     auto raw_maxes = maxes_.mutable_data();
+    int64_t* counts = counts_.mutable_data();
 
     VisitGroupedValues<Type>(
         batch,
         [&](uint32_t g, CType val) {
           GetSet::Set(raw_mins, g, MinMaxOp<CType>::min(GetSet::Get(raw_mins, g), val));
           GetSet::Set(raw_maxes, g, MinMaxOp<CType>::max(GetSet::Get(raw_maxes, g), val));
-          bit_util::SetBit(has_values_.mutable_data(), g);
+          counts[g]++;
         },
         [&](uint32_t g) { bit_util::SetBit(has_nulls_.mutable_data(), g); });
     return Status::OK();
@@ -378,6 +397,9 @@ struct GroupedMinMaxImpl final : public GroupedAggregator {
     auto other_raw_mins = other->mins_.mutable_data();
     auto other_raw_maxes = other->maxes_.mutable_data();
 
+    int64_t* counts = counts_.mutable_data();
+    const int64_t* other_counts = other->counts_.data();
+
     auto g = group_id_mapping.GetValues<uint32_t>(1);
     for (uint32_t other_g = 0; static_cast<int64_t>(other_g) < group_id_mapping.length;
          ++other_g, ++g) {
@@ -388,9 +410,7 @@ struct GroupedMinMaxImpl final : public GroupedAggregator {
                   MinMaxOp<CType>::max(GetSet::Get(raw_maxes, *g),
                                        GetSet::Get(other_raw_maxes, other_g)));
 
-      if (bit_util::GetBit(other->has_values_.data(), other_g)) {
-        bit_util::SetBit(has_values_.mutable_data(), *g);
-      }
+      counts[*g] += other_counts[other_g];
       if (bit_util::GetBit(other->has_nulls_.data(), other_g)) {
         bit_util::SetBit(has_nulls_.mutable_data(), *g);
       }
@@ -399,8 +419,8 @@ struct GroupedMinMaxImpl final : public GroupedAggregator {
   }
 
   Result<Datum> Finalize() override {
-    // aggregation for group is valid if there was at least one value in that group
-    ARROW_ASSIGN_OR_RAISE(auto null_bitmap, has_values_.Finish());
+    // aggregation for group is valid if there were enough values in that group
+    ARROW_ASSIGN_OR_RAISE(auto null_bitmap, MakeMinCountBitmap(counts_, options_, pool_));
 
     if (!options_.skip_nulls) {
       // ... and there were no nulls in that group
@@ -422,9 +442,11 @@ struct GroupedMinMaxImpl final : public GroupedAggregator {
     return struct_({field("min", type_), field("max", type_)});
   }
 
+  MemoryPool* pool_;
   int64_t num_groups_;
   TypedBufferBuilder<CType> mins_, maxes_;
-  TypedBufferBuilder<bool> has_values_, has_nulls_;
+  TypedBufferBuilder<int64_t> counts_;
+  TypedBufferBuilder<bool> has_nulls_;
   std::shared_ptr<DataType> type_;
   ScalarAggregateOptions options_;
 };
@@ -444,7 +466,7 @@ struct GroupedMinMaxImpl<Type,
     allocator_ = Allocator(ctx->memory_pool());
     options_ = *checked_cast<const ScalarAggregateOptions*>(args.options);
     // type_ initialized by MinMaxInit
-    has_values_ = TypedBufferBuilder<bool>(ctx->memory_pool());
+    counts_ = TypedBufferBuilder<int64_t>(ctx->memory_pool());
     has_nulls_ = TypedBufferBuilder<bool>(ctx->memory_pool());
     return Status::OK();
   }
@@ -455,12 +477,13 @@ struct GroupedMinMaxImpl<Type,
     num_groups_ = new_num_groups;
     mins_.resize(new_num_groups);
     maxes_.resize(new_num_groups);
-    RETURN_NOT_OK(has_values_.Append(added_groups, false));
+    RETURN_NOT_OK(counts_.Append(added_groups, 0));
     RETURN_NOT_OK(has_nulls_.Append(added_groups, false));
     return Status::OK();
   }
 
   Status Consume(const ExecSpan& batch) override {
+    int64_t* counts = counts_.mutable_data();
     return VisitGroupedValues<Type>(
         batch,
         [&](uint32_t g, std::string_view val) {
@@ -470,7 +493,7 @@ struct GroupedMinMaxImpl<Type,
           if (!maxes_[g] || val > *maxes_[g]) {
             maxes_[g].emplace(val.data(), val.size(), allocator_);
           }
-          bit_util::SetBit(has_values_.mutable_data(), g);
+          counts[g]++;
           return Status::OK();
         },
         [&](uint32_t g) {
@@ -482,6 +505,8 @@ struct GroupedMinMaxImpl<Type,
   Status Merge(GroupedAggregator&& raw_other,
                const ArrayData& group_id_mapping) override {
     auto other = checked_cast<GroupedMinMaxImpl*>(&raw_other);
+    int64_t* counts = counts_.mutable_data();
+    const int64_t* other_counts = other->counts_.data();
     auto g = group_id_mapping.GetValues<uint32_t>(1);
     for (uint32_t other_g = 0; static_cast<int64_t>(other_g) < group_id_mapping.length;
          ++other_g, ++g) {
@@ -494,9 +519,7 @@ struct GroupedMinMaxImpl<Type,
         maxes_[*g] = std::move(other->maxes_[other_g]);
       }
 
-      if (bit_util::GetBit(other->has_values_.data(), other_g)) {
-        bit_util::SetBit(has_values_.mutable_data(), *g);
-      }
+      counts[*g] += other_counts[other_g];
       if (bit_util::GetBit(other->has_nulls_.data(), other_g)) {
         bit_util::SetBit(has_nulls_.mutable_data(), *g);
       }
@@ -505,8 +528,9 @@ struct GroupedMinMaxImpl<Type,
   }
 
   Result<Datum> Finalize() override {
-    // aggregation for group is valid if there was at least one value in that group
-    ARROW_ASSIGN_OR_RAISE(auto null_bitmap, has_values_.Finish());
+    // aggregation for group is valid if there were enough values in that group
+    ARROW_ASSIGN_OR_RAISE(auto null_bitmap,
+                          MakeMinCountBitmap(counts_, options_, ctx_->memory_pool()));
 
     if (!options_.skip_nulls) {
       // ... and there were no nulls in that group
@@ -595,7 +619,8 @@ struct GroupedMinMaxImpl<Type,
   Allocator allocator_;
   int64_t num_groups_;
   std::vector<std::optional<StringType>> mins_, maxes_;
-  TypedBufferBuilder<bool> has_values_, has_nulls_;
+  TypedBufferBuilder<int64_t> counts_;
+  TypedBufferBuilder<bool> has_nulls_;
   std::shared_ptr<DataType> type_;
   ScalarAggregateOptions options_;
 };
@@ -742,6 +767,7 @@ struct GroupedFirstLastImpl final : public GroupedAggregator {
       typename std::conditional<is_boolean_type<Type>::value, uint8_t, CType>::type;
 
   Status Init(ExecContext* ctx, const KernelInitArgs& args) override {
+    pool_ = ctx->memory_pool();
     options_ = *checked_cast<const ScalarAggregateOptions*>(args.options);
 
     // First and last non-null values
@@ -752,6 +778,7 @@ struct GroupedFirstLastImpl final : public GroupedAggregator {
     first_is_nulls_ = TypedBufferBuilder<bool>(ctx->memory_pool());
     last_is_nulls_ = TypedBufferBuilder<bool>(ctx->memory_pool());
 
+    counts_ = TypedBufferBuilder<int64_t>(ctx->memory_pool());
     has_values_ = TypedBufferBuilder<bool>(ctx->memory_pool());
     has_any_values_ = TypedBufferBuilder<bool>(ctx->memory_pool());
     return Status::OK();
@@ -765,6 +792,7 @@ struct GroupedFirstLastImpl final : public GroupedAggregator {
     // first/last value.
     RETURN_NOT_OK(firsts_.Append(added_groups, AntiExtrema<CType>::anti_min()));
     RETURN_NOT_OK(lasts_.Append(added_groups, AntiExtrema<CType>::anti_max()));
+    RETURN_NOT_OK(counts_.Append(added_groups, 0));
     RETURN_NOT_OK(has_values_.Append(added_groups, false));
     RETURN_NOT_OK(first_is_nulls_.Append(added_groups, false));
     RETURN_NOT_OK(last_is_nulls_.Append(added_groups, false));
@@ -775,6 +803,7 @@ struct GroupedFirstLastImpl final : public GroupedAggregator {
   Status Consume(const ExecSpan& batch) override {
     auto raw_firsts = firsts_.mutable_data();
     auto raw_lasts = lasts_.mutable_data();
+    int64_t* counts = counts_.mutable_data();
     auto raw_has_values = has_values_.mutable_data();
     auto raw_has_any_values = has_any_values_.mutable_data();
     auto raw_first_is_nulls = first_is_nulls_.mutable_data();
@@ -783,6 +812,7 @@ struct GroupedFirstLastImpl final : public GroupedAggregator {
     VisitGroupedValues<Type>(
         batch,
         [&](uint32_t g, CType val) {
+          counts[g]++;
           if (!bit_util::GetBit(raw_has_values, g)) {
             GetSet::Set(raw_firsts, g, val);
             bit_util::SetBit(raw_has_values, g);
@@ -817,6 +847,7 @@ struct GroupedFirstLastImpl final : public GroupedAggregator {
 
     auto raw_firsts = firsts_.mutable_data();
     auto raw_lasts = lasts_.mutable_data();
+    int64_t* counts = counts_.mutable_data();
     auto raw_has_values = has_values_.mutable_data();
     auto raw_has_any_values = has_any_values_.mutable_data();
     auto raw_first_is_nulls = first_is_nulls_.mutable_data();
@@ -824,6 +855,7 @@ struct GroupedFirstLastImpl final : public GroupedAggregator {
 
     auto other_raw_firsts = other->firsts_.mutable_data();
     auto other_raw_lasts = other->lasts_.mutable_data();
+    const int64_t* other_counts = other->counts_.data();
     auto other_raw_has_values = other->has_values_.mutable_data();
     auto other_raw_has_any_values = other->has_values_.mutable_data();
     auto other_raw_last_is_nulls = other->last_is_nulls_.mutable_data();
@@ -832,6 +864,7 @@ struct GroupedFirstLastImpl final : public GroupedAggregator {
 
     for (uint32_t other_g = 0; static_cast<int64_t>(other_g) < group_id_mapping.length;
          ++other_g, ++g) {
+      counts[*g] += other_counts[other_g];
       if (!bit_util::GetBit(raw_has_values, *g)) {
         if (bit_util::GetBit(other_raw_has_values, other_g)) {
           GetSet::Set(raw_firsts, *g, GetSet::Get(other_raw_firsts, other_g));
@@ -863,18 +896,19 @@ struct GroupedFirstLastImpl final : public GroupedAggregator {
 
   Result<Datum> Finalize() override {
     // We initialize the null bitmap with first_is_nulls and last_is_nulls
-    // then update it depending on has_values
+    // then update it depending on has_enough_values
     ARROW_ASSIGN_OR_RAISE(auto first_null_bitmap, first_is_nulls_.Finish());
     ARROW_ASSIGN_OR_RAISE(auto last_null_bitmap, last_is_nulls_.Finish());
-    ARROW_ASSIGN_OR_RAISE(auto has_values, has_values_.Finish());
+    ARROW_ASSIGN_OR_RAISE(auto has_enough_values,
+                          MakeMinCountBitmap(counts_, options_, pool_));
 
     auto raw_first_null_bitmap = first_null_bitmap->mutable_data();
     auto raw_last_null_bitmap = last_null_bitmap->mutable_data();
-    auto raw_has_values = has_values->data();
+    auto raw_has_enough_values = has_enough_values->data();
 
     if (options_.skip_nulls) {
       for (int i = 0; i < num_groups_; i++) {
-        const bool has_value = bit_util::GetBit(has_values->data(), i);
+        const bool has_value = bit_util::GetBit(has_enough_values->data(), i);
         bit_util::SetBitTo(raw_first_null_bitmap, i, has_value);
         bit_util::SetBitTo(raw_last_null_bitmap, i, has_value);
       }
@@ -885,7 +919,7 @@ struct GroupedFirstLastImpl final : public GroupedAggregator {
           bit_util::SetBitTo(raw_first_null_bitmap, i, false);
         } else {
           bit_util::SetBitTo(raw_first_null_bitmap, i,
-                             bit_util::GetBit(raw_has_values, i));
+                             bit_util::GetBit(raw_has_enough_values, i));
         }
       }
       for (int i = 0; i < num_groups_; i++) {
@@ -894,7 +928,7 @@ struct GroupedFirstLastImpl final : public GroupedAggregator {
           bit_util::SetBitTo(raw_last_null_bitmap, i, false);
         } else {
           bit_util::SetBitTo(raw_last_null_bitmap, i,
-                             bit_util::GetBit(raw_has_values, i));
+                             bit_util::GetBit(raw_has_enough_values, i));
         }
       }
     }
@@ -914,8 +948,11 @@ struct GroupedFirstLastImpl final : public GroupedAggregator {
     return struct_({field("first", type_), field("last", type_)});
   }
 
+  MemoryPool* pool_;
   int64_t num_groups_;
   TypedBufferBuilder<CType> firsts_, lasts_;
+  // Number of non-null values
+  TypedBufferBuilder<int64_t> counts_;
   // has_values is true if there is non-null values
   // has_any_values is true if there is either null or non-null values
   TypedBufferBuilder<bool> has_values_, has_any_values_, first_is_nulls_, last_is_nulls_;
@@ -939,6 +976,7 @@ struct GroupedFirstLastImpl<Type,
     // Whether the first/last element is null
     first_is_nulls_ = TypedBufferBuilder<bool>(ctx->memory_pool());
     last_is_nulls_ = TypedBufferBuilder<bool>(ctx->memory_pool());
+    counts_ = TypedBufferBuilder<int64_t>(ctx->memory_pool());
     has_values_ = TypedBufferBuilder<bool>(ctx->memory_pool());
     has_any_values_ = TypedBufferBuilder<bool>(ctx->memory_pool());
     return Status::OK();
@@ -950,6 +988,7 @@ struct GroupedFirstLastImpl<Type,
     num_groups_ = new_num_groups;
     firsts_.resize(new_num_groups);
     lasts_.resize(new_num_groups);
+    RETURN_NOT_OK(counts_.Append(added_groups, 0));
     RETURN_NOT_OK(has_values_.Append(added_groups, false));
     RETURN_NOT_OK(has_any_values_.Append(added_groups, false));
     RETURN_NOT_OK(first_is_nulls_.Append(added_groups, false));
@@ -958,6 +997,7 @@ struct GroupedFirstLastImpl<Type,
   }
 
   Status Consume(const ExecSpan& batch) override {
+    int64_t* counts = counts_.mutable_data();
     auto raw_has_values = has_values_.mutable_data();
     auto raw_has_any_values = has_any_values_.mutable_data();
     auto raw_first_is_nulls = first_is_nulls_.mutable_data();
@@ -971,6 +1011,7 @@ struct GroupedFirstLastImpl<Type,
             bit_util::SetBit(raw_has_values, g);
             bit_util::SetBit(raw_has_any_values, g);
           }
+          counts[g]++;
           bit_util::SetBitTo(raw_last_is_nulls, g, false);
           lasts_[g].emplace(val.data(), val.size(), allocator_);
           return Status::OK();
@@ -991,6 +1032,7 @@ struct GroupedFirstLastImpl<Type,
     auto g = group_id_mapping.GetValues<uint32_t>(1);
     for (uint32_t other_g = 0; static_cast<int64_t>(other_g) < group_id_mapping.length;
          ++other_g, ++g) {
+      counts_.mutable_data()[*g] += other->counts_.data()[other_g];
       if (!firsts_[*g]) {
         firsts_[*g] = std::move(other->firsts_[other_g]);
       }
@@ -1016,12 +1058,13 @@ struct GroupedFirstLastImpl<Type,
   Result<Datum> Finalize() override {
     ARROW_ASSIGN_OR_RAISE(auto first_null_bitmap, first_is_nulls_.Finish());
     ARROW_ASSIGN_OR_RAISE(auto last_null_bitmap, last_is_nulls_.Finish());
-    ARROW_ASSIGN_OR_RAISE(auto has_values, has_values_.Finish());
+    ARROW_ASSIGN_OR_RAISE(auto has_enough_values,
+                          MakeMinCountBitmap(counts_, options_, ctx_->memory_pool()));
 
     if (!options_.skip_nulls) {
       for (int i = 0; i < num_groups_; i++) {
         const bool first_is_null = bit_util::GetBit(first_null_bitmap->data(), i);
-        const bool has_value = bit_util::GetBit(has_values->data(), i);
+        const bool has_value = bit_util::GetBit(has_enough_values->data(), i);
         if (first_is_null) {
           bit_util::SetBitTo(first_null_bitmap->mutable_data(), i, false);
         } else {
@@ -1031,7 +1074,7 @@ struct GroupedFirstLastImpl<Type,
 
       for (int i = 0; i < num_groups_; i++) {
         const bool last_is_null = bit_util::GetBit(last_null_bitmap->data(), i);
-        const bool has_value = bit_util::GetBit(has_values->data(), i);
+        const bool has_value = bit_util::GetBit(has_enough_values->data(), i);
         if (last_is_null) {
           bit_util::SetBitTo(last_null_bitmap->mutable_data(), i, false);
         } else {
@@ -1040,7 +1083,7 @@ struct GroupedFirstLastImpl<Type,
       }
     } else {
       for (int i = 0; i < num_groups_; i++) {
-        const bool has_value = bit_util::GetBit(has_values->data(), i);
+        const bool has_value = bit_util::GetBit(has_enough_values->data(), i);
         bit_util::SetBitTo(first_null_bitmap->mutable_data(), i, has_value);
         bit_util::SetBitTo(last_null_bitmap->mutable_data(), i, has_value);
       }
@@ -1128,6 +1171,7 @@ struct GroupedFirstLastImpl<Type,
   Allocator allocator_;
   int64_t num_groups_;
   std::vector<std::optional<StringType>> firsts_, lasts_;
+  TypedBufferBuilder<int64_t> counts_;
   TypedBufferBuilder<bool> has_values_, has_any_values_, first_is_nulls_, last_is_nulls_;
   std::shared_ptr<DataType> type_;
   ScalarAggregateOptions options_;
