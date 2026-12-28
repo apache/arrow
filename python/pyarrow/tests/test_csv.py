@@ -314,6 +314,7 @@ def test_convert_options(pickle_module):
         strings_can_be_null=[False, True],
         quoted_strings_can_be_null=[True, False],
         decimal_point=['.', ','],
+        thousands_sep=[None, '_'],
         include_columns=[[], ['def', 'abc']],
         include_missing_columns=[False, True],
         auto_dict_encode=[False, True],
@@ -407,6 +408,7 @@ def test_convert_options(pickle_module):
     true_values=['T', 'tt'],
     false_values=['F', 'ff'],
     decimal_point='.',
+    thousands_sep=None,
     strings_can_be_null=False,
     quoted_strings_can_be_null=True,
     include_columns=[],
@@ -1073,6 +1075,12 @@ class BaseCSVTableRead(BaseTestCSV):
             'e': [b"3", b"nan", b"\xff"],
             'f': [None, True, False],
         }
+
+    def test_thousands_sep(self):
+        rows = b'a,b,c\n"1,234","-1,234.5","12,34"\n'
+        assert self.read_bytes(rows).column('a').to_pylist() == ['1,234']
+        table = self.read_bytes(rows, convert_options=ConvertOptions(thousands_sep=','))
+        assert table.to_pydict() == {'a': [1234], 'b': [-1234.5], 'c': ['12,34']}
 
     def test_decimal_point(self):
         # Infer floats with a custom decimal point
