@@ -104,6 +104,12 @@ def main(argv):
                 r"pyarrow\._cuda\.(BufferReader|BufferWriter|Context)\.__init__"
                 "\n")
             allowlists += ["--allowlist", str(cuda_allowlist)]
+        if any(Path(pyarrow.__file__).parent.glob("libarrow_python*.so")):
+            # If shared libraries of the C++ bindings end in .so stubtest looks
+            # for their stubs.
+            lib_allowlist = Path(tmpdir) / "lib_allowlist.txt"
+            lib_allowlist.write_text(r"pyarrow\.libarrow_python.*" "\n")
+            allowlists += ["--allowlist", str(lib_allowlist)]
         options = stubtest.parse_options([
             "pyarrow",
             # Every Cython extension type is a disjoint base (PEP 800).
