@@ -268,10 +268,19 @@ Status CheckFiniteVectorElements(const Array& values, const ColumnDescriptor& de
     }
     if (values.length() > 0) {
       const auto& array = checked_cast<const ArrayType&>(values);
-      if (!std::all_of(array.raw_values(), array.raw_values() + array.length(),
-                       is_finite_fn)) {
-        return Status::Invalid("FINITE_VECTOR column '", descr.path()->ToDotString(),
-                               "' contains a non-finite element");
+      const auto* raw = array.raw_values();
+      const int64_t length = array.length();
+      constexpr int64_t kBlockSize = 1024;
+      for (int64_t i = 0; i < length; i += kBlockSize) {
+        const int64_t end = std::min(i + kBlockSize, length);
+        bool all_finite = true;
+        for (int64_t j = i; j < end; ++j) {
+          all_finite &= is_finite_fn(raw[j]);
+        }
+        if (!all_finite) {
+          return Status::Invalid("FINITE_VECTOR column '", descr.path()->ToDotString(),
+                                 "' contains a non-finite element");
+        }
       }
     }
     return Status::OK();
@@ -293,20 +302,23 @@ Status CheckFiniteVectorElements(const Array& values, const ColumnDescriptor& de
 }
 
 // Validates all reachable FINITE_VECTOR elements in |array| directly without
-// allocating or computing Parquet definition/repetition levels.
+// allocating or computing Parquet definition/repetition levels. Callers must
+// ensure |schema_field| contains a FINITE_VECTOR descendant.
 Status ValidateFiniteVectorArray(const Array& array,
                                  const SchemaManifest& schema_manifest,
                                  const SchemaField& schema_field) {
-  if (!HasFiniteVector(schema_manifest, schema_field)) {
-    return Status::OK();
-  }
+  DCHECK(HasFiniteVector(schema_manifest, schema_field));
   const Array* current = &array;
   while (current->type_id() == ::arrow::Type::EXTENSION) {
     current = checked_cast<const ExtensionArray&>(*current).storage().get();
   }
   auto visit_valid_runs = [&](auto&& on_run) -> Status {
+    // Match PathBuilder::MaybeAddNullable(), which ignores null bitmaps on
+    // non-nullable fields and still writes every slot.
     const uint8_t* bitmap =
-        current->null_count() == 0 ? nullptr : current->null_bitmap_data();
+        (!schema_field.field->nullable() || current->null_count() == 0)
+            ? nullptr
+            : current->null_bitmap_data();
     return ::arrow::internal::VisitSetBitRuns(bitmap, current->offset(),
                                               current->length(), on_run);
   };
@@ -384,17 +396,17 @@ Status ValidateFiniteVectorArray(const Array& array,
   switch (current->type_id()) {
     case ::arrow::Type::STRUCT: {
       const auto& struct_arr = checked_cast<const ::arrow::StructArray&>(*current);
-      return visit_valid_runs([&](int64_t pos, int64_t len) -> Status {
-        for (int i = 0; i < num_fields; ++i) {
-          if (!HasFiniteVector(schema_manifest, schema_field.children[i])) {
-            continue;
-          }
-          RETURN_NOT_OK(ValidateFiniteVectorArray(*struct_arr.field(i)->Slice(pos, len),
-                                                  schema_manifest,
-                                                  schema_field.children[i]));
+      for (int i = 0; i < num_fields; ++i) {
+        if (!HasFiniteVector(schema_manifest, schema_field.children[i])) {
+          continue;
         }
-        return Status::OK();
-      });
+        std::shared_ptr<Array> child = struct_arr.field(i);
+        RETURN_NOT_OK(visit_valid_runs([&](int64_t pos, int64_t len) -> Status {
+          return ValidateFiniteVectorArray(*child->Slice(pos, len), schema_manifest,
+                                           schema_field.children[i]);
+        }));
+      }
+      return Status::OK();
     }
     case ::arrow::Type::LIST:
       return validate_list(checked_cast<const ::arrow::ListArray&>(*current));
@@ -785,7 +797,7 @@ class FileWriterImpl : public FileWriter {
                             ArrowColumnWriterV2::Make(
                                 *data, offset, size, schema_manifest_, row_group_writer_,
                                 /*start_leaf_column_index=*/-1, has_finite_vector_));
-      return writer->Write(&column_write_context_);
+      return writer->Write(&column_write_context_, has_finite_vector_);
     }
 
     return Status::NotImplemented("Unknown engine version.");

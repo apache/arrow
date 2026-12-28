@@ -4455,6 +4455,19 @@ TEST(TestFiniteVectorReadWrite, ElementsUnderNullParentsAreNotValidated) {
   ASSERT_OK_AND_ASSIGN(auto slice_vectors,
                        ::arrow::FixedSizeListArray::FromArrays(slice_values, 2));
   expect_write_ok(slice_vectors->Slice(1, 2));
+
+  // Sliced Struct: invalid values outside the slice or under null rows are skipped.
+  auto struct_values = ArrayFromJSON(::arrow::float32(), "[NaN, null, 1, 2, NaN, null]");
+  ASSERT_OK_AND_ASSIGN(auto struct_vectors,
+                       ::arrow::FixedSizeListArray::FromArrays(struct_values, 2));
+  ASSERT_OK_AND_ASSIGN(auto slice_bitmap,
+                       ::arrow::internal::BytesToBits(std::vector<uint8_t>{1, 1, 0}));
+  ASSERT_OK_AND_ASSIGN(
+      auto sliced_structs,
+      ::arrow::StructArray::Make({struct_vectors},
+                                 {::arrow::field("v", struct_vectors->type())},
+                                 slice_bitmap, 1));
+  expect_write_ok(sliced_structs->Slice(1, 2));
 }
 
 TEST(TestFiniteVectorReadWrite, InvalidLengthInFile) {
@@ -4848,6 +4861,49 @@ TEST(TestFiniteVectorReadWrite, RejectedRecordBatchRecovery) {
     write_and_read(nested_schema, ::arrow::RecordBatchFromJSON(nested_schema, bad_json),
                    ::arrow::RecordBatchFromJSON(nested_schema, good_json),
                    default_writer_properties(), false, "FINITE_VECTOR column");
+  }
+
+  // Non-nullable FINITE_VECTOR or ancestor fields ignore null bitmaps in PathBuilder,
+  // so validation must inspect masked slots too.
+  auto bad_values = ArrayFromJSON(::arrow::float32(), "[NaN, 1.0]");
+  ASSERT_OK_AND_ASSIGN(auto one_null,
+                       ::arrow::internal::BytesToBits(std::vector<uint8_t>{0}));
+  auto bad_fsl =
+      std::make_shared<::arrow::FixedSizeListArray>(fsl2, 1, bad_values, one_null, 1);
+  ASSERT_OK(bad_fsl->ValidateFull());
+  auto req_fsl_schema = ::arrow::schema({::arrow::field("v", fsl2, /*nullable=*/false)});
+  {
+    ASSERT_OK_AND_ASSIGN(
+        auto writer, FileWriter::Open(*req_fsl_schema, ::arrow::default_memory_pool(),
+                                      CreateOutputStream(), default_writer_properties(),
+                                      FiniteVectorWriterProperties()));
+    EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid,
+                                    ::testing::HasSubstr("contains a non-finite element"),
+                                    writer->WriteRecordBatch(*::arrow::RecordBatch::Make(
+                                        req_fsl_schema, 1, {bad_fsl})));
+    ASSERT_OK(writer->WriteRecordBatch(
+        *::arrow::RecordBatchFromJSON(req_fsl_schema, R"([{"v": [1.0, 2.0]}])")));
+    ASSERT_OK(writer->Close());
+  }
+
+  ASSERT_OK_AND_ASSIGN(auto valid_fsl,
+                       ::arrow::FixedSizeListArray::FromArrays(bad_values, 2));
+  ASSERT_OK_AND_ASSIGN(
+      auto bad_struct,
+      ::arrow::StructArray::Make({valid_fsl}, {::arrow::field("v", fsl2)}, one_null, 1));
+  ASSERT_OK(bad_struct->ValidateFull());
+  auto req_struct_schema =
+      ::arrow::schema({::arrow::field("s", bad_struct->type(), /*nullable=*/false)});
+  {
+    ASSERT_OK_AND_ASSIGN(
+        auto writer, FileWriter::Open(*req_struct_schema, ::arrow::default_memory_pool(),
+                                      CreateOutputStream(), default_writer_properties(),
+                                      FiniteVectorWriterProperties()));
+    EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid,
+                                    ::testing::HasSubstr("contains a non-finite element"),
+                                    writer->WriteRecordBatch(*::arrow::RecordBatch::Make(
+                                        req_struct_schema, 1, {bad_struct})));
+    ASSERT_OK(writer->Close());
   }
 }
 
