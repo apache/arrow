@@ -746,8 +746,10 @@ Status ThreadPool::SpawnReal(TaskHints hints, FnOnce<void()> task, StopToken sto
         QueuedTask{{std::move(task), std::move(stop_token), std::move(stop_callback)},
                    hints.priority,
                    state_->spawned_tasks_count_++});
+    // Notify while holding the lock: once it is released, the task may run and
+    // the pool may be destroyed by another thread.
+    state_->cv_.notify_one();
   }
-  state_->cv_.notify_one();
   return Status::OK();
 }
 

@@ -740,6 +740,30 @@ QueryOptions QueryOptionsFromArgs(MemoryPool* memory_pool,
   return options;
 }
 
+// Owns a thread pool created for a single query. ~ThreadPool waits for the pool's
+// workers to exit, so it must not run on one of them; if this owner is destroyed on
+// one of the pool's workers, the pool is released on the CPU thread pool instead.
+class OwnedQueryThreadPool {
+ public:
+  explicit OwnedQueryThreadPool(std::shared_ptr<ThreadPool> pool)
+      : pool_(std::move(pool)) {}
+  OwnedQueryThreadPool(OwnedQueryThreadPool&&) = default;
+
+  ~OwnedQueryThreadPool() {
+#ifdef ARROW_ENABLE_THREADING
+    if (pool_ != nullptr && pool_->OwnsThisThread()) {
+      // If Spawn fails (e.g. the CPU thread pool is shut down at process exit),
+      // the pool is released here and this worker does not exit.
+      ARROW_UNUSED(::arrow::internal::GetCpuThreadPool()->Spawn(
+          [pool = std::move(pool_)]() mutable { pool.reset(); }));
+    }
+#endif
+  }
+
+ private:
+  std::shared_ptr<ThreadPool> pool_;
+};
+
 }  // namespace
 
 Result<std::string> DeclarationToString(const Declaration& declaration,
@@ -773,7 +797,9 @@ Future<std::shared_ptr<Table>> DeclarationToTableAsync(
   } else {
     ARROW_ASSIGN_OR_RAISE(std::shared_ptr<ThreadPool> tpool, ThreadPool::Make(1));
     return DeclarationToTableImpl(std::move(declaration), query_options, tpool.get())
-        .Then([tpool](const std::shared_ptr<Table>& table) { return table; });
+        .Then([owned = OwnedQueryThreadPool(tpool)](const std::shared_ptr<Table>& table) {
+          return table;
+        });
   }
 }
 
@@ -819,7 +845,8 @@ Future<std::vector<std::shared_ptr<RecordBatch>>> DeclarationToBatchesAsync(
   } else {
     ARROW_ASSIGN_OR_RAISE(std::shared_ptr<ThreadPool> tpool, ThreadPool::Make(1));
     return DeclarationToBatchesImpl(std::move(declaration), query_options, tpool.get())
-        .Then([tpool](const std::vector<std::shared_ptr<RecordBatch>>& batches) {
+        .Then([owned = OwnedQueryThreadPool(tpool)](
+                  const std::vector<std::shared_ptr<RecordBatch>>& batches) {
           return batches;
         });
   }
@@ -869,7 +896,8 @@ Future<BatchesWithCommonSchema> DeclarationToExecBatchesAsync(
     ARROW_ASSIGN_OR_RAISE(std::shared_ptr<ThreadPool> tpool, ThreadPool::Make(1));
     return DeclarationToExecBatchesImpl(std::move(declaration), query_options,
                                         tpool.get())
-        .Then([tpool](const BatchesWithCommonSchema& batches) { return batches; });
+        .Then([owned = OwnedQueryThreadPool(tpool)](
+                  const BatchesWithCommonSchema& batches) { return batches; });
   }
 }
 
@@ -916,7 +944,7 @@ Future<> DeclarationToStatusAsync(Declaration declaration, bool use_threads,
   } else {
     ARROW_ASSIGN_OR_RAISE(std::shared_ptr<ThreadPool> tpool, ThreadPool::Make(1));
     return DeclarationToStatusImpl(std::move(declaration), query_options, tpool.get())
-        .Then([tpool]() {});
+        .Then([owned = OwnedQueryThreadPool(tpool)]() {});
   }
 }
 
