@@ -166,6 +166,10 @@ executionEnvironments = [
 # pyarrow._compute have no source that pyright can read.
 reportMissingModuleSource = false
 
+[tool.ty.environment]
+# Check every sys.platform branch, like pyright
+python-platform = "all"
+
 [tool.ty.analysis]
 # Optional dependencies without type hints. Treat them as Any.
 replace-imports-with-any = [

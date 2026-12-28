@@ -54,7 +54,7 @@ if sys.platform == 'win32':
     if os.environ.get('TZDIR', None) is None:
         from importlib import resources
         try:
-            os.environ['TZDIR'] = os.path.join(resources.files('tzdata'), 'zoneinfo')  # pyright: ignore[reportArgumentType, reportCallIssue]  # noqa: E501
+            os.environ['TZDIR'] = os.path.join(resources.files('tzdata'), 'zoneinfo')  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
         except ModuleNotFoundError:
             print(
                 'Package "tzdata" not found. Not setting TZDIR environment variable.'
