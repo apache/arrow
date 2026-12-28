@@ -382,15 +382,31 @@ Status ValidateFiniteVectorArray(const Array& array,
   };
   auto validate_list_view = [&](const auto& list_view) -> Status {
     return visit_valid_runs([&](int64_t pos, int64_t len) -> Status {
+      int64_t run_start = 0;
+      int64_t run_end = 0;
+      auto flush = [&]() -> Status {
+        if (run_end > run_start) {
+          RETURN_NOT_OK(ValidateFiniteVectorArray(
+              *list_view.values()->Slice(run_start, run_end - run_start), schema_manifest,
+              schema_field.children[0]));
+        }
+        return Status::OK();
+      };
       for (int64_t i = pos; i < pos + len; ++i) {
         const int64_t item_len = list_view.value_length(i);
-        if (item_len > 0) {
-          RETURN_NOT_OK(ValidateFiniteVectorArray(
-              *list_view.values()->Slice(list_view.value_offset(i), item_len),
-              schema_manifest, schema_field.children[0]));
+        if (item_len == 0) {
+          continue;
+        }
+        const int64_t item_start = list_view.value_offset(i);
+        if (item_start == run_end && run_end > run_start) {
+          run_end += item_len;
+        } else {
+          RETURN_NOT_OK(flush());
+          run_start = item_start;
+          run_end = item_start + item_len;
         }
       }
-      return Status::OK();
+      return flush();
     });
   };
   switch (current->type_id()) {
@@ -855,6 +871,7 @@ class FileWriterImpl : public FileWriter {
   }
 
   Status ValidateFiniteVectorBatch(const RecordBatch& batch) const {
+    std::vector<std::pair<const Array*, const SchemaField*>> targets;
     int column_index_start = 0;
     for (int i = 0; i < batch.num_columns(); ++i) {
       const std::shared_ptr<Array>& col = batch.column(i);
@@ -869,9 +886,22 @@ class FileWriterImpl : public FileWriter {
       RETURN_NOT_OK(schema_manifest_.GetColumnField(column_index_start, &schema_field));
       const SchemaField* root_field = GetRootField(schema_manifest_, schema_field);
       if (HasFiniteVector(schema_manifest_, *root_field)) {
-        RETURN_NOT_OK(ValidateFiniteVectorArray(*col, schema_manifest_, *root_field));
+        targets.emplace_back(col.get(), root_field);
       }
       column_index_start += leaf_count;
+    }
+    auto validate_col = [&](size_t idx) {
+      return ValidateFiniteVectorArray(*targets[idx].first, schema_manifest_,
+                                       *targets[idx].second);
+    };
+    if (arrow_properties_->use_threads() && targets.size() > 1) {
+      return ::arrow::internal::ParallelFor(
+          static_cast<int>(targets.size()),
+          [&](int idx) { return validate_col(static_cast<size_t>(idx)); },
+          arrow_properties_->executor());
+    }
+    for (size_t idx = 0; idx < targets.size(); ++idx) {
+      RETURN_NOT_OK(validate_col(idx));
     }
     return Status::OK();
   }

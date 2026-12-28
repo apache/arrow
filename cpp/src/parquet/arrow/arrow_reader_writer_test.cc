@@ -4905,6 +4905,33 @@ TEST(TestFiniteVectorReadWrite, RejectedRecordBatchRecovery) {
                                         req_struct_schema, 1, {bad_struct})));
     ASSERT_OK(writer->Close());
   }
+
+  // Multi-vector threaded validation.
+  auto mv_schema =
+      ::arrow::schema({::arrow::field("v1", fsl2), ::arrow::field("v2", fsl2)});
+  write_and_read(mv_schema,
+                 ::arrow::RecordBatchFromJSON(
+                     mv_schema, R"([{"v1": [1.0, 2.0], "v2": [3.0, NaN]}])"),
+                 ::arrow::RecordBatchFromJSON(
+                     mv_schema, R"([{"v1": [1.0, 2.0], "v2": [3.0, 4.0]}])"),
+                 default_writer_properties(), /*use_threads=*/true,
+                 "FINITE_VECTOR column");
+
+  // Coalesced, empty, and non-contiguous ListView ranges.
+  auto lv_values = ArrayFromJSON(fsl2, "[[1, 2], [NaN, 8], [3, 4], [5, 6]]");
+  ASSERT_OK_AND_ASSIGN(auto good_lv,
+                       ::arrow::ListViewArray::FromArrays(
+                           *ArrayFromJSON(::arrow::int32(), "[2, 0, 3, 0]"),
+                           *ArrayFromJSON(::arrow::int32(), "[1, 0, 1, 1]"), *lv_values));
+  ASSERT_OK_AND_ASSIGN(auto bad_lv,
+                       ::arrow::ListViewArray::FromArrays(
+                           *ArrayFromJSON(::arrow::int32(), "[2, 3, 1]"),
+                           *ArrayFromJSON(::arrow::int32(), "[1, 1, 1]"), *lv_values));
+  auto lv_schema = ::arrow::schema({::arrow::field("c", good_lv->type())});
+  write_and_read(lv_schema, ::arrow::RecordBatch::Make(lv_schema, 3, {bad_lv}),
+                 ::arrow::RecordBatch::Make(lv_schema, 4, {good_lv}),
+                 default_writer_properties(), /*use_threads=*/false,
+                 "FINITE_VECTOR column");
 }
 
 TEST(TestFiniteVectorReadWrite, ValidationMemoryBoundedByRowGroup) {
