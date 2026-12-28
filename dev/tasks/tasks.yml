@@ -785,7 +785,7 @@ tasks:
       image: conda-python-hdfs
 {% endfor %}
 
-  test-conda-python-spark-master:
+  test-conda-python-spark:
     ci: github
     template: docker-tests/github.linux.yml
     params:
