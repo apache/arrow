@@ -143,7 +143,9 @@ struct Moments {
       if (level >= 4) {
         m4 = NeumaierSum(
             {a.m4, b.m4,
-             (delta2 * delta2) * na * nb * (na * na - na * nb + nb * nb) / (n * n * n),
+             // n * n * n does not fit into int64_t from n = 2^21 on
+             (delta2 * delta2) * na * nb * (na * na - na * nb + nb * nb) /
+                 (static_cast<double>(n) * n * n),
              6 * delta2 * (na * na * b.m2 + nb * nb * a.m2) / (n * n),
              4 * delta * (na * b.m3 - nb * a.m3) / n});
       }

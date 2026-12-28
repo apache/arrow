@@ -3766,6 +3766,15 @@ TEST_F(TestSkewKurtosis, Chunked) {
                         options, -0.2932230870440958164, -0.8341143229437093939);
 }
 
+TEST_F(TestSkewKurtosis, LargeChunks) {
+  // The cube of the total length does not fit into int64_t
+  constexpr int64_t kChunkLength = 1100000;
+  ASSERT_OK_AND_ASSIGN(auto zeros, MakeArrayFromScalar(DoubleScalar(0), kChunkLength));
+  ASSERT_OK_AND_ASSIGN(auto ones, MakeArrayFromScalar(DoubleScalar(1), kChunkLength));
+  auto array = std::make_shared<ChunkedArray>(ArrayVector{zeros, ones});
+  AssertSkewKurtosisAre(array, SkewOptions::Defaults(), 0.0, -2.0);
+}
+
 TEST_F(TestSkewKurtosis, Decimal) {
   auto options = SkewOptions::Defaults();
   for (auto type :
