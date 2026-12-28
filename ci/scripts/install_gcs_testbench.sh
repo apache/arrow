@@ -45,6 +45,11 @@ fi
 : "${PIPX_PYTHON:=${PIPX_BASE_PYTHON:-$(which python3)}}"
 
 export PIP_BREAK_SYSTEM_PACKAGES=1
+if [[ "$(uname)" == "Darwin" ]]; then
+  # The runner's default PIPX_HOME (/usr/local/opt/pipx) uses Homebrew's
+  # group-writable /usr/local/Cellar on Intel, which pipx >= 1.19.3 refuses.
+  export PIPX_HOME="${HOME}/.local/pipx"
+fi
 ${PIPX_BASE_PYTHON} -m pip install -U --ignore-installed pipx
 
 pipx_flags=(--verbose --python "${PIPX_PYTHON}")

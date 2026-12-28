@@ -1,0 +1,372 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from pathlib import Path
+from typing import Any, ClassVar, Literal, Self, TypeAlias
+
+from _typeshed import StrPath
+from pyarrow import _parquet
+from pyarrow._compute import Expression
+from pyarrow._dataset import (
+    Partitioning,
+    PartitioningFactory,
+    WrittenFile,
+    _Columns,
+)
+from pyarrow._dataset_parquet import ParquetFileFragment
+from pyarrow._fs import FileSystem
+from pyarrow._parquet import (
+    ColumnChunkMetaData,
+    ColumnSchema,
+    FileDecryptionProperties,
+    FileEncryptionProperties,
+    FileMetaData,
+    ParquetLogicalType,
+    ParquetReader,
+    ParquetSchema,
+    RowGroupMetaData,
+    SortingColumn,
+    Statistics,
+    _BloomFilterOptions,
+    _ContentDefinedChunkingOptions,
+    _WriterEncoding,
+)
+from pyarrow._stubs_typing import FilterTuple, KeyValueMetadataInput, Sink, Source
+from pyarrow.fs import _SupportedFileSystem
+from pyarrow.lib import (
+    DataType,
+    LargeListType,
+    ListType,
+    MemoryPool,
+    NativeFile,
+    RecordBatch,
+    Schema,
+    Table,
+)
+from typing_extensions import deprecated
+
+__all__ = (
+    "ColumnChunkMetaData",
+    "ColumnSchema",
+    "FileDecryptionProperties",
+    "FileEncryptionProperties",
+    "FileMetaData",
+    "ParquetDataset",
+    "ParquetFile",
+    "ParquetLogicalType",
+    "ParquetReader",
+    "ParquetSchema",
+    "ParquetWriter",
+    "RowGroupMetaData",
+    "SortingColumn",
+    "Statistics",
+    "read_metadata",
+    "read_pandas",
+    "read_schema",
+    "read_table",
+    "write_metadata",
+    "write_table",
+    "write_to_dataset",
+    "_filters_to_expression",
+    "filters_to_expression",
+)
+
+_Filters: TypeAlias = Expression | Sequence[FilterTuple | Sequence[FilterTuple]]
+_ParquetSource: TypeAlias = (
+    Source | NativeFile | list[str] | list[Path] | list[str | Path] | list[StrPath]
+)
+
+def filters_to_expression(filters: _Filters) -> Expression: ...
+@deprecated("use filters_to_expression")
+def _filters_to_expression(filters: _Filters) -> Expression: ...
+
+class ParquetFile:
+    reader: ParquetReader
+    common_metadata: FileMetaData | None
+
+    def __init__(
+        self,
+        source: Source | NativeFile,
+        *,
+        metadata: FileMetaData | None = None,
+        common_metadata: FileMetaData | None = None,
+        read_dictionary: Iterable[int | str] | None = None,
+        binary_type: DataType | None = None,
+        list_type: type[ListType | LargeListType] | None = None,
+        memory_map: bool = False,
+        buffer_size: int = 0,
+        pre_buffer: bool = True,
+        coerce_int96_timestamp_unit: str | None = None,
+        decryption_properties: FileDecryptionProperties | None = None,
+        thrift_string_size_limit: int | None = None,
+        thrift_container_size_limit: int | None = None,
+        schema_depth_limit: int | None = None,
+        filesystem: _SupportedFileSystem | str | None = None,
+        page_checksum_verification: bool = False,
+        arrow_extensions_enabled: bool = True,
+        memory_pool: MemoryPool | None = None,
+    ) -> None: ...
+    def __enter__(self) -> Self: ...
+    def __exit__(self, *args: object, **kwargs: Any) -> None: ...
+    @property
+    def metadata(self) -> FileMetaData: ...
+    @property
+    def schema(self) -> ParquetSchema: ...
+    @property
+    def schema_arrow(self) -> Schema: ...
+    @property
+    def num_row_groups(self) -> int: ...
+    def close(self, force: bool = False) -> None: ...
+    @property
+    def closed(self) -> bool: ...
+    def read_row_group(
+        self,
+        i: int,
+        columns: Iterable[str] | None = None,
+        use_threads: bool = True,
+        use_pandas_metadata: bool = False,
+    ) -> Table: ...
+    def read_row_groups(
+        self,
+        row_groups: Sequence[int],
+        columns: Iterable[str] | None = None,
+        use_threads: bool = True,
+        use_pandas_metadata: bool = False,
+    ) -> Table: ...
+    def iter_batches(
+        self,
+        batch_size: int = 65536,
+        row_groups: Sequence[int] | None = None,
+        columns: Iterable[str] | None = None,
+        use_threads: bool = True,
+        use_pandas_metadata: bool = False,
+    ) -> Iterator[RecordBatch]: ...
+    def read(
+        self,
+        columns: Iterable[str] | None = None,
+        use_threads: bool = True,
+        use_pandas_metadata: bool = False,
+    ) -> Table: ...
+    def scan_contents(
+        self, columns: Iterable[str] | None = None, batch_size: int = 65536
+    ) -> int: ...
+
+class ParquetWriter:
+    flavor: str | None
+    schema_changed: bool
+    schema: Schema
+    where: Sink
+    file_handle: NativeFile | None
+    writer: _parquet.ParquetWriter
+    is_open: bool
+
+    def __init__(
+        self,
+        where: Sink,
+        schema: Schema,
+        filesystem: _SupportedFileSystem | str | None = None,
+        flavor: str | None = None,
+        version: Literal["1.0", "2.4", "2.6"] = "2.6",
+        use_dictionary: bool | Iterable[str] = True,
+        compression: str | dict[str, str] | None = "snappy",
+        write_statistics: bool | Iterable[str] = True,
+        use_deprecated_int96_timestamps: bool | None = None,
+        compression_level: int | dict[str, int] | None = None,
+        use_byte_stream_split: bool | Iterable[str] = False,
+        column_encoding: _WriterEncoding | dict[str, _WriterEncoding] | None = None,
+        writer_engine_version: str | None = None,
+        data_page_version: Literal["1.0", "2.0"] = "2.0",
+        use_compliant_nested_type: bool = True,
+        encryption_properties: FileEncryptionProperties | None = None,
+        write_batch_size: int | None = None,
+        dictionary_pagesize_limit: int | None = None,
+        store_schema: bool = True,
+        write_page_index: bool = False,
+        write_page_checksum: bool = False,
+        sorting_columns: Sequence[SortingColumn] | None = None,
+        store_decimal_as_integer: bool = False,
+        write_time_adjusted_to_utc: bool = False,
+        max_rows_per_page: int | None = None,
+        bloom_filter_options: _BloomFilterOptions | None = None,
+        use_content_defined_chunking: bool | _ContentDefinedChunkingOptions = False,
+        min_compression_savings: float = 0.01,
+        **options: Any,
+    ) -> None: ...
+    def __enter__(self) -> Self: ...
+    def __exit__(self, *args: object, **kwargs: Any) -> Literal[False]: ...
+    def write(
+        self, table_or_batch: RecordBatch | Table, row_group_size: int | None = None
+    ) -> None: ...
+    def write_batch(
+        self, batch: RecordBatch, row_group_size: int | None = None
+    ) -> None: ...
+    def write_table(self, table: Table, row_group_size: int | None = None) -> None: ...
+    def close(self) -> None: ...
+    def add_key_value_metadata(
+        self, key_value_metadata: KeyValueMetadataInput
+    ) -> None: ...
+
+class ParquetDataset:
+    __hash__: ClassVar[None]  # type: ignore[assignment]
+    def __init__(
+        self,
+        path_or_paths: _ParquetSource,
+        filesystem: _SupportedFileSystem | str | None = None,
+        schema: Schema | None = None,
+        *,
+        filters: _Filters | None = None,
+        read_dictionary: Iterable[str] | None = None,
+        binary_type: DataType | None = None,
+        list_type: type[ListType | LargeListType] | None = None,
+        memory_map: bool = False,
+        buffer_size: int | None = None,
+        partitioning: str
+        | list[str]
+        | Partitioning
+        | PartitioningFactory
+        | None = "hive",
+        ignore_prefixes: list[str] | None = None,
+        pre_buffer: bool = True,
+        coerce_int96_timestamp_unit: str | None = None,
+        decryption_properties: FileDecryptionProperties | None = None,
+        thrift_string_size_limit: int | None = None,
+        thrift_container_size_limit: int | None = None,
+        schema_depth_limit: int | None = None,
+        page_checksum_verification: bool = False,
+        arrow_extensions_enabled: bool = True,
+    ) -> None: ...
+    def equals(self, other: ParquetDataset) -> bool: ...
+    @property
+    def schema(self) -> Schema: ...
+    def read(
+        self,
+        columns: _Columns | None = None,
+        use_threads: bool = True,
+        use_pandas_metadata: bool = False,
+        memory_pool: MemoryPool | None = None,
+    ) -> Table: ...
+    def read_pandas(self, **kwargs: Any) -> Table: ...
+    @property
+    def fragments(self) -> list[ParquetFileFragment]: ...
+    @property
+    def files(self) -> list[str]: ...
+    @property
+    def filesystem(self) -> FileSystem: ...
+    @property
+    def partitioning(self) -> Partitioning | None: ...
+
+def read_table(
+    source: _ParquetSource,
+    *,
+    columns: _Columns | None = None,
+    use_threads: bool = True,
+    schema: Schema | None = None,
+    use_pandas_metadata: bool = False,
+    read_dictionary: Iterable[str] | None = None,
+    binary_type: DataType | None = None,
+    list_type: type[ListType | LargeListType] | None = None,
+    memory_map: bool = False,
+    buffer_size: int = 0,
+    partitioning: str | list[str] | Partitioning | PartitioningFactory | None = "hive",
+    filesystem: _SupportedFileSystem | str | None = None,
+    filters: _Filters | None = None,
+    ignore_prefixes: list[str] | None = None,
+    pre_buffer: bool = True,
+    coerce_int96_timestamp_unit: str | None = None,
+    decryption_properties: FileDecryptionProperties | None = None,
+    thrift_string_size_limit: int | None = None,
+    thrift_container_size_limit: int | None = None,
+    schema_depth_limit: int | None = None,
+    page_checksum_verification: bool = False,
+    arrow_extensions_enabled: bool = True,
+    memory_pool: MemoryPool | None = None,
+) -> Table: ...
+def read_pandas(
+    source: _ParquetSource,
+    columns: list[str] | None = None,
+    **kwargs: Any,
+) -> Table: ...
+def write_table(
+    table: Table,
+    where: Sink,
+    row_group_size: int | None = None,
+    version: Literal["1.0", "2.4", "2.6"] = "2.6",
+    use_dictionary: bool | Iterable[str] = True,
+    compression: str | dict[str, str] | None = "snappy",
+    write_statistics: bool | Iterable[str] = True,
+    use_deprecated_int96_timestamps: bool | None = None,
+    coerce_timestamps: Literal["ms", "us"] | None = None,
+    allow_truncated_timestamps: bool = False,
+    data_page_size: int | None = None,
+    flavor: str | None = None,
+    filesystem: _SupportedFileSystem | str | None = None,
+    compression_level: int | dict[str, int] | None = None,
+    use_byte_stream_split: bool | Iterable[str] = False,
+    column_encoding: _WriterEncoding | dict[str, _WriterEncoding] | None = None,
+    data_page_version: Literal["1.0", "2.0"] = "2.0",
+    use_compliant_nested_type: bool = True,
+    encryption_properties: FileEncryptionProperties | None = None,
+    write_batch_size: int | None = None,
+    dictionary_pagesize_limit: int | None = None,
+    store_schema: bool = True,
+    write_page_index: bool = False,
+    write_page_checksum: bool = False,
+    sorting_columns: Sequence[SortingColumn] | None = None,
+    store_decimal_as_integer: bool = False,
+    write_time_adjusted_to_utc: bool = False,
+    max_rows_per_page: int | None = None,
+    bloom_filter_options: _BloomFilterOptions | None = None,
+    use_content_defined_chunking: bool | _ContentDefinedChunkingOptions = False,
+    min_compression_savings: float = 0.01,
+    **kwargs: Any,
+) -> None: ...
+def write_to_dataset(
+    table: Table | RecordBatch,
+    root_path: StrPath,
+    partition_cols: Iterable[str] | None = None,
+    filesystem: _SupportedFileSystem | str | None = None,
+    schema: Schema | None = None,
+    partitioning: Partitioning | list[str] | tuple[str, ...] | None = None,
+    basename_template: str | None = None,
+    use_threads: bool | None = None,
+    file_visitor: Callable[[WrittenFile], object] | None = None,
+    existing_data_behavior: Literal["overwrite_or_ignore", "error", "delete_matching"]
+    | None = None,
+    **kwargs: Any,
+) -> None: ...
+def write_metadata(
+    schema: Schema,
+    where: Sink,
+    metadata_collector: list[FileMetaData] | None = None,
+    filesystem: _SupportedFileSystem | str | None = None,
+    **kwargs: Any,
+) -> None: ...
+def read_metadata(
+    where: Source | NativeFile,
+    memory_map: bool = False,
+    decryption_properties: FileDecryptionProperties | None = None,
+    filesystem: _SupportedFileSystem | str | None = None,
+    arrow_extensions_enabled: bool = True,
+) -> FileMetaData: ...
+def read_schema(
+    where: Source | NativeFile,
+    memory_map: bool = False,
+    decryption_properties: FileDecryptionProperties | None = None,
+    filesystem: _SupportedFileSystem | str | None = None,
+    arrow_extensions_enabled: bool = True,
+) -> Schema: ...

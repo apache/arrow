@@ -28,6 +28,7 @@ set(ARROW_FLIGHT_SQL_MOCK_SERVER_SRCS
 set(ARROW_FLIGHT_SQL_ODBC_TEST_SRCS
     odbc_test_suite.cc
     odbc_test_suite.h
+    blocking_flight_sql_server.h
     columns_test.cc
     connection_attr_test.cc
     connection_info_test.cc

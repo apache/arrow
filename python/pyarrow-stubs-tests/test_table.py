@@ -157,7 +157,14 @@ def test_record_batch() -> None:
     for column in batch.itercolumns():
         check(assert_type(column, pa.Array), pa.Array)
     check(assert_type(batch.slice(1), pa.RecordBatch), pa.RecordBatch)
-    check(assert_type(pa.Table.from_batches([batch]), pa.Table), pa.Table)
+    table = check(assert_type(pa.Table.from_batches([batch]), pa.Table), pa.Table)
+    indices = pa.chunked_array([[1, 0]])
+    check(assert_type(batch.take(indices.chunk(0)), pa.RecordBatch),
+          pa.RecordBatch)
+    check(assert_type(table.take(indices), pa.Table), pa.Table)
+    if TYPE_CHECKING:
+        batch.take(indices)  # type: ignore[arg-type]
+
     check(assert_type(pa.concat_batches([batch, batch]), pa.RecordBatch),
           pa.RecordBatch)
     check(assert_type(batch.add_column(0, "b", pa.array([3, 4])),
@@ -180,6 +187,33 @@ def test_record_batch() -> None:
     check(assert_type(struct_array, pa.StructArray), pa.StructArray)
     check(assert_type(pa.RecordBatch.from_struct_array(struct_array),
                       pa.RecordBatch),
+          pa.RecordBatch)
+
+
+def test_metadata_mappings() -> None:
+    # Mappings with only str or only bytes keys are accepted, not just
+    # Mapping[str | bytes, ...] (Mapping is invariant in its key type).
+    str_meta: dict[str, str] = {"k": "v"}
+    bytes_meta: dict[bytes, bytes] = {b"k": b"v"}
+
+    table = pa.table({"a": [1]}, metadata=str_meta)
+    batch = pa.record_batch({"a": [1]}, metadata=bytes_meta)
+    check(assert_type(table, pa.Table), pa.Table)
+    check(assert_type(batch, pa.RecordBatch), pa.RecordBatch)
+
+    from_dict = pa.Table.from_pydict({"a": [1]}, metadata=str_meta)
+    from_rows = pa.RecordBatch.from_pylist([{"a": 1}], metadata=bytes_meta)
+    check(assert_type(from_dict, pa.Table), pa.Table)
+    check(assert_type(from_rows, pa.RecordBatch), pa.RecordBatch)
+
+    mixed_meta: dict[str, str | bytes] = {"text": "v", "binary": b"v"}
+    from_arrays = pa.Table.from_arrays([pa.array([1])], names=["a"],
+                                       metadata=mixed_meta)
+    check(assert_type(from_arrays, pa.Table), pa.Table)
+
+    replacement = MappingProxyType({"k": "updated"})
+    check(assert_type(table.replace_schema_metadata(replacement), pa.Table), pa.Table)
+    check(assert_type(batch.replace_schema_metadata(replacement), pa.RecordBatch),
           pa.RecordBatch)
 
 

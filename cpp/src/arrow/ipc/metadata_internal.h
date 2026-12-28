@@ -27,10 +27,9 @@
 #include <utility>
 #include <vector>
 
-#include <flatbuffers/flatbuffers.h>
-
 #include "arrow/buffer.h"
 #include "arrow/io/type_fwd.h"
+#include "arrow/ipc/flatbuffers_internal.h"
 #include "arrow/ipc/message.h"
 #include "arrow/result.h"
 #include "arrow/sparse_tensor.h"
@@ -61,13 +60,13 @@ using KVVector = flatbuffers::Vector<KeyValueOffset>;
 constexpr int32_t kIpcContinuationToken = -1;
 
 static constexpr flatbuf::MetadataVersion kCurrentMetadataVersion =
-    flatbuf::MetadataVersion::MetadataVersion_V5;
+    flatbuf::MetadataVersion::V5;
 
 static constexpr flatbuf::MetadataVersion kLatestMetadataVersion =
-    flatbuf::MetadataVersion::MetadataVersion_V5;
+    flatbuf::MetadataVersion::V5;
 
 static constexpr flatbuf::MetadataVersion kMinMetadataVersion =
-    flatbuf::MetadataVersion::MetadataVersion_V4;
+    flatbuf::MetadataVersion::V4;
 
 // These functions are used in unit tests
 ARROW_EXPORT
