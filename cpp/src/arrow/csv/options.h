@@ -117,6 +117,9 @@ struct ARROW_EXPORT ConvertOptions {
   /// Decimal point character for floating-point and decimal data
   char decimal_point = '.';
 
+  /// Optional digit grouping character for integers and floating-point values.
+  char thousands_sep = 0;
+
   // XXX Should we have a separate FilterOptions?
 
   /// If non-empty, indicates the names of columns from the CSV file that should
