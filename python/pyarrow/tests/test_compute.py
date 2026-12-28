@@ -359,7 +359,7 @@ def test_input_type_conversion():
     assert arr.to_pylist() == [5, 6]  # type: ignore[union-attr]
     # Other scalar type
     assert pc.equal(["foo", "bar", None],  # type: ignore[union-attr]
-                    "foo").to_pylist() == [True, False, None]
+                    "foo").to_pylist() == [True, False, None]  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
 
 @pytest.mark.parametrize('arrow_type', numerical_arrow_types)
@@ -1463,21 +1463,21 @@ def test_binary_join_element_wise():
     assert (pc.binary_join_element_wise(*arrs, options=skip).to_pylist() ==  # type: ignore[union-attr]  # noqa: E501
             [None, 'a', 'b--d'])
     assert pc.binary_join_element_wise(  # type: ignore[union-attr]
-        'a', 'b', '-', options=skip).as_py() == 'a-b'
+        'a', 'b', '-', options=skip).as_py() == 'a-b'  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     assert pc.binary_join_element_wise(  # type: ignore[union-attr]
-        'a', null, '-', options=skip).as_py() == 'a'
+        'a', null, '-', options=skip).as_py() == 'a'  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     assert pc.binary_join_element_wise(  # type: ignore[union-attr]
-        'a', 'b', null, options=skip).as_py() is None
+        'a', 'b', null, options=skip).as_py() is None  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
     replace = pc.JoinOptions(null_handling='replace', null_replacement='spam')
     assert (pc.binary_join_element_wise(*arrs, options=replace).to_pylist() ==  # type: ignore[union-attr]  # noqa: E501
             [None, 'a-spam', 'b--d'])
     assert pc.binary_join_element_wise(  # type: ignore[union-attr]
-        'a', 'b', '-', options=replace).as_py() == 'a-b'
+        'a', 'b', '-', options=replace).as_py() == 'a-b'  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     assert pc.binary_join_element_wise(  # type: ignore[union-attr]
-        'a', null, '-', options=replace).as_py() == 'a-spam'
+        'a', null, '-', options=replace).as_py() == 'a-spam'  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     assert pc.binary_join_element_wise(  # type: ignore[union-attr]
-        'a', 'b', null, options=replace).as_py() is None
+        'a', 'b', null, options=replace).as_py() is None  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
 
 @pytest.mark.parametrize(('ty', 'values'), all_array_types)
@@ -1838,22 +1838,22 @@ def test_compare_array(typ):
     arr2 = con([1, 1, 4, None, 4])
 
     result = pc.equal(arr1, arr2)
-    assert result.equals(con([True, False, False, None, None]))
+    assert result.equals(con([True, False, False, None, None]))  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     result = pc.not_equal(arr1, arr2)
-    assert result.equals(con([False, True, True, None, None]))
+    assert result.equals(con([False, True, True, None, None]))  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     result = pc.less(arr1, arr2)
-    assert result.equals(con([False, False, True, None, None]))
+    assert result.equals(con([False, False, True, None, None]))  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     result = pc.less_equal(arr1, arr2)
-    assert result.equals(con([True, False, True, None, None]))
+    assert result.equals(con([True, False, True, None, None]))  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     result = pc.greater(arr1, arr2)
-    assert result.equals(con([False, True, False, None, None]))
+    assert result.equals(con([False, True, False, None, None]))  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     result = pc.greater_equal(arr1, arr2)
-    assert result.equals(con([True, True, False, None, None]))
+    assert result.equals(con([True, True, False, None, None]))  # pyright: ignore[reportArgumentType]  # noqa: E501
 
 
 @pytest.mark.parametrize("typ", ["array", "chunked_array"])
@@ -1869,28 +1869,28 @@ def test_compare_string_scalar(typ):
     scalar = pa.scalar('b')
 
     result = pc.equal(arr, scalar)
-    assert result.equals(con([False, True, False, None]))
+    assert result.equals(con([False, True, False, None]))  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     if typ == "array":
         nascalar = pa.scalar(None, type="string")
         result = pc.equal(arr, nascalar)
         isnull = pc.is_null(result)
-        assert isnull.equals(con([True, True, True, True]))
+        assert isnull.equals(con([True, True, True, True]))  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     result = pc.not_equal(arr, scalar)
-    assert result.equals(con([True, False, True, None]))
+    assert result.equals(con([True, False, True, None]))  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     result = pc.less(arr, scalar)
-    assert result.equals(con([True, False, False, None]))
+    assert result.equals(con([True, False, False, None]))  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     result = pc.less_equal(arr, scalar)
-    assert result.equals(con([True, True, False, None]))
+    assert result.equals(con([True, True, False, None]))  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     result = pc.greater(arr, scalar)
-    assert result.equals(con([False, False, True, None]))
+    assert result.equals(con([False, False, True, None]))  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     result = pc.greater_equal(arr, scalar)
-    assert result.equals(con([False, True, True, None]))
+    assert result.equals(con([False, True, True, None]))  # pyright: ignore[reportArgumentType]  # noqa: E501
 
 
 @pytest.mark.parametrize("typ", ["array", "chunked_array"])
@@ -1906,7 +1906,7 @@ def test_compare_scalar(typ):
     scalar = pa.scalar(2)
 
     result = pc.equal(arr, scalar)
-    assert result.equals(con([False, True, False, None]))
+    assert result.equals(con([False, True, False, None]))  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     if typ == "array":
         nascalar = pa.scalar(None, type="int64")
@@ -1914,19 +1914,19 @@ def test_compare_scalar(typ):
         assert result.to_pylist() == [None, None, None, None]  # type: ignore[union-attr]  # noqa: E501
 
     result = pc.not_equal(arr, scalar)
-    assert result.equals(con([True, False, True, None]))
+    assert result.equals(con([True, False, True, None]))  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     result = pc.less(arr, scalar)
-    assert result.equals(con([True, False, False, None]))
+    assert result.equals(con([True, False, False, None]))  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     result = pc.less_equal(arr, scalar)
-    assert result.equals(con([True, True, False, None]))
+    assert result.equals(con([True, True, False, None]))  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     result = pc.greater(arr, scalar)
-    assert result.equals(con([False, False, True, None]))
+    assert result.equals(con([False, False, True, None]))  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     result = pc.greater_equal(arr, scalar)
-    assert result.equals(con([False, True, True, None]))
+    assert result.equals(con([False, True, True, None]))  # pyright: ignore[reportArgumentType]  # noqa: E501
 
 
 def test_compare_chunked_array_mixed():
@@ -2511,7 +2511,7 @@ def test_cast_float_to_decimal_random(float_ty, decimal_traits):
                     expected = decimal.Decimal(mantissa) / 2**-float_exp
                 expected_as_int = round(expected.scaleb(scale))
                 actual = pc.cast(  # type: ignore[union-attr]
-                    pa.scalar(float_val, type=float_ty), decimal_ty).as_py()
+                    pa.scalar(float_val, type=float_ty), decimal_ty).as_py()  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
                 actual_as_int = round(actual.scaleb(scale))
                 # We allow for a minor rounding error between expected and actual
                 assert abs(actual_as_int - expected_as_int) <= 1
@@ -3060,7 +3060,7 @@ def test_round_temporal_duration(unit, base_frequency, round_frequency):
     ):
         result = arrow_round(  # type: ignore[union-attr]
             arrow_values, options=options
-        ).to_pandas()
+        ).to_pandas()  # pyright: ignore[reportAttributeAccessIssue]
         expected = pandas_round(round_frequency)
         np.testing.assert_array_equal(result, expected)
 
@@ -3385,7 +3385,7 @@ def test_search_sorted():
     assert pc.search_sorted(values, pa.scalar(5, type=pa.int64())).as_py() == 3  # type: ignore[union-attr]  # noqa: E501
     assert pc.search_sorted(  # type: ignore[union-attr]
         values, pa.scalar(5, type=pa.int64()), side="right"
-    ).as_py() == 4
+    ).as_py() == 4  # pyright: ignore[reportAttributeAccessIssue]
 
 
 def test_search_sorted_null_values():
@@ -4093,7 +4093,7 @@ def test_list_contains_matches_decoded(value_type, values, query_type, queries):
         q = query_array.slice(0, len(form))
         assert pc.list_contains(form, q).to_pylist() == expected  # type: ignore[union-attr]  # noqa: E501
         assert pc.list_contains(form, pa.chunked_array(  # type: ignore[union-attr]
-            [q.slice(0, 3), q.slice(3)])).to_pylist() == expected
+            [q.slice(0, 3), q.slice(3)])).to_pylist() == expected  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
         assert pc.list_contains(form, q.dictionary_encode()).to_pylist() == expected  # type: ignore[union-attr]  # noqa: E501
     for x in lists[:10]:
         result = pc.list_contains(x, query_array)
