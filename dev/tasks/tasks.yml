@@ -789,8 +789,6 @@ tasks:
     ci: github
     template: docker-tests/github.linux.yml
     params:
-      env:
-        TEST_PYARROW_ONLY: "false"
       fetch_depth: 0
       # Fetch the latest Spark master instead of reusing a cached checkout
       flags: --no-leaf-cache
