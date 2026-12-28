@@ -1863,8 +1863,7 @@ services:
         repo: ${REPO}
         arch: ${ARCH}
         arch_short: ${ARCH_SHORT}
-        # Use a newer JDK as it seems to improve stability
-        jdk: 17
+        jdk: ${JDK}
         maven: ${MAVEN}
         node: ${NODE}
     volumes: *conda-volumes
