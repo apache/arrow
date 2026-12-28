@@ -280,6 +280,20 @@ should fail type checking, which is asserted with a
 in these tests, so the test fails once the usage is no longer rejected. ty
 doesn't honor mypy error codes, so it doesn't check invalid usage.
 
+Type Checking the PyArrow Tests
+-------------------------------
+
+The type checkers also check ``pyarrow/tests/``. Narrow types with ``assert``
+rather than annotations. Where a checker is wrong, or a test misuses an API on
+purpose, add that checker's ignore in this order:
+
+.. code-block:: python
+
+   x = f()  # type: ignore[<mypy code>]  # pyright: ignore[<rule>]  # ty: ignore[<rule>]
+
+pyright also honors ``# type: ignore``, so use ``# pyright: ignore`` only on
+lines that mypy doesn't report.
+
 Doctest
 =======
 
