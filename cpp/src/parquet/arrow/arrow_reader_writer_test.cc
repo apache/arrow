@@ -25,6 +25,7 @@
 #include "gtest/gtest.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -46,6 +47,7 @@
 #include "arrow/compute/api.h"
 #include "arrow/extension/json.h"
 #include "arrow/io/api.h"
+#include "arrow/memory_pool.h"
 #include "arrow/record_batch.h"
 #include "arrow/scalar.h"
 #include "arrow/table.h"
@@ -56,6 +58,7 @@
 #include "arrow/testing/util.h"
 #include "arrow/type_fwd.h"
 #include "arrow/type_traits.h"
+#include "arrow/util/bitmap_builders.h"
 #include "arrow/util/checked_cast.h"
 #include "arrow/util/config.h"  // for ARROW_CSV and PARQUET_REQUIRE_ENCRYPTION
 #include "arrow/util/decimal.h"
@@ -4156,6 +4159,752 @@ TEST_P(TestFixedSizeListRoundTrip, RoundTrip) {
 
 INSTANTIATE_TEST_SUITE_P(ArrowReadWrite, TestFixedSizeListRoundTrip,
                          ::testing::ValuesIn(kFixedSizeListTestCases));
+
+std::shared_ptr<ArrowWriterProperties> FiniteVectorWriterProperties(
+    bool store_schema = true) {
+  ArrowWriterProperties::Builder builder;
+  builder.enable_finite_vector_logical_type();
+  if (store_schema) {
+    builder.store_schema();
+  }
+  return builder.build();
+}
+
+Result<std::shared_ptr<Table>> RoundTripFiniteVector(
+    const std::shared_ptr<Table>& table, bool store_schema = true,
+    const std::shared_ptr<WriterProperties>& writer_props = default_writer_properties(),
+    std::shared_ptr<FileMetaData>* out_metadata = nullptr) {
+  ARROW_ASSIGN_OR_RAISE(auto buffer,
+                        WriteTableToBuffer(table, table->num_rows(), writer_props,
+                                           FiniteVectorWriterProperties(store_schema)));
+  ARROW_ASSIGN_OR_RAISE(auto reader, OpenFile(std::make_shared<BufferReader>(buffer),
+                                              ::arrow::default_memory_pool()));
+  if (out_metadata != nullptr) {
+    *out_metadata = reader->parquet_reader()->metadata();
+  }
+  ARROW_ASSIGN_OR_RAISE(auto result, reader->ReadTable());
+  RETURN_NOT_OK(result->ValidateFull());
+  return result;
+}
+
+void AssertNoNulls(const Array& arr) {
+  ASSERT_EQ(arr.null_count(), 0);
+  ASSERT_EQ(arr.null_bitmap(), nullptr);
+}
+
+class TestFiniteVectorRoundTrip : public ::testing::TestWithParam<FixedSizeListTestCase> {
+};
+
+static const std::vector<FixedSizeListTestCase> kFiniteVectorTestCases = {
+    {.type = ::arrow::fixed_size_list(::arrow::float32(), 3),
+     .json =
+         R"([{"root": [1.5, -2.0, 3.25]}, {"root": null}, {"root": [0.0, -0.0, 1e30]}])"},
+    // Only the inner FixedSizeList is a FINITE_VECTOR
+    {.type = ::arrow::fixed_size_list(::arrow::fixed_size_list(::arrow::float32(), 2), 2),
+     .json = R"([{"root": [[1, 2], [3, 4]]}, {"root": null}, {"root": [[5, 6], null]}])"},
+    {.type = ::arrow::struct_(
+         {::arrow::field("a", ::arrow::int32()),
+          ::arrow::field("v", ::arrow::fixed_size_list(::arrow::int32(), 2))}),
+     .json = R"([{"root": {"a": 1, "v": [1, 2]}}, {"root": null},
+                 {"root": {"a": null, "v": null}}, {"root": {"a": 4, "v": [3, 4]}}])"},
+    {.type = ::arrow::fixed_size_list(::arrow::float32(), 2),
+     .json = R"([{"root": null}, {"root": null}])"},
+    {.type = ::arrow::fixed_size_list(::arrow::float32(), 3), .json = R"([])"},
+    {.type = ::arrow::list_view(::arrow::fixed_size_list(::arrow::float32(), 2)),
+     .json = R"([{"root": [[1, 2], null, [3, 4]]}, {"root": null}, {"root": []}])"},
+    {.type = ::arrow::map(::arrow::fixed_size_list(::arrow::int32(), 2),
+                          ::arrow::fixed_size_list(::arrow::float64(), 2)),
+     .json = R"([{"root": [[[1, 2], [1.0, 2.0]], [[3, 4], null]]}, {"root": null}])"},
+    // Required vector inside a nullable struct inside a list
+    {.type = ::arrow::list(::arrow::struct_(
+         {::arrow::field("v", ::arrow::fixed_size_list(::arrow::float32(), 2), false)})),
+     .json = R"([{"root": [{"v": [1, 2]}, null]}, {"root": null},
+                 {"root": []}, {"root": [null, {"v": [3, 4]}]}])"},
+};
+
+TEST_P(TestFiniteVectorRoundTrip, RoundTrip) {
+  const auto& test_case = GetParam();
+  auto table = ::arrow::TableFromJSON(
+      ::arrow::schema({::arrow::field("root", test_case.type)}), {test_case.json});
+  CheckSimpleRoundtrip(table, 2, FiniteVectorWriterProperties());
+
+  // At least one leaf column is the element of a FINITE_VECTOR-annotated group
+  std::shared_ptr<SchemaDescriptor> schema;
+  ASSERT_OK(ToParquetSchema(table->schema().get(), *default_writer_properties(),
+                            *FiniteVectorWriterProperties(), &schema));
+  int num_vectors = 0;
+  for (int i = 0; i < schema->num_columns(); ++i) {
+    const auto* parent = schema->Column(i)->schema_node()->parent();
+    if (parent != nullptr && parent->parent() != nullptr &&
+        parent->parent()->logical_type()->is_finite_vector()) {
+      ++num_vectors;
+    }
+  }
+  ASSERT_GT(num_vectors, 0);
+}
+
+INSTANTIATE_TEST_SUITE_P(ArrowReadWrite, TestFiniteVectorRoundTrip,
+                         ::testing::ValuesIn(kFiniteVectorTestCases));
+
+TEST(TestFiniteVectorReadWrite, PaddingHasNoNonNullableChildNulls) {
+  // Nullable vector without stored Arrow schema has no padding nulls.
+  auto table = ::arrow::TableFromJSON(
+      ::arrow::schema(
+          {::arrow::field("v", ::arrow::fixed_size_list(::arrow::float32(), 3))}),
+      {R"([{"v": [1, 2, 3]}, {"v": null}])"});
+  ASSERT_OK_AND_ASSIGN(auto result, RoundTripFiniteVector(table, /*store_schema=*/false));
+  ASSERT_FALSE(result->schema()->field(0)->type()->field(0)->nullable());
+  const auto& fsl =
+      checked_cast<const ::arrow::FixedSizeListArray&>(*result->column(0)->chunk(0));
+  ASSERT_EQ(fsl.null_count(), 1);
+  AssertNoNulls(*fsl.values());
+
+  auto elem_vec =
+      ::arrow::fixed_size_list(::arrow::field("element", ::arrow::float32(), false), 2);
+  auto struct_table = ::arrow::TableFromJSON(
+      ::arrow::schema({::arrow::field(
+          "s", ::arrow::struct_({::arrow::field("v", elem_vec, false)}))}),
+      {R"([{"s": {"v": [1.0, 2.0]}}, {"s": null}, {"s": {"v": [3.0, 4.0]}}, {"s": null}])"});
+  for (bool store_schema : {false, true}) {
+    SCOPED_TRACE(store_schema);
+    ASSERT_OK_AND_ASSIGN(auto struct_result,
+                         RoundTripFiniteVector(struct_table, store_schema));
+    ::arrow::AssertTablesEqual(*struct_table, *struct_result,
+                               /*same_chunk_layout=*/false);
+    const auto& struct_arr =
+        checked_cast<const ::arrow::StructArray&>(*struct_result->column(0)->chunk(0));
+    const auto& vec_arr =
+        checked_cast<const ::arrow::FixedSizeListArray&>(*struct_arr.field(0));
+    ASSERT_EQ(struct_arr.null_count(), 2);
+    AssertNoNulls(vec_arr);
+    AssertNoNulls(*vec_arr.values());
+  }
+
+  // ClearPaddingNulls must recurse past a nullable intermediate field.
+  auto nested_table = ::arrow::TableFromJSON(
+      ::arrow::schema({::arrow::field(
+          "v", ::arrow::fixed_size_list(::arrow::field("element", elem_vec, true), 2))}),
+      {R"([{"v": [[1.0, 2.0], [3.0, 4.0]]}, {"v": null}])"});
+  ASSERT_OK_AND_ASSIGN(auto nested_result, RoundTripFiniteVector(nested_table));
+  ::arrow::AssertTablesEqual(*nested_table, *nested_result, /*same_chunk_layout=*/false);
+  const auto& outer_arr = checked_cast<const ::arrow::FixedSizeListArray&>(
+      *nested_result->column(0)->chunk(0));
+  const auto& inner_arr =
+      checked_cast<const ::arrow::FixedSizeListArray&>(*outer_arr.values());
+  ASSERT_EQ(outer_arr.null_count(), 1);
+  ASSERT_EQ(inner_arr.null_count(), 2);
+  AssertNoNulls(*inner_arr.values());
+}
+
+TEST(TestFiniteVectorReadWrite, HalfFloat) {
+  auto make_half_table = [](const std::string& json) {
+    auto values = ArrayFromJSON(::arrow::uint16(), json);
+    auto half = std::make_shared<::arrow::HalfFloatArray>(values->length(),
+                                                          values->data()->buffers[1]);
+    EXPECT_OK_AND_ASSIGN(auto vectors, ::arrow::FixedSizeListArray::FromArrays(half, 2));
+    return Table::Make(::arrow::schema({::arrow::field("v", vectors->type())}),
+                       {std::make_shared<ChunkedArray>(vectors)});
+  };
+  // 1.0, -2.0, 0.5, 65504 (largest finite half float)
+  CheckSimpleRoundtrip(make_half_table("[15360, 49152, 14336, 31743]"), 2,
+                       FiniteVectorWriterProperties());
+  for (uint16_t non_finite : {0x7c00, 0xfc00, 0x7e00}) {
+    EXPECT_RAISES_WITH_MESSAGE_THAT(
+        Invalid, ::testing::HasSubstr("contains a non-finite element"),
+        WriteTableToBuffer(make_half_table("[15360, " + std::to_string(non_finite) + "]"),
+                           2, default_writer_properties(),
+                           FiniteVectorWriterProperties()));
+  }
+}
+
+class WrapperExtensionType : public ::arrow::ExtensionType {
+ public:
+  WrapperExtensionType(std::shared_ptr<DataType> storage, std::string name)
+      : ::arrow::ExtensionType(std::move(storage)), name_(std::move(name)) {}
+  std::string extension_name() const override { return name_; }
+  bool ExtensionEquals(const ::arrow::ExtensionType& other) const override {
+    return other.extension_name() == name_ &&
+           other.storage_type()->Equals(storage_type());
+  }
+  std::shared_ptr<Array> MakeArray(std::shared_ptr<::arrow::ArrayData> d) const override {
+    return std::make_shared<::arrow::ExtensionArray>(std::move(d));
+  }
+  ::arrow::Result<std::shared_ptr<DataType>> Deserialize(
+      std::shared_ptr<DataType> storage, const std::string&) const override {
+    return std::make_shared<WrapperExtensionType>(std::move(storage), name_);
+  }
+  std::string Serialize() const override { return ""; }
+
+ private:
+  std::string name_;
+};
+
+TEST(TestFiniteVectorReadWrite, NestedExtensionTypes) {
+  auto roundtrip_col =
+      [](const std::shared_ptr<Array>& col) -> Result<std::shared_ptr<Table>> {
+    auto table = Table::Make(::arrow::schema({::arrow::field("v", col->type())}),
+                             {std::make_shared<ChunkedArray>(col)});
+    std::shared_ptr<FileMetaData> meta;
+    ARROW_ASSIGN_OR_RAISE(auto result,
+                          RoundTripFiniteVector(table, /*store_schema=*/true,
+                                                default_writer_properties(), &meta));
+    EXPECT_TRUE(meta->schema()->group_node()->field(0)->logical_type()->Equals(
+        *LogicalType::FiniteVector(2)));
+    return result;
+  };
+
+  // Extension<Extension<FixedSizeList<float>[2]>>: every layer must be unwrapped.
+  auto storage_type = ::arrow::fixed_size_list(::arrow::float32(), 2);
+  auto inner = std::make_shared<WrapperExtensionType>(storage_type, "test.inner");
+  auto outer = std::make_shared<WrapperExtensionType>(inner, "test.outer");
+  auto storage = ArrayFromJSON(storage_type, "[[1, 2], null, [3, 4]]");
+  ASSERT_OK_AND_ASSIGN(auto result,
+                       roundtrip_col(::arrow::ExtensionType::WrapArray(
+                           outer, ::arrow::ExtensionType::WrapArray(inner, storage))));
+  ASSERT_OK_AND_ASSIGN(auto read_values, ::arrow::compute::Cast(
+                                             *result->column(0)->chunk(0), storage_type));
+  ::arrow::AssertArraysEqual(*storage, *read_values, /*verbose=*/true);
+
+  // Extension type on the vector element is unwrapped for schema & value validation.
+  auto elem_ext = std::make_shared<WrapperExtensionType>(::arrow::float32(), "test.elem");
+  auto make_elem_ext = [&](const char* json) {
+    auto wrapped = ::arrow::ExtensionType::WrapArray(
+        elem_ext, ArrayFromJSON(::arrow::float32(), json));
+    return ::arrow::FixedSizeListArray::FromArrays(wrapped, 2);
+  };
+  ASSERT_OK_AND_ASSIGN(auto elem_ext_vecs, make_elem_ext("[1.0, 2.0, 3.0, 4.0]"));
+  ASSERT_OK_AND_ASSIGN(result, roundtrip_col(elem_ext_vecs));
+  const auto& fsl =
+      checked_cast<const ::arrow::FixedSizeListArray&>(*result->column(0)->chunk(0));
+  ::arrow::AssertArraysEqual(*ArrayFromJSON(::arrow::float32(), "[1.0, 2.0, 3.0, 4.0]"),
+                             *fsl.values(), /*verbose=*/true);
+  for (const char* bad_json : {"[1.0, NaN]", "[1.0, null]"}) {
+    ASSERT_OK_AND_ASSIGN(auto bad_vecs, make_elem_ext(bad_json));
+    EXPECT_RAISES_WITH_MESSAGE_THAT(
+        Invalid, ::testing::HasSubstr("FINITE_VECTOR column 'v.list.element'"),
+        roundtrip_col(bad_vecs));
+  }
+}
+
+TEST(TestFiniteVectorReadWrite, InvalidElements) {
+  auto write = [](const std::shared_ptr<DataType>& type, const std::string& json) {
+    auto table =
+        ::arrow::TableFromJSON(::arrow::schema({::arrow::field("v", type)}), {json});
+    return WriteTableToBuffer(table, table->num_rows(), default_writer_properties(),
+                              FiniteVectorWriterProperties());
+  };
+  for (const auto& value_type : {::arrow::float32(), ::arrow::float64()}) {
+    SCOPED_TRACE(value_type->ToString());
+    auto type = ::arrow::fixed_size_list(value_type, 2);
+    for (const char* value : {"NaN", "Inf", "-Inf"}) {
+      EXPECT_RAISES_WITH_MESSAGE_THAT(
+          Invalid,
+          ::testing::HasSubstr("FINITE_VECTOR column 'v.list.element' contains a "
+                               "non-finite element"),
+          write(type, std::string(R"([{"v": [1, 2]}, {"v": [3, )") + value + "]}]"));
+    }
+    EXPECT_RAISES_WITH_MESSAGE_THAT(
+        Invalid,
+        ::testing::HasSubstr(
+            "FINITE_VECTOR column 'v.list.element' contains a null element"),
+        write(type, R"([{"v": [1, 2]}, {"v": [3, null]}])"));
+  }
+  EXPECT_RAISES_WITH_MESSAGE_THAT(
+      Invalid, ::testing::HasSubstr("contains a null element"),
+      write(::arrow::fixed_size_list(::arrow::int32(), 2), R"([{"v": [null, 1]}])"));
+
+  // Same data is fine when written as an ordinary LIST
+  auto table = ::arrow::TableFromJSON(
+      ::arrow::schema(
+          {::arrow::field("v", ::arrow::fixed_size_list(::arrow::float32(), 2))}),
+      {R"([{"v": [NaN, null]}])"});
+  ASSERT_OK(WriteTableToBuffer(table, 1, default_writer_properties(),
+                               default_arrow_writer_properties()));
+}
+
+TEST(TestFiniteVectorReadWrite, ElementsUnderNullParentsAreNotValidated) {
+  auto expect_write_ok = [](const std::shared_ptr<Array>& col) {
+    ASSERT_OK(col->ValidateFull());
+    auto schema = ::arrow::schema({::arrow::field("v", col->type())});
+    auto table = Table::Make(schema, {std::make_shared<ChunkedArray>(col)});
+    ASSERT_OK(WriteTableToBuffer(table, col->length(), default_writer_properties(),
+                                 FiniteVectorWriterProperties()));
+    ASSERT_OK_AND_ASSIGN(
+        auto writer,
+        FileWriter::Open(*schema, ::arrow::default_memory_pool(), CreateOutputStream(),
+                         default_writer_properties(), FiniteVectorWriterProperties()));
+    ASSERT_OK(writer->WriteRecordBatch(
+        *::arrow::RecordBatch::Make(schema, col->length(), {col})));
+    ASSERT_OK(writer->Close());
+  };
+  // Values under null vectors or null ancestors are not written and so may be anything.
+  auto values = ArrayFromJSON(::arrow::float32(), "[1, 2, NaN, null, 5, 6]");
+  ASSERT_OK_AND_ASSIGN(auto vectors, ::arrow::FixedSizeListArray::FromArrays(values, 2));
+  ASSERT_OK_AND_ASSIGN(auto null_bitmap,
+                       ::arrow::internal::BytesToBits(std::vector<uint8_t>{1, 0, 1}));
+  expect_write_ok(std::make_shared<::arrow::FixedSizeListArray>(vectors->type(), 3,
+                                                                values, null_bitmap, 1));
+  ASSERT_OK_AND_ASSIGN(
+      auto structs,
+      ::arrow::StructArray::Make({vectors}, {::arrow::field("v", vectors->type())},
+                                 null_bitmap, 1));
+  expect_write_ok(structs);
+
+  // Sliced FixedSizeList: invalid values outside the slice must not be checked.
+  auto slice_values = ArrayFromJSON(::arrow::float32(), "[NaN, null, 1, 2, 3, 4]");
+  ASSERT_OK_AND_ASSIGN(auto slice_vectors,
+                       ::arrow::FixedSizeListArray::FromArrays(slice_values, 2));
+  expect_write_ok(slice_vectors->Slice(1, 2));
+}
+
+TEST(TestFiniteVectorReadWrite, InvalidLengthInFile) {
+  auto expect_invalid_length = [](Repetition::type repetition,
+                                  const std::vector<int16_t>& def_levels,
+                                  const std::vector<int16_t>& rep_levels,
+                                  const std::vector<float>& values) {
+    auto element =
+        PrimitiveNode::Make("element", Repetition::REQUIRED, ParquetType::FLOAT);
+    auto list = GroupNode::Make("list", Repetition::REPEATED, {element});
+    auto vector = GroupNode::Make("v", repetition, {list}, LogicalType::FiniteVector(3));
+    auto schema = std::static_pointer_cast<GroupNode>(
+        GroupNode::Make("schema", Repetition::REQUIRED, {vector}));
+    auto sink = CreateOutputStream();
+    auto writer = ParquetFileWriter::Open(sink, schema);
+    RowGroupWriter* rg_writer = writer->AppendRowGroup();
+    auto* col_writer = static_cast<FloatWriter*>(rg_writer->NextColumn());
+    col_writer->WriteBatch(static_cast<int64_t>(def_levels.size()), def_levels.data(),
+                           rep_levels.data(), values.empty() ? nullptr : values.data());
+    col_writer->Close();
+    rg_writer->Close();
+    writer->Close();
+    ASSERT_OK_AND_ASSIGN(auto buffer, sink->Finish());
+    ASSERT_OK_AND_ASSIGN(auto reader, OpenFile(std::make_shared<BufferReader>(buffer),
+                                               ::arrow::default_memory_pool()));
+    EXPECT_RAISES_WITH_MESSAGE_THAT(
+        Invalid, ::testing::HasSubstr("Expected all lists to be of size=3"),
+        reader->ReadTable());
+  };
+
+  // Optional [1, 2, 3], null, [4, 5]
+  expect_invalid_length(Repetition::OPTIONAL, {2, 2, 2, 0, 2, 2}, {0, 1, 1, 0, 0, 1},
+                        {1, 2, 3, 4, 5});
+  // Required empty list (def_level = 0)
+  expect_invalid_length(Repetition::REQUIRED, {0}, {0}, {});
+}
+
+TEST(TestFiniteVectorReadWrite, ParquetTestingInteroperability) {
+  // Interoperability fixtures from apache/parquet-testing#133 (generated by
+  // parquet-java): finite_vector_v1.parquet uses V1 pages (with vectors split across
+  // pages); finite_vector_v2.parquet uses V2 pages with PLAIN, dictionary,
+  // DELTA_BINARY_PACKED, DELTA_BYTE_ARRAY and RLE encodings.
+  auto req_vec = [](std::shared_ptr<DataType> value_type, int32_t list_size) {
+    return ::arrow::fixed_size_list(
+        ::arrow::field("element", std::move(value_type), /*nullable=*/false), list_size);
+  };
+  auto req_field = [&](const char* name, std::shared_ptr<DataType> value_type,
+                       int32_t list_size, bool nullable = false) {
+    return ::arrow::field(name, req_vec(std::move(value_type), list_size), nullable);
+  };
+  auto expected_schema = ::arrow::schema({
+      req_field("vector_float", ::arrow::float32(), 5),
+      req_field("vector_double", ::arrow::float64(), 3),
+      req_field("vector_flba", ::arrow::float16(), 2),
+      req_field("vector_i64", ::arrow::int64(), 2),
+      req_field("vector_i32", ::arrow::int32(), 1),
+      req_field("vector_short", ::arrow::int16(), 1),
+      req_field("vector_unsigned_long", ::arrow::uint64(), 1),
+      req_field("vector_int_decimal", ::arrow::decimal128(9, 2), 1),
+      req_field("vector_flba_decimal", ::arrow::decimal128(9, 2), 1),
+      req_field("vector_decimal64", ::arrow::decimal128(18, 2), 1),
+      req_field("vector_boolean", ::arrow::boolean(), 2),
+      ::arrow::field("vector_nested",
+                     ::arrow::struct_({req_field("vec", ::arrow::int32(), 2)}), true),
+      req_field("vector_nullable", ::arrow::int32(), 2, /*nullable=*/true),
+      ::arrow::field(
+          "vector_list",
+          ::arrow::list(req_field("element", ::arrow::int32(), 2, /*nullable=*/true)),
+          false),
+  });
+
+  // Build expected columns for rows i = 0..5.
+  constexpr int64_t kNumRows = 6;
+  ::arrow::FloatBuilder float_builder;
+  ::arrow::DoubleBuilder double_builder;
+  ::arrow::UInt16Builder half_bits_builder;
+  for (int i = 0; i < kNumRows; ++i) {
+    ASSERT_OK(
+        float_builder.AppendValues({static_cast<float>(i) + 0.5f, -0.0f,
+                                    std::bit_cast<float>(uint32_t{1}), -0.25f, 100.0f}));
+    ASSERT_OK(double_builder.AppendValues(
+        {static_cast<double>(i) + 0.25, -0.0, std::bit_cast<double>(uint64_t{1})}));
+    // FLOAT16: [-0.0 (0x8000), 2^-24 (0x0001)]
+    ASSERT_OK(half_bits_builder.AppendValues({uint16_t{0x8000}, uint16_t{0x0001}}));
+  }
+  ASSERT_OK_AND_ASSIGN(auto float_values, float_builder.Finish());
+  ASSERT_OK_AND_ASSIGN(auto double_values, double_builder.Finish());
+  ASSERT_OK_AND_ASSIGN(auto half_bits, half_bits_builder.Finish());
+  auto half_values = std::make_shared<::arrow::HalfFloatArray>(
+      half_bits->length(), half_bits->data()->buffers[1]);
+  auto make_fsl = [&](int idx, const std::shared_ptr<Array>& vals) {
+    return ::arrow::FixedSizeListArray::FromArrays(vals,
+                                                   expected_schema->field(idx)->type());
+  };
+  ASSERT_OK_AND_ASSIGN(auto expected_float, make_fsl(0, float_values));
+  ASSERT_OK_AND_ASSIGN(auto expected_double, make_fsl(1, double_values));
+  ASSERT_OK_AND_ASSIGN(auto expected_flba, make_fsl(2, half_values));
+
+  auto repeat_json = [&](int field_idx, const std::string& item) {
+    std::string json = "[" + item;
+    for (int i = 1; i < kNumRows; ++i) json += ", " + item;
+    return ArrayFromJSON(expected_schema->field(field_idx)->type(), json + "]");
+  };
+  auto expected = Table::Make(
+      expected_schema,
+      {
+          expected_float,
+          expected_double,
+          expected_flba,
+          repeat_json(3, "[9, 10]"),
+          ArrayFromJSON(expected_schema->field(4)->type(),
+                        "[[0], [1], [2], [3], [4], [5]]"),
+          repeat_json(5, "[-7]"),
+          repeat_json(6, "[18446744073709551615]"),
+          repeat_json(7, R"(["1.25"])"),
+          repeat_json(8, R"(["317.44"])"),
+          repeat_json(9, R"(["1234567890123456.78"])"),
+          repeat_json(10, "[true, false]"),
+          ArrayFromJSON(expected_schema->field(11)->type(),
+                        R"([{"vec": [7, 8]}, null, {"vec": [7, 8]},
+                            {"vec": [7, 8]}, null, {"vec": [7, 8]}])"),
+          ArrayFromJSON(expected_schema->field(12)->type(),
+                        "[null, null, [7, 8], [7, 8], [7, 8], [7, 8]]"),
+          ArrayFromJSON(expected_schema->field(13)->type(),
+                        "[[], [null], [[1, 2]], [[3, 4], [5, 6]], [null, [7, 8]], "
+                        "[[9, 10], null, [11, 12]]]"),
+      });
+
+  for (const char* filename : {"finite_vector_v1.parquet", "finite_vector_v2.parquet"}) {
+    SCOPED_TRACE(filename);
+    auto parquet_reader =
+        ParquetFileReader::OpenFile(test::get_data_file(filename), /*memory_map=*/false);
+    const SchemaDescriptor* parquet_schema = parquet_reader->metadata()->schema();
+    ASSERT_EQ(parquet_schema->num_columns(), 14);
+    for (int col = 0; col < parquet_schema->num_columns(); ++col) {
+      const auto* vector_node =
+          parquet_schema->Column(col)->schema_node()->parent()->parent();
+      ASSERT_TRUE(vector_node->logical_type()->is_finite_vector()) << col;
+      ASSERT_EQ(vector_node->converted_type(), ConvertedType::LIST) << col;
+    }
+    if (std::string_view(filename) == "finite_vector_v1.parquet") {
+      auto page_reader = parquet_reader->RowGroup(0)->GetColumnPageReader(0);
+      int num_pages = 0;
+      while (page_reader->NextPage() != nullptr) {
+        ++num_pages;
+      }
+      ASSERT_GT(num_pages, 1);
+    }
+
+    ASSERT_OK_AND_ASSIGN(auto reader, FileReader::Make(::arrow::default_memory_pool(),
+                                                       std::move(parquet_reader)));
+    ASSERT_OK_AND_ASSIGN(auto actual, reader->ReadTable());
+    ASSERT_OK(actual->ValidateFull());
+    ASSERT_TRUE(actual->schema()->Equals(*expected_schema, /*check_metadata=*/false));
+    ::arrow::AssertTablesEqual(*expected, *actual, /*same_chunk_layout=*/false);
+
+    // Check -0.0 sign bits on float32 and float64 (AssertTablesEqual treats -0.0 == 0.0)
+    ASSERT_OK_AND_ASSIGN(auto combined, actual->CombineChunks());
+    const auto& actual_floats = checked_cast<const ::arrow::FloatArray&>(
+        *checked_cast<const ::arrow::FixedSizeListArray&>(*combined->column(0)->chunk(0))
+             .values());
+    const auto& actual_doubles = checked_cast<const ::arrow::DoubleArray&>(
+        *checked_cast<const ::arrow::FixedSizeListArray&>(*combined->column(1)->chunk(0))
+             .values());
+    for (int i = 0; i < kNumRows; ++i) {
+      ASSERT_EQ(std::bit_cast<uint32_t>(actual_floats.Value(i * 5 + 1)),
+                uint32_t{0x80000000});
+      ASSERT_EQ(std::bit_cast<uint64_t>(actual_doubles.Value(i * 3 + 1)),
+                uint64_t{0x8000000000000000ULL});
+    }
+
+    // Re-writing the fixture table with FINITE_VECTOR enabled round-trips cleanly
+    CheckSimpleRoundtrip(actual, actual->num_rows(),
+                         FiniteVectorWriterProperties(/*store_schema=*/false));
+  }
+}
+
+TEST(TestFiniteVectorReadWrite, AppendRowGroupsSchemaEquality) {
+  auto write_meta = [](const std::shared_ptr<DataType>& type, const char* json,
+                       const std::shared_ptr<ArrowWriterProperties>& props)
+      -> Result<std::shared_ptr<FileMetaData>> {
+    auto table =
+        ::arrow::TableFromJSON(::arrow::schema({::arrow::field("v", type)}), {json});
+    ARROW_ASSIGN_OR_RAISE(
+        auto buf,
+        WriteTableToBuffer(table, table->num_rows(), default_writer_properties(), props));
+    return ParquetFileReader::Open(std::make_shared<BufferReader>(buf))->metadata();
+  };
+  auto vec2 = ::arrow::fixed_size_list(
+      ::arrow::field("element", ::arrow::float32(), /*nullable=*/false), 2);
+  auto vec3 = ::arrow::fixed_size_list(
+      ::arrow::field("element", ::arrow::float32(), /*nullable=*/false), 3);
+  auto list_req =
+      ::arrow::list(::arrow::field("element", ::arrow::float32(), /*nullable=*/false));
+
+  ASSERT_OK_AND_ASSIGN(auto meta_v2_a, write_meta(vec2, R"([{"v": [1, 2]}])",
+                                                  FiniteVectorWriterProperties()));
+  ASSERT_OK_AND_ASSIGN(auto meta_v2_b, write_meta(vec2, R"([{"v": [3, 4]}])",
+                                                  FiniteVectorWriterProperties()));
+  ASSERT_OK_AND_ASSIGN(auto meta_v3, write_meta(vec3, R"([{"v": [1, 2, 3]}])",
+                                                FiniteVectorWriterProperties()));
+  ASSERT_OK_AND_ASSIGN(auto meta_list, write_meta(list_req, R"([{"v": [1, 2]}])",
+                                                  default_arrow_writer_properties()));
+
+  ASSERT_NO_THROW(meta_v2_a->AppendRowGroups(*meta_v2_b));
+  EXPECT_EQ(meta_v2_a->num_row_groups(), 2);
+  EXPECT_THAT([&] { meta_v2_a->AppendRowGroups(*meta_v3); },
+              ::testing::ThrowsMessage<ParquetException>(::testing::AllOf(
+                  ::testing::HasSubstr("FiniteVector(num_elements=2)"),
+                  ::testing::HasSubstr("FiniteVector(num_elements=3)"))));
+  EXPECT_THROW(meta_v2_a->AppendRowGroups(*meta_list), ParquetException);
+}
+
+TEST(TestFiniteVectorReadWrite, InvalidSchemaOnWrite) {
+  auto open_writer = [](const std::shared_ptr<::arrow::Schema>& schema) {
+    return FileWriter::Open(*schema, ::arrow::default_memory_pool(), CreateOutputStream(),
+                            default_writer_properties(), FiniteVectorWriterProperties());
+  };
+  auto schema = [](const std::shared_ptr<DataType>& type, const char* name = "v") {
+    return ::arrow::schema({::arrow::field(name, type)});
+  };
+  auto fsl_req = [](int32_t size) {
+    return ::arrow::fixed_size_list(::arrow::field("item", ::arrow::float32(), false),
+                                    size);
+  };
+  auto vec2_f32 = ::arrow::fixed_size_list(::arrow::float32(), 2);
+  auto vec3_f32 = ::arrow::fixed_size_list(::arrow::float32(), 3);
+  auto good_batch = ::arrow::RecordBatchFromJSON(schema(vec2_f32), R"([{"v": [1, 2]}])");
+  auto bad_batch =
+      ::arrow::RecordBatchFromJSON(schema(vec3_f32), R"([{"v": [1, 2, 3]}])");
+  ASSERT_OK(good_batch->ValidateFull());
+  ASSERT_OK(bad_batch->ValidateFull());
+
+  // Dimension mismatch is rejected and leaves both writers usable.
+  ASSERT_OK_AND_ASSIGN(auto batch_writer, open_writer(schema(vec2_f32)));
+  EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid, ::testing::HasSubstr("does not match"),
+                                  batch_writer->WriteRecordBatch(*bad_batch));
+  ASSERT_OK(batch_writer->WriteRecordBatch(*good_batch));
+  ASSERT_OK(batch_writer->Close());
+
+  ASSERT_OK_AND_ASSIGN(auto col_writer, open_writer(schema(vec2_f32)));
+  ASSERT_OK(col_writer->NewRowGroup());
+  EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid, ::testing::HasSubstr("does not match"),
+                                  col_writer->WriteColumnChunk(*bad_batch->column(0)));
+  ASSERT_OK(col_writer->WriteColumnChunk(*good_batch->column(0)));
+  ASSERT_OK(col_writer->Close());
+
+  auto ext3 = ::arrow::ExtensionType::WrapArray(
+      std::make_shared<WrapperExtensionType>(vec3_f32, "test.vec3"),
+      ArrayFromJSON(vec3_f32, "[[1, 2, 3]]"));
+  const std::vector<
+      std::pair<std::shared_ptr<::arrow::Schema>, std::shared_ptr<::arrow::RecordBatch>>>
+      cases = {
+          {schema(vec2_f32),
+           ::arrow::RecordBatchFromJSON(schema(::arrow::list(::arrow::float32())),
+                                        R"([{"v": [1.0, 2.0]}])")},
+          {schema(vec2_f32), ::arrow::RecordBatch::Make(schema(ext3->type()), 1, {ext3})},
+          {schema(::arrow::fixed_size_list(::arrow::float16(), 2)),
+           ::arrow::RecordBatchFromJSON(
+               schema(::arrow::fixed_size_list(::arrow::fixed_size_binary(2), 2)),
+               R"([{"v": ["ab", "cd"]}])")},
+          {schema(::arrow::struct_({::arrow::field("v", fsl_req(2), false),
+                                    ::arrow::field("i", ::arrow::int32(), false)}),
+                  "s"),
+           ::arrow::RecordBatchFromJSON(
+               schema(
+                   ::arrow::struct_({::arrow::field(
+                       "w",
+                       ::arrow::struct_({::arrow::field("v", fsl_req(3), false),
+                                         ::arrow::field("i", ::arrow::int32(), false)}),
+                       false)}),
+                   "s"),
+               R"([{"s": {"w": {"v": [1, 2, 3], "i": 4}}}])")},
+          {schema(::arrow::fixed_size_list(::arrow::decimal128(8, 2), 2)),
+           ::arrow::RecordBatchFromJSON(
+               schema(::arrow::fixed_size_list(::arrow::decimal128(8, 1), 2)),
+               R"([{"v": ["12.3", "4.5"]}])")},
+          {schema(::arrow::fixed_size_list(::arrow::int8(), 2)),
+           ::arrow::RecordBatchFromJSON(
+               schema(::arrow::fixed_size_list(::arrow::int32(), 2)),
+               R"([{"v": [256, 129]}])")},
+          {schema(::arrow::struct_({::arrow::field("v", vec2_f32, true)}), "s"),
+           ::arrow::RecordBatchFromJSON(
+               schema(::arrow::struct_({::arrow::field("v", vec2_f32, false)}), "s"),
+               R"([{"s": {"v": [1, 2]}}])")},
+      };
+  for (size_t i = 0; i < cases.size(); ++i) {
+    SCOPED_TRACE(i);
+    ASSERT_OK(cases[i].second->ValidateFull());
+    ASSERT_OK_AND_ASSIGN(auto bw, open_writer(cases[i].first));
+    EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid, ::testing::HasSubstr("does not match"),
+                                    bw->WriteRecordBatch(*cases[i].second));
+    ASSERT_OK_AND_ASSIGN(auto cw, open_writer(cases[i].first));
+    ASSERT_OK(cw->NewRowGroup());
+    EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid, ::testing::HasSubstr("does not match"),
+                                    cw->WriteColumnChunk(*cases[i].second->column(0)));
+  }
+}
+
+TEST(TestFiniteVectorReadWrite, RejectedRecordBatchRecovery) {
+  auto write_and_read = [](const std::shared_ptr<::arrow::Schema>& schema,
+                           const std::shared_ptr<::arrow::RecordBatch>& bad_batch,
+                           const std::shared_ptr<::arrow::RecordBatch>& good_batch,
+                           const std::shared_ptr<WriterProperties>& writer_props,
+                           bool use_threads, const char* expected_substr,
+                           std::shared_ptr<::arrow::RecordBatch> prefix = nullptr) {
+    ASSERT_OK(bad_batch->ValidateFull());
+    ASSERT_OK(good_batch->ValidateFull());
+    auto arrow_props = ArrowWriterProperties::Builder()
+                           .enable_finite_vector_logical_type()
+                           ->set_use_threads(use_threads)
+                           ->store_schema()
+                           ->build();
+    auto sink = CreateOutputStream();
+    ASSERT_OK_AND_ASSIGN(auto writer,
+                         FileWriter::Open(*schema, ::arrow::default_memory_pool(), sink,
+                                          writer_props, arrow_props));
+    std::vector<std::shared_ptr<::arrow::RecordBatch>> expected_batches;
+    if (prefix != nullptr) {
+      ASSERT_OK(prefix->ValidateFull());
+      ASSERT_OK(writer->WriteRecordBatch(*prefix));
+      expected_batches.push_back(std::move(prefix));
+    }
+    EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid, ::testing::HasSubstr(expected_substr),
+                                    writer->WriteRecordBatch(*bad_batch));
+    ASSERT_OK(writer->WriteRecordBatch(*good_batch));
+    expected_batches.push_back(good_batch);
+    ASSERT_OK(writer->Close());
+    ASSERT_OK_AND_ASSIGN(auto buf, sink->Finish());
+    ASSERT_OK_AND_ASSIGN(auto reader, OpenFile(std::make_shared<BufferReader>(buf),
+                                               ::arrow::default_memory_pool()));
+    ASSERT_OK_AND_ASSIGN(auto actual, reader->ReadTable());
+    ASSERT_OK(actual->ValidateFull());
+    ASSERT_OK_AND_ASSIGN(auto expected, Table::FromRecordBatches(expected_batches));
+    ::arrow::AssertTablesEqual(*expected, *actual, /*same_chunk_layout=*/false);
+  };
+
+  auto mc_schema = ::arrow::schema(
+      {::arrow::field("id", ::arrow::int32()),
+       ::arrow::field("v", ::arrow::fixed_size_list(::arrow::float32(), 2))});
+  auto mc_good =
+      ::arrow::RecordBatchFromJSON(mc_schema, R"([{"id": 2, "v": [3.0, 4.0]}])");
+  for (bool use_threads : {false, true}) {
+    for (const char* bad_json :
+         {R"([{"id": 1, "v": [1.0, NaN]}])", R"([{"id": 1, "v": [1.0, null]}])"}) {
+      SCOPED_TRACE(std::string(use_threads ? "threaded " : "serial ") + bad_json);
+      write_and_read(mc_schema, ::arrow::RecordBatchFromJSON(mc_schema, bad_json),
+                     mc_good, default_writer_properties(), use_threads,
+                     "FINITE_VECTOR column");
+    }
+  }
+
+  // Missing trailing FINITE_VECTOR column must return Invalid without committing data
+  auto partial_bad = ::arrow::RecordBatchFromJSON(
+      ::arrow::schema({::arrow::field("id", ::arrow::int32())}), R"([{"id": 1}])");
+  write_and_read(mc_schema, partial_bad, mc_good, default_writer_properties(), false,
+                 "does not match");
+
+  // Partially-filled row group spanning multiple slices
+  auto rg_schema = ::arrow::schema(
+      {::arrow::field("v", ::arrow::fixed_size_list(::arrow::float32(), 2))});
+  auto rg_props = WriterProperties::Builder().max_row_group_length(2)->build();
+  write_and_read(rg_schema,
+                 ::arrow::RecordBatchFromJSON(
+                     rg_schema, R"([{"v": null}, {"v": [3, 4]}, {"v": [5, NaN]}])"),
+                 ::arrow::RecordBatchFromJSON(
+                     rg_schema, R"([{"v": null}, {"v": [3, 4]}, {"v": [5, 6]}])"),
+                 rg_props, false, "FINITE_VECTOR column",
+                 ::arrow::RecordBatchFromJSON(rg_schema, R"([{"v": [1, 2]}])"));
+
+  // Direct nested array validation across container types (including masked and sliced)
+  auto fsl2 = ::arrow::fixed_size_list(::arrow::float32(), 2);
+  const std::vector<std::tuple<std::shared_ptr<DataType>, const char*, const char*>>
+      nested_cases = {
+          {::arrow::list(fsl2), R"([{"c": [null, [1, NaN]]}])",
+           R"([{"c": [null, [1, 2]]}])"},
+          {::arrow::large_list(fsl2), R"([{"c": [[1, 2], [3, NaN]]}])",
+           R"([{"c": [[1, 2], [3, 4]]}])"},
+          {::arrow::list_view(fsl2), R"([{"c": [[1, 2], null, [3, NaN]]}])",
+           R"([{"c": [[1, 2], null, [3, 4]]}])"},
+          {::arrow::map(::arrow::int32(), fsl2), R"([{"c": [[1, [2, NaN]]]}])",
+           R"([{"c": [[1, [2, 3]]]}])"},
+          {::arrow::fixed_size_list(fsl2, 2), R"([{"c": [[1, 2], [3, NaN]]}])",
+           R"([{"c": [[1, 2], [3, 4]]}])"},
+          {::arrow::struct_({::arrow::field("v", fsl2)}), R"([{"c": {"v": [1, NaN]}}])",
+           R"([{"c": {"v": [1, 2]}}])"},
+      };
+  for (const auto& [type, bad_json, good_json] : nested_cases) {
+    SCOPED_TRACE(type->ToString());
+    auto nested_schema = ::arrow::schema({::arrow::field("c", type)});
+    write_and_read(nested_schema, ::arrow::RecordBatchFromJSON(nested_schema, bad_json),
+                   ::arrow::RecordBatchFromJSON(nested_schema, good_json),
+                   default_writer_properties(), false, "FINITE_VECTOR column");
+  }
+}
+
+TEST(TestFiniteVectorReadWrite, ValidationMemoryBoundedByRowGroup) {
+  constexpr int64_t kNumRows = 4096;
+  constexpr int32_t kDim = 256;
+  ::arrow::FloatBuilder val_builder(::arrow::default_memory_pool());
+  ASSERT_OK(val_builder.Resize(kNumRows * kDim));
+  for (int64_t i = 0; i < kNumRows * kDim; ++i) {
+    val_builder.UnsafeAppend(static_cast<float>(i % 100));
+  }
+  ASSERT_OK_AND_ASSIGN(auto values, val_builder.Finish());
+  ASSERT_OK_AND_ASSIGN(auto vectors,
+                       ::arrow::FixedSizeListArray::FromArrays(values, kDim));
+  ASSERT_OK(vectors->ValidateFull());
+  auto schema = ::arrow::schema({::arrow::field("v", vectors->type())});
+  auto batch = ::arrow::RecordBatch::Make(schema, kNumRows, {vectors});
+
+  ::arrow::ProxyMemoryPool pool(::arrow::default_memory_pool());
+  auto sink = CreateOutputStream();
+  auto writer_props = WriterProperties::Builder()
+                          .max_row_group_length(128)
+                          ->disable_dictionary()
+                          ->build();
+  ASSERT_OK_AND_ASSIGN(auto writer,
+                       FileWriter::Open(*schema, &pool, sink, writer_props,
+                                        FiniteVectorWriterProperties(false)));
+  ASSERT_OK(writer->WriteRecordBatch(*batch));
+  ASSERT_OK(writer->Close());
+  EXPECT_LT(pool.max_memory(), 1024 * 1024);
+}
+
+TEST(TestFiniteVectorReadWrite, UInt32ParquetV1RoundTrip) {
+  const char* json = R"([{"v": [0, 4294967295]}, {"v": null}])";
+  auto table = ::arrow::TableFromJSON(
+      ::arrow::schema(
+          {::arrow::field("v", ::arrow::fixed_size_list(::arrow::uint32(), 2))}),
+      {json});
+  auto props = WriterProperties::Builder().version(ParquetVersion::PARQUET_1_0)->build();
+  std::shared_ptr<FileMetaData> meta;
+  ASSERT_OK_AND_ASSIGN(auto actual,
+                       RoundTripFiniteVector(table, /*store_schema=*/true, props, &meta));
+  ASSERT_TRUE(meta->schema()
+                  ->Column(0)
+                  ->schema_node()
+                  ->parent()
+                  ->parent()
+                  ->logical_type()
+                  ->Equals(*LogicalType::FiniteVector(2)));
+  // Parquet 1.0 stores uint32 as INT64.
+  auto expected = ::arrow::TableFromJSON(
+      ::arrow::schema({::arrow::field(
+          "v", ::arrow::fixed_size_list(::arrow::field("element", ::arrow::int64(), true),
+                                        2))}),
+      {json});
+  ::arrow::AssertTablesEqual(*expected, *actual, /*same_chunk_layout=*/false);
+}
 
 TEST(ArrowReadWrite, ListOfStructOfList2) {
   using ::arrow::field;
