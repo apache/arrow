@@ -219,4 +219,34 @@ TEST(PopulateCallOptionsTest, GenericOptionWithSpaces) {
   ASSERT_TRUE(headers.empty());
 }
 
+TEST(PopulateCallOptionsTest, CatalogIsExcludedFromGenericHeaders) {
+  FlightSqlConnection connection(OdbcVersion::V_3);
+  connection.SetClosed(false);
+
+  Connection::ConnPropertyMap properties;
+  properties[std::string(FlightSqlConnection::CATALOG)] = "my_project";
+  auto options = connection.PopulateCallOptions(properties);
+
+  // The catalog/project property must be handled as a session option.
+  ASSERT_TRUE(options.headers.empty());
+}
+
+TEST(PopulateSessionOptionsTest, NoCatalogPropertyIsNoOp) {
+  FlightSqlConnection connection(OdbcVersion::V_3);
+  connection.SetClosed(false);
+
+  // No CATALOG property set: this must not attempt to use the (unset)
+  // Flight SQL client.
+  ASSERT_NO_THROW(connection.PopulateSessionOptions(Connection::ConnPropertyMap()));
+}
+
+TEST(PopulateSessionOptionsTest, EmptyCatalogPropertyIsNoOp) {
+  FlightSqlConnection connection(OdbcVersion::V_3);
+  connection.SetClosed(false);
+
+  Connection::ConnPropertyMap properties;
+  properties[std::string(FlightSqlConnection::CATALOG)] = "";
+  ASSERT_NO_THROW(connection.PopulateSessionOptions(properties));
+}
+
 }  // namespace arrow::flight::sql::odbc

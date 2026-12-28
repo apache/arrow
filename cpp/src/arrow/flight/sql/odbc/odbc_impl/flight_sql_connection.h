@@ -78,6 +78,8 @@ class FlightSqlConnection : public Connection {
   static constexpr std::string_view USE_WIDE_CHAR = "UseWideChar";
   static constexpr std::string_view CHUNK_BUFFER_CAPACITY = "ChunkBufferCapacity";
   static constexpr std::string_view USE_MACOS_ENCODING = "UseMacOSEncoding";
+  // The catalog to connect to. Sent to the server as the "catalog" session option.
+  static constexpr std::string_view CATALOG = "catalog";
 
   explicit FlightSqlConnection(OdbcVersion odbc_version,
                                const std::string& driver_version = "0.9.0.0");
@@ -111,6 +113,10 @@ class FlightSqlConnection : public Connection {
   /// \brief Builds a FlightCallOptions used on gRPC calls.
   /// \note Visible for testing
   const FlightCallOptions& PopulateCallOptions(const ConnPropertyMap& properties);
+
+  /// \brief Sends the `"catalog"` option to the server
+  /// \note Visible for testing
+  void PopulateSessionOptions(const ConnPropertyMap& properties);
 
   Diagnostics& GetDiagnostics() override;
 

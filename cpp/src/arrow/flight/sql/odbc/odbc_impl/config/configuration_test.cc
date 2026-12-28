@@ -51,7 +51,8 @@ std::set<std::string> ToSet(const std::vector<std::string>& keys) {
 const std::vector<std::string_view> kKeysWithoutDialogField = {
     FlightSqlConnection::STRING_COLUMN_LENGTH, FlightSqlConnection::USE_WIDE_CHAR,
     FlightSqlConnection::CHUNK_BUFFER_CAPACITY, FlightSqlConnection::USER_ID,
-    FlightSqlConnection::USE_MACOS_ENCODING};
+    FlightSqlConnection::USE_MACOS_ENCODING,
+    FlightSqlConnection::CATALOG};
 
 std::vector<std::string> KnownKeysWithoutDialogField() {
   std::vector<std::string> keys;
@@ -83,6 +84,7 @@ void SetKeysWithoutDialogField(Configuration& config) {
   config.Set(FlightSqlConnection::CHUNK_BUFFER_CAPACITY, "10");
   config.Set(FlightSqlConnection::USER_ID, "user");
   config.Set(FlightSqlConnection::USE_MACOS_ENCODING, "true");
+  config.Set(FlightSqlConnection::CATALOG, "test_catalog");
 }
 
 }  // namespace

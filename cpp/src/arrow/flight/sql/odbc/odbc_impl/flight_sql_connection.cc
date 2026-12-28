@@ -66,7 +66,8 @@ const std::vector<std::string_view> FlightSqlConnection::ALL_KEYS = {
     FlightSqlConnection::STRING_COLUMN_LENGTH,
     FlightSqlConnection::USE_WIDE_CHAR,
     FlightSqlConnection::CHUNK_BUFFER_CAPACITY,
-    FlightSqlConnection::USE_MACOS_ENCODING};
+    FlightSqlConnection::USE_MACOS_ENCODING,
+    FlightSqlConnection::CATALOG};
 
 const std::vector<std::string_view> FlightSqlConnection::DSN_DIALOG_KEYS = {
     FlightSqlConnection::DSN,
@@ -130,7 +131,8 @@ const std::set<std::string_view, CaseInsensitiveComparator> BUILT_IN_PROPERTIES 
     FlightSqlConnection::USE_SYSTEM_TRUST_STORE,
     FlightSqlConnection::STRING_COLUMN_LENGTH,
     FlightSqlConnection::USE_WIDE_CHAR,
-    FlightSqlConnection::USE_MACOS_ENCODING};
+    FlightSqlConnection::USE_MACOS_ENCODING,
+    FlightSqlConnection::CATALOG};
 
 Connection::ConnPropertyMap::const_iterator TrackMissingRequiredProperty(
     std::string_view property, const Connection::ConnPropertyMap& properties,
@@ -184,6 +186,11 @@ void FlightSqlConnection::Connect(const ConnPropertyMap& properties,
 
     sql_client_.reset(new FlightSqlClient(std::move(flight_client)));
     closed_ = false;
+
+    // This must run after Authenticate(): it issues a SetSessionOptions RPC
+    // that needs both the auth token Authenticate() adds to call_options_ and
+    // sql_client_, which isn't created until just above.
+    PopulateSessionOptions(properties);
 
     // Note: This should likely come from Flight instead of being from the
     // connection properties to allow reporting a user for other auth mechanisms
@@ -293,6 +300,29 @@ const FlightCallOptions& FlightSqlConnection::PopulateCallOptions(
   }
 
   return call_options_;
+}
+
+void FlightSqlConnection::PopulateSessionOptions(const ConnPropertyMap& properties) {
+  auto catalog_iterator = properties.find(std::string(FlightSqlConnection::CATALOG));
+  if (properties.end() == catalog_iterator || catalog_iterator->second.empty()) {
+    return;
+  }
+
+  SetSessionOptionsRequest request({{"catalog", catalog_iterator->second}});
+  auto result_or_error = sql_client_->SetSessionOptions(call_options_, request);
+  ThrowIfNotOK(result_or_error.status());
+  const SetSessionOptionsResult& result = result_or_error.ValueOrDie();
+
+  if (!result.errors.empty()) {
+    for (const auto& error : result.errors) {
+      diagnostics_.AddWarning("Failed to set session option " + error.first + ": " +
+                                  ToString(error.second.value),
+                              "01000", ODBCErrorCodes_GENERAL_WARNING);
+    }
+    throw DriverException("Cannot set session option for " +
+                          std::string(FlightSqlConnection::CATALOG) + " = " +
+                          catalog_iterator->second + ". Check diagnostics for details.");
+  }
 }
 
 FlightClientOptions FlightSqlConnection::BuildFlightClientOptions(

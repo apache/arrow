@@ -18,11 +18,13 @@
 #include "arrow/flight/sql/odbc/tests/odbc_test_suite.h"
 
 #include "arrow/flight/sql/odbc/odbc_impl/platform.h"
+#include "arrow/flight/sql/server.h"
 
 #include <sql.h>
 #include <sqltypes.h>
 #include <sqlucode.h>
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -504,6 +506,53 @@ TEST_F(ConnectionRemoteTest, TestSQLDriverConnectInvalidUid) {
 
   std::string out_connection_string = ODBC::SqlWcharToString(out_str, out_str_len);
   ASSERT_TRUE(out_connection_string.empty());
+}
+
+namespace {
+
+// Minimal Flight SQL server that records the session options it receives, so
+// tests can verify the driver actually sent a given option to the server.
+class SessionOptionRecordingServer : public FlightSqlServerBase {
+ public:
+  arrow::Result<SetSessionOptionsResult> SetSessionOptions(
+      const ServerCallContext& context,
+      const SetSessionOptionsRequest& request) override {
+    received_session_options = request.session_options;
+    return SetSessionOptionsResult{};
+  }
+
+  std::map<std::string, SessionOptionValue> received_session_options;
+};
+
+}  // namespace
+
+// Regression test: the driver must send `catalog` to the server as a session
+// option when it is set on the connection.
+TEST(ConnectionTest, TestSQLDriverConnectSendsCatalogSessionOption) {
+  ASSERT_OK_AND_ASSIGN(auto location, Location::ForGrpcTcp("localhost", 0));
+  FlightServerOptions options(location);
+  SessionOptionRecordingServer server;
+  ASSERT_OK(server.Init(options));
+
+  std::string connect_str =
+      "driver={Apache Arrow Flight SQL ODBC Driver};HOST=localhost;port=" +
+      std::to_string(server.port()) +
+      ";useEncryption=false;UseWideChar=true;catalog=arrow_odbc_test_catalog;";
+
+  SQLHENV env;
+  SQLHDBC conn;
+  ASSERT_NO_FATAL_FAILURE(ODBCTestBase::Connect(connect_str, env, conn));
+
+  ASSERT_EQ(1u, server.received_session_options.count("catalog"));
+  EXPECT_EQ("arrow_odbc_test_catalog",
+            std::get<std::string>(server.received_session_options["catalog"]));
+
+  ASSERT_EQ(SQL_SUCCESS, SQLDisconnect(conn))
+      << GetOdbcErrorMessage(SQL_HANDLE_DBC, conn);
+  ODBCTestBase::FreeEnvConnHandles(env, conn);
+
+  ASSERT_OK(server.Shutdown());
+  ASSERT_OK(server.Wait());
 }
 
 TYPED_TEST(ConnectionHandleTest, TestSQLDisconnectWithoutConnection) {
