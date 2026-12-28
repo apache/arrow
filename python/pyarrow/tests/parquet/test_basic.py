@@ -15,9 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 
-import gc
 import os
 import sys
+import time
 from collections import OrderedDict
 import io
 import re
@@ -1099,6 +1099,15 @@ def proxy_pool():
     return pa.proxy_memory_pool(pa.default_memory_pool())
 
 
+def _assert_all_freed(pool, timeout=5):
+    # An Arrow worker thread may release the last reference
+    # slightly after the read has returned.
+    deadline = time.monotonic() + timeout
+    while pool.bytes_allocated() and time.monotonic() < deadline:
+        time.sleep(0.001)
+    assert pool.bytes_allocated() == 0
+
+
 @pytest.mark.parametrize("use_dataset_path", [True, False])
 def test_read_table_memory_pool(tempdir, proxy_pool, use_dataset_path,
                                 monkeypatch):
@@ -1115,8 +1124,7 @@ def test_read_table_memory_pool(tempdir, proxy_pool, use_dataset_path,
     assert result.equals(table)
     assert proxy_pool.bytes_allocated() >= table.nbytes
     result = None
-    gc.collect()
-    assert proxy_pool.bytes_allocated() == 0
+    _assert_all_freed(proxy_pool)
 
 
 def test_parquet_file_memory_pool(tempdir, proxy_pool):
@@ -1128,8 +1136,7 @@ def test_parquet_file_memory_pool(tempdir, proxy_pool):
     assert result.equals(table)
     assert proxy_pool.bytes_allocated() >= table.nbytes
     result = None
-    gc.collect()
-    assert proxy_pool.bytes_allocated() == 0
+    _assert_all_freed(proxy_pool)
 
 
 def test_parquet_dataset_memory_pool(tempdir, proxy_pool):
@@ -1142,5 +1149,4 @@ def test_parquet_dataset_memory_pool(tempdir, proxy_pool):
     assert result.num_rows == table.num_rows
     assert proxy_pool.bytes_allocated() > 0
     result = None
-    gc.collect()
-    assert proxy_pool.bytes_allocated() == 0
+    _assert_all_freed(proxy_pool)
