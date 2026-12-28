@@ -32,7 +32,7 @@ import tempfile
 import threading
 import time
 import traceback
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import weakref
 
 try:
@@ -46,7 +46,7 @@ from pyarrow.lib import IpcReadOptions, ReadStats, is_opentelemetry_enabled, tob
 from pyarrow.util import find_free_port
 from pyarrow.tests import util
 
-try:
+if TYPE_CHECKING:
     from pyarrow import flight
     from pyarrow.flight import (
         FlightClient, FlightServerBase,
@@ -55,13 +55,23 @@ try:
         ClientMiddleware, ClientMiddlewareFactory,
         FlightCallOptions,
     )
-except ImportError:
-    flight = None  # type: ignore[assignment]
-    FlightClient, FlightServerBase = object, object  # type: ignore[assignment, misc]
-    ServerAuthHandler, ClientAuthHandler = object, object  # type: ignore[assignment, misc]  # noqa: E501
-    ServerMiddleware, ServerMiddlewareFactory = object, object  # type: ignore[assignment, misc]  # noqa: E501
-    ClientMiddleware, ClientMiddlewareFactory = object, object  # type: ignore[assignment, misc]  # noqa: E501
-    FlightCallOptions = object  # type: ignore[assignment, misc]
+else:
+    try:
+        from pyarrow import flight
+        from pyarrow.flight import (
+            FlightClient, FlightServerBase,
+            ServerAuthHandler, ClientAuthHandler,
+            ServerMiddleware, ServerMiddlewareFactory,
+            ClientMiddleware, ClientMiddlewareFactory,
+            FlightCallOptions,
+        )
+    except ImportError:
+        flight = None
+        FlightClient, FlightServerBase = object, object
+        ServerAuthHandler, ClientAuthHandler = object, object
+        ServerMiddleware, ServerMiddlewareFactory = object, object
+        ClientMiddleware, ClientMiddlewareFactory = object, object
+        FlightCallOptions = object
 
 # Marks all of the tests in this module
 # Ignore these with pytest ... -m 'not flight'
