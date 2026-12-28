@@ -90,9 +90,9 @@ def test_declaration_to_reader(table_source):
 
 def test_table_source():
     with pytest.raises(TypeError):
-        TableSourceNodeOptions(pa.record_batch([pa.array([1, 2, 3])], ["a"]))  # type: ignore[arg-type]  # noqa: E501
+        TableSourceNodeOptions(pa.record_batch([pa.array([1, 2, 3])], ["a"]))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
-    table_source = TableSourceNodeOptions(None)  # type: ignore[arg-type]
+    table_source = TableSourceNodeOptions(None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
     decl = Declaration("table_source", table_source)
     with pytest.raises(
         ValueError, match="TableSourceNode requires table which is not null"
@@ -119,10 +119,10 @@ def test_record_batch_reader_source():
     assert result.num_rows == 0
 
     with pytest.raises(TypeError):
-        RecordBatchReaderSourceNodeOptions(table)  # type: ignore[arg-type]
+        RecordBatchReaderSourceNodeOptions(table)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     with pytest.raises(TypeError):
-        RecordBatchReaderSourceNodeOptions(None)  # type: ignore[arg-type]
+        RecordBatchReaderSourceNodeOptions(None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_record_batch_reader_source_lazy_generator():
@@ -201,9 +201,9 @@ def test_filter(table_source):
 
     # requires a pyarrow Expression
     with pytest.raises(TypeError):
-        FilterNodeOptions(pa.array([True, False, True]))  # type: ignore[arg-type]
+        FilterNodeOptions(pa.array([True, False, True]))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
     with pytest.raises(TypeError):
-        FilterNodeOptions(None)  # type: ignore[arg-type]
+        FilterNodeOptions(None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 @pytest.mark.parametrize('source', [
@@ -229,7 +229,7 @@ def test_project(table_source):
     # default name from expression
     decl = Declaration.from_sequence([
         table_source,
-        Declaration("project", ProjectNodeOptions([pc.multiply(field("a"), 2)]))  # type: ignore[list-item]  # noqa: E501
+        Declaration("project", ProjectNodeOptions([pc.multiply(field("a"), 2)]))  # type: ignore[list-item]  # ty: ignore[invalid-argument-type]  # noqa: E501
     ])
     result = decl.to_table()
     assert result.schema.names == ["multiply(a, 2)"]
@@ -238,7 +238,7 @@ def test_project(table_source):
     # provide name
     decl = Declaration.from_sequence([
         table_source,
-        Declaration("project", ProjectNodeOptions([pc.multiply(field("a"), 2)], ["a2"]))  # type: ignore[list-item]  # noqa: E501
+        Declaration("project", ProjectNodeOptions([pc.multiply(field("a"), 2)], ["a2"]))  # type: ignore[list-item]  # ty: ignore[invalid-argument-type]  # noqa: E501
     ])
     result = decl.to_table()
     assert result.schema.names == ["a2"]
@@ -246,14 +246,14 @@ def test_project(table_source):
 
     # input validation
     with pytest.raises(ValueError):
-        ProjectNodeOptions([pc.multiply(field("a"), 2)], ["a2", "b2"])  # type: ignore[list-item]  # noqa: E501
+        ProjectNodeOptions([pc.multiply(field("a"), 2)], ["a2", "b2"])  # type: ignore[list-item]  # ty: ignore[invalid-argument-type]  # noqa: E501
     with pytest.raises(TypeError, match="Expression must not be None"):
-        ProjectNodeOptions([None])  # type: ignore[list-item]
+        ProjectNodeOptions([None])  # type: ignore[list-item]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     # no scalar expression
     decl = Declaration.from_sequence([
         table_source,
-        Declaration("project", ProjectNodeOptions([pc.sum(field("a"))]))  # type: ignore[arg-type, list-item]  # noqa: E501
+        Declaration("project", ProjectNodeOptions([pc.sum(field("a"))]))  # type: ignore[arg-type, list-item]  # ty: ignore[invalid-argument-type]  # noqa: E501
     ])
     with pytest.raises(ValueError, match="cannot Execute non-scalar expression"):
         _ = decl.to_table()
@@ -399,10 +399,10 @@ def test_order_by():
         _ = decl.to_table()
 
     with pytest.raises(ValueError, match="\"decreasing\" is not a valid sort order"):
-        _ = OrderByNodeOptions([("b", "decreasing", "at_end")])  # type: ignore[list-item]  # noqa: E501
+        _ = OrderByNodeOptions([("b", "decreasing", "at_end")])  # type: ignore[list-item]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     with pytest.raises(ValueError, match="\"start\" is not a valid null placement"):
-        _ = OrderByNodeOptions([("b", "ascending", "start")])  # type: ignore[list-item]
+        _ = OrderByNodeOptions([("b", "ascending", "start")])  # type: ignore[list-item]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_hash_join():
@@ -475,7 +475,7 @@ def test_hash_join_with_residual_filter():
 
     join_opts = HashJoinNodeOptions(
         "inner", left_keys="key", right_keys="key",
-        filter_expression=pc.equal(pc.field('a'), 5))  # type: ignore[arg-type]
+        filter_expression=pc.equal(pc.field('a'), 5))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
     joined = Declaration(
         "hashjoin", options=join_opts, inputs=[left_source, right_source])
     result = joined.to_table()
@@ -487,7 +487,7 @@ def test_hash_join_with_residual_filter():
     # test filter expression referencing columns from both side
     join_opts = HashJoinNodeOptions(
         "left outer", left_keys="key", right_keys="key",
-        filter_expression=pc.equal(pc.field("a"), 5) | pc.equal(pc.field("b"), 10)  # type: ignore[arg-type, operator]  # noqa: E501
+        filter_expression=pc.equal(pc.field("a"), 5) | pc.equal(pc.field("b"), 10)  # type: ignore[arg-type, operator]  # ty: ignore[unsupported-operator]  # noqa: E501
     )
     joined = Declaration(
         "hashjoin", options=join_opts, inputs=[left_source, right_source])
@@ -601,4 +601,4 @@ def test_scan(tempdir):
     assert pc.all(result["b"].is_null()).as_py()
 
     with pytest.raises(TypeError, match="Argument 'dataset'"):
-        ScanNodeOptions(None)  # type: ignore[arg-type]
+        ScanNodeOptions(None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501

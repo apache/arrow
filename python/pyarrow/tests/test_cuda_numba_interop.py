@@ -77,7 +77,7 @@ def make_random_buffer(size, target='host', dtype='uint8', ctx=None):
     if target == 'host':
         assert size >= 0
         buf = pa.allocate_buffer(size*dtype.itemsize)
-        arr = np.frombuffer(buf, dtype=dtype)  # pyright: ignore[reportArgumentType, reportCallIssue]  # noqa: E501
+        arr = np.frombuffer(buf, dtype=dtype)  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
         arr[:] = np.random.randint(low=0, high=255, size=size,
                                    dtype=np.uint8)
         return arr, buf

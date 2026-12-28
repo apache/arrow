@@ -1071,17 +1071,17 @@ class TestDirectKeyEncryption:
 
     def test_footer_key_rejects_non_bytes(self):
         with pytest.raises(TypeError, match="footer_key must be bytes"):
-            pe.create_encryption_properties(footer_key="0123456789abcdef")  # type: ignore[arg-type]  # noqa: E501
+            pe.create_encryption_properties(footer_key="0123456789abcdef")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
         with pytest.raises(TypeError, match="footer_key must be bytes"):
-            pe.create_decryption_properties(footer_key="0123456789abcdef")  # type: ignore[arg-type]  # noqa: E501
+            pe.create_decryption_properties(footer_key="0123456789abcdef")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
         with pytest.raises(TypeError, match="footer_key must be bytes"):
-            pe.create_encryption_properties(footer_key=None)  # type: ignore[arg-type]
+            pe.create_encryption_properties(footer_key=None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     def test_aad_prefix_rejects_str(self, tempdir, data_table):
         with pytest.raises(TypeError, match="aad_prefix must be bytes"):
             pe.create_encryption_properties(
                 footer_key=DIRECT_KEY_128,
-                aad_prefix="not_bytes",  # type: ignore[arg-type]
+                aad_prefix="not_bytes",  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
             )

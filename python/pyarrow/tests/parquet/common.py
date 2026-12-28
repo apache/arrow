@@ -29,7 +29,7 @@ from pyarrow.tests import util
 def _write_table(table, path, **kwargs):
     # So we see the ImportError somewhere
     import pyarrow.parquet as pq
-    from pyarrow.pandas_compat import _pandas_api  # type: ignore[attr-defined]
+    from pyarrow.pandas_compat import _pandas_api  # type: ignore[attr-defined]  # ty: ignore[missing-module-member]  # noqa: E501
 
     if _pandas_api.is_data_frame(table):
         table = pa.Table.from_pandas(table)

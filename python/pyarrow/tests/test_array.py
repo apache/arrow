@@ -73,7 +73,7 @@ def test_constructor_raises():
     # This could happen by wrong capitalization.
     # ARROW-2638: prevent calling extension class constructors directly
     with pytest.raises(TypeError):
-        pa.Array([1, 2])  # type: ignore[call-arg]
+        pa.Array([1, 2])  # type: ignore[call-arg]  # ty: ignore[too-many-positional-arguments]  # noqa: E501
 
 
 def test_list_format():
@@ -314,7 +314,7 @@ def test_to_pandas_zero_copy():
 
         # Because of py.test's assert inspection magic, if you put getrefcount
         # on the line being examined, it will be 1 higher than you expect
-        base_refcount = sys.getrefcount(series.values.base)  # type: ignore[union-attr]
+        base_refcount = sys.getrefcount(series.values.base)  # type: ignore[union-attr]  # noqa: E501
         assert base_refcount == 2
         series.sum()
 
@@ -768,8 +768,8 @@ def test_array_eq():
 
 @pytest.mark.numpy
 def test_array_from_buffers():
-    values_buf = pa.py_buffer(np.array([4, 5, 6, 7], dtype=np.int16))  # pyright: ignore[reportArgumentType]  # noqa: E501
-    nulls_buf = pa.py_buffer(np.array([0b00001101], dtype=np.uint8))  # pyright: ignore[reportArgumentType]  # noqa: E501
+    values_buf = pa.py_buffer(np.array([4, 5, 6, 7], dtype=np.int16))  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]  # noqa: E501
+    nulls_buf = pa.py_buffer(np.array([0b00001101], dtype=np.uint8))  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]  # noqa: E501
     arr = pa.Array.from_buffers(pa.int16(), 4, [nulls_buf, values_buf])
     assert arr.type == pa.int16()
     assert arr.to_pylist() == [4, None, 6, 7]
@@ -784,10 +784,10 @@ def test_array_from_buffers():
     assert arr.to_pylist() == [None, 6, 7]
 
     with pytest.raises(TypeError):
-        pa.Array.from_buffers(pa.int16(), 3, ['', ''], offset=1)  # type: ignore[list-item]  # noqa: E501
+        pa.Array.from_buffers(pa.int16(), 3, ['', ''], offset=1)  # type: ignore[list-item]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     with pytest.raises(TypeError, match="Argument 'type' has incorrect type"):
-        pa.Array.from_buffers(type=None, length=0, buffers=[])  # type: ignore[arg-type]
+        pa.Array.from_buffers(type=None, length=0, buffers=[])  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_string_binary_from_buffers():
@@ -881,7 +881,7 @@ def test_list_from_buffers(list_type_factory):
 
     with pytest.raises(TypeError, match="Array child must not be None"):
         pa.Array.from_buffers(
-            type=ty, length=4, buffers=buffers[:ty.num_buffers], children=[None])  # type: ignore[list-item]  # noqa: E501
+            type=ty, length=4, buffers=buffers[:ty.num_buffers], children=[None])  # type: ignore[list-item]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_struct_from_buffers():
@@ -934,14 +934,14 @@ def test_struct_from_arrays():
     fc = pa.field("c", c.type)
     arr = pa.StructArray.from_arrays([a, b, c], fields=[fa, fb, fc])
     assert arr.type == pa.struct([fa, fb, fc])
-    assert not arr.type[0].nullable  # pyright: ignore[reportIndexIssue]
+    assert not arr.type[0].nullable  # pyright: ignore[reportIndexIssue]  # ty: ignore[not-subscriptable]  # noqa: E501
     assert arr.to_pylist() == expected_list
 
     # From structtype
     structtype = pa.struct([fa, fb, fc])
     arr = pa.StructArray.from_arrays([a, b, c], type=structtype)
     assert arr.type == pa.struct([fa, fb, fc])
-    assert not arr.type[0].nullable  # pyright: ignore[reportIndexIssue]
+    assert not arr.type[0].nullable  # pyright: ignore[reportIndexIssue]  # ty: ignore[not-subscriptable]  # noqa: E501
     assert arr.to_pylist() == expected_list
 
     with pytest.raises(ValueError):
@@ -968,15 +968,15 @@ def test_struct_from_arrays():
 
     # Bad masks
     with pytest.raises(TypeError, match='Mask must be'):
-        pa.StructArray.from_arrays(arrays, fields, mask=[True, False, False])  # type: ignore[arg-type]  # noqa: E501
+        pa.StructArray.from_arrays(arrays, fields, mask=[True, False, False])  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     with pytest.raises(ValueError, match='not contain nulls'):
         pa.StructArray.from_arrays(
-            arrays, fields, mask=pa.array([True, False, None]))  # type: ignore[arg-type]  # noqa: E501
+            arrays, fields, mask=pa.array([True, False, None]))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     with pytest.raises(TypeError, match='Mask must be'):
         pa.StructArray.from_arrays(
-            arrays, fields, mask=pa.chunked_array([mask]))  # type: ignore[arg-type]
+            arrays, fields, mask=pa.chunked_array([mask]))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     # Non-empty array with no fields https://github.com/apache/arrow/issues/15109
     arr = pa.StructArray.from_arrays([], [], mask=mask)
@@ -1004,10 +1004,10 @@ def test_dictionary_from_buffers(offset):
 
     with pytest.raises(TypeError, match="Argument 'type' has incorrect type"):
         pa.DictionaryArray.from_buffers(
-            None, len(a), a.indices.buffers(), a.dictionary)  # type: ignore[arg-type]
+            None, len(a), a.indices.buffers(), a.dictionary)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
     with pytest.raises(TypeError, match="Argument 'dictionary' has incorrect type"):
         pa.DictionaryArray.from_buffers(
-            a.type, len(a), a.indices.buffers(), None)  # type: ignore[arg-type]
+            a.type, len(a), a.indices.buffers(), None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 @pytest.mark.numpy
@@ -3359,7 +3359,7 @@ def test_nbytes_size():
 def test_invalid_tensor_constructor_repr():
     # ARROW-2638: prevent calling extension class constructors directly
     with pytest.raises(TypeError):
-        repr(pa.Tensor([1]))  # type: ignore[call-arg]
+        repr(pa.Tensor([1]))  # type: ignore[call-arg]  # ty: ignore[too-many-positional-arguments]  # noqa: E501
 
 
 def test_invalid_tensor_construction():
@@ -3658,7 +3658,7 @@ def test_struct_array_field():
 
     for invalid_index in [None, pa.int16()]:
         with pytest.raises(TypeError):
-            a.field(invalid_index)  # type: ignore[arg-type]
+            a.field(invalid_index)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     for invalid_index in [3, -3]:
         with pytest.raises(IndexError):
@@ -3675,12 +3675,12 @@ def test_struct_array_flattened_field():
     a = pa.array([(1, 2.5), (3, 4.5), (5, 6.5)], type=ty,
                  mask=pa.array([False, True, False]))
 
-    x0 = a._flattened_field(0)  # type: ignore[attr-defined]
-    y0 = a._flattened_field(1)  # type: ignore[attr-defined]
-    x1 = a._flattened_field(-2)  # type: ignore[attr-defined]
-    y1 = a._flattened_field(-1)  # type: ignore[attr-defined]
-    x2 = a._flattened_field('x')  # type: ignore[attr-defined]
-    y2 = a._flattened_field('y')  # type: ignore[attr-defined]
+    x0 = a._flattened_field(0)  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
+    y0 = a._flattened_field(1)  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
+    x1 = a._flattened_field(-2)  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
+    y1 = a._flattened_field(-1)  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
+    x2 = a._flattened_field('x')  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
+    y2 = a._flattened_field('y')  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
 
     assert isinstance(x0, pa.lib.Int16Array)
     assert isinstance(y1, pa.lib.FloatArray)
@@ -3693,15 +3693,15 @@ def test_struct_array_flattened_field():
 
     for invalid_index in [None, pa.int16()]:
         with pytest.raises(TypeError):
-            a._flattened_field(invalid_index)  # type: ignore[attr-defined]
+            a._flattened_field(invalid_index)  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
 
     for invalid_index in [3, -3]:
         with pytest.raises(IndexError):
-            a._flattened_field(invalid_index)  # type: ignore[attr-defined]
+            a._flattened_field(invalid_index)  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
 
     for invalid_name in ['z', '']:
         with pytest.raises(KeyError):
-            a._flattened_field(invalid_name)  # type: ignore[attr-defined]
+            a._flattened_field(invalid_name)  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
 
 
 def test_empty_cast():
@@ -3897,7 +3897,7 @@ def test_array_supported_masks():
 
     with pytest.raises(pa.ArrowTypeError):
         arr = pa.array([4, None, 4, 3],
-                       mask=[1.0, 2.0, 3.0, 4.0])  # type: ignore[list-item]
+                       mask=[1.0, 2.0, 3.0, 4.0])  # type: ignore[list-item]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     with pytest.raises(pa.ArrowTypeError):
         arr = pa.array([4, None, 4, 3],
@@ -4114,7 +4114,7 @@ def test_array_protocol():
     arr = MyArray3(np_arr, np_arr)
     result = pa.array(arr)
     expected = pa.chunked_array([[1, 2, 3], [1, 2, 3]], type=pa.int64())
-    assert result.equals(expected)  # type: ignore[arg-type]
+    assert result.equals(expected)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 class ArrayWrapper:
@@ -4175,11 +4175,11 @@ def test_concat_array_invalid_type():
     # ARROW-9920 - do not segfault on non-array input
 
     with pytest.raises(TypeError, match="should contain Array objects"):
-        pa.concat_arrays([None])  # type: ignore[list-item]
+        pa.concat_arrays([None])  # type: ignore[list-item]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     arr = pa.chunked_array([[0, 1], [3, 4]])
     with pytest.raises(TypeError, match="should contain Array objects"):
-        pa.concat_arrays(arr)  # type: ignore[arg-type]
+        pa.concat_arrays(arr)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 @pytest.mark.pandas
@@ -4373,7 +4373,7 @@ def test_run_end_encoded_from_buffers():
                                            1, offset, children)
 
     with pytest.raises(TypeError, match="Argument 'type' has incorrect type"):
-        pa.RunEndEncodedArray.from_buffers(type=None, length=0, buffers=[])  # type: ignore[arg-type]  # noqa: E501
+        pa.RunEndEncodedArray.from_buffers(type=None, length=0, buffers=[])  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 @pytest.mark.numpy
@@ -4753,12 +4753,12 @@ def test_arithmetic_dunders():
     arr1 = pa.array([-1.1, 2.2, -3.3])
     arr2 = pa.array([2.2, 4.4, 5.5])
 
-    assert (arr1 + arr2).equals(pc.add_checked(arr1, arr2))  # type: ignore[arg-type]
-    assert (arr2 / arr1).equals(pc.divide_checked(arr2, arr1))  # type: ignore[arg-type]
-    assert (arr1 * arr2).equals(pc.multiply_checked(arr1, arr2))  # type: ignore[arg-type]  # noqa: E501
-    assert (-arr1).equals(pc.negate_checked(arr1))  # type: ignore[arg-type]
-    assert (arr1 ** 2).equals(pc.power_checked(arr1, 2))  # type: ignore[arg-type]
-    assert (arr1 - arr2).equals(pc.subtract_checked(arr1, arr2))  # type: ignore[arg-type]  # noqa: E501
+    assert (arr1 + arr2).equals(pc.add_checked(arr1, arr2))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
+    assert (arr2 / arr1).equals(pc.divide_checked(arr2, arr1))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
+    assert (arr1 * arr2).equals(pc.multiply_checked(arr1, arr2))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
+    assert (-arr1).equals(pc.negate_checked(arr1))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
+    assert (arr1 ** 2).equals(pc.power_checked(arr1, 2))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
+    assert (arr1 - arr2).equals(pc.subtract_checked(arr1, arr2))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_bitwise_dunders():
@@ -4766,11 +4766,11 @@ def test_bitwise_dunders():
     arr1 = pa.array([-1, 2, -3])
     arr2 = pa.array([2, 4, 5])
 
-    assert (arr1 & arr2).equals(pc.bit_wise_and(arr1, arr2))  # type: ignore[arg-type]
-    assert (arr1 | arr2).equals(pc.bit_wise_or(arr1, arr2))  # type: ignore[arg-type]
-    assert (arr1 ^ arr2).equals(pc.bit_wise_xor(arr1, arr2))  # type: ignore[arg-type]
-    assert (arr1 << arr2).equals(pc.shift_left_checked(arr1, arr2))  # type: ignore[arg-type]  # noqa: E501
-    assert (arr1 >> arr2).equals(pc.shift_right_checked(arr1, arr2))  # type: ignore[arg-type]  # noqa: E501
+    assert (arr1 & arr2).equals(pc.bit_wise_and(arr1, arr2))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
+    assert (arr1 | arr2).equals(pc.bit_wise_or(arr1, arr2))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
+    assert (arr1 ^ arr2).equals(pc.bit_wise_xor(arr1, arr2))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
+    assert (arr1 << arr2).equals(pc.shift_left_checked(arr1, arr2))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
+    assert (arr1 >> arr2).equals(pc.shift_right_checked(arr1, arr2))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_dunders_unmatching_types():
@@ -4793,11 +4793,11 @@ def test_dunders_mixed_types():
     arr = pa.array([11.0, 17.0, 23.0])
     val = pa.scalar(3)
 
-    assert (arr + val).equals(pc.add_checked(arr, val))  # type: ignore[arg-type]
-    assert (arr - val).equals(pc.subtract_checked(arr, val))  # type: ignore[arg-type]
-    assert (arr / val).equals(pc.divide_checked(arr, val))  # type: ignore[arg-type]
-    assert (arr * val).equals(pc.multiply_checked(arr, val))  # type: ignore[arg-type]
-    assert (arr ** val).equals(pc.power_checked(arr, val))  # type: ignore[arg-type]
+    assert (arr + val).equals(pc.add_checked(arr, val))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
+    assert (arr - val).equals(pc.subtract_checked(arr, val))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
+    assert (arr / val).equals(pc.divide_checked(arr, val))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
+    assert (arr * val).equals(pc.multiply_checked(arr, val))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
+    assert (arr ** val).equals(pc.power_checked(arr, val))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_dunders_checked_overflow():

@@ -718,7 +718,7 @@ def test_dataset_read_pandas(tempdir):
     for i in range(nfiles):
         df = _test_dataframe(size, seed=i)
         df.index = np.arange(i * size, (i + 1) * size)
-        df.index.name = 'index'  # pyright: ignore[reportAttributeAccessIssue]
+        df.index.name = 'index'  # pyright: ignore[reportAttributeAccessIssue]  # ty: ignore[missing-attribute]  # noqa: E501
 
         path = dirpath / f'{i}.parquet'
 

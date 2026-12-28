@@ -395,20 +395,20 @@ def test_filesystem_dataset(mockfs):
 
     # validation of required arguments
     with pytest.raises(TypeError, match="incorrect type"):
-        ds.FileSystemDataset(fragments, file_format, schema)  # type: ignore[arg-type]
+        ds.FileSystemDataset(fragments, file_format, schema)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
     with pytest.raises(TypeError, match="Fragment must not be None"):
-        ds.FileSystemDataset([None], schema=schema, format=file_format)  # type: ignore[list-item]  # noqa: E501
+        ds.FileSystemDataset([None], schema=schema, format=file_format)  # type: ignore[list-item]  # ty: ignore[invalid-argument-type]  # noqa: E501
     with pytest.raises(TypeError, match="Argument 'schema' has incorrect type"):
-        ds.FileSystemDataset(fragments, schema=None, format=file_format)  # type: ignore[arg-type]  # noqa: E501
+        ds.FileSystemDataset(fragments, schema=None, format=file_format)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
     with pytest.raises(TypeError, match="Argument 'format' has incorrect type"):
-        ds.FileSystemDataset(fragments, schema=schema, format=None)  # type: ignore[arg-type]  # noqa: E501
+        ds.FileSystemDataset(fragments, schema=schema, format=None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
     # validation of root_partition
     with pytest.raises(TypeError, match="incorrect type"):
         ds.FileSystemDataset(fragments, schema=schema,
-                             format=file_format, root_partition=1)  # type: ignore[arg-type]  # noqa: E501
+                             format=file_format, root_partition=1)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
     # missing required argument in from_paths
     with pytest.raises(TypeError, match="incorrect type"):
-        ds.FileSystemDataset.from_paths(fragments, format=file_format)  # type: ignore[arg-type,call-arg]  # noqa: E501
+        ds.FileSystemDataset.from_paths(fragments, format=file_format)  # type: ignore[arg-type,call-arg]  # ty: ignore[invalid-argument-type, missing-argument]  # noqa: E501
 
 
 def test_filesystem_dataset_no_filesystem_interaction(dataset_reader):
@@ -556,7 +556,7 @@ def test_dataset_factory_inspect_bad_params(promotable_mockfs):
     with pytest.raises(
         ValueError, match="Fragment count must be a non-negative int or None; got 'one'"
     ):
-        factory.inspect(fragments="one")  # type: ignore[arg-type]
+        factory.inspect(fragments="one")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     with pytest.raises(
         ValueError, match='Fragment count must be a non-negative int or None; got -1'
@@ -848,7 +848,7 @@ def test_partitioning():
         load_back = None
         with pytest.raises(ValueError,
                            match="Expected Partitioning or PartitioningFactory"):
-            load_back = ds.dataset(tempdir, format='ipc', partitioning=int(0))  # type: ignore[call-overload]  # noqa: E501
+            load_back = ds.dataset(tempdir, format='ipc', partitioning=int(0))  # type: ignore[call-overload]  # ty: ignore[invalid-argument-type]  # noqa: E501
         assert load_back is None
 
 
@@ -957,7 +957,7 @@ def test_expression_arithmetic_operators():
 def test_partition_keys():
     a, b, c = [ds.field(f) == f for f in 'abc']
     assert ds.get_partition_keys(a) == {'a': 'a'}
-    assert ds.get_partition_keys(a) == ds._get_partition_keys(a)  # type: ignore[attr-defined]  # noqa: E501
+    assert ds.get_partition_keys(a) == ds._get_partition_keys(a)  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
     assert ds.get_partition_keys(a & b & c) == {f: f for f in 'abc'}
 
     nope = ds.field('d') >= 3
@@ -968,7 +968,7 @@ def test_partition_keys():
     assert ds.get_partition_keys(null) == {'a': None}
 
     with pytest.raises(TypeError, match="Argument 'partition_expression'"):
-        ds.get_partition_keys(None)  # type: ignore[arg-type]
+        ds.get_partition_keys(None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 @pytest.mark.parquet
@@ -2270,7 +2270,7 @@ def test_dictionary_partitioning_outer_nulls_raises(tempdir):
 def test_positional_keywords_raises(tempdir):
     table = pa.table({'a': ['x', 'y', None], 'b': ['x', 'y', 'z']})
     with pytest.raises(TypeError):
-        ds.write_dataset(table, tempdir, "basename-{i}.arrow")  # type: ignore[call-arg]
+        ds.write_dataset(table, tempdir, "basename-{i}.arrow")  # type: ignore[call-arg]  # ty: ignore[too-many-positional-arguments]  # noqa: E501
 
 
 @pytest.mark.parquet
@@ -2358,9 +2358,9 @@ def test_partitioning_function():
     with pytest.raises(ValueError):
         ds.partitioning()
     with pytest.raises(ValueError, match="Expected list"):
-        ds.partitioning(field_names=schema)  # type: ignore[call-overload]
+        ds.partitioning(field_names=schema)  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
     with pytest.raises(ValueError, match="Cannot specify both"):
-        ds.partitioning(schema, field_names=schema)  # type: ignore[call-overload]
+        ds.partitioning(schema, field_names=schema)  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
 
     # Hive partitioning
     part = ds.partitioning(schema, flavor="hive")
@@ -2371,13 +2371,13 @@ def test_partitioning_function():
     assert isinstance(part, ds.PartitioningFactory)
     # cannot pass list of names
     with pytest.raises(ValueError):
-        ds.partitioning(names, flavor="hive")  # type: ignore[call-overload]
+        ds.partitioning(names, flavor="hive")  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
     with pytest.raises(ValueError, match="Cannot specify 'field_names'"):
         ds.partitioning(field_names=names, flavor="hive")
 
     # unsupported flavor
     with pytest.raises(ValueError):
-        ds.partitioning(schema, flavor="unsupported")  # type: ignore[call-overload]
+        ds.partitioning(schema, flavor="unsupported")  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
 
 
 @pytest.mark.parquet
@@ -2664,7 +2664,7 @@ def test_construct_from_invalid_sources_raise(multisourcefs):
     batch2 = pa.RecordBatch.from_arrays([pa.array(range(10))], names=["b"])
 
     with pytest.raises(TypeError, match='Expected.*FileSystemDatasetFactory'):
-        ds.dataset([child1, child2])  # type: ignore[arg-type]
+        ds.dataset([child1, child2])  # type: ignore[arg-type]  # ty: ignore[no-matching-overload]  # noqa: E501
 
     expected = (
         "Expected a list of path-like or dataset objects, or a list "
@@ -2672,21 +2672,21 @@ def test_construct_from_invalid_sources_raise(multisourcefs):
         "types: int"
     )
     with pytest.raises(TypeError, match=expected):
-        ds.dataset([1, 2, 3])  # type: ignore[arg-type]
+        ds.dataset([1, 2, 3])  # type: ignore[arg-type]  # ty: ignore[no-matching-overload]  # noqa: E501
 
     expected = (
         "Expected a path-like, list of path-likes or a list of Datasets "
         "instead of the given type: NoneType"
     )
     with pytest.raises(TypeError, match=expected):
-        ds.dataset(None)  # type: ignore[call-overload]
+        ds.dataset(None)  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
 
     expected = (
         "Expected a path-like, list of path-likes or a list of Datasets "
         "instead of the given type: generator"
     )
     with pytest.raises(TypeError, match=expected):
-        ds.dataset((batch1 for _ in range(3)))  # type: ignore[call-overload]
+        ds.dataset((batch1 for _ in range(3)))  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
 
     expected = (
         "Must provide schema to construct in-memory dataset from an empty list"
@@ -2706,13 +2706,13 @@ def test_construct_from_invalid_sources_raise(multisourcefs):
         "batches or tables. The given list contains the following types:"
     )
     with pytest.raises(TypeError, match=expected):
-        ds.dataset([batch1, 0])  # type: ignore[arg-type]
+        ds.dataset([batch1, 0])  # type: ignore[arg-type]  # ty: ignore[no-matching-overload]  # noqa: E501
 
     expected = (
         "Expected a list of tables or batches. The given list contains a int"
     )
     with pytest.raises(TypeError, match=expected):
-        ds.InMemoryDataset([batch1, 0])  # type: ignore[arg-type]
+        ds.InMemoryDataset([batch1, 0])  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_construct_in_memory(dataset_reader):
@@ -2833,7 +2833,7 @@ def test_open_dataset_filesystem(tempdir):
 def test_open_dataset_unsupported_format(tempdir):
     _, path = _create_single_file(tempdir)
     with pytest.raises(ValueError, match="format 'blabla' is not supported"):
-        ds.dataset([path], format="blabla")  # type: ignore[call-overload]
+        ds.dataset([path], format="blabla")  # type: ignore[call-overload]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 @pytest.mark.parquet
@@ -2851,7 +2851,7 @@ def test_open_union_dataset(tempdir, dataset_reader, pickle_module):
 def test_open_union_dataset_with_additional_kwargs(multisourcefs):
     child = ds.dataset('/plain', filesystem=multisourcefs, format='parquet')
     with pytest.raises(ValueError, match="cannot pass any additional"):
-        ds.dataset([child], format="parquet")  # type: ignore[call-overload]
+        ds.dataset([child], format="parquet")  # type: ignore[call-overload]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_open_dataset_non_existing_file():
@@ -3206,7 +3206,7 @@ def test_filter_compute_expression(tempdir, dataset_reader):
     filter_ = pc.is_in(ds.field('A'), pa.array(["a", "b"]))
     assert dataset_reader.to_table(dataset, filter=filter_).num_rows == 3
 
-    filter_ = pc.hour(ds.field('B')) >= 3  # type: ignore[operator]
+    filter_ = pc.hour(ds.field('B')) >= 3  # type: ignore[operator]  # ty: ignore[unsupported-operator]  # noqa: E501
     assert dataset_reader.to_table(dataset, filter=filter_).num_rows == 2
 
     days = pc.days_between(ds.field('B'), ds.field("C"))
@@ -3243,7 +3243,7 @@ def test_union_dataset_from_other_datasets(tempdir, multisourcefs):
 
     msg = 'cannot pass any additional arguments'
     with pytest.raises(ValueError, match=msg):
-        ds.dataset([child1, child2], filesystem=multisourcefs)  # type: ignore[arg-type]
+        ds.dataset([child1, child2], filesystem=multisourcefs)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     expected_schema = pa.schema([
         ('date', pa.date32()),
@@ -5691,7 +5691,7 @@ def test_dataset_filter(tempdir, dstype):
 
     # Filter with None doesn't work for now
     with pytest.raises(TypeError):
-        ds1.filter(None)  # type: ignore[arg-type]
+        ds1.filter(None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     # Can't get fragments of a filtered dataset
     with pytest.raises(ValueError):
@@ -5935,7 +5935,7 @@ def test_union_of_filtered_datasets_pushes_down_outer_filter(tempdir):
         part_dir.mkdir()
         table = pa.table({
             "day": day,
-            "v": pc.cast(pc.multiply(day, i + 2), "float64"),  # type: ignore[arg-type]
+            "v": pc.cast(pc.multiply(day, i + 2), "float64"),  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
         })
         pq.write_table(table, part_dir / "part.parquet", row_group_size=500)
     base = ds.dataset(tempdir, format="parquet", partitioning="hive")
@@ -5953,7 +5953,7 @@ def test_union_of_filtered_datasets_pushes_down_outer_filter(tempdir):
         ("part", "ascending", "at_end"),
         ("day", "ascending", "at_end"),
     ]
-    assert result.to_table().sort_by(sorting).equals(expected.sort_by(sorting))  # type: ignore[arg-type]  # noqa: E501
+    assert result.to_table().sort_by(sorting).equals(expected.sort_by(sorting))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_parquet_dataset_filter(tempdir):
@@ -6319,13 +6319,13 @@ def test_make_write_options_error():
              "'pyarrow._dataset_parquet.ParquetFileFormat' objects "
              "doesn't apply to a 'int'")
     with pytest.raises(TypeError) as excinfo:
-        pa.dataset.ParquetFileFormat.make_write_options(43)  # type: ignore[arg-type]
+        pa.dataset.ParquetFileFormat.make_write_options(43)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
     assert msg_1 in str(excinfo.value) or msg_2 in str(excinfo.value)
 
     pformat = pa.dataset.ParquetFileFormat()
     msg = "make_write_options\\(\\) takes exactly 0 positional arguments"
     with pytest.raises(TypeError, match=msg):
-        pformat.make_write_options(43)  # type: ignore[call-arg]
+        pformat.make_write_options(43)  # type: ignore[call-arg]  # ty: ignore[too-many-positional-arguments]  # noqa: E501
 
 
 @pytest.mark.substrait

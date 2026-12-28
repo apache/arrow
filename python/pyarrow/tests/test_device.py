@@ -70,7 +70,7 @@ def test_copy_to():
         assert batch_copied_buf.address != arr_buf.address
 
     with pytest.raises(TypeError, match="Argument 'destination' has incorrect type"):
-        arr.copy_to(mm.device.device_type)  # type: ignore[arg-type]
+        arr.copy_to(mm.device.device_type)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     with pytest.raises(TypeError, match="Argument 'destination' has incorrect type"):
-        batch.copy_to(mm.device.device_type)  # type: ignore[arg-type]
+        batch.copy_to(mm.device.device_type)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501

@@ -353,10 +353,10 @@ def test_parquet_sorting_column():
         pq.SortingColumn.from_ordering(schema, (("a", "not a valid sort order")))
 
     with pytest.raises(TypeError, match="Argument 'schema' has incorrect type"):
-        pq.SortingColumn.from_ordering(None, ())  # type: ignore[arg-type]
+        pq.SortingColumn.from_ordering(None, ())  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     with pytest.raises(TypeError, match="Argument 'schema' has incorrect type"):
-        pq.SortingColumn.to_ordering(None, ())  # type: ignore[arg-type]
+        pq.SortingColumn.to_ordering(None, ())  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     with pytest.raises(ValueError, match="inconsistent null placement"):
         sorting_cols = (
@@ -742,7 +742,7 @@ def test_metadata_equals():
     original_metadata = pq.read_metadata(pa.BufferReader(buf))
     match = "Argument 'other' has incorrect type"
     with pytest.raises(TypeError, match=match):
-        original_metadata.equals(None)  # type: ignore[arg-type]
+        original_metadata.equals(None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_parquet_metadata_equals_none(tempdir):
@@ -763,7 +763,7 @@ def test_parquet_metadata_equals_none(tempdir):
 
     for obj in objects:
         with pytest.raises(TypeError):
-            obj.equals(None)  # type: ignore[arg-type, union-attr]
+            obj.equals(None)  # type: ignore[arg-type, union-attr]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 @pytest.mark.parametrize("t1,t2,expected_error", (
@@ -893,10 +893,10 @@ def test_internal_class_instantiation():
         pq.FileMetaData()
 
     with pytest.raises(TypeError, match="Argument 'container'"):
-        pq.ParquetSchema(None)  # type: ignore[arg-type]
+        pq.ParquetSchema(None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     with pytest.raises(TypeError, match="Argument 'schema'"):
-        pq.ColumnSchema(None, 0)  # type: ignore[arg-type]
+        pq.ColumnSchema(None, 0)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_read_schema_uuid_extension_type(tmp_path):

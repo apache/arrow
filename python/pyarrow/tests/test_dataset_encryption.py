@@ -367,11 +367,11 @@ def test_large_row_encryption_decryption():
     """Test encryption and decryption of a large number of rows."""
 
     class NoOpKmsClient(pe.KmsClient):
-        def wrap_key(self, key_bytes: bytes, _: str) -> bytes:
+        def wrap_key(self, key_bytes: bytes, master_key_identifier: str) -> bytes:
             b = base64.b64encode(key_bytes)
             return b
 
-        def unwrap_key(self, wrapped_key: str, _: str) -> bytes:
+        def unwrap_key(self, wrapped_key: str, master_key_identifier: str) -> bytes:
             b = base64.b64decode(wrapped_key)
             return b
 

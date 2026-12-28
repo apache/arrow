@@ -623,7 +623,7 @@ def test_uuid_roundtrip(tempdir):
     assert isinstance(result_df.loc[2, "id"], uuid.UUID)
     assert result_df.loc[0, "id"] == u1
     assert result_df.loc[2, "id"] == u2
-    assert pd.isna(result_df.loc[1, "id"])  # pyright: ignore[reportArgumentType, reportCallIssue]  # noqa: E501
+    assert pd.isna(result_df.loc[1, "id"])  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
 
 
 def test_undefined_logical_type(parquet_test_datadir):

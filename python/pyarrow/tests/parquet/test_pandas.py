@@ -303,7 +303,7 @@ def test_pandas_parquet_configuration_options(tempdir):
 def test_spark_flavor_preserves_pandas_metadata():
     df = _test_dataframe(size=100)
     df.index = np.arange(0, 10 * len(df), 10)
-    df.index.name = 'foo'  # pyright: ignore[reportAttributeAccessIssue]
+    df.index.name = 'foo'  # pyright: ignore[reportAttributeAccessIssue]  # ty: ignore[missing-attribute]  # noqa: E501
 
     result = _roundtrip_pandas_dataframe(df, {'flavor': 'spark'})
     tm.assert_frame_equal(result, df)
@@ -512,7 +512,7 @@ def test_pandas_categorical_roundtrip():
     # Have one of the categories unobserved and include a null (-1)
     codes = np.array([2, 0, 0, 2, 0, -1, 2], dtype='int32')
     categories = ['foo', 'bar', 'baz']
-    df = pd.DataFrame({'x': pd.Categorical.from_codes(  # type: ignore[call-overload]
+    df = pd.DataFrame({'x': pd.Categorical.from_codes(  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
         codes, categories=categories)})  # pyright: ignore[reportArgumentType]
 
     buf = pa.BufferOutputStream()

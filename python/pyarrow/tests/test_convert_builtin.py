@@ -29,7 +29,7 @@ try:
 except ImportError:
     np = None  # type: ignore[assignment]
 
-from pyarrow.pandas_compat import _pandas_api  # type: ignore[attr-defined]  # noqa
+from pyarrow.pandas_compat import _pandas_api  # type: ignore[attr-defined]  # ty: ignore[missing-module-member]  # noqa
 import pyarrow as pa
 import pyarrow.tests.strategies as past
 
@@ -160,7 +160,7 @@ def test_object_with_getitem():
     # https://github.com/apache/arrow/issues/34944
     # considered as sequence because of __getitem__, but has no length
     with pytest.raises(TypeError, match="has no len()"):
-        pa.array(ObjectWithOnlyGetitem())  # type: ignore[arg-type]
+        pa.array(ObjectWithOnlyGetitem())  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def _as_list(xs):
@@ -2122,7 +2122,7 @@ def test_map_from_dicts():
             [{'key': b'd', 'value': 4}, {'key': b'e', 'value': 5},
              {'key': b'f', 'value': None}],
             [{'key': b'g', 'value': 7}]]
-    expected = [[(d['key'], d['value']) for d in entry] for entry in data]  # type: ignore[attr-defined]  # noqa: E501
+    expected = [[(d['key'], d['value']) for d in entry] for entry in data]  # type: ignore[attr-defined]  # ty: ignore[not-iterable]  # noqa: E501
 
     arr = pa.array(expected, type=pa.map_(pa.binary(), pa.int32()))
 
@@ -2130,7 +2130,7 @@ def test_map_from_dicts():
 
     # With omitted values
     data[1] = None  # pyright: ignore[reportArgumentType, reportCallIssue]
-    expected[1] = None  # type: ignore[call-overload]
+    expected[1] = None  # type: ignore[call-overload]  # ty: ignore[invalid-assignment]  # noqa: E501
 
     arr = pa.array(expected, type=pa.map_(pa.binary(), pa.int32()))
 

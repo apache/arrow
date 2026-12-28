@@ -722,7 +722,7 @@ def test_recordbatch_take():
 def test_recordbatch_column_sets_private_name():
     # ARROW-6429
     rb = pa.record_batch([pa.array([1, 2, 3, 4])], names=['a0'])
-    assert rb[0]._name == 'a0'  # type: ignore[attr-defined]
+    assert rb[0]._name == 'a0'  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
 
 
 def test_recordbatch_from_arrays_validate_schema():
@@ -804,7 +804,7 @@ def test_recordbatch_get_field():
         batch.field('d')
 
     with pytest.raises(TypeError):
-        batch.field(None)  # type: ignore[arg-type]
+        batch.field(None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     with pytest.raises(IndexError):
         batch.field(4)
@@ -825,7 +825,7 @@ def test_recordbatch_select_column():
         batch.column('d')
 
     with pytest.raises(TypeError):
-        batch.column(None)  # type: ignore[arg-type]
+        batch.column(None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     with pytest.raises(IndexError):
         batch.column(4)
@@ -885,7 +885,7 @@ def test_recordbatch_select():
 
 def test_recordbatch_from_struct_array_invalid():
     with pytest.raises(TypeError):
-        pa.RecordBatch.from_struct_array(pa.array(range(5)))  # type: ignore[arg-type]
+        pa.RecordBatch.from_struct_array(pa.array(range(5)))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_recordbatch_from_struct_array():
@@ -938,7 +938,7 @@ def test_recordbatch_to_struct_array():
 
 def test_table_from_struct_array_invalid():
     with pytest.raises(TypeError, match="Argument 'struct_array' has incorrect type"):
-        pa.Table.from_struct_array(pa.array(range(5)))  # type: ignore[arg-type]
+        pa.Table.from_struct_array(pa.array(range(5)))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_table_from_struct_array_empty_chunked_array_invalid():
@@ -1220,7 +1220,7 @@ def test_recordbatch_to_tensor_null():
         batch.to_tensor()
 
     result = batch.to_tensor(null_to_nan=True, row_major=False)
-    x = np.column_stack([arr1, arr2]).astype(np.float64, order="F")  # type: ignore[arg-type]  # noqa: E501
+    x = np.column_stack([arr1, arr2]).astype(np.float64, order="F")  # type: ignore[arg-type]  # ty: ignore[no-matching-overload]  # noqa: E501
     expected = pa.Tensor.from_numpy(x)
 
     np.testing.assert_equal(result.to_numpy(), x)
@@ -1254,7 +1254,7 @@ def test_recordbatch_to_tensor_null():
     )
 
     result = batch.to_tensor(null_to_nan=True, row_major=False)
-    x = np.column_stack([arr1, arr2]).astype(np.float32, order="F")  # type: ignore[arg-type]  # noqa: E501
+    x = np.column_stack([arr1, arr2]).astype(np.float32, order="F")  # type: ignore[arg-type]  # ty: ignore[no-matching-overload]  # noqa: E501
     expected = pa.Tensor.from_numpy(x)
 
     np.testing.assert_equal(result.to_numpy(), x)
@@ -1476,7 +1476,7 @@ def test_recordbatchlist_schema_equals():
 def test_table_column_sets_private_name():
     # ARROW-6429
     t = pa.table([pa.array([1, 2, 3, 4])], names=['a0'])
-    assert t[0]._name == 'a0'  # type: ignore[attr-defined]
+    assert t[0]._name == 'a0'  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
 
 
 def test_table_equals():
@@ -1704,7 +1704,7 @@ def test_table_get_field():
         table.field('d')
 
     with pytest.raises(TypeError):
-        table.field(None)  # type: ignore[arg-type]
+        table.field(None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     with pytest.raises(IndexError):
         table.field(4)
@@ -1725,7 +1725,7 @@ def test_table_select_column():
         table.column('d')
 
     with pytest.raises(TypeError):
-        table.column(None)  # type: ignore[arg-type]
+        table.column(None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     with pytest.raises(IndexError):
         table.column(4)
@@ -2115,13 +2115,13 @@ def test_concat_tables_invalid_option():
     t = pa.Table.from_arrays([list(range(10))], names=('a',))
 
     with pytest.raises(ValueError, match="Invalid promote_options: invalid"):
-        pa.concat_tables([t, t], promote_options="invalid")  # type: ignore[arg-type]
+        pa.concat_tables([t, t], promote_options="invalid")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_concat_tables_none_table():
     # ARROW-11997
     with pytest.raises(AttributeError):
-        pa.concat_tables([None])  # type: ignore[list-item]
+        pa.concat_tables([None])  # type: ignore[list-item]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 @pytest.mark.pandas
@@ -2155,9 +2155,9 @@ def test_concat_tables_removed_promote_option():
     t2 = pa.Table.from_arrays([pa.array([3, 4], type=pa.int64())], ["f"])
 
     with pytest.raises(TypeError, match="promote"):
-        pa.concat_tables([t1, t2], promote=True)  # type: ignore[call-arg]
+        pa.concat_tables([t1, t2], promote=True)  # type: ignore[call-arg]  # ty: ignore[unknown-argument]  # noqa: E501
     with pytest.raises(TypeError, match="promote"):
-        pa.concat_tables([t1, t2], promote=False)  # type: ignore[call-arg]
+        pa.concat_tables([t1, t2], promote=False)  # type: ignore[call-arg]  # ty: ignore[unknown-argument]  # noqa: E501
 
 
 def test_concat_tables_with_promotion():
@@ -2253,7 +2253,7 @@ def test_concat_batches_different_schema():
 def test_concat_batches_none_batches():
     # ARROW-11997
     with pytest.raises(AttributeError):
-        pa.concat_batches([None])  # type: ignore[list-item]
+        pa.concat_batches([None])  # type: ignore[list-item]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 @pytest.mark.parametrize(
@@ -2404,7 +2404,7 @@ def test_from_arrays_schema(data, klass):
     # with different and incompatible schema
     schema = pa.schema([('strs', pa.utf8()), ('floats', pa.timestamp('s'))])
     with pytest.raises((NotImplementedError, TypeError)):
-        pa.Table.from_pydict(data, schema=schema)  # type: ignore[arg-type]
+        pa.Table.from_pydict(data, schema=schema)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     # Cannot pass both schema and metadata / names
     with pytest.raises(ValueError):
@@ -2730,10 +2730,10 @@ def test_table_factory_function_args_pandas():
 
 def test_factory_functions_invalid_input():
     with pytest.raises(TypeError, match="Expected pandas DataFrame, python"):
-        pa.table("invalid input")  # type: ignore[arg-type]
+        pa.table("invalid input")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     with pytest.raises(TypeError, match="Expected pandas DataFrame"):
-        pa.record_batch("invalid input")  # type: ignore[arg-type]
+        pa.record_batch("invalid input")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_table_repr_to_string():

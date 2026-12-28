@@ -79,7 +79,7 @@ class IntegerEmbeddedType(pa.ExtensionType):
 
     def __arrow_ext_serialize__(self):
         # XXX pa.BaseExtensionType should expose C++ serialization method
-        return self.storage_type.__arrow_ext_serialize__()  # type: ignore[attr-defined]
+        return self.storage_type.__arrow_ext_serialize__()  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
 
     @classmethod
     def __arrow_ext_deserialize__(cls, storage_type, serialized):
@@ -446,7 +446,7 @@ def test_ext_array_wrap_array():
 
     # Not an array or chunked array
     with pytest.raises(TypeError, match="Expected array or chunked array"):
-        ty.wrap_array(None)  # type: ignore[arg-type]
+        ty.wrap_array(None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_ext_scalar_from_array():
@@ -1071,7 +1071,7 @@ def test_generic_ext_array_pickling(registered_period_type, pickle_module):
 def test_generic_ext_type_register(registered_period_type):
     # test that trying to register other type does not segfault
     with pytest.raises(TypeError):
-        pa.register_extension_type(pa.string())  # type: ignore[arg-type]
+        pa.register_extension_type(pa.string())  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     # register second time raises KeyError
     period_type = PeriodType('D')
@@ -1511,7 +1511,7 @@ def test_uuid_scalar_from_python():
 def test_uuid_array_from_python():
     # Test array with explicit type
     uuids = [uuid4() for _ in range(3)]
-    uuids.append(None)  # type: ignore[arg-type]
+    uuids.append(None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     arr = pa.array(uuids, type=pa.uuid())
     assert arr.type == pa.uuid()
@@ -1843,14 +1843,14 @@ def test_tensor_array_from_numpy(np_type_str):
         pa.FixedShapeTensorArray.from_numpy_ndarray(arr, dim_names=['only_one'])
 
     with pytest.raises(TypeError, match="dim_names must be a tuple or list"):
-        pa.FixedShapeTensorArray.from_numpy_ndarray(arr, dim_names=123)  # type: ignore[arg-type]  # noqa: E501
+        pa.FixedShapeTensorArray.from_numpy_ndarray(arr, dim_names=123)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     with pytest.raises(TypeError, match="dim_names must be a tuple or list"):
         pa.FixedShapeTensorArray.from_numpy_ndarray(
-            arr, dim_names=(x for x in range(2)))  # type: ignore[arg-type]
+            arr, dim_names=(x for x in range(2)))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     with pytest.raises(TypeError, match="Each element of dim_names must be a string"):
-        pa.FixedShapeTensorArray.from_numpy_ndarray(arr, dim_names=[0, 1])  # type: ignore[list-item]  # noqa: E501
+        pa.FixedShapeTensorArray.from_numpy_ndarray(arr, dim_names=[0, 1])  # type: ignore[list-item]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 @pytest.mark.numpy
@@ -2228,7 +2228,7 @@ def test_bool8_from_numpy_conversion():
         ValueError,
         match="Cannot convert 0-D array to bool8 array",
     ):
-        pa.Bool8Array.from_numpy(np.bool())  # type: ignore[arg-type]
+        pa.Bool8Array.from_numpy(np.bool())  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     # must use compatible storage type
     with pytest.raises(

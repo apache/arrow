@@ -235,7 +235,7 @@ def test_python_file_read_buffer():
             return memoryview(dst_buf)[:nbytes]
 
     duck_reader = DuckReader()
-    with pa.PythonFile(duck_reader, mode='r') as f:  # type: ignore[arg-type]
+    with pa.PythonFile(duck_reader, mode='r') as f:  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
         buf = f.read_buffer(length)
         assert len(buf) == length
         assert memoryview(buf).tobytes() == dst_buf[:length]
@@ -301,7 +301,7 @@ def test_bytes_reader():
 
 def test_bytes_reader_non_bytes():
     with pytest.raises(TypeError):
-        pa.BufferReader('some sample data')  # type: ignore[arg-type]
+        pa.BufferReader('some sample data')  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_bytes_reader_retains_parent_reference():
@@ -449,7 +449,7 @@ def test_buffer_bytearray(pickle_module):
 def test_buffer_invalid():
     with pytest.raises(TypeError,
                        match="(bytes-like object|buffer interface)"):
-        pa.py_buffer(None)  # type: ignore[arg-type]
+        pa.py_buffer(None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_buffer_weakref():
@@ -475,7 +475,7 @@ def test_buffer_to_numpy():
     byte_array = bytearray(20)
     byte_array[0] = 42
     buf = pa.py_buffer(byte_array)
-    array = np.frombuffer(buf, dtype="uint8")  # pyright: ignore[reportArgumentType, reportCallIssue]  # noqa: E501
+    array = np.frombuffer(buf, dtype="uint8")  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
     assert array[0] == byte_array[0]
     byte_array[0] += 1
     assert array[0] == byte_array[0]
@@ -486,18 +486,18 @@ def test_buffer_to_numpy():
 def test_buffer_from_numpy():
     # C-contiguous
     arr = np.arange(12, dtype=np.int8).reshape((3, 4))
-    buf = pa.py_buffer(arr)  # pyright: ignore[reportArgumentType]
+    buf = pa.py_buffer(arr)  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]  # noqa: E501
     assert buf.is_cpu
     assert buf.is_mutable
     assert buf.to_pybytes() == arr.tobytes()
     # F-contiguous; note strides information is lost
-    buf = pa.py_buffer(arr.T)  # pyright: ignore[reportArgumentType]
+    buf = pa.py_buffer(arr.T)  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]  # noqa: E501
     assert buf.is_cpu
     assert buf.is_mutable
     assert buf.to_pybytes() == arr.tobytes()
     # Non-contiguous
     with pytest.raises(ValueError, match="not contiguous"):
-        buf = pa.py_buffer(arr.T[::2])  # pyright: ignore[reportArgumentType]
+        buf = pa.py_buffer(arr.T[::2])  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 @pytest.mark.numpy
@@ -517,7 +517,7 @@ def test_buffer_address():
     assert buf4.address != buf3.address
 
     arr = np.arange(5)
-    buf = pa.py_buffer(arr)  # pyright: ignore[reportArgumentType]
+    buf = pa.py_buffer(arr)  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]  # noqa: E501
     assert buf.address == arr.ctypes.data
 
 
@@ -542,7 +542,7 @@ def test_buffer_equals():
     buf2 = pa.py_buffer(b2)
     buf3 = pa.py_buffer(b2)
     buf4 = pa.py_buffer(b3)
-    buf5 = pa.py_buffer(np.frombuffer(b2, dtype=np.int16))  # pyright: ignore[reportArgumentType]  # noqa: E501
+    buf5 = pa.py_buffer(np.frombuffer(b2, dtype=np.int16))  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]  # noqa: E501
     eq(buf1, buf1)
     eq(buf1, buf2)
     eq(buf2, buf3)
@@ -641,7 +641,7 @@ def test_buffer_protocol_respects_immutability():
     # immutable
     a = b'12345'
     arrow_ref = pa.py_buffer(a)
-    numpy_ref = np.frombuffer(arrow_ref, dtype=np.uint8)  # pyright: ignore[reportArgumentType, reportCallIssue]  # noqa: E501
+    numpy_ref = np.frombuffer(arrow_ref, dtype=np.uint8)  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
     assert not numpy_ref.flags.writeable
 
 
@@ -653,7 +653,7 @@ def test_foreign_buffer():
     buf = pa.foreign_buffer(addr, size, obj)
     wr = weakref.ref(obj)
     del obj
-    assert np.frombuffer(buf, dtype=np.int32).tolist() == [1, 2]  # pyright: ignore[reportArgumentType, reportCallIssue]  # noqa: E501
+    assert np.frombuffer(buf, dtype=np.int32).tolist() == [1, 2]  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
     assert wr() is not None
     del buf
     assert wr() is None
@@ -715,7 +715,7 @@ def test_non_cpu_buffer(pickle_module):
     # Buffers on different devices
     msg_device = "Device on which the data resides differs between buffers"
     with pytest.raises(ValueError, match=msg_device):
-        buf_on_gpu.equals(pa.py_buffer(data))  # pyright: ignore[reportArgumentType]  # noqa: E501
+        buf_on_gpu.equals(pa.py_buffer(data))  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     msg = "Implemented only for data on CPU device"
     # Buffers with different addresses
@@ -951,12 +951,12 @@ def test_buffer_memoryview_is_immutable():
     assert result.readonly
 
     with pytest.raises(TypeError) as exc:
-        result[0] = b'h'  # type: ignore[call-overload]
+        result[0] = b'h'  # type: ignore[call-overload]  # ty: ignore[invalid-assignment]  # noqa: E501
         assert 'cannot modify read-only' in str(exc.value)
 
     b = bytes(buf)
     with pytest.raises(TypeError) as exc:
-        b[0] = b'h'  # type: ignore[index]
+        b[0] = b'h'  # type: ignore[index]  # ty: ignore[invalid-assignment]
         assert 'cannot modify read-only' in str(exc.value)
 
 
@@ -1016,11 +1016,11 @@ def test_nativefile_write_memoryview():
 
     arr = np.frombuffer(data, dtype='S1')
 
-    f.write(arr)  # pyright: ignore[reportArgumentType]
+    f.write(arr)  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]  # noqa: E501
     f.write(bytearray(data))
     f.write(pa.py_buffer(data))
     with pytest.raises(TypeError):
-        f.write(data.decode('utf8'))  # type: ignore[arg-type]
+        f.write(data.decode('utf8'))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     buf = f.getvalue()
 
@@ -1320,7 +1320,7 @@ def test_native_file_write_reject_unicode():
     # ARROW-3227
     nf = pa.BufferOutputStream()
     with pytest.raises(TypeError):
-        nf.write('foo')  # type: ignore[arg-type]
+        nf.write('foo')  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_native_file_modes(tmpdir):
@@ -1444,24 +1444,24 @@ def test_native_file_TextIOWrapper(tmpdir):
     with open(path, 'wb') as f:
         f.write(data.encode('utf-8'))
 
-    with TextIOWrapper(pa.OSFile(path, mode='rb')) as fil:  # type: ignore[type-var]
+    with TextIOWrapper(pa.OSFile(path, mode='rb')) as fil:  # type: ignore[type-var]  # ty: ignore[invalid-argument-type]  # noqa: E501
         assert fil.readable()
         res = fil.read()
         assert res == data
     assert fil.closed
 
-    with TextIOWrapper(pa.OSFile(path, mode='rb')) as fil:  # type: ignore[type-var]
+    with TextIOWrapper(pa.OSFile(path, mode='rb')) as fil:  # type: ignore[type-var]  # ty: ignore[invalid-argument-type]  # noqa: E501
         # Iteration works
         lines = list(fil)
         assert ''.join(lines) == data
 
     # Writing
     path2 = os.path.join(str(tmpdir), guid())
-    with TextIOWrapper(pa.OSFile(path2, mode='wb')) as fil:  # type: ignore[type-var]
+    with TextIOWrapper(pa.OSFile(path2, mode='wb')) as fil:  # type: ignore[type-var]  # ty: ignore[invalid-argument-type]  # noqa: E501
         assert fil.writable()
         fil.write(data)
 
-    with TextIOWrapper(pa.OSFile(path2, mode='rb')) as fil:  # type: ignore[type-var]
+    with TextIOWrapper(pa.OSFile(path2, mode='rb')) as fil:  # type: ignore[type-var]  # ty: ignore[invalid-argument-type]  # noqa: E501
         res = fil.read()
         assert res == data
 
@@ -1475,7 +1475,7 @@ def test_native_file_TextIOWrapper_perf(tmpdir):
         f.write(data * 100_000)
 
     binary_file = pa.OSFile(path, mode='rb')
-    with TextIOWrapper(binary_file) as f:  # type: ignore[type-var]
+    with TextIOWrapper(binary_file) as f:  # type: ignore[type-var]  # ty: ignore[invalid-argument-type]  # noqa: E501
         assert binary_file.tell() == 0
         nbytes = 20_000
         lines = f.readlines(nbytes)
@@ -1576,7 +1576,7 @@ def test_buffered_input_stream_detach_non_seekable():
 @pytest.mark.numpy
 def test_buffered_output_stream():
     np_buf = np.zeros(100, dtype=np.int8)  # zero-initialized buffer
-    buf = pa.py_buffer(np_buf)  # pyright: ignore[reportArgumentType]
+    buf = pa.py_buffer(np_buf)  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     raw = pa.FixedSizeBufferWriter(buf)
     f = pa.BufferedOutputStream(raw, buffer_size=4)
@@ -1594,7 +1594,7 @@ def test_buffered_output_stream():
 @pytest.mark.numpy
 def test_buffered_output_stream_detach():
     np_buf = np.zeros(100, dtype=np.int8)  # zero-initialized buffer
-    buf = pa.py_buffer(np_buf)  # pyright: ignore[reportArgumentType]
+    buf = pa.py_buffer(np_buf)  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     f = pa.BufferedOutputStream(pa.FixedSizeBufferWriter(buf), buffer_size=4)
     f.write(b"12")
@@ -1700,7 +1700,7 @@ def test_compressed_input_invalid():
     with pytest.raises(ValueError):
         pa.CompressedInputStream(raw, "unknown_compression")
     with pytest.raises(TypeError):
-        pa.CompressedInputStream(raw, None)  # type: ignore[arg-type]
+        pa.CompressedInputStream(raw, None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     with pa.CompressedInputStream(raw, "gzip") as compressed:
         with pytest.raises(IOError, match="zlib inflate failed"):
@@ -1773,7 +1773,7 @@ def test_unknown_compression_raises():
     with pytest.raises(ValueError):
         Codec.is_available('unknown')
     with pytest.raises(TypeError):
-        Codec(None)  # type: ignore[arg-type]
+        Codec(None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
     with pytest.raises(ValueError):
         Codec('unknown')
 
@@ -1999,7 +1999,7 @@ def test_input_stream_file_path_buffered(tmpdir):
     with pytest.raises(ValueError, match=msg):
         pa.input_stream(file_path, buffer_size=-1)
     with pytest.raises(TypeError):
-        pa.input_stream(file_path, buffer_size='million')  # type: ignore[arg-type]
+        pa.input_stream(file_path, buffer_size='million')  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 @pytest.mark.gzip
@@ -2061,7 +2061,7 @@ def test_input_stream_errors(tmpdir):
 
     for arg in [bytearray(), StringIO()]:
         with pytest.raises(TypeError):
-            pa.input_stream(arg)  # type: ignore[arg-type]
+            pa.input_stream(arg)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     with assert_file_not_found():
         pa.input_stream("non_existent_file")
@@ -2238,7 +2238,7 @@ def test_output_stream_errors(tmpdir):
 
     for arg in [bytearray(), StringIO()]:
         with pytest.raises(TypeError):
-            pa.output_stream(arg)  # type: ignore[arg-type]
+            pa.output_stream(arg)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     fn = str(tmpdir / 'new_file')
     with open(fn, 'wb') as f:

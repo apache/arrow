@@ -194,6 +194,14 @@ include = [
 incompatible-method-override = "ignore"
 
 [[tool.ty.overrides]]
+include = ["pyarrow/tests/**"]
+[tool.ty.overrides.rules]
+# Tests import helpers without stubs and optional modules
+import-not-found = "ignore"
+# Tests set missing optional imports to None, mypy and pyright check the unions
+missing-union-attribute = "ignore"
+
+[[tool.ty.overrides]]
 include = ["pyarrow-stubs-tests/**"]
 [tool.ty.overrides.rules]
 # mypy and pyright check that the invalid usage in the tests is rejected.

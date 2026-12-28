@@ -180,10 +180,10 @@ def test_invalid_source():
     # Test that we provide an helpful error message pointing out
     # that None wasn't expected when trying to open a Parquet None file.
     with pytest.raises(TypeError, match="None"):
-        pq.read_table(None)  # type: ignore[arg-type]
+        pq.read_table(None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     with pytest.raises(TypeError, match="None"):
-        pq.ParquetFile(None)  # type: ignore[arg-type]
+        pq.ParquetFile(None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_read_table_without_dataset(tempdir):
@@ -264,7 +264,7 @@ def test_write_nested_zero_length_array_chunk_failure():
     # ]
     #
     # Each column is a ChunkedArray with 2 elements
-    my_arrays = [pa.array(batch, type=pa.struct(cols)).flatten()  # type: ignore[attr-defined]  # noqa: E501
+    my_arrays = [pa.array(batch, type=pa.struct(cols)).flatten()  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
                  for batch in data]
     my_batches = [pa.RecordBatch.from_arrays(batch, schema=pa.schema(cols))
                   for batch in my_arrays]
@@ -1087,7 +1087,7 @@ def test_filters_to_expression_deprecated_alias():
     filters = [("a", "==", 1)]
     expected = pq.filters_to_expression(filters)
     with pytest.warns(FutureWarning, match="_filters_to_expression is deprecated"):
-        result = pq._filters_to_expression(filters)
+        result = pq._filters_to_expression(filters)  # ty: ignore[deprecated]
     assert isinstance(result, ds.Expression)
     assert result.equals(expected)
 

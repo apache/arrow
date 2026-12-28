@@ -353,9 +353,9 @@ def test_convert_options(pickle_module):
     assert opts.column_types == {'x': pa.binary()}
 
     with pytest.raises(TypeError, match='DataType expected'):
-        opts.column_types = {'a': None}  # type: ignore[assignment]
+        opts.column_types = {'a': None}  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
     with pytest.raises(TypeError):
-        opts.column_types = 0  # type: ignore[assignment]
+        opts.column_types = 0  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
 
     assert opts.default_column_type is None
     opts.default_column_type = pa.string()
@@ -366,7 +366,7 @@ def test_convert_options(pickle_module):
     assert opts.default_column_type is None
 
     with pytest.raises(TypeError, match='DataType expected'):
-        opts.default_column_type = 123  # type: ignore[assignment]
+        opts.default_column_type = 123  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
 
     assert isinstance(opts.null_values, list)
     assert '' in opts.null_values
@@ -2023,8 +2023,8 @@ class BaseTestCompressedCSVRead:
 
     def test_random_csv(self):
         csv, expected = make_random_csv(num_cols=2, num_rows=100)
-        csv_path = os.path.join(self.tmpdir, self.csv_filename)  # type: ignore[attr-defined]  # noqa: E501
-        self.write_file(csv_path, csv)  # type: ignore[attr-defined]
+        csv_path = os.path.join(self.tmpdir, self.csv_filename)  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
+        self.write_file(csv_path, csv)  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
         table = self.read_csv(csv_path)
         table.validate(full=True)
         assert table.schema == expected.schema
@@ -2139,7 +2139,7 @@ def test_write_quoting_style():
             except Exception as e:
                 # This will trigger when we try to write a comma (,)
                 # without quotes, which is invalid
-                assert isinstance(e, res)  # type: ignore[arg-type]
+                assert isinstance(e, res)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
                 break
         assert buf.getvalue() == res
         buf.seek(0)

@@ -20,7 +20,7 @@
 from threading import Thread
 
 import pandas as pd
-from pyarrow.pandas_compat import _pandas_api  # type: ignore[attr-defined]
+from pyarrow.pandas_compat import _pandas_api  # type: ignore[attr-defined]  # ty: ignore[missing-module-member]  # noqa: E501
 
 if __name__ == "__main__":
     wait = True

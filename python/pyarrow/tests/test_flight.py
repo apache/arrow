@@ -1011,18 +1011,18 @@ def test_repr():
     assert info.schema is None
 
     with pytest.raises(TypeError):
-        flight.Action("foo", None)  # type: ignore[arg-type]
+        flight.Action("foo", None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     with pytest.raises(TypeError):
-        flight.FlightEndpoint(object(), [])  # type: ignore[arg-type]
+        flight.FlightEndpoint(object(), [])  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
     with pytest.raises(TypeError):
-        flight.FlightEndpoint("foo", ["grpc://test", b"grpc://test", object()])  # type: ignore[list-item]  # noqa: E501
+        flight.FlightEndpoint("foo", ["grpc://test", b"grpc://test", object()])  # type: ignore[list-item]  # ty: ignore[invalid-argument-type]  # noqa: E501
     with pytest.raises(TypeError):
-        flight.FlightEndpoint("foo", [], expiration_time="2023-04-05T01:02:03")  # type: ignore[arg-type]  # noqa: E501
+        flight.FlightEndpoint("foo", [], expiration_time="2023-04-05T01:02:03")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
     with pytest.raises(TypeError):
-        flight.FlightEndpoint("foo", [], expiration_time=datetime(2023, 4, 5, 1, 2, 3))  # type: ignore[arg-type]  # noqa: E501
+        flight.FlightEndpoint("foo", [], expiration_time=datetime(2023, 4, 5, 1, 2, 3))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
     with pytest.raises(TypeError):
-        flight.FlightEndpoint("foo", [], app_metadata=object())  # type: ignore[arg-type]  # noqa: E501
+        flight.FlightEndpoint("foo", [], app_metadata=object())  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_eq():
@@ -2805,7 +2805,7 @@ def test_do_put_does_not_crash_when_schema_is_none():
            r"\(expected pyarrow.lib.Schema, got NoneType\)")
     with pytest.raises(TypeError, match=msg):
         client.do_put(flight.FlightDescriptor.for_command('foo'),
-                      schema=None)  # type: ignore[arg-type]
+                      schema=None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_headers_trailers():

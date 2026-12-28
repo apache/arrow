@@ -106,7 +106,7 @@ class DummyHandler(FileSystemHandler):
     def delete_dir(self, path):
         assert path == "delete_dir"
 
-    def delete_dir_contents(self, path, missing_dir_ok):  # type: ignore[override]
+    def delete_dir_contents(self, path, missing_dir_ok):  # type: ignore[override]  # ty: ignore[incompatible-method-override]  # noqa: E501
         if not path.strip("/"):
             raise ValueError
         assert path == "delete_dir_contents"
@@ -601,7 +601,7 @@ def test_filesystem_equals():
     assert fs0.equals(fs0)
     assert fs0.equals(fs1)
     with pytest.raises(TypeError):
-        fs0.equals('string')  # type: ignore[arg-type]
+        fs0.equals('string')  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
     assert fs0 == fs0 == fs1
     assert fs0 != 4
 
@@ -636,7 +636,7 @@ def test_subtree_filesystem():
                                   ' base_fs=<pyarrow._fs.LocalFileSystem')
 
     with pytest.raises(TypeError, match="Argument 'base_fs'"):
-        SubTreeFileSystem('/base', None)  # type: ignore[arg-type]
+        SubTreeFileSystem('/base', None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 class _PickleModuleSubTreeFileSystemWrapper:
@@ -1151,7 +1151,7 @@ def test_localfs_options():
     LocalFileSystem(use_mmap=False)
 
     with pytest.raises(TypeError):
-        LocalFileSystem(xxx=False)  # type: ignore[call-arg]
+        LocalFileSystem(xxx=False)  # type: ignore[call-arg]  # ty: ignore[unknown-argument]  # noqa: E501
 
 
 def test_localfs_errors(localfs):
@@ -1337,9 +1337,9 @@ def test_s3_options(pickle_with_and_without_subtree_filesystem):
     with pytest.raises(ValueError):
         S3FileSystem(role_arn="arn", anonymous=True)
     with pytest.raises(ValueError):
-        S3FileSystem(default_metadata=["foo", "bar"])  # type: ignore[list-item]
+        S3FileSystem(default_metadata=["foo", "bar"])  # type: ignore[list-item]  # ty: ignore[invalid-argument-type]  # noqa: E501
     with pytest.raises(ValueError):
-        S3FileSystem(retry_strategy=S3RetryStrategy())  # type: ignore[arg-type]
+        S3FileSystem(retry_strategy=S3RetryStrategy())  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 @pytest.mark.s3
@@ -1465,7 +1465,7 @@ def test_s3_proxy_options(monkeypatch, pickle_with_and_without_subtree_filesyste
 
     # Only dict and str are supported
     with pytest.raises(TypeError):
-        S3FileSystem(proxy_options=('http', 'localhost', 9090))  # type: ignore[arg-type]  # noqa: E501
+        S3FileSystem(proxy_options=('http', 'localhost', 9090))  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
     # Missing scheme
     with pytest.raises(KeyError):
         S3FileSystem(proxy_options={'host': 'localhost', 'port': 9090})
@@ -1600,7 +1600,7 @@ def test_azurefs_options(pickle_with_and_without_subtree_filesystem):
                         sas_token='fakesastoken')
 
     with pytest.raises(TypeError):
-        AzureFileSystem()  # type: ignore[call-arg]
+        AzureFileSystem()  # type: ignore[call-arg]  # ty: ignore[missing-argument]  # noqa: E501
 
 
 @pytest.mark.hdfs
@@ -1657,9 +1657,9 @@ def test_hdfs_options(hdfs_connection, pickle_with_and_without_subtree_filesyste
     assert hdfs11 != hdfs8
 
     with pytest.raises(TypeError):
-        HadoopFileSystem()  # type: ignore[call-arg]
+        HadoopFileSystem()  # type: ignore[call-arg]  # ty: ignore[missing-argument]  # noqa: E501
     with pytest.raises(TypeError):
-        HadoopFileSystem.from_uri(3)  # type: ignore[arg-type]
+        HadoopFileSystem.from_uri(3)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     for fs in [hdfs1, hdfs2, hdfs3, hdfs4, hdfs5, hdfs6, hdfs7, hdfs8,
                hdfs9, hdfs10, hdfs11]:
@@ -1775,7 +1775,7 @@ def test_py_filesystem():
     assert fs.handler is handler
 
     with pytest.raises(TypeError):
-        PyFileSystem(None)  # type: ignore[arg-type]
+        PyFileSystem(None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
 
 def test_py_filesystem_equality():
