@@ -68,10 +68,10 @@ def test_min_compression_savings(
         options["min_compression_savings"] = minimum
 
     if use_writer:
-        with pq.ParquetWriter(sink, table.schema, **options) as writer:
+        with pq.ParquetWriter(sink, table.schema, **options) as writer:  # pyright: ignore[reportArgumentType]  # noqa: E501
             writer.write_table(table)
     else:
-        pq.write_table(table, sink, **options)
+        pq.write_table(table, sink, **options)  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     buf = sink.getvalue()
     assert pq.read_table(buf).equals(table)

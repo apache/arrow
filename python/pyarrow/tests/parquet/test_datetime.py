@@ -329,7 +329,7 @@ def test_coerce_int96_timestamp_overflow(pq_reader_method, tempdir):
         warnings.filterwarnings("ignore",
                                 "Discarding nonzero nanoseconds in conversion",
                                 UserWarning)
-        assert tab_error["a"].to_pylist() != oob_dts
+        assert tab_error["a"].to_pylist() != oob_dts  # pyright: ignore[reportOptionalSubscript]  # noqa: E501
 
     # avoid this overflow by specifying the resolution to use for INT96 values
     tab_correct = get_table(

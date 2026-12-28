@@ -112,12 +112,12 @@ def example_tls_certs():
         "root_cert": read_flight_resource("root-ca.pem"),
         "certificates": [
             flight.CertKeyPair(
-                cert=read_flight_resource("cert0.pem"),
-                key=read_flight_resource("cert0.key"),
+                cert=read_flight_resource("cert0.pem"),  # pyright: ignore[reportArgumentType]  # noqa: E501
+                key=read_flight_resource("cert0.key"),  # pyright: ignore[reportArgumentType]  # noqa: E501
             ),
             flight.CertKeyPair(
-                cert=read_flight_resource("cert1.pem"),
-                key=read_flight_resource("cert1.key"),
+                cert=read_flight_resource("cert1.pem"),  # pyright: ignore[reportArgumentType]  # noqa: E501
+                key=read_flight_resource("cert1.key"),  # pyright: ignore[reportArgumentType]  # noqa: E501
             ),
         ]
     }
@@ -205,11 +205,12 @@ class MetadataFlightServer(FlightServerBase):
         expected_data = [-10, -5, 0, 5, 10]
         assert reader.stats.num_messages == 1
         for batch, buf in reader:
+            assert isinstance(batch, pa.RecordBatch)
             assert batch.equals(pa.RecordBatch.from_arrays(
                 [pa.array([expected_data[counter]])],
                 ['a']
             ))
-            assert buf is not None
+            assert isinstance(buf, pa.Buffer)
             client_counter, = struct.unpack('<i', buf.to_pybytes())
             assert counter == client_counter
             writer.write(struct.pack('<i', counter))
@@ -320,7 +321,7 @@ class GetInfoFlightServer(FlightServerBase):
 
     def get_schema(self, context, descriptor):
         info = self.get_flight_info(context, descriptor)
-        return flight.SchemaResult(info.schema)
+        return flight.SchemaResult(info.schema)  # pyright: ignore[reportArgumentType]  # noqa: E501
 
 
 class ListActionsFlightServer(FlightServerBase):
@@ -685,6 +686,7 @@ class ClientHeaderAuthMiddleware(ClientMiddleware):
     def received_headers(self, headers):
         auth_header = case_insensitive_header_lookup(headers, 'Authorization')
         if auth_header:
+            assert isinstance(auth_header[0], str)
             self.factory.set_call_credential([
                 b'authorization',
                 auth_header[0].encode("utf-8")])
@@ -698,6 +700,8 @@ class HeaderAuthServerMiddlewareFactory(ServerMiddlewareFactory):
             headers,
             'Authorization'
         )
+        assert isinstance(auth_header, list)
+        assert isinstance(auth_header[0], str)
         values = auth_header[0].split(' ')
         token = ''
         error_message = 'Invalid credentials'
@@ -736,6 +740,7 @@ class HeaderAuthFlightServer(FlightServerBase):
         if middleware:
             auth_header = case_insensitive_header_lookup(
                 middleware.sending_headers(), 'Authorization')
+            assert isinstance(auth_header, str)
             values = auth_header.split(' ')
             return [values[1].encode("utf-8")]
         raise flight.FlightUnauthenticatedError(
@@ -774,6 +779,10 @@ class ArbitraryHeadersFlightServer(FlightServerBase):
                 headers,
                 'test-header-2'
             )
+            assert isinstance(header_1, list)
+            assert isinstance(header_2, list)
+            assert isinstance(header_1[0], str)
+            assert isinstance(header_2[0], str)
             value1 = header_1[0].encode("utf-8")
             value2 = header_2[0].encode("utf-8")
             return [value1, value2]
@@ -800,6 +809,7 @@ class HeaderFlightServer(FlightServerBase):
     def do_action(self, context, action):
         middleware = context.get_middleware("test")
         if middleware:
+            assert isinstance(middleware, HeaderServerMiddleware)
             return [middleware.special_value.encode()]
         return [b""]
 
@@ -809,6 +819,7 @@ class MultiHeaderFlightServer(FlightServerBase):
 
     def do_action(self, context, action):
         middleware = context.get_middleware("test")
+        assert isinstance(middleware, MultiHeaderServerMiddleware)
         headers = repr(middleware.client_headers).encode("utf-8")
         return [headers]
 
@@ -2676,7 +2687,7 @@ def test_write_error_propagation():
         def _reader():
             try:
                 while True:
-                    reader.read()
+                    reader.read()  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
             except flight.FlightError:
                 return
 
@@ -2729,7 +2740,7 @@ class TracingFlightServer(FlightServerBase):
     """A server that echoes back trace context values."""
 
     def do_action(self, context, action):
-        trace_context = context.get_middleware("tracing").trace_context
+        trace_context = context.get_middleware("tracing").trace_context  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
         # Don't turn this method into a generator since then
         # trace_context will be evaluated after we've exited the scope
         # of the OTel span (and so the value we want won't be present)

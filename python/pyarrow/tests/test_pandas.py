@@ -365,7 +365,7 @@ class TestConvertMetadata:
             [pd.RangeIndex(0, 2), pd.Index([1, 2])]
         )
         df = pd.DataFrame(pd.Series([1, 2], name="a"), index=multiindex)
-        _check_pandas_roundtrip(df, preserve_index=None)
+        _check_pandas_roundtrip(df, preserve_index=None)  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     def test_integer_index_column(self):
         df = pd.DataFrame([(1, 'a'), (2, 'b'), (3, 'c')])
@@ -2312,7 +2312,7 @@ class TestConvertListTypes:
         df = pd.concat([df] * 6, ignore_index=True)
 
         arr = df['int64'].values[::3]
-        assert arr.strides[0] != 8
+        assert arr.strides[0] != 8  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
         _check_array_roundtrip(arr)
 
@@ -3299,8 +3299,8 @@ class TestConvertMisc:
 
     def test_table_batch_empty_dataframe(self):
         df = pd.DataFrame({})
-        _check_pandas_roundtrip(df, preserve_index=None)
-        _check_pandas_roundtrip(df, preserve_index=None, as_batch=True)
+        _check_pandas_roundtrip(df, preserve_index=None)  # pyright: ignore[reportArgumentType]  # noqa: E501
+        _check_pandas_roundtrip(df, preserve_index=None, as_batch=True)  # pyright: ignore[reportArgumentType]  # noqa: E501
 
         expected = pd.DataFrame(columns=pd.Index([]))
         _check_pandas_roundtrip(df, expected, preserve_index=False)
@@ -3411,9 +3411,9 @@ def test_roundtrip_fully_loaded_dataframe_example():
     df = _fully_loaded_dataframe_example()
     expected = df.copy()
     expected["col3"] = df["col3"].cat.rename_categories(
-        df["col3"].cat.categories.tz_convert(None))
-    _check_pandas_roundtrip(df, preserve_index=None, expected=expected)
-    _check_pandas_roundtrip(df, preserve_index=None,
+        df["col3"].cat.categories.tz_convert(None))  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
+    _check_pandas_roundtrip(df, preserve_index=None, expected=expected)  # pyright: ignore[reportArgumentType]  # noqa: E501
+    _check_pandas_roundtrip(df, preserve_index=None,  # pyright: ignore[reportArgumentType]  # noqa: E501
                             expected=expected, use_threads=True)
 
 
@@ -3713,7 +3713,7 @@ def test_table_from_pandas_schema_index_columns():
     df.index = pd.Index([0, 1, 2], name='index')
 
     # for non-RangeIndex, both preserve_index=None and True work
-    _check_pandas_roundtrip(df, schema=schema, preserve_index=None,
+    _check_pandas_roundtrip(df, schema=schema, preserve_index=None,  # pyright: ignore[reportArgumentType]  # noqa: E501
                             expected_schema=schema)
     _check_pandas_roundtrip(df, schema=schema, preserve_index=True,
                             expected_schema=schema)
@@ -3724,7 +3724,7 @@ def test_table_from_pandas_schema_index_columns():
         ('a', pa.int64()),
         ('b', pa.float64()),
     ])
-    _check_pandas_roundtrip(df, schema=schema, preserve_index=None,
+    _check_pandas_roundtrip(df, schema=schema, preserve_index=None,  # pyright: ignore[reportArgumentType]  # noqa: E501
                             expected_schema=schema)
     _check_pandas_roundtrip(df, schema=schema, preserve_index=True,
                             expected_schema=schema)
@@ -3737,7 +3737,7 @@ def test_table_from_pandas_schema_index_columns():
     ])
     expected = df.copy()
     expected = expected.reset_index(drop=True)
-    _check_pandas_roundtrip(df, schema=schema, preserve_index=None,
+    _check_pandas_roundtrip(df, schema=schema, preserve_index=None,  # pyright: ignore[reportArgumentType]  # noqa: E501
                             expected_schema=schema, expected=expected)
     _check_pandas_roundtrip(df, schema=schema, preserve_index=True,
                             expected_schema=schema, expected=expected)
@@ -3753,7 +3753,7 @@ def test_table_from_pandas_schema_index_columns():
     ])
     _check_pandas_roundtrip(df, schema=schema, preserve_index=True,
                             expected_schema=schema)
-    _check_pandas_roundtrip(df, schema=schema, preserve_index=None,
+    _check_pandas_roundtrip(df, schema=schema, preserve_index=None,  # pyright: ignore[reportArgumentType]  # noqa: E501
                             expected_schema=schema)
 
     # only one of the levels of the MultiIndex is included
@@ -3766,7 +3766,7 @@ def test_table_from_pandas_schema_index_columns():
     expected = expected.reset_index('level1', drop=True)
     _check_pandas_roundtrip(df, schema=schema, preserve_index=True,
                             expected_schema=schema, expected=expected)
-    _check_pandas_roundtrip(df, schema=schema, preserve_index=None,
+    _check_pandas_roundtrip(df, schema=schema, preserve_index=None,  # pyright: ignore[reportArgumentType]  # noqa: E501
                             expected_schema=schema, expected=expected)
 
 
@@ -4244,7 +4244,7 @@ def test_dictionary_with_pandas():
             signed_indices = indices
         ex_pandas2 = pd.Categorical.from_codes(np.where(mask, -1,  # type: ignore[call-overload]  # noqa: E501
                                                         signed_indices),
-                                               categories=dictionary)
+                                               categories=dictionary)  # pyright: ignore[reportArgumentType]  # noqa: E501
 
         tm.assert_series_equal(pd.Series(pandas2), pd.Series(ex_pandas2))
 
@@ -4348,7 +4348,7 @@ def test_dictionary_from_pandas_specified_type():
 
     # the same as cat = pd.Categorical(['a', 'b']) but explicit about dtypes
     cat = pd.Categorical.from_codes(  # type: ignore[call-overload]
-        np.array([0, 1], dtype='int8'), np.array(['a', 'b'], dtype=object))
+        np.array([0, 1], dtype='int8'), np.array(['a', 'b'], dtype=object))  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     # different index type -> allow this
     # (the type of the 'codes' in pandas is not part of the data type)
@@ -4508,7 +4508,7 @@ def _Int64Dtype__from_arrow__(self, array):
         arr = array.chunk(0)
     buflist = arr.buffers()
     assert buflist[-1] is not None
-    data = np.frombuffer(buflist[-1], dtype='int64')[
+    data = np.frombuffer(buflist[-1], dtype='int64')[  # pyright: ignore[reportArgumentType, reportCallIssue]  # noqa: E501
         arr.offset:arr.offset + len(arr)]
     bitmask = buflist[0]
     if bitmask is not None:

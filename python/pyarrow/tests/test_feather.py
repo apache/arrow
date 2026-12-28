@@ -140,7 +140,7 @@ def _assert_error_on_write(df, exc, path=None, version=2):
     TEST_FILES.append(path)
 
     def f():
-        write_feather(df, path, version=version)
+        write_feather(df, path, version=version)  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     pytest.raises(exc, f)
 

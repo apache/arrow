@@ -83,7 +83,7 @@ class IntegerEmbeddedType(pa.ExtensionType):
 
     @classmethod
     def __arrow_ext_deserialize__(cls, storage_type, serialized):
-        deserialized_storage_type = storage_type.__arrow_ext_deserialize__(
+        deserialized_storage_type = storage_type.__arrow_ext_deserialize__(  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
             serialized)
         assert deserialized_storage_type == storage_type
         return cls()
@@ -160,7 +160,7 @@ class ParamExtType(pa.ExtensionType):
 
 
 class MyStructType(pa.ExtensionType):
-    storage_type = pa.struct([('left', pa.int64()),
+    storage_type = pa.struct([('left', pa.int64()),  # pyright: ignore[reportAssignmentType]  # noqa: E501
                               ('right', pa.int64())])
 
     def __init__(self):
@@ -546,7 +546,7 @@ def test_ext_array_pickling(pickle_module):
         arr.validate()
         assert isinstance(arr, pa.ExtensionArray)
         assert arr.type == ParamExtType(3)
-        assert arr.type.storage_type == pa.binary(3)
+        assert arr.type.storage_type == pa.binary(3)  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
         assert arr.storage.type == pa.binary(3)
         assert arr.storage.to_pylist() == [b"foo", b"bar"]
 
@@ -983,7 +983,7 @@ def test_generic_ext_type_ipc(registered_period_type):
     result = batch.column(0)
     # check the deserialized array class is the expected one
     assert isinstance(result, period_class)
-    assert result.type.extension_name == "test.period"
+    assert result.type.extension_name == "test.period"  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     assert arr.storage.to_pylist() == [1, 2, 3, 4]
 
     # we get back an actual PeriodType
@@ -1880,7 +1880,7 @@ def test_tensor_array_from_list_of_ndarrays(np_type_str):
     result_3d = pa.array(elements_3d, type=tensor_3d)
     assert result_3d.type == tensor_3d
     assert isinstance(result_3d[0], pa.FixedShapeTensorScalar)
-    np.testing.assert_array_equal(result_3d[0].to_numpy(), elements_3d[0])
+    np.testing.assert_array_equal(result_3d[0].to_numpy(), elements_3d[0])  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
     result_with_null = pa.array([elements[0], None], type=tensor_type)
     assert result_with_null.null_count == 1
@@ -1945,7 +1945,7 @@ def test_tensor_type_ipc(tensor_type):
     result = batch.column(0)
     # check the deserialized array class is the expected one
     assert isinstance(result, tensor_class)
-    assert result.type.extension_name == "arrow.fixed_shape_tensor"
+    assert result.type.extension_name == "arrow.fixed_shape_tensor"  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     assert arr.storage.to_pylist() == [[1, 2, 3, 4, 5, 6, 1, 2, 3, 4, 5, 6]]
 
     # we get back an actual TensorType
@@ -2092,7 +2092,7 @@ def test_opaque_type(pickle_module, storage_type, storage):
     buf = ipc_write_batch(pa.RecordBatch.from_arrays([arr], ["ext"]))
     batch = ipc_read_batch(buf)
 
-    assert batch.column(0).type.extension_name == "arrow.opaque"
+    assert batch.column(0).type.extension_name == "arrow.opaque"  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     assert isinstance(batch.column(0), opaque_arr_class)
 
     # cast storage -> extension type
@@ -2128,7 +2128,7 @@ def test_bool8_type(pickle_module):
     buf = ipc_write_batch(pa.RecordBatch.from_arrays([arr], ["ext"]))
     batch = ipc_read_batch(buf)
 
-    assert batch.column(0).type.extension_name == "arrow.bool8"
+    assert batch.column(0).type.extension_name == "arrow.bool8"  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     assert isinstance(batch.column(0), pa.Bool8Array)
 
     # cast storage -> extension type

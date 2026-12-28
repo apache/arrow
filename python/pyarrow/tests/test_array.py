@@ -768,8 +768,8 @@ def test_array_eq():
 
 @pytest.mark.numpy
 def test_array_from_buffers():
-    values_buf = pa.py_buffer(np.array([4, 5, 6, 7], dtype=np.int16))
-    nulls_buf = pa.py_buffer(np.array([0b00001101], dtype=np.uint8))
+    values_buf = pa.py_buffer(np.array([4, 5, 6, 7], dtype=np.int16))  # pyright: ignore[reportArgumentType]  # noqa: E501
+    nulls_buf = pa.py_buffer(np.array([0b00001101], dtype=np.uint8))  # pyright: ignore[reportArgumentType]  # noqa: E501
     arr = pa.Array.from_buffers(pa.int16(), 4, [nulls_buf, values_buf])
     assert arr.type == pa.int16()
     assert arr.to_pylist() == [4, None, 6, 7]
@@ -934,14 +934,14 @@ def test_struct_from_arrays():
     fc = pa.field("c", c.type)
     arr = pa.StructArray.from_arrays([a, b, c], fields=[fa, fb, fc])
     assert arr.type == pa.struct([fa, fb, fc])
-    assert not arr.type[0].nullable
+    assert not arr.type[0].nullable  # pyright: ignore[reportIndexIssue]
     assert arr.to_pylist() == expected_list
 
     # From structtype
     structtype = pa.struct([fa, fb, fc])
     arr = pa.StructArray.from_arrays([a, b, c], type=structtype)
     assert arr.type == pa.struct([fa, fb, fc])
-    assert not arr.type[0].nullable
+    assert not arr.type[0].nullable  # pyright: ignore[reportIndexIssue]
     assert arr.to_pylist() == expected_list
 
     with pytest.raises(ValueError):
@@ -3443,7 +3443,7 @@ def test_list_value_parent_indices(list_type):
         ], type=list_type)
     expected = pa.array([0, 0, 2, 2, 3, 3], type=pa.int64())
     assert isinstance(arr, pa.lib.BaseListArray)
-    assert arr.value_parent_indices().equals(expected)
+    assert arr.value_parent_indices().equals(expected)  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
 
 @pytest.mark.parametrize(('offset_type', 'list_type'),
@@ -3476,7 +3476,7 @@ def test_list_value_lengths(offset_type, list_type):
             ], type=list_type)
         expected = pa.array([3, None, 0, 2], type=offset_type)
     assert isinstance(arr, pa.lib.BaseListArray)
-    assert arr.value_lengths().equals(expected)
+    assert arr.value_lengths().equals(expected)  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
 
 @pytest.mark.parametrize('list_type_factory', [pa.list_, pa.large_list])

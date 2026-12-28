@@ -869,7 +869,7 @@ def test_large_binary_value(ty):
     assert arr.type == ty
     assert len(arr) == 4
     assert isinstance(arr[1], pa.BinaryScalar)
-    buf = arr[1].as_buffer()
+    buf = arr[1].as_buffer()  # pyright: ignore[reportAttributeAccessIssue]
     assert buf is not None
     assert len(buf) == len(s) * nrepeats
 
@@ -1553,7 +1553,7 @@ def test_sequence_duration_from_int_with_unit(unit):
     assert len(arr) == 1
     assert arr.type == ty
     assert isinstance(arr[0], pa.DurationScalar)
-    assert arr[0].value == 5
+    assert arr[0].value == 5  # pyright: ignore[reportAttributeAccessIssue]
 
 
 def test_sequence_duration_nested_lists():
@@ -2129,7 +2129,7 @@ def test_map_from_dicts():
     assert arr.to_pylist() == expected
 
     # With omitted values
-    data[1] = None
+    data[1] = None  # pyright: ignore[reportArgumentType, reportCallIssue]
     expected[1] = None  # type: ignore[call-overload]
 
     arr = pa.array(expected, type=pa.map_(pa.binary(), pa.int32()))

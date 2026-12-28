@@ -2686,7 +2686,7 @@ def test_table_factory_function():
     assert table1.equals(table2)
 
     # schema coerces type
-    table1 = pa.table(d, schema=schema)
+    table1 = pa.table(d, schema=schema)  # pyright: ignore[reportArgumentType]
     table2 = pa.Table.from_pydict(d, schema=schema)  # type: ignore[arg-type]
     assert table1.equals(table2)
 
@@ -2866,7 +2866,7 @@ def test_table_function_unicode_schema():
 
     schema = pa.schema([(col_a, pa.int32()), (col_b, pa.string())])
 
-    result = pa.table(d, schema=schema)
+    result = pa.table(d, schema=schema)  # pyright: ignore[reportArgumentType]
     assert result[0].chunk(0).equals(pa.array([1, 2, 3], type='int32'))
     assert result[1].chunk(0).equals(pa.array(['a', 'b', 'c'], type='string'))
 

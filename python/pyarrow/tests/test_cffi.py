@@ -103,7 +103,7 @@ def make_batch():
 
 def make_extension_batch():
     schema = make_extension_schema()
-    ext_col = schema[0].type.wrap_array(pa.array([b"foo", b"bar"],
+    ext_col = schema[0].type.wrap_array(pa.array([b"foo", b"bar"],  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
                                                  type=pa.binary(3)))
     return pa.record_batch([ext_col], schema)
 
@@ -343,7 +343,7 @@ def test_export_import_schema_float_pointer():
 
     match = "Passing a pointer value as a float is unsafe"
     with pytest.warns(UserWarning, match=match):
-        make_schema()._export_to_c(float(ptr_schema))
+        make_schema()._export_to_c(float(ptr_schema))  # pyright: ignore[reportArgumentType]  # noqa: E501
     with pytest.warns(UserWarning, match=match):
         schema_new = pa.Schema._import_from_c(float(ptr_schema))  # type: ignore[arg-type]  # noqa: E501
     assert schema_new == make_schema()

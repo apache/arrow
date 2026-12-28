@@ -739,7 +739,7 @@ class BaseTestCSV(abc.ABC):
             self.read_bytes(rows, parse_options=parse_opts)
 
         # Skip requested
-        parse_opts.invalid_row_handler = InvalidRowHandler('skip')
+        parse_opts.invalid_row_handler = InvalidRowHandler('skip')  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
         table = self.read_bytes(rows, parse_options=parse_opts)
         assert table.to_pydict() == {
             'a': ["d", "i"],
@@ -755,7 +755,7 @@ class BaseTestCSV(abc.ABC):
         assert parse_opts.invalid_row_handler.rows == expected_rows
 
         # Error requested
-        parse_opts.invalid_row_handler = InvalidRowHandler('error')
+        parse_opts.invalid_row_handler = InvalidRowHandler('error')  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
         with pytest.raises(
                 ValueError,
                 match="Expected 2 columns, got 1: c"):
@@ -764,7 +764,7 @@ class BaseTestCSV(abc.ABC):
         assert parse_opts.invalid_row_handler.rows == expected_rows
 
         # Test ser/de
-        parse_opts.invalid_row_handler = InvalidRowHandler('skip')
+        parse_opts.invalid_row_handler = InvalidRowHandler('skip')  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
         parse_opts = pickle_module.loads(pickle_module.dumps(parse_opts))
 
         table = self.read_bytes(rows, parse_options=parse_opts)
@@ -1245,7 +1245,7 @@ class BaseCSVTableRead(BaseTestCSV):
         table = self.read_bytes(rows, convert_options=opts,
                                 validate_full=False)
         assert table.schema == schema
-        dict_values = table['a'].chunk(0).dictionary
+        dict_values = table['a'].chunk(0).dictionary  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
         assert len(dict_values) == 2
         assert dict_values[0].as_py() == "ab"
         assert dict_values[1].as_buffer() == b"cd\xff"

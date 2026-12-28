@@ -475,7 +475,7 @@ def test_buffer_to_numpy():
     byte_array = bytearray(20)
     byte_array[0] = 42
     buf = pa.py_buffer(byte_array)
-    array = np.frombuffer(buf, dtype="uint8")
+    array = np.frombuffer(buf, dtype="uint8")  # pyright: ignore[reportArgumentType, reportCallIssue]  # noqa: E501
     assert array[0] == byte_array[0]
     byte_array[0] += 1
     assert array[0] == byte_array[0]
@@ -486,18 +486,18 @@ def test_buffer_to_numpy():
 def test_buffer_from_numpy():
     # C-contiguous
     arr = np.arange(12, dtype=np.int8).reshape((3, 4))
-    buf = pa.py_buffer(arr)
+    buf = pa.py_buffer(arr)  # pyright: ignore[reportArgumentType]
     assert buf.is_cpu
     assert buf.is_mutable
     assert buf.to_pybytes() == arr.tobytes()
     # F-contiguous; note strides information is lost
-    buf = pa.py_buffer(arr.T)
+    buf = pa.py_buffer(arr.T)  # pyright: ignore[reportArgumentType]
     assert buf.is_cpu
     assert buf.is_mutable
     assert buf.to_pybytes() == arr.tobytes()
     # Non-contiguous
     with pytest.raises(ValueError, match="not contiguous"):
-        buf = pa.py_buffer(arr.T[::2])
+        buf = pa.py_buffer(arr.T[::2])  # pyright: ignore[reportArgumentType]
 
 
 @pytest.mark.numpy
@@ -517,7 +517,7 @@ def test_buffer_address():
     assert buf4.address != buf3.address
 
     arr = np.arange(5)
-    buf = pa.py_buffer(arr)
+    buf = pa.py_buffer(arr)  # pyright: ignore[reportArgumentType]
     assert buf.address == arr.ctypes.data
 
 
@@ -542,7 +542,7 @@ def test_buffer_equals():
     buf2 = pa.py_buffer(b2)
     buf3 = pa.py_buffer(b2)
     buf4 = pa.py_buffer(b3)
-    buf5 = pa.py_buffer(np.frombuffer(b2, dtype=np.int16))
+    buf5 = pa.py_buffer(np.frombuffer(b2, dtype=np.int16))  # pyright: ignore[reportArgumentType]  # noqa: E501
     eq(buf1, buf1)
     eq(buf1, buf2)
     eq(buf2, buf3)
@@ -641,7 +641,7 @@ def test_buffer_protocol_respects_immutability():
     # immutable
     a = b'12345'
     arrow_ref = pa.py_buffer(a)
-    numpy_ref = np.frombuffer(arrow_ref, dtype=np.uint8)
+    numpy_ref = np.frombuffer(arrow_ref, dtype=np.uint8)  # pyright: ignore[reportArgumentType, reportCallIssue]  # noqa: E501
     assert not numpy_ref.flags.writeable
 
 
@@ -653,7 +653,7 @@ def test_foreign_buffer():
     buf = pa.foreign_buffer(addr, size, obj)
     wr = weakref.ref(obj)
     del obj
-    assert np.frombuffer(buf, dtype=np.int32).tolist() == [1, 2]
+    assert np.frombuffer(buf, dtype=np.int32).tolist() == [1, 2]  # pyright: ignore[reportArgumentType, reportCallIssue]  # noqa: E501
     assert wr() is not None
     del buf
     assert wr() is None
@@ -715,7 +715,7 @@ def test_non_cpu_buffer(pickle_module):
     # Buffers on different devices
     msg_device = "Device on which the data resides differs between buffers"
     with pytest.raises(ValueError, match=msg_device):
-        buf_on_gpu.equals(pa.py_buffer(data))
+        buf_on_gpu.equals(pa.py_buffer(data))  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     msg = "Implemented only for data on CPU device"
     # Buffers with different addresses
@@ -1016,7 +1016,7 @@ def test_nativefile_write_memoryview():
 
     arr = np.frombuffer(data, dtype='S1')
 
-    f.write(arr)
+    f.write(arr)  # pyright: ignore[reportArgumentType]
     f.write(bytearray(data))
     f.write(pa.py_buffer(data))
     with pytest.raises(TypeError):
@@ -1576,7 +1576,7 @@ def test_buffered_input_stream_detach_non_seekable():
 @pytest.mark.numpy
 def test_buffered_output_stream():
     np_buf = np.zeros(100, dtype=np.int8)  # zero-initialized buffer
-    buf = pa.py_buffer(np_buf)
+    buf = pa.py_buffer(np_buf)  # pyright: ignore[reportArgumentType]
 
     raw = pa.FixedSizeBufferWriter(buf)
     f = pa.BufferedOutputStream(raw, buffer_size=4)
@@ -1594,7 +1594,7 @@ def test_buffered_output_stream():
 @pytest.mark.numpy
 def test_buffered_output_stream_detach():
     np_buf = np.zeros(100, dtype=np.int8)  # zero-initialized buffer
-    buf = pa.py_buffer(np_buf)
+    buf = pa.py_buffer(np_buf)  # pyright: ignore[reportArgumentType]
 
     f = pa.BufferedOutputStream(pa.FixedSizeBufferWriter(buf), buffer_size=4)
     f.write(b"12")

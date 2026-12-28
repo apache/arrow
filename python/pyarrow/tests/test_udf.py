@@ -383,7 +383,7 @@ def check_scalar_function(func_fixture,
     assert func.name == name
 
     result = pc.call_function(name, inputs, length=batch_length)
-    expected_output = function(mock_udf_context(batch_length), *inputs)
+    expected_output = function(mock_udf_context(batch_length), *inputs)  # pyright: ignore[reportArgumentType]  # noqa: E501
     assert result == expected_output
     # At the moment there is an issue when handling nullary functions.
     # See: ARROW-15286 and ARROW-16290.

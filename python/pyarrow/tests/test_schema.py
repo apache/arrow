@@ -369,7 +369,7 @@ def test_schema_from_mapping():
         ('bar', pa.string()),
         ('baz', pa.list_(pa.int8())),
     ])
-    sch = pa.schema(fields)
+    sch = pa.schema(fields)  # pyright: ignore[reportArgumentType]
     assert sch.names == ['foo', 'bar', 'baz']
     assert sch.types == [pa.int32(), pa.string(), pa.list_(pa.int8())]
     assert len(sch) == 3

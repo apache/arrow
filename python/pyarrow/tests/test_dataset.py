@@ -1544,8 +1544,8 @@ def test_fragments_parquet_row_groups(tempdir, dataset_reader):
     fragment = list(dataset.get_fragments())[0]
 
     # list and scan row group fragments
-    row_group_fragments = list(fragment.split_by_row_group())
-    assert len(row_group_fragments) == fragment.num_row_groups == 2
+    row_group_fragments = list(fragment.split_by_row_group())  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
+    assert len(row_group_fragments) == fragment.num_row_groups == 2  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     result = dataset_reader.to_table(
         row_group_fragments[0], schema=dataset.schema)
     assert result.column_names == ['f1', 'f2', 'part']
@@ -1560,7 +1560,7 @@ def test_fragments_parquet_row_groups(tempdir, dataset_reader):
     }
 
     fragment = list(dataset.get_fragments(filter=ds.field('f1') < 1))[0]
-    row_group_fragments = list(fragment.split_by_row_group(ds.field('f1') < 1))
+    row_group_fragments = list(fragment.split_by_row_group(ds.field('f1') < 1))  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     assert len(row_group_fragments) == 1
     result = dataset_reader.to_table(
         row_group_fragments[0], filter=ds.field('f1') < 1)
@@ -1613,20 +1613,20 @@ def test_fragments_parquet_ensure_metadata(tempdir, open_logging_fs, pickle_modu
 
     # with default discovery, no metadata loaded
     with assert_opens([fragment.path]):
-        fragment.ensure_complete_metadata()
-    assert fragment.row_groups == [0, 1]
+        fragment.ensure_complete_metadata()  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
+    assert fragment.row_groups == [0, 1]  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
     # second time -> use cached / no file IO
     with assert_opens([]):
-        fragment.ensure_complete_metadata()
+        fragment.ensure_complete_metadata()  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
-    assert isinstance(fragment.metadata, pq.FileMetaData)
+    assert isinstance(fragment.metadata, pq.FileMetaData)  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
     # recreate fragment with row group ids
     new_fragment = fragment.format.make_fragment(
-        fragment.path, fragment.filesystem, row_groups=[0, 1]
+        fragment.path, fragment.filesystem, row_groups=[0, 1]  # pyright: ignore[reportCallIssue]  # noqa: E501
     )
-    assert new_fragment.row_groups == fragment.row_groups
+    assert new_fragment.row_groups == fragment.row_groups  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
     # collect metadata
     new_fragment.ensure_complete_metadata()
@@ -1733,7 +1733,7 @@ def test_parquet_fragment_statistics(tempdir):
     time = datetime.time
 
     # list and scan row group fragments
-    row_group_fragments = list(fragment.split_by_row_group())
+    row_group_fragments = list(fragment.split_by_row_group())  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     assert row_group_fragments[0].row_groups is not None
     row_group = row_group_fragments[0].row_groups[0]
     assert row_group.num_rows == 3
@@ -1801,13 +1801,13 @@ def test_fragments_parquet_row_groups_predicate(tempdir):
 
     # filter matches partition_expression: all row groups
     row_group_fragments = list(
-        fragment.split_by_row_group(filter=ds.field('part') == 'a',
+        fragment.split_by_row_group(filter=ds.field('part') == 'a',  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
                                     schema=dataset.schema))
     assert len(row_group_fragments) == 2
 
     # filter contradicts partition_expression: no row groups
     row_group_fragments = list(
-        fragment.split_by_row_group(filter=ds.field('part') == 'b',
+        fragment.split_by_row_group(filter=ds.field('part') == 'b',  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
                                     schema=dataset.schema))
     assert len(row_group_fragments) == 0
 
@@ -1819,7 +1819,7 @@ def test_fragments_parquet_row_groups_reconstruct(tempdir, dataset_reader,
 
     fragment = list(dataset.get_fragments())[0]
     parquet_format = fragment.format
-    row_group_fragments = list(fragment.split_by_row_group())
+    row_group_fragments = list(fragment.split_by_row_group())  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
     # test pickle roundtrip
     pickled_fragment = pickle_module.loads(pickle_module.dumps(fragment))
@@ -1830,7 +1830,7 @@ def test_fragments_parquet_row_groups_reconstruct(tempdir, dataset_reader,
     new_fragment = parquet_format.make_fragment(
         fragment.path, fragment.filesystem,
         partition_expression=fragment.partition_expression,
-        row_groups=[0])
+        row_groups=[0])  # pyright: ignore[reportCallIssue]
     result = dataset_reader.to_table(new_fragment)
     assert result.equals(dataset_reader.to_table(row_group_fragments[0]))
 
@@ -1838,7 +1838,7 @@ def test_fragments_parquet_row_groups_reconstruct(tempdir, dataset_reader,
     new_fragment = parquet_format.make_fragment(
         fragment.path, fragment.filesystem,
         partition_expression=fragment.partition_expression,
-        row_groups={1})
+        row_groups={1})  # pyright: ignore[reportCallIssue]
     result = dataset_reader.to_table(
         new_fragment, schema=table.schema, columns=['f1', 'part'],
         filter=ds.field('f1') < 3, )
@@ -1849,7 +1849,7 @@ def test_fragments_parquet_row_groups_reconstruct(tempdir, dataset_reader,
     new_fragment = parquet_format.make_fragment(
         fragment.path, fragment.filesystem,
         partition_expression=fragment.partition_expression,
-        row_groups={2})
+        row_groups={2})  # pyright: ignore[reportCallIssue]
     with pytest.raises(IndexError, match="references row group 2"):
         dataset_reader.to_table(new_fragment)
 
@@ -1863,7 +1863,7 @@ def test_fragments_parquet_subset_ids(tempdir, open_logging_fs,
     fragment = list(dataset.get_fragments())[0]
 
     # select with row group ids
-    subfrag = fragment.subset(row_group_ids=[0, 3])
+    subfrag = fragment.subset(row_group_ids=[0, 3])  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     with assert_opens([]):
         assert subfrag.num_row_groups == 2
         assert subfrag.row_groups == [0, 3]
@@ -1874,7 +1874,7 @@ def test_fragments_parquet_subset_ids(tempdir, open_logging_fs,
     assert result.to_pydict() == {"f1": [0, 3], "f2": [1, 1]}
 
     # empty list of ids
-    subfrag = fragment.subset(row_group_ids=[])
+    subfrag = fragment.subset(row_group_ids=[])  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     assert subfrag.num_row_groups == 0
     assert subfrag.row_groups == []
     result = dataset_reader.to_table(subfrag, schema=dataset.schema)
@@ -1891,7 +1891,7 @@ def test_fragments_parquet_subset_filter(tempdir, open_logging_fs,
     fragment = list(dataset.get_fragments())[0]
 
     # select with filter
-    subfrag = fragment.subset(ds.field("f1") >= 1)
+    subfrag = fragment.subset(ds.field("f1") >= 1)  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     with assert_opens([]):
         assert subfrag.num_row_groups == 3
         assert len(subfrag.row_groups) == 3
@@ -1902,7 +1902,7 @@ def test_fragments_parquet_subset_filter(tempdir, open_logging_fs,
     assert result.to_pydict() == {"f1": [1, 2, 3], "f2": [1, 1, 1]}
 
     # filter that results in empty selection
-    subfrag = fragment.subset(ds.field("f1") > 5)
+    subfrag = fragment.subset(ds.field("f1") > 5)  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     assert subfrag.num_row_groups == 0
     assert subfrag.row_groups == []
     result = dataset_reader.to_table(subfrag, schema=dataset.schema)
@@ -1910,7 +1910,7 @@ def test_fragments_parquet_subset_filter(tempdir, open_logging_fs,
     assert result.equals(table[:0])
 
     # passing schema to ensure filter on partition expression works
-    subfrag = fragment.subset(ds.field("part") == "a", schema=dataset.schema)
+    subfrag = fragment.subset(ds.field("part") == "a", schema=dataset.schema)  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     assert subfrag.num_row_groups == 4
 
 
@@ -1921,10 +1921,10 @@ def test_fragments_parquet_subset_invalid(tempdir):
 
     # passing none or both of filter / row_group_ids
     with pytest.raises(ValueError):
-        fragment.subset(ds.field("f1") >= 1, row_group_ids=[1, 2])
+        fragment.subset(ds.field("f1") >= 1, row_group_ids=[1, 2])  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
     with pytest.raises(ValueError):
-        fragment.subset()
+        fragment.subset()  # pyright: ignore[reportAttributeAccessIssue]
 
 
 @pytest.mark.parquet

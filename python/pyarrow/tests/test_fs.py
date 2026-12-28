@@ -1807,7 +1807,7 @@ def test_py_filesystem_pickling(pickle_with_and_without_subtree_filesystem):
     restored = pickle_module.loads(serialized)
     assert isinstance(restored, FileSystem)
     assert restored == fs
-    assert restored.handler == handler
+    assert restored.handler == handler  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     assert restored.type_name == "py::dummy"
 
 

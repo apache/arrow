@@ -276,8 +276,8 @@ def _check_get_function(name, expected_func_cls, expected_ker_cls,
     assert isinstance(func, expected_func_cls)
     n = func.num_kernels
     assert n >= min_num_kernels
-    assert n == len(func.kernels)
-    assert all(isinstance(ker, expected_ker_cls) for ker in func.kernels)
+    assert n == len(func.kernels)  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
+    assert all(isinstance(ker, expected_ker_cls) for ker in func.kernels)  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
 
 def test_get_function_scalar():
@@ -3194,7 +3194,7 @@ def test_select_k_array():
     def validate_select_k(select_k_indices, arr, order, null_placement="at_end",
                           stable_sort=False):
         sorted_indices = pc.sort_indices(
-            arr, sort_keys=[("dummy", order, null_placement)])
+            arr, sort_keys=[("dummy", order, null_placement)])  # pyright: ignore[reportArgumentType]  # noqa: E501
         head_k_indices = sorted_indices.slice(0, len(select_k_indices))
         if stable_sort:
             assert select_k_indices == head_k_indices

@@ -435,8 +435,8 @@ def test_timestamp():
 
         assert arrow_arr[0].as_py() == expected
         assert isinstance(arrow_arr[0], pa.TimestampScalar)
-        assert arrow_arr[0].value is not None
-        assert arrow_arr[0].value * 1000**i == expected.value
+        assert arrow_arr[0].value is not None  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
+        assert arrow_arr[0].value * 1000**i == expected.value  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
         tz = 'America/New_York'
         arrow_type = pa.timestamp(unit, tz=tz)
@@ -449,8 +449,8 @@ def test_timestamp():
 
         assert arrow_arr[0].as_py() == expected
         assert isinstance(arrow_arr[0], pa.TimestampScalar)
-        assert arrow_arr[0].value is not None
-        assert arrow_arr[0].value * 1000**i == expected.value
+        assert arrow_arr[0].value is not None  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
+        assert arrow_arr[0].value * 1000**i == expected.value  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
 
 @pytest.mark.nopandas
@@ -513,8 +513,8 @@ def test_duration():
         assert isinstance(arrow_arr[1].as_py(), datetime.timedelta)
         assert arrow_arr[1].as_py() == expected
         assert isinstance(arrow_arr[1], pa.DurationScalar)
-        assert arrow_arr[1].value is not None
-        assert (arrow_arr[1].value * 1000**(i+1) ==
+        assert arrow_arr[1].value is not None  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
+        assert (arrow_arr[1].value * 1000**(i+1) ==  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
                 expected.total_seconds() * 1e9)
 
 
@@ -526,7 +526,7 @@ def test_duration_nanos_pandas():
     assert isinstance(arr[1].as_py(), pd.Timedelta)
     assert arr[1].as_py() == expected
     assert isinstance(arr[1], pa.DurationScalar)
-    assert arr[1].value == expected.value
+    assert arr[1].value == expected.value  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
     # Non-zero nanos work fine
     arr = pa.array([946684800000000001], type=pa.duration('ns'))
@@ -540,7 +540,7 @@ def test_duration_nanos_nopandas():
     assert isinstance(arr[1].as_py(), datetime.timedelta)
     assert arr[1].as_py() == expected
     assert isinstance(arr[1], pa.DurationScalar)
-    assert arr[1].value == expected.total_seconds() * 1e9
+    assert arr[1].value == expected.total_seconds() * 1e9  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
     # Non-zero nanos yields ValueError
     arr = pa.array([946684800000000001], type=pa.duration('ns'))
@@ -555,10 +555,10 @@ def test_day_time_and_month_interval():
     assert arr[0].as_py() == single
     assert arr[0].as_py().months == 4
     assert isinstance(arr[0], pa.MonthIntervalScalar)
-    assert arr[0].value == arr[0].as_py()
+    assert arr[0].value == arr[0].as_py()  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     assert arr[1].as_py(maps_as_pydicts="strict") is None
     assert isinstance(arr[1], pa.MonthIntervalScalar)
-    assert arr[1].value is None
+    assert arr[1].value is None  # pyright: ignore[reportAttributeAccessIssue]
     assert repr(arr[1]) == "<pyarrow.MonthIntervalScalar: None>"
 
     double = pa.DayTime([125, 5400000])
@@ -568,10 +568,10 @@ def test_day_time_and_month_interval():
     assert arr[0].as_py().days == 125
     assert arr[0].as_py().milliseconds == 5400000
     assert isinstance(arr[0], pa.DayTimeIntervalScalar)
-    assert arr[0].value == arr[0].as_py()
+    assert arr[0].value == arr[0].as_py()  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     assert arr[1].as_py(maps_as_pydicts="strict") is None
     assert isinstance(arr[1], pa.DayTimeIntervalScalar)
-    assert arr[1].value is None
+    assert arr[1].value is None  # pyright: ignore[reportAttributeAccessIssue]
     assert repr(arr[1]) == "<pyarrow.DayTimeIntervalScalar: None>"
 
 
@@ -581,7 +581,7 @@ def test_month_day_nano_interval():
     assert isinstance(arr[0].as_py(), pa.MonthDayNano)
     assert arr[0].as_py() == triple
     assert isinstance(arr[0], pa.MonthDayNanoIntervalScalar)
-    assert arr[0].value == triple
+    assert arr[0].value == triple  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
 
 @pytest.mark.parametrize('value', ['foo', 'mañana'])
@@ -958,16 +958,16 @@ def test_union(pickle_module):
             pickle_module.loads(pickle_module.dumps(s))
 
     assert isinstance(arr[0], pa.UnionScalar)
-    assert arr[0].type_code == 0
+    assert arr[0].type_code == 0  # pyright: ignore[reportAttributeAccessIssue]
     assert arr[0].as_py() == "a"
     assert isinstance(arr[1], pa.UnionScalar)
-    assert arr[1].type_code == 0
+    assert arr[1].type_code == 0  # pyright: ignore[reportAttributeAccessIssue]
     assert arr[1].as_py() == "b"
     assert isinstance(arr[2], pa.UnionScalar)
-    assert arr[2].type_code == 1
+    assert arr[2].type_code == 1  # pyright: ignore[reportAttributeAccessIssue]
     assert arr[2].as_py() == 3
     assert isinstance(arr[3], pa.UnionScalar)
-    assert arr[3].type_code == 1
+    assert arr[3].type_code == 1  # pyright: ignore[reportAttributeAccessIssue]
     assert arr[3].as_py() == 4
 
     # dense
@@ -988,10 +988,10 @@ def test_union(pickle_module):
             pickle_module.loads(pickle_module.dumps(s))
 
     assert isinstance(arr[0], pa.UnionScalar)
-    assert arr[0].type_code == 0
+    assert arr[0].type_code == 0  # pyright: ignore[reportAttributeAccessIssue]
     assert arr[0].as_py() == b'a'
     assert isinstance(arr[5], pa.UnionScalar)
-    assert arr[5].type_code == 1
+    assert arr[5].type_code == 1  # pyright: ignore[reportAttributeAccessIssue]
     assert arr[5].as_py() == 3
 
 

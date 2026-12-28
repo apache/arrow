@@ -1299,7 +1299,7 @@ def test_field_add_remove_metadata():
     f1 = f0.with_metadata(metadata)
     assert f1.metadata == metadata
 
-    f2 = f0.with_metadata(metadata2)
+    f2 = f0.with_metadata(metadata2)  # pyright: ignore[reportArgumentType]
     assert f2.metadata == metadata2
 
     with pytest.raises(TypeError):
