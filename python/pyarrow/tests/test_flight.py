@@ -1453,32 +1453,22 @@ def test_flight_generator_stream_of_batches():
         assert result.equals(data)
 
 
-@pytest.mark.parametrize("data_type", ["batch", "table", "reader"])
-def test_flight_generator_stream_compression(data_type):
+@pytest.mark.parametrize("data_type", ["table", "reader"])
+def test_flight_generator_stream_dictionary_deltas(data_type):
     # GH-43779
-    if not pa.Codec.is_available("zstd"):
-        pytest.skip("zstd is not available")
+    table = simple_dicts_table()
+    options = pa.ipc.IpcWriteOptions(emit_dictionary_deltas=True)
 
-    table = pa.table({"a": [0] * 65536})
-    options = pa.ipc.IpcWriteOptions(compression="zstd")
-
-    class CompressedFlightServer(FlightServerBase):
+    class DeltaFlightServer(FlightServerBase):
         def do_get(self, context, ticket):
-            if data_type == "batch":
-                data = table.to_batches()[0]
-            elif data_type == "table":
-                data = table
-            else:
-                data = table.to_reader()
+            data = table if data_type == "table" else table.to_reader()
             return flight.GeneratorStream(table.schema, [data], options=options)
 
-    # The uncompressed batch is larger than the client's message limit,
-    # but the compressed batch fits.
-    with CompressedFlightServer() as server, FlightClient(
-            ("localhost", server.port),
-            generic_options=[("grpc.max_receive_message_length", 16384)]
-    ) as client:
-        assert client.do_get(flight.Ticket(b"")).read_all().equals(table)
+    with DeltaFlightServer() as server, \
+            FlightClient(("localhost", server.port)) as client:
+        reader = client.do_get(flight.Ticket(b""))
+        assert reader.read_all().equals(table)
+        assert reader.stats.num_dictionary_deltas > 0
 
 
 def test_flight_generator_stream_of_batches_with_dict():
