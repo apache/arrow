@@ -1613,6 +1613,8 @@ services:
     shm_size: *shm-size
     environment:
       <<: [*common, *ccache, *sccache]
+      # multidict >= 7 C extension segfaults on the debug CPython build
+      MULTIDICT_NO_EXTENSIONS: 1
       PYTEST_ARGS:  # inherit
     volumes: *conda-volumes
     command: *python-conda-command
@@ -1861,8 +1863,7 @@ services:
         repo: ${REPO}
         arch: ${ARCH}
         arch_short: ${ARCH_SHORT}
-        # Use a newer JDK as it seems to improve stability
-        jdk: 17
+        jdk: ${JDK}
         maven: ${MAVEN}
         node: ${NODE}
     volumes: *conda-volumes
@@ -2031,7 +2032,7 @@ services:
     command:
       ["/arrow/ci/scripts/cpp_build.sh /arrow /build &&
         /arrow/ci/scripts/python_build.sh /arrow /build &&
-        /arrow/ci/scripts/integration_spark.sh /arrow /spark"]
+        /arrow/ci/scripts/integration_spark.sh /spark"]
 
   ################################# Source Verification #####################################
 

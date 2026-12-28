@@ -1796,6 +1796,18 @@ TEST_F(TestFixedSizeListArray, NotEnoughValues) {
   ASSERT_OK(result_->ValidateFull());
 }
 
+TEST_F(TestFixedSizeListArray, NotEnoughValuesWithOffset) {
+  type_ = fixed_size_list(value_type_, 2);
+  auto values = ArrayFromJSON(value_type_, "[1, 2, 3, 4]");
+  result_ = std::make_shared<FixedSizeListArray>(type_, 2, values);
+  ASSERT_OK(result_->ValidateFull());
+
+  auto data = result_->data()->Copy();
+  data->offset = 1;
+  result_ = checked_pointer_cast<FixedSizeListArray>(MakeArray(data));
+  ASSERT_RAISES(Invalid, result_->ValidateFull());
+}
+
 TEST_F(TestFixedSizeListArray, FlattenZeroLength) {
   Done();
   ASSERT_OK_AND_ASSIGN(auto flattened, result_->Flatten());

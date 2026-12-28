@@ -94,3 +94,11 @@
     ...
     fun:*google*protobuf*InternalRegisterGeneratedFile*
 }
+{
+    # GCC loads std::optional<bool> payload and engaged flag as a single 16-bit
+    # word in GetUpload/DownloadChecksumSettings (google-cloud-cpp >= 3.x), which
+    # Memcheck can't track precisely when the optional is disengaged.
+    <google-cloud-cpp>:Conditional jump or move depends on uninitialised value(s)
+    Memcheck:Cond
+    fun:*google*cloud*storage*internal*CreateHash*
+}

@@ -2905,6 +2905,36 @@ def test_interval_array_from_relativedelta():
 
 
 def test_interval_array_from_tuple():
+    data_month = [None, (10,)]
+
+    arr = pa.array(data_month, pa.month_interval())
+    assert isinstance(arr, pa.MonthIntervalArray)
+    assert arr.type == pa.month_interval()
+    expected_list = [
+        None,
+        pa.Month([10])]
+    expected = pa.array(expected_list)
+    assert arr.equals(expected)
+    assert arr.to_pylist() == expected_list
+
+    data_daytime = [None, (1, 200)]
+
+    arr = pa.array(data_daytime, pa.day_time_interval())
+    assert isinstance(arr, pa.DayTimeIntervalArray)
+    assert arr.type == pa.day_time_interval()
+    expected_list = [
+        None,
+        pa.DayTime([1, 200])]
+    expected = pa.array(expected_list)
+    assert arr.equals(expected)
+    assert arr.to_pylist() == expected_list
+
+    with pytest.raises(TypeError, match=r"Expected a tuple of \(months,\)"):
+        pa.array([(1, 2)], pa.month_interval())
+    with pytest.raises(TypeError,
+                       match=r"Expected a tuple of \(days, milliseconds\)"):
+        pa.array([(1,)], pa.day_time_interval())
+
     data = [None, (1, 2, -3)]
 
     # From timedelta (explicit type required)
@@ -2917,6 +2947,9 @@ def test_interval_array_from_tuple():
     expected = pa.array(expected_list)
     assert arr.equals(expected)
     assert arr.to_pylist() == expected_list
+
+    for value in [(10,), (1, 200), (1, 2, -3)]:
+        assert pa.array([value]).type == pa.list_(pa.int64())
 
 
 @pytest.mark.pandas

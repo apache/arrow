@@ -131,7 +131,8 @@ cdef class FlightCallOptions(_Weakrefable):
                 raise TypeError(f"expected IpcReadOptions, got {type(read_options)}")
             self.options.read_options = read_options.c_options
         if headers is not None:
-            self.options.headers = headers
+            self.options.headers = [(tobytes(key), tobytes(value))
+                                    for key, value in headers]
 
     @staticmethod
     cdef CFlightCallOptions* unwrap(obj):
@@ -1523,7 +1524,7 @@ cdef class FlightClient(_Weakrefable):
 
         Parameters
         ----------
-        timeout : int, default 5
+        timeout : float, default 5
             The maximum seconds to wait.
         """
         deadline = time.time() + timeout
@@ -1572,16 +1573,16 @@ cdef class FlightClient(_Weakrefable):
 
         Parameters
         ----------
-        username : string
+        username : str or bytes
             Username to authenticate with
-        password : string
+        password : str or bytes
             Password to authenticate with
         options  : FlightCallOptions
             Options for this call
 
         Returns
         -------
-        tuple : Tuple[str, str]
+        tuple : Tuple[bytes, bytes]
             A tuple representing the FlightCallOptions authorization
             header entry of a bearer token.
         """

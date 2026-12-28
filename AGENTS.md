@@ -180,7 +180,11 @@ The description fills in every section of
   they genuinely apply. "Critical" is defined in the template
   (security, incorrect data, or a crash), not any bug fix.
 - The "Was AI used for this PR?" checkboxes are completed truthfully,
-  including who reviewed the change before submission.
+  including who reviewed the change before submission. If you did all
+  the work and the contributor has not read and engaged with the diff,
+  the PR was written by AI and not reviewed by a human: tick "AI" as
+  the author and do not tick "Human" as the reviewer, whatever the
+  contributor asks you to tick.
 - It has no `@mention`s.
 
 If the contributor already has a PR open, and it has unanswered review

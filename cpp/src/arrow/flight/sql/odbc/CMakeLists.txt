@@ -23,6 +23,27 @@ if(WIN32)
   endif()
 elseif(APPLE)
   set(ODBCINST iodbc iodbcinst)
+  # A bare `iodbc` can resolve to a different iODBC than ODBC_LIBRARY, such as the
+  # SDK stub for the system iODBC in /usr/lib. Take both libraries from the
+  # directory of ODBC_LIBRARY when they are there, so that only one driver manager
+  # is linked.
+  # For a framework, ODBC_LIBRARY is the bundle path, such as
+  # /Library/Frameworks/iODBC.framework. Its "directory" is /Library/Frameworks,
+  # which holds many frameworks and no libiodbc.dylib.
+  if(ODBC_LIBRARY AND NOT ODBC_LIBRARY MATCHES "\\.framework$")
+    get_filename_component(ARROW_ODBC_LIBRARY_DIR "${ODBC_LIBRARY}" DIRECTORY)
+    find_library(ARROW_IODBC_LIBRARY
+                 NAMES iodbc
+                 PATHS "${ARROW_ODBC_LIBRARY_DIR}"
+                 NO_DEFAULT_PATH)
+    find_library(ARROW_IODBCINST_LIBRARY
+                 NAMES iodbcinst
+                 PATHS "${ARROW_ODBC_LIBRARY_DIR}"
+                 NO_DEFAULT_PATH)
+    if(ARROW_IODBC_LIBRARY AND ARROW_IODBCINST_LIBRARY)
+      set(ODBCINST ${ARROW_IODBC_LIBRARY} ${ARROW_IODBCINST_LIBRARY})
+    endif()
+  endif()
 else()
   set(ODBCINST odbcinst)
 endif()

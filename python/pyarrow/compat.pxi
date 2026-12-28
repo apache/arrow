@@ -60,10 +60,11 @@ def frombytes(o, *, safe=False):
 
     Parameters
     ----------
-    o : bytes-like
+    o : bytes or bytearray
         Input object.
     safe : bool, default False
-        If true, raise on encoding errors.
+        If false, raise on encoding errors.
+        If true, replace invalid UTF-8 sequences.
     """
     if safe:
         return o.decode('utf8', errors='replace')
