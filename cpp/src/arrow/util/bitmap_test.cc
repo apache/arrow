@@ -1609,7 +1609,9 @@ TEST(Bitmap, VisitWordsAnd) {
 namespace {
 
 void DoBitmapVisitAndWrite(int64_t part, bool with_offset) {
-  int64_t bits = part * 4;
+  // Exercise aligned inputs even when the last word ends in a partial byte.
+  const int64_t stride = with_offset ? part : bit_util::RoundUpToMultipleOf8(part);
+  const int64_t bits = stride * 4;
 
   random::RandomArrayGenerator rand(/*seed=*/0);
   auto arrow_data = rand.ArrayOf(boolean(), bits, 0);
@@ -1617,8 +1619,8 @@ void DoBitmapVisitAndWrite(int64_t part, bool with_offset) {
   std::shared_ptr<Buffer>& arrow_buffer = arrow_data->data()->buffers[1];
 
   Bitmap bm0(arrow_buffer, 0, part);
-  Bitmap bm1(arrow_buffer, part * 1, part);
-  Bitmap bm2(arrow_buffer, part * 2, part);
+  Bitmap bm1(arrow_buffer, stride, part);
+  Bitmap bm2(arrow_buffer, stride * 2, part);
 
   std::array<Bitmap, 2> out_bms;
   std::shared_ptr<Buffer> out, out0, out1;

@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -158,26 +159,34 @@ class BitmapWordReader {
       : offset_(static_cast<int64_t>(may_have_byte_offset) * (offset % 8)),
         bitmap_(bitmap + offset / 8),
         bitmap_end_(bitmap_ + bit_util::BytesForBits(offset_ + length)) {
-    // decrement word count by one as we may touch two adjacent words in one iteration
-    nwords_ = length / (sizeof(Word) * 8) - 1;
-    if (nwords_ < 0) {
-      nwords_ = 0;
+    nwords_ = length / (sizeof(Word) * 8);
+    if constexpr (may_have_byte_offset) {
+      // Reserve a lookahead word for all inputs, including aligned inputs
+      // visited together with an unaligned bitmap.
+      nwords_ = std::max<int64_t>(nwords_ - 1, 0);
     }
     trailing_bits_ = static_cast<int>(length - nwords_ * sizeof(Word) * 8);
     trailing_bytes_ = static_cast<int>(bit_util::BytesForBits(trailing_bits_));
 
-    if (nwords_ > 0) {
-      current_data.word_ = load<Word>(bitmap_);
-    } else if (length > 0) {
-      current_data.epi.byte_ = load<uint8_t>(bitmap_);
+    if constexpr (may_have_byte_offset) {
+      if (nwords_ > 0) {
+        current_data.word_ = load<Word>(bitmap_);
+      } else if (length > 0) {
+        current_data.epi.byte_ = load<uint8_t>(bitmap_);
+      }
     }
   }
 
   Word NextWord() {
+    if constexpr (!may_have_byte_offset) {
+      const Word word = load<Word>(bitmap_);
+      bitmap_ += sizeof(Word);
+      return word;
+    }
     bitmap_ += sizeof(Word);
     const Word next_word = load<Word>(bitmap_);
     Word word = current_data.word_;
-    if (may_have_byte_offset && offset_) {
+    if (offset_) {
       // combine two adjacent words into one word
       // |<------ next ----->|<---- current ---->|
       // +-------------+-----+-------------+-----+
@@ -200,6 +209,12 @@ class BitmapWordReader {
     uint8_t byte;
     assert(trailing_bits_ > 0);
 
+    if constexpr (!may_have_byte_offset) {
+      valid_bits = std::min(trailing_bits_, 8);
+      trailing_bits_ -= valid_bits;
+      --trailing_bytes_;
+      return static_cast<uint8_t>(load<uint8_t>(bitmap_++) & ((1U << valid_bits) - 1));
+    }
     if (trailing_bits_ <= 8) {
       // last byte
       valid_bits = trailing_bits_;
@@ -218,7 +233,7 @@ class BitmapWordReader {
       ++bitmap_;
       const uint8_t next_byte = load<uint8_t>(bitmap_);
       byte = current_data.epi.byte_;
-      if (may_have_byte_offset && offset_) {
+      if (offset_) {
         byte >>= offset_;
         byte |= next_byte << (8 - offset_);
       }
