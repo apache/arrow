@@ -63,4 +63,4 @@ useWideChar   = true
 | `useWideChar` | Setting to determine if wide characters should be used. Important for Unicode applications. | `true` on Windows, `false` on macOS & Linux |
 | `chunkBufferCapacity` | Capacity of a chunk buffer. Larger values will improve throughput at the cost of increased memory usage. | 5 |
 | `UseMacOSEncoding` | macOS only, ignored on Windows and Linux. When `true`, text fetched with `SQL_C_CHAR` is converted to macOS system encoding instead of UTF-8. Characters that the system encoding cannot represent are replaced with `?`. | `false` |
-| `catalog` | The catalog to connect to, sent to the server as the `catalog` session option. The server ignores this option if it doesn't support it. On Windows, set this as an Advanced Property. | `NONE` |
+| `catalog` | The catalog to connect to. The server ignores this option if it doesn't support it. On Windows, set this as an Advanced Property. | `NONE` |
