@@ -40,6 +40,7 @@
 #include "arrow/util/key_value_metadata.h"
 #include "arrow/util/logging_internal.h"
 #include "arrow/util/parallel.h"
+#include "arrow/util/task_group.h"
 
 #include "parquet/arrow/path_internal.h"
 #include "parquet/arrow/reader_internal.h"
@@ -871,10 +872,10 @@ class FileWriterImpl : public FileWriter {
   }
 
   Status ValidateFiniteVectorBatch(const RecordBatch& batch) const {
-    std::vector<std::pair<const Array*, const SchemaField*>> targets;
+    std::vector<std::pair<std::shared_ptr<Array>, const SchemaField*>> targets;
     int column_index_start = 0;
     for (int i = 0; i < batch.num_columns(); ++i) {
-      const std::shared_ptr<Array>& col = batch.column(i);
+      std::shared_ptr<Array> col = batch.column(i);
       const int leaf_count = CalculateLeafCount(col->type().get());
       if (leaf_count == 0) {
         continue;
@@ -886,7 +887,7 @@ class FileWriterImpl : public FileWriter {
       RETURN_NOT_OK(schema_manifest_.GetColumnField(column_index_start, &schema_field));
       const SchemaField* root_field = GetRootField(schema_manifest_, schema_field);
       if (HasFiniteVector(schema_manifest_, *root_field)) {
-        targets.emplace_back(col.get(), root_field);
+        targets.emplace_back(std::move(col), root_field);
       }
       column_index_start += leaf_count;
     }
@@ -895,10 +896,12 @@ class FileWriterImpl : public FileWriter {
                                        *targets[idx].second);
     };
     if (arrow_properties_->use_threads() && targets.size() > 1) {
-      return ::arrow::internal::ParallelFor(
-          static_cast<int>(targets.size()),
-          [&](int idx) { return validate_col(static_cast<size_t>(idx)); },
-          arrow_properties_->executor());
+      auto group =
+          ::arrow::internal::TaskGroup::MakeThreaded(arrow_properties_->executor());
+      for (size_t idx = 0; idx < targets.size(); ++idx) {
+        group->Append([&, idx]() { return validate_col(idx); });
+      }
+      return group->Finish();
     }
     for (size_t idx = 0; idx < targets.size(); ++idx) {
       RETURN_NOT_OK(validate_col(idx));
