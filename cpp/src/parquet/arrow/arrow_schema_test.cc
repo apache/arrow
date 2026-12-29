@@ -2779,25 +2779,6 @@ TEST_F(TestConvertArrowSchema, ParquetFiniteVector) {
       "v", Repetition::OPTIONAL, req_elem(LogicalType::None(), ParquetType::FLOAT), 3)}));
 }
 
-class DictionaryFloatExtensionType : public ::arrow::ExtensionType {
- public:
-  DictionaryFloatExtensionType()
-      : ::arrow::ExtensionType(::arrow::dictionary(::arrow::int32(), FLOAT)) {}
-  std::string extension_name() const override { return "dictionary-float-extension"; }
-  bool ExtensionEquals(const ::arrow::ExtensionType& other) const override {
-    return other.extension_name() == extension_name();
-  }
-  std::shared_ptr<::arrow::Array> MakeArray(
-      std::shared_ptr<::arrow::ArrayData> data) const override {
-    return std::make_shared<::arrow::ExtensionArray>(std::move(data));
-  }
-  ::arrow::Result<std::shared_ptr<::arrow::DataType>> Deserialize(
-      std::shared_ptr<::arrow::DataType>, const std::string&) const override {
-    return std::make_shared<DictionaryFloatExtensionType>();
-  }
-  std::string Serialize() const override { return ""; }
-};
-
 TEST_F(TestConvertArrowSchema, ParquetFiniteVectorFallbackToList) {
   // Disabled by default
   ASSERT_OK(ConvertSchema({::arrow::field(
@@ -2806,25 +2787,22 @@ TEST_F(TestConvertArrowSchema, ParquetFiniteVectorFallbackToList) {
 
   auto vector_props =
       ArrowWriterProperties::Builder().enable_finite_vector_logical_type()->build();
-  // FixedSizeLists with ineligible element types are written as LISTs
+  // FixedSizeLists with ineligible element types (including null()) are written as LISTs
   for (const auto& value_type :
        {::arrow::utf8(), ::arrow::binary(), ::arrow::date32(),
         ::arrow::timestamp(TimeUnit::MICRO), ::arrow::fixed_size_binary(4),
         ::arrow::dictionary(::arrow::int32(), FLOAT),
         std::static_pointer_cast<::arrow::DataType>(
-            std::make_shared<DictionaryFloatExtensionType>()),
-        ::arrow::struct_({::arrow::field("a", FLOAT)}), ::arrow::list(FLOAT)}) {
+            std::make_shared<::arrow::UnionExtensionType>(
+                ::arrow::dictionary(::arrow::int32(), FLOAT), "test.dict_float")),
+        ::arrow::struct_({::arrow::field("a", FLOAT)}), ::arrow::list(FLOAT),
+        ::arrow::null()}) {
     SCOPED_TRACE(value_type->ToString());
-    auto type = ::arrow::fixed_size_list(::arrow::field("item", value_type, false), 2);
+    auto type = ::arrow::fixed_size_list(value_type, 2);
     ASSERT_OK(ConvertSchema({::arrow::field("v", type, true)}, vector_props));
     const auto& node = *result_schema_->group_node()->field(0);
     ASSERT_TRUE(node.logical_type()->is_list()) << node.logical_type()->ToString();
   }
-
-  // A null-typed element must stay nullable, so it cannot be a FINITE_VECTOR element
-  auto null_elements = ::arrow::fixed_size_list(::arrow::null(), 2);
-  ASSERT_OK(ConvertSchema({::arrow::field("v", null_elements, true)}, vector_props));
-  ASSERT_TRUE(result_schema_->group_node()->field(0)->logical_type()->is_list());
 
   // Zero-sized FixedSizeLists are written as LISTs
   auto zero_sized = ::arrow::fixed_size_list(::arrow::field("item", FLOAT, false), 0);

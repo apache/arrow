@@ -4110,44 +4110,25 @@ class TestFixedSizeListRoundTrip
     : public ::testing::TestWithParam<FixedSizeListTestCase> {};
 
 static const std::vector<FixedSizeListTestCase> kFixedSizeListTestCases = {
-    {.type = ::arrow::fixed_size_list(::arrow::int16(), /*list_size=*/3), .json = R"([
-          {"root": [1, 2, 3]},
-          {"root": [4, 5, 6]},
-          {"root": [7, 8, 9]}])"},
-    {.type = ::arrow::fixed_size_list(::arrow::int16(), /*list_size=*/3), .json = R"([
-          {"root": null},
-          {"root": [1, 2, 3]},
-          {"root": null},
-          {"root": [4, 5, 6]},
-          {"root": null}])"},
-    {.type = ::arrow::fixed_size_list(::arrow::int16(), /*list_size=*/3), .json = R"([
-          {"root": null},
-          {"root": null},
-          {"root": null}])"},
-    {.type = ::arrow::fixed_size_list(
-         ::arrow::fixed_size_list(::arrow::int16(), /*list_size=*/2),
-         /*list_size=*/2),
-     .json = R"([
-          {"root": [[1, 2], [3, 4]]},
-          {"root": null},
-          {"root": [[5, 6], null]},
-          {"root": [null, [7, 8]]}])"},
-    {.type = ::arrow::list(::arrow::fixed_size_list(::arrow::int16(), /*list_size=*/2)),
-     .json = R"([
-          {"root": [[1, 2], null, [3, 4]]},
-          {"root": null},
-          {"root": [null, [5, 6]]},
-          {"root": []}])"},
+    {.type = ::arrow::fixed_size_list(::arrow::int16(), 3),
+     .json = R"([{"root": [1, 2, 3]}, {"root": [4, 5, 6]}, {"root": [7, 8, 9]}])"},
+    {.type = ::arrow::fixed_size_list(::arrow::int16(), 3),
+     .json = R"([{"root": null}, {"root": [1, 2, 3]}, {"root": null},
+                 {"root": [4, 5, 6]}, {"root": null}])"},
+    {.type = ::arrow::fixed_size_list(::arrow::int16(), 3),
+     .json = R"([{"root": null}, {"root": null}, {"root": null}])"},
+    {.type = ::arrow::fixed_size_list(::arrow::fixed_size_list(::arrow::int16(), 2), 2),
+     .json = R"([{"root": [[1, 2], [3, 4]]}, {"root": null},
+                 {"root": [[5, 6], null]}, {"root": [null, [7, 8]]}])"},
+    {.type = ::arrow::list(::arrow::fixed_size_list(::arrow::int16(), 2)),
+     .json = R"([{"root": [[1, 2], null, [3, 4]]}, {"root": null},
+                 {"root": [null, [5, 6]]}, {"root": []}])"},
     // Non-nullable fixed-size list under a nullable struct: null struct slots
     // carry no child values
-    {.type = ::arrow::struct_(
-         {::arrow::field("v", ::arrow::fixed_size_list(::arrow::int16(), /*list_size=*/2),
-                         /*nullable=*/false)}),
-     .json = R"([
-          {"root": {"v": [1, 2]}},
-          {"root": null},
-          {"root": {"v": [3, 4]}},
-          {"root": null}])"}};
+    {.type = ::arrow::struct_({::arrow::field(
+         "v", ::arrow::fixed_size_list(::arrow::int16(), 2), /*nullable=*/false)}),
+     .json = R"([{"root": {"v": [1, 2]}}, {"root": null},
+                 {"root": {"v": [3, 4]}}, {"root": null}])"}};
 
 TEST_P(TestFixedSizeListRoundTrip, RoundTrip) {
   const auto& test_case = GetParam();
@@ -4317,28 +4298,6 @@ TEST(TestFiniteVectorReadWrite, HalfFloat) {
   }
 }
 
-class WrapperExtensionType : public ::arrow::ExtensionType {
- public:
-  WrapperExtensionType(std::shared_ptr<DataType> storage, std::string name)
-      : ::arrow::ExtensionType(std::move(storage)), name_(std::move(name)) {}
-  std::string extension_name() const override { return name_; }
-  bool ExtensionEquals(const ::arrow::ExtensionType& other) const override {
-    return other.extension_name() == name_ &&
-           other.storage_type()->Equals(storage_type());
-  }
-  std::shared_ptr<Array> MakeArray(std::shared_ptr<::arrow::ArrayData> d) const override {
-    return std::make_shared<::arrow::ExtensionArray>(std::move(d));
-  }
-  ::arrow::Result<std::shared_ptr<DataType>> Deserialize(
-      std::shared_ptr<DataType> storage, const std::string&) const override {
-    return std::make_shared<WrapperExtensionType>(std::move(storage), name_);
-  }
-  std::string Serialize() const override { return ""; }
-
- private:
-  std::string name_;
-};
-
 TEST(TestFiniteVectorReadWrite, NestedExtensionTypes) {
   auto roundtrip_col =
       [](const std::shared_ptr<Array>& col) -> Result<std::shared_ptr<Table>> {
@@ -4355,8 +4314,8 @@ TEST(TestFiniteVectorReadWrite, NestedExtensionTypes) {
 
   // Extension<Extension<FixedSizeList<float>[2]>>: every layer must be unwrapped.
   auto storage_type = ::arrow::fixed_size_list(::arrow::float32(), 2);
-  auto inner = std::make_shared<WrapperExtensionType>(storage_type, "test.inner");
-  auto outer = std::make_shared<WrapperExtensionType>(inner, "test.outer");
+  auto inner = std::make_shared<::arrow::UnionExtensionType>(storage_type, "test.inner");
+  auto outer = std::make_shared<::arrow::UnionExtensionType>(inner, "test.outer");
   auto storage = ArrayFromJSON(storage_type, "[[1, 2], null, [3, 4]]");
   ASSERT_OK_AND_ASSIGN(auto result,
                        roundtrip_col(::arrow::ExtensionType::WrapArray(
@@ -4366,7 +4325,8 @@ TEST(TestFiniteVectorReadWrite, NestedExtensionTypes) {
   ::arrow::AssertArraysEqual(*storage, *read_values, /*verbose=*/true);
 
   // Extension type on the vector element is unwrapped for schema & value validation.
-  auto elem_ext = std::make_shared<WrapperExtensionType>(::arrow::float32(), "test.elem");
+  auto elem_ext =
+      std::make_shared<::arrow::UnionExtensionType>(::arrow::float32(), "test.elem");
   auto make_elem_ext = [&](const char* json) {
     auto wrapped = ::arrow::ExtensionType::WrapArray(
         elem_ext, ArrayFromJSON(::arrow::float32(), json));
@@ -4437,37 +4397,21 @@ TEST(TestFiniteVectorReadWrite, ElementsUnderNullParentsAreNotValidated) {
         *::arrow::RecordBatch::Make(schema, col->length(), {col})));
     ASSERT_OK(writer->Close());
   };
-  // Values under null vectors or null ancestors are not written and so may be anything.
-  auto values = ArrayFromJSON(::arrow::float32(), "[1, 2, NaN, null, 5, 6]");
+  // Values under null vectors, null ancestors, or outside slices are not validated.
+  auto values = ArrayFromJSON(::arrow::float32(), "[1, 2, NaN, null, 5, 6, NaN, null]");
   ASSERT_OK_AND_ASSIGN(auto vectors, ::arrow::FixedSizeListArray::FromArrays(values, 2));
   ASSERT_OK_AND_ASSIGN(auto null_bitmap,
-                       ::arrow::internal::BytesToBits(std::vector<uint8_t>{1, 0, 1}));
-  expect_write_ok(std::make_shared<::arrow::FixedSizeListArray>(vectors->type(), 3,
-                                                                values, null_bitmap, 1));
+                       ::arrow::internal::BytesToBits(std::vector<uint8_t>{1, 0, 1, 0}));
+  auto fsl = std::make_shared<::arrow::FixedSizeListArray>(vectors->type(), 4, values,
+                                                           null_bitmap, 2);
   ASSERT_OK_AND_ASSIGN(
       auto structs,
       ::arrow::StructArray::Make({vectors}, {::arrow::field("v", vectors->type())},
-                                 null_bitmap, 1));
-  expect_write_ok(structs);
-
-  // Sliced FixedSizeList: invalid values outside the slice must not be checked.
-  auto slice_values = ArrayFromJSON(::arrow::float32(), "[NaN, null, 1, 2, 3, 4]");
-  ASSERT_OK_AND_ASSIGN(auto slice_vectors,
-                       ::arrow::FixedSizeListArray::FromArrays(slice_values, 2));
-  expect_write_ok(slice_vectors->Slice(1, 2));
-
-  // Sliced Struct: invalid values outside the slice or under null rows are skipped.
-  auto struct_values = ArrayFromJSON(::arrow::float32(), "[NaN, null, 1, 2, NaN, null]");
-  ASSERT_OK_AND_ASSIGN(auto struct_vectors,
-                       ::arrow::FixedSizeListArray::FromArrays(struct_values, 2));
-  ASSERT_OK_AND_ASSIGN(auto slice_bitmap,
-                       ::arrow::internal::BytesToBits(std::vector<uint8_t>{1, 1, 0}));
-  ASSERT_OK_AND_ASSIGN(
-      auto sliced_structs,
-      ::arrow::StructArray::Make({struct_vectors},
-                                 {::arrow::field("v", struct_vectors->type())},
-                                 slice_bitmap, 1));
-  expect_write_ok(sliced_structs->Slice(1, 2));
+                                 null_bitmap, 2));
+  for (const auto& col : {std::shared_ptr<Array>(fsl), fsl->Slice(2, 2),
+                          std::shared_ptr<Array>(structs), structs->Slice(2, 2)}) {
+    expect_write_ok(col);
+  }
 }
 
 TEST(TestFiniteVectorReadWrite, InvalidLengthInFile) {
@@ -4689,10 +4633,6 @@ TEST(TestFiniteVectorReadWrite, InvalidSchemaOnWrite) {
   auto schema = [](const std::shared_ptr<DataType>& type, const char* name = "v") {
     return ::arrow::schema({::arrow::field(name, type)});
   };
-  auto fsl_req = [](int32_t size) {
-    return ::arrow::fixed_size_list(::arrow::field("item", ::arrow::float32(), false),
-                                    size);
-  };
   auto vec2_f32 = ::arrow::fixed_size_list(::arrow::float32(), 2);
   auto vec3_f32 = ::arrow::fixed_size_list(::arrow::float32(), 3);
   auto good_batch = ::arrow::RecordBatchFromJSON(schema(vec2_f32), R"([{"v": [1, 2]}])");
@@ -4716,7 +4656,7 @@ TEST(TestFiniteVectorReadWrite, InvalidSchemaOnWrite) {
   ASSERT_OK(col_writer->Close());
 
   auto ext3 = ::arrow::ExtensionType::WrapArray(
-      std::make_shared<WrapperExtensionType>(vec3_f32, "test.vec3"),
+      std::make_shared<::arrow::UnionExtensionType>(vec3_f32, "test.vec3"),
       ArrayFromJSON(vec3_f32, "[[1, 2, 3]]"));
   const std::vector<
       std::pair<std::shared_ptr<::arrow::Schema>, std::shared_ptr<::arrow::RecordBatch>>>
@@ -4729,15 +4669,25 @@ TEST(TestFiniteVectorReadWrite, InvalidSchemaOnWrite) {
            ::arrow::RecordBatchFromJSON(
                schema(::arrow::fixed_size_list(::arrow::fixed_size_binary(2), 2)),
                R"([{"v": ["ab", "cd"]}])")},
-          {schema(::arrow::struct_({::arrow::field("v", fsl_req(2), false),
-                                    ::arrow::field("i", ::arrow::int32(), false)}),
+          {schema(::arrow::struct_(
+                      {::arrow::field(
+                           "v",
+                           ::arrow::fixed_size_list(
+                               ::arrow::field("item", ::arrow::float32(), false), 2),
+                           false),
+                       ::arrow::field("i", ::arrow::int32(), false)}),
                   "s"),
            ::arrow::RecordBatchFromJSON(
                schema(
                    ::arrow::struct_({::arrow::field(
                        "w",
-                       ::arrow::struct_({::arrow::field("v", fsl_req(3), false),
-                                         ::arrow::field("i", ::arrow::int32(), false)}),
+                       ::arrow::struct_(
+                           {::arrow::field(
+                                "v",
+                                ::arrow::fixed_size_list(
+                                    ::arrow::field("item", ::arrow::float32(), false), 3),
+                                false),
+                            ::arrow::field("i", ::arrow::int32(), false)}),
                        false)}),
                    "s"),
                R"([{"s": {"w": {"v": [1, 2, 3], "i": 4}}}])")},
@@ -4805,14 +4755,15 @@ TEST(TestFiniteVectorReadWrite, RejectedRecordBatchRecovery) {
     ::arrow::AssertTablesEqual(*expected, *actual, /*same_chunk_layout=*/false);
   };
 
-  auto mc_schema = ::arrow::schema(
-      {::arrow::field("id", ::arrow::int32()),
-       ::arrow::field("v", ::arrow::fixed_size_list(::arrow::float32(), 2))});
-  auto mc_good =
-      ::arrow::RecordBatchFromJSON(mc_schema, R"([{"id": 2, "v": [3.0, 4.0]}])");
+  auto fsl2 = ::arrow::fixed_size_list(::arrow::float32(), 2);
+  auto mc_schema =
+      ::arrow::schema({::arrow::field("id", ::arrow::int32()), ::arrow::field("v1", fsl2),
+                       ::arrow::field("v2", fsl2)});
+  auto mc_good = ::arrow::RecordBatchFromJSON(
+      mc_schema, R"([{"id": 2, "v1": [1.0, 2.0], "v2": [3.0, 4.0]}])");
   for (bool use_threads : {false, true}) {
-    for (const char* bad_json :
-         {R"([{"id": 1, "v": [1.0, NaN]}])", R"([{"id": 1, "v": [1.0, null]}])"}) {
+    for (const char* bad_json : {R"([{"id": 1, "v1": [1.0, 2.0], "v2": [3.0, NaN]}])",
+                                 R"([{"id": 1, "v1": [1.0, 2.0], "v2": [3.0, null]}])"}) {
       SCOPED_TRACE(std::string(use_threads ? "threaded " : "serial ") + bad_json);
       write_and_read(mc_schema, ::arrow::RecordBatchFromJSON(mc_schema, bad_json),
                      mc_good, default_writer_properties(), use_threads,
@@ -4827,8 +4778,7 @@ TEST(TestFiniteVectorReadWrite, RejectedRecordBatchRecovery) {
                  "does not match");
 
   // Partially-filled row group spanning multiple slices
-  auto rg_schema = ::arrow::schema(
-      {::arrow::field("v", ::arrow::fixed_size_list(::arrow::float32(), 2))});
+  auto rg_schema = ::arrow::schema({::arrow::field("v", fsl2)});
   auto rg_props = WriterProperties::Builder().max_row_group_length(2)->build();
   write_and_read(rg_schema,
                  ::arrow::RecordBatchFromJSON(
@@ -4839,15 +4789,12 @@ TEST(TestFiniteVectorReadWrite, RejectedRecordBatchRecovery) {
                  ::arrow::RecordBatchFromJSON(rg_schema, R"([{"v": [1, 2]}])"));
 
   // Direct nested array validation across container types (including masked and sliced)
-  auto fsl2 = ::arrow::fixed_size_list(::arrow::float32(), 2);
   const std::vector<std::tuple<std::shared_ptr<DataType>, const char*, const char*>>
       nested_cases = {
           {::arrow::list(fsl2), R"([{"c": [null, [1, NaN]]}])",
            R"([{"c": [null, [1, 2]]}])"},
           {::arrow::large_list(fsl2), R"([{"c": [[1, 2], [3, NaN]]}])",
            R"([{"c": [[1, 2], [3, 4]]}])"},
-          {::arrow::list_view(fsl2), R"([{"c": [[1, 2], null, [3, NaN]]}])",
-           R"([{"c": [[1, 2], null, [3, 4]]}])"},
           {::arrow::map(::arrow::int32(), fsl2), R"([{"c": [[1, [2, NaN]]]}])",
            R"([{"c": [[1, [2, 3]]]}])"},
           {::arrow::fixed_size_list(fsl2, 2), R"([{"c": [[1, 2], [3, NaN]]}])",
@@ -4870,63 +4817,40 @@ TEST(TestFiniteVectorReadWrite, RejectedRecordBatchRecovery) {
                        ::arrow::internal::BytesToBits(std::vector<uint8_t>{0}));
   auto bad_fsl =
       std::make_shared<::arrow::FixedSizeListArray>(fsl2, 1, bad_values, one_null, 1);
-  ASSERT_OK(bad_fsl->ValidateFull());
-  auto req_fsl_schema = ::arrow::schema({::arrow::field("v", fsl2, /*nullable=*/false)});
-  {
-    ASSERT_OK_AND_ASSIGN(
-        auto writer, FileWriter::Open(*req_fsl_schema, ::arrow::default_memory_pool(),
-                                      CreateOutputStream(), default_writer_properties(),
-                                      FiniteVectorWriterProperties()));
-    EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid,
-                                    ::testing::HasSubstr("contains a non-finite element"),
-                                    writer->WriteRecordBatch(*::arrow::RecordBatch::Make(
-                                        req_fsl_schema, 1, {bad_fsl})));
-    ASSERT_OK(writer->WriteRecordBatch(
-        *::arrow::RecordBatchFromJSON(req_fsl_schema, R"([{"v": [1.0, 2.0]}])")));
-    ASSERT_OK(writer->Close());
-  }
-
   ASSERT_OK_AND_ASSIGN(auto valid_fsl,
                        ::arrow::FixedSizeListArray::FromArrays(bad_values, 2));
   ASSERT_OK_AND_ASSIGN(
       auto bad_struct,
       ::arrow::StructArray::Make({valid_fsl}, {::arrow::field("v", fsl2)}, one_null, 1));
-  ASSERT_OK(bad_struct->ValidateFull());
-  auto req_struct_schema =
-      ::arrow::schema({::arrow::field("s", bad_struct->type(), /*nullable=*/false)});
-  {
+  for (const auto& [col, good_json] :
+       std::vector<std::pair<std::shared_ptr<Array>, const char*>>{
+           {bad_fsl, R"([{"c": [1.0, 2.0]}])"},
+           {bad_struct, R"([{"c": {"v": [1.0, 2.0]}}])"}}) {
+    ASSERT_OK(col->ValidateFull());
+    auto req_schema =
+        ::arrow::schema({::arrow::field("c", col->type(), /*nullable=*/false)});
     ASSERT_OK_AND_ASSIGN(
-        auto writer, FileWriter::Open(*req_struct_schema, ::arrow::default_memory_pool(),
+        auto writer, FileWriter::Open(*req_schema, ::arrow::default_memory_pool(),
                                       CreateOutputStream(), default_writer_properties(),
                                       FiniteVectorWriterProperties()));
-    EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid,
-                                    ::testing::HasSubstr("contains a non-finite element"),
-                                    writer->WriteRecordBatch(*::arrow::RecordBatch::Make(
-                                        req_struct_schema, 1, {bad_struct})));
+    EXPECT_RAISES_WITH_MESSAGE_THAT(
+        Invalid, ::testing::HasSubstr("contains a non-finite element"),
+        writer->WriteRecordBatch(*::arrow::RecordBatch::Make(req_schema, 1, {col})));
+    ASSERT_OK(
+        writer->WriteRecordBatch(*::arrow::RecordBatchFromJSON(req_schema, good_json)));
     ASSERT_OK(writer->Close());
   }
 
-  // Multi-vector threaded validation.
-  auto mv_schema =
-      ::arrow::schema({::arrow::field("v1", fsl2), ::arrow::field("v2", fsl2)});
-  write_and_read(mv_schema,
-                 ::arrow::RecordBatchFromJSON(
-                     mv_schema, R"([{"v1": [1.0, 2.0], "v2": [3.0, NaN]}])"),
-                 ::arrow::RecordBatchFromJSON(
-                     mv_schema, R"([{"v1": [1.0, 2.0], "v2": [3.0, 4.0]}])"),
-                 default_writer_properties(), /*use_threads=*/true,
-                 "FINITE_VECTOR column");
-
-  // Coalesced, empty, and non-contiguous ListView ranges.
-  auto lv_values = ArrayFromJSON(fsl2, "[[1, 2], [NaN, 8], [3, 4], [5, 6]]");
+  // Coalesced, empty, null-element, and non-contiguous ListView ranges.
+  auto lv_values = ArrayFromJSON(fsl2, "[[1, 2], [NaN, 8], [3, 4], null, [5, 6]]");
   ASSERT_OK_AND_ASSIGN(auto good_lv,
                        ::arrow::ListViewArray::FromArrays(
                            *ArrayFromJSON(::arrow::int32(), "[2, 0, 3, 0]"),
-                           *ArrayFromJSON(::arrow::int32(), "[1, 0, 1, 1]"), *lv_values));
+                           *ArrayFromJSON(::arrow::int32(), "[1, 0, 2, 1]"), *lv_values));
   ASSERT_OK_AND_ASSIGN(auto bad_lv,
                        ::arrow::ListViewArray::FromArrays(
                            *ArrayFromJSON(::arrow::int32(), "[2, 3, 1]"),
-                           *ArrayFromJSON(::arrow::int32(), "[1, 1, 1]"), *lv_values));
+                           *ArrayFromJSON(::arrow::int32(), "[1, 2, 1]"), *lv_values));
   auto lv_schema = ::arrow::schema({::arrow::field("c", good_lv->type())});
   write_and_read(lv_schema, ::arrow::RecordBatch::Make(lv_schema, 3, {bad_lv}),
                  ::arrow::RecordBatch::Make(lv_schema, 4, {good_lv}),

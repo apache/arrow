@@ -2485,6 +2485,12 @@ TEST(TestLogicalTypeSerialization, VariantSpecificationVersion) {
 
 namespace {
 
+NodePtr ReqElem(std::shared_ptr<const LogicalType> logical_type, Type::type physical_type,
+                int type_length = -1) {
+  return PrimitiveNode::Make("element", Repetition::REQUIRED, std::move(logical_type),
+                             physical_type, type_length);
+}
+
 NodePtr MakeFiniteVectorNode(NodePtr element, int32_t num_elements = 3,
                              Repetition::type repetition = Repetition::OPTIONAL,
                              const std::string& list_name = "list") {
@@ -2522,23 +2528,17 @@ TEST(TestFiniteVectorLogicalType, Properties) {
 
 TEST(TestFiniteVectorLogicalType, ValidStructure) {
   std::vector<NodePtr> elements = {
-      PrimitiveNode::Make("element", Repetition::REQUIRED, Type::BOOLEAN),
-      PrimitiveNode::Make("element", Repetition::REQUIRED, Type::FLOAT),
-      PrimitiveNode::Make("element", Repetition::REQUIRED, Type::DOUBLE),
-      PrimitiveNode::Make("element", Repetition::REQUIRED, Type::INT32),
-      PrimitiveNode::Make("element", Repetition::REQUIRED, Type::INT64),
-      PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Int(8, true),
-                          Type::INT32),
-      PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Int(64, false),
-                          Type::INT64),
-      PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Decimal(9, 2),
-                          Type::INT32),
-      PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Decimal(18, 2),
-                          Type::INT64),
-      PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Decimal(20, 2),
-                          Type::FIXED_LEN_BYTE_ARRAY, 9),
-      PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Float16(),
-                          Type::FIXED_LEN_BYTE_ARRAY, 2),
+      ReqElem(LogicalType::None(), Type::BOOLEAN),
+      ReqElem(LogicalType::None(), Type::FLOAT),
+      ReqElem(LogicalType::None(), Type::DOUBLE),
+      ReqElem(LogicalType::None(), Type::INT32),
+      ReqElem(LogicalType::None(), Type::INT64),
+      ReqElem(LogicalType::Int(8, true), Type::INT32),
+      ReqElem(LogicalType::Int(64, false), Type::INT64),
+      ReqElem(LogicalType::Decimal(9, 2), Type::INT32),
+      ReqElem(LogicalType::Decimal(18, 2), Type::INT64),
+      ReqElem(LogicalType::Decimal(20, 2), Type::FIXED_LEN_BYTE_ARRAY, 9),
+      ReqElem(LogicalType::Float16(), Type::FIXED_LEN_BYTE_ARRAY, 2),
   };
   for (size_t i = 0; i < elements.size(); ++i) {
     SCOPED_TRACE(i);
@@ -2558,19 +2558,13 @@ TEST(TestFiniteVectorLogicalType, InvalidStructure) {
   std::vector<NodePtr> elements = {
       float_element(Repetition::OPTIONAL),
       float_element(Repetition::REPEATED),
-      PrimitiveNode::Make("element", Repetition::REQUIRED, Type::BYTE_ARRAY),
-      PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::String(),
-                          Type::BYTE_ARRAY),
-      PrimitiveNode::Make("element", Repetition::REQUIRED, Type::INT96),
-      PrimitiveNode::Make("element", Repetition::REQUIRED, Type::FIXED_LEN_BYTE_ARRAY,
-                          ConvertedType::NONE, 4),
-      PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Date(),
-                          Type::INT32),
-      PrimitiveNode::Make("element", Repetition::REQUIRED,
-                          LogicalType::Timestamp(true, LogicalType::TimeUnit::MICROS),
-                          Type::INT64),
-      PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::UUID(),
-                          Type::FIXED_LEN_BYTE_ARRAY, 16),
+      ReqElem(LogicalType::None(), Type::BYTE_ARRAY),
+      ReqElem(LogicalType::String(), Type::BYTE_ARRAY),
+      ReqElem(LogicalType::None(), Type::INT96),
+      ReqElem(LogicalType::None(), Type::FIXED_LEN_BYTE_ARRAY, 4),
+      ReqElem(LogicalType::Date(), Type::INT32),
+      ReqElem(LogicalType::Timestamp(true, LogicalType::TimeUnit::MICROS), Type::INT64),
+      ReqElem(LogicalType::UUID(), Type::FIXED_LEN_BYTE_ARRAY, 16),
       GroupNode::Make("element", Repetition::REQUIRED, {float_element()}),
   };
   for (size_t i = 0; i < elements.size(); ++i) {
