@@ -4388,6 +4388,90 @@ def test_run_end_encoded_to_pandas():
         ree_array.to_pandas(zero_copy_only=True)
 
 
+@pytest.mark.numpy
+@pytest.mark.nopandas
+def test_intervals_to_numpy_nopandas():
+    single = pa.Month([4])
+    arr = pa.array([single, None])
+
+    with pytest.raises(pa.ArrowNotImplementedError):
+        arr.to_numpy(zero_copy_only=False)
+
+    double = pa.DayTime([125, 5400000])
+    arr = pa.array([double, None])
+
+    with pytest.raises(pa.ArrowNotImplementedError):
+        arr.to_numpy(zero_copy_only=False)
+
+    triple = pa.MonthDayNano([4, 125, 5400000])
+    arr = pa.array([triple, None])
+
+    with pytest.raises(pa.ArrowNotImplementedError):
+        arr.to_numpy(zero_copy_only=False)
+
+
+@pytest.mark.numpy
+@pytest.mark.pandas
+def test_intervals_to_numpy_to_pandas():
+    from pandas.tseries.offsets import DateOffset
+
+    # MonthIntervalType
+    single = pa.Month([4])
+    arr = pa.array([single, None])
+    arr_list = [DateOffset(months=4), None]
+    expected = np.array(arr_list)
+
+    np.testing.assert_array_equal(arr.to_numpy(zero_copy_only=False), expected)
+
+    with pytest.raises(pa.ArrowInvalid):
+        arr.to_numpy()
+
+    assert arr.to_pandas().tolist() == arr_list
+
+    with pytest.raises(pa.ArrowInvalid):
+        arr.to_pandas(zero_copy_only=True)
+
+    # DayTimeIntervalType
+    double = pa.DayTime([125, 5400000])
+    arr = pa.array([double, None])
+    arr_list = [DateOffset(days=125, milliseconds=5400000), None]
+    expected = np.array(arr_list)
+
+    np.testing.assert_array_equal(arr.to_numpy(zero_copy_only=False), expected)
+
+    with pytest.raises(pa.ArrowInvalid):
+        arr.to_numpy()
+
+    assert arr.to_pandas().tolist() == arr_list
+
+    with pytest.raises(pa.ArrowInvalid):
+        arr.to_pandas(zero_copy_only=True)
+
+
+@pytest.mark.numpy
+@pytest.mark.pandas
+def test_interval_nested_to_numpy():
+    from pandas.tseries.offsets import DateOffset
+
+    single = pa.Month([4])
+    arr = pa.array([[single, None, single], None, [single]],
+                   type=pa.list_(pa.month_interval()))
+    s_offset = DateOffset(months=4)
+    expected_first_element = np.array([s_offset, None, s_offset])
+
+    np.testing.assert_array_equal(arr.to_numpy(zero_copy_only=False)[0],
+                                  expected_first_element)
+
+    double = pa.DayTime([125, 5400000])
+    arr = pa.array([[double, None, double], [double]],
+                   type=pa.list_(pa.day_time_interval()))
+    d_offset = DateOffset(days=125, milliseconds=5400000)
+    expected_second_element = np.array([d_offset])
+
+    np.testing.assert_array_equal(arr.to_numpy(zero_copy_only=False)[1],
+                                  expected_second_element)
+
+
 @pytest.mark.parametrize(('list_array_type', 'list_type_factory'),
                          [(pa.ListViewArray, pa.list_view),
                           (pa.LargeListViewArray, pa.large_list_view)])

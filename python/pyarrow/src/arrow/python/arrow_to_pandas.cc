@@ -208,6 +208,8 @@ static inline bool ListTypeSupported(const DataType& type) {
     case Type::TIMESTAMP:
     case Type::DURATION:
     case Type::DICTIONARY:
+    case Type::INTERVAL_MONTHS:
+    case Type::INTERVAL_DAY_TIME:
     case Type::INTERVAL_MONTH_DAY_NANO:
     case Type::NA:  // empty list
       // The above types are all supported.
@@ -1294,16 +1296,73 @@ struct ObjectWriterVisitor {
     return Status::OK();
   }
 
+  Result<PyObject*> GetDateOffsetType() {
+    PyObject* type = internal::BorrowPandasDataOffsetType();
+    if (type == nullptr) {
+      return Status::NotImplemented(
+          "Converting interval types requires pandas to be installed");
+    }
+    return type;
+  }
+
+  template <typename Type>
+  enable_if_t<std::is_same<Type, MonthIntervalType>::value, Status> Visit(
+      const Type& type) {
+    OwnedRef args(PyTuple_New(0));
+    OwnedRef kwargs(PyDict_New());
+    RETURN_IF_PYERROR();
+
+    ARROW_ASSIGN_OR_RAISE(PyObject * date_offset_type, GetDateOffsetType());
+
+    auto to_date_offset = [&](const MonthIntervalType::c_type& interval, PyObject** out) {
+      OwnedRef months(PyLong_FromLong(interval));
+      RETURN_IF_PYERROR();
+      PyDict_SetItemString(kwargs.obj(), "months", months.obj());
+      RETURN_IF_PYERROR();
+      *out = PyObject_Call(date_offset_type, args.obj(), kwargs.obj());
+      RETURN_IF_PYERROR();
+      return Status::OK();
+    };
+    return ConvertAsPyObjects<MonthIntervalType>(options, data, to_date_offset,
+                                                 out_values);
+  }
+
+  template <typename Type>
+  enable_if_t<std::is_same<Type, DayTimeIntervalType>::value, Status> Visit(
+      const Type& type) {
+    OwnedRef args(PyTuple_New(0));
+    OwnedRef kwargs(PyDict_New());
+    RETURN_IF_PYERROR();
+
+    ARROW_ASSIGN_OR_RAISE(PyObject * date_offset_type, GetDateOffsetType());
+
+    auto to_date_offset = [&](const DayTimeIntervalType::DayMilliseconds& interval,
+                              PyObject** out) {
+      OwnedRef days(PyLong_FromLong(interval.days));
+      OwnedRef milliseconds(PyLong_FromLong(interval.milliseconds));
+      RETURN_IF_PYERROR();
+      PyDict_SetItemString(kwargs.obj(), "days", days.obj());
+      PyDict_SetItemString(kwargs.obj(), "milliseconds", milliseconds.obj());
+      RETURN_IF_PYERROR();
+      *out = PyObject_Call(date_offset_type, args.obj(), kwargs.obj());
+      RETURN_IF_PYERROR();
+      return Status::OK();
+    };
+    return ConvertAsPyObjects<DayTimeIntervalType>(options, data, to_date_offset,
+                                                   out_values);
+  }
+
   template <typename Type>
   enable_if_t<std::is_same<Type, MonthDayNanoIntervalType>::value, Status> Visit(
       const Type& type) {
     OwnedRef args(PyTuple_New(0));
     OwnedRef kwargs(PyDict_New());
     RETURN_IF_PYERROR();
+
+    ARROW_ASSIGN_OR_RAISE(PyObject * date_offset_type, GetDateOffsetType());
+
     auto to_date_offset = [&](const MonthDayNanoIntervalType::MonthDayNanos& interval,
                               PyObject** out) {
-      ARROW_DCHECK(internal::BorrowPandasDataOffsetType() != nullptr);
-
       OwnedRef months(PyLong_FromLong(interval.months));
       OwnedRef days(PyLong_FromLong(interval.days));
       OwnedRef nanoseconds(PyLong_FromLongLong(interval.nanoseconds));
@@ -1312,8 +1371,7 @@ struct ObjectWriterVisitor {
       PyDict_SetItemString(kwargs.obj(), "days", days.obj());
       PyDict_SetItemString(kwargs.obj(), "nanoseconds", nanoseconds.obj());
       RETURN_IF_PYERROR();
-      *out =
-          PyObject_Call(internal::BorrowPandasDataOffsetType(), args.obj(), kwargs.obj());
+      *out = PyObject_Call(date_offset_type, args.obj(), kwargs.obj());
       RETURN_IF_PYERROR();
       return Status::OK();
     };
@@ -1408,8 +1466,6 @@ struct ObjectWriterVisitor {
                   std::is_same<DurationType, Type>::value ||
                   std::is_same<RunEndEncodedType, Type>::value ||
                   std::is_same<ExtensionType, Type>::value ||
-                  (std::is_base_of<IntervalType, Type>::value &&
-                   !std::is_same<MonthDayNanoIntervalType, Type>::value) ||
                   std::is_base_of<UnionType, Type>::value,
               Status>
   Visit(const Type& type) {
@@ -2171,6 +2227,8 @@ static Status GetPandasWriterType(const ChunkedArray& data, const PandasOptions&
     case Type::DECIMAL64:                // fall through
     case Type::DECIMAL128:               // fall through
     case Type::DECIMAL256:               // fall through
+    case Type::INTERVAL_MONTHS:          // fall through
+    case Type::INTERVAL_DAY_TIME:        // fall through
     case Type::INTERVAL_MONTH_DAY_NANO:  // fall through
       *output_type = PandasWriter::OBJECT;
       break;
