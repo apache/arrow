@@ -1453,6 +1453,24 @@ def test_flight_generator_stream_of_batches():
         assert result.equals(data)
 
 
+@pytest.mark.parametrize("data_type", ["table", "reader"])
+def test_flight_generator_stream_dictionary_deltas(data_type):
+    # GH-43779
+    table = simple_dicts_table()
+    options = pa.ipc.IpcWriteOptions(emit_dictionary_deltas=True)
+
+    class DeltaFlightServer(FlightServerBase):
+        def do_get(self, context, ticket):
+            data = table if data_type == "table" else table.to_reader()
+            return flight.GeneratorStream(table.schema, [data], options=options)
+
+    with DeltaFlightServer() as server, \
+            FlightClient(("localhost", server.port)) as client:
+        reader = client.do_get(flight.Ticket(b""))
+        assert reader.read_all().equals(table)
+        assert reader.stats.num_dictionary_deltas > 0
+
+
 def test_flight_generator_stream_of_batches_with_dict():
     """
     Try downloading a flight of RecordBatches with dictionaries

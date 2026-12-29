@@ -2146,6 +2146,7 @@ cdef CStatus _data_stream_next(void* self, CFlightPayload* payload) except *:
                 raise ValueError("Can only return metadata alongside a "
                                  "RecordBatch.")
             result = RecordBatchStream(result)
+            (<RecordBatchStream> result).write_options = stream.c_options
 
         stream_schema = pyarrow_wrap_schema(stream.schema)
         if isinstance(result, FlightDataStream):
