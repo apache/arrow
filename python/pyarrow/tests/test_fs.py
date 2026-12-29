@@ -23,6 +23,7 @@ from urllib.request import urlopen
 import subprocess
 import sys
 import time
+import warnings
 
 import pytest
 import weakref
@@ -2310,3 +2311,69 @@ def test_huggingface_filesystem_from_uri():
     expected_fs = PyFileSystem(FSSpecHandler(HfFileSystem()))
     assert fs == expected_fs
     assert path == "datasets/stanfordnlp/imdb/plain_text/train-00000-of-00001.parquet"
+
+
+@pytest.fixture
+def cloudfs_missing(monkeypatch):
+    # Simulate a PyPI wheel (built with use_side_wheels) without
+    # pyarrow-cloudfs installed, and reset the once-per-process flag.
+    monkeypatch.setattr(pa.fs, "_cloudfs_is_missing", True)
+    monkeypatch.setattr(pa.fs, "_cloudfs_warned", False)
+
+
+def test_cloudfs_missing_detection():
+    # Only builds with use_side_wheels (PyPI wheels) expect pyarrow-cloudfs.
+    if not pa.build_info.use_side_wheels:
+        assert pa.fs._cloudfs_missing() is False
+    else:
+        try:
+            import pyarrow_cloudfs  # noqa: F401
+        except ImportError:
+            assert pa.fs._cloudfs_missing() is True
+        else:
+            assert pa.fs._cloudfs_missing() is False
+
+
+@pytest.mark.s3
+def test_cloudfs_missing_warns_once_from_uri(cloudfs_missing):
+    uri = "s3://x-arrow-nonexistent-bucket?region=us-east-1"
+    with pytest.warns(FutureWarning, match=r'pip install "pyarrow\[s3\]"'):
+        FileSystem.from_uri(uri)
+    # Warned already: the second call must be silent.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        FileSystem.from_uri(uri)
+
+
+@pytest.mark.s3
+def test_cloudfs_installed_no_warning(monkeypatch):
+    monkeypatch.setattr(pa.fs, "_cloudfs_is_missing", False)
+    monkeypatch.setattr(pa.fs, "_cloudfs_warned", False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        FileSystem.from_uri("s3://x-arrow-nonexistent-bucket?region=us-east-1")
+
+
+def test_cloudfs_missing_no_warning_for_local(cloudfs_missing, tempdir):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        FileSystem.from_uri(str(tempdir))
+        FileSystem.from_uri(tempdir.as_uri())
+    assert pa.fs._cloudfs_warned is False
+
+
+@pytest.mark.parametrize(("extra", "cls_name", "kwargs"), [
+    pytest.param("s3", "S3FileSystem", {"region": "us-east-1"},
+                 marks=pytest.mark.s3),
+    pytest.param("gcs", "GcsFileSystem", {"anonymous": True},
+                 marks=pytest.mark.gcs),
+    pytest.param("azure", "AzureFileSystem",
+                 {"account_name": "fake-account-name"},
+                 marks=pytest.mark.azure),
+])
+def test_cloudfs_missing_warns_constructor(cloudfs_missing, extra, cls_name,
+                                           kwargs):
+    cls = getattr(pa.fs, cls_name)
+    match = rf'pip install "pyarrow\[{extra}\]"'
+    with pytest.warns(FutureWarning, match=match):
+        cls(**kwargs)
