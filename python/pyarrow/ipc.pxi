@@ -1253,6 +1253,11 @@ cdef class _RecordBatchFileReader(_Weakrefable):
 
            get_record_batch is deprecated and will be removed in a future version.
            Use get_batch instead.
+
+        Parameters
+        ----------
+        i : int
+            The index of the record batch in the IPC file.
         """
         warnings.warn(
             "get_record_batch is deprecated as of 28.0.0, use get_batch instead.",
