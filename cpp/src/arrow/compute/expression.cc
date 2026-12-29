@@ -1221,7 +1221,8 @@ struct Inequality {
   //
   // Inequalities of the last shape (`members.size() > 1`, newly recognized here) are
   // used with more care than the others, whose handling is left as it is (GH-51491):
-  // - only where no types need to be reconciled, see AppliesTo;
+  // - only where no types need to be reconciled, see AppliesTo (order preserving
+  //   casts of the field are stripped);
   // - for floating point fields, only where NaN evaluates alike, see Simplify.
   static std::vector<Inequality> Extract(const Expression& guarantee) {
     if (auto inequality = ExtractOneFromComparison(guarantee)) return {*inequality};
@@ -1273,13 +1274,14 @@ struct Inequality {
   /// Whether this inequality is used to simplify a call on `argument`, which is the
   /// target, possibly wrapped in order preserving casts.
   ///
-  /// A range which may be null is only used for calls on the field itself, not on a
-  /// cast of it, where the field has the type of the bounds. (A column may be read as
+  /// A range which may be null is used for calls on the field or on order preserving
+  /// casts of it, where the field has the type of the bounds. (A column may be read as
   /// another type than it is stored as, in which case its statistics bound it with
   /// values of another type.)
   bool AppliesTo(const Expression& argument) const {
     if (!from_nullable_range) return true;
-    return argument.field_ref() != nullptr && bound.type()->Equals(*argument.type());
+    const auto& stripped = Comparison::StripOrderPreservingCasts(argument);
+    return stripped.field_ref() != nullptr && bound.type()->Equals(*stripped.type());
   }
 
   /// The given expression simplifies to `value` if the inequality

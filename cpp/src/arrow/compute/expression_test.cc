@@ -2166,7 +2166,7 @@ TEST(Expression, SimplifyWithNullableRangeGuarantee) {
   // The bounds of a nullable range are only used where no types need to be
   // reconciled: the field has the type of the bounds (as the statistics of a column
   // have unless it is read as another type than it is stored as), and the call is on
-  // the field itself.
+  // the field itself or on order preserving casts of it (GH-39828).
   auto i64 = field_ref("i64");
   auto int64_10 = literal<int64_t>(10);
   auto int32_range = and_(greater_equal(i64, literal(1)), less_equal(i64, literal(5)));
@@ -2176,10 +2176,10 @@ TEST(Expression, SimplifyWithNullableRangeGuarantee) {
   Simplify{greater(i64, int64_10)}
       .WithGuarantee(or_(int32_range, is_null(i64)))
       .ExpectUnchanged();
-  // ... an int32 field which is cast to compare it
+  // ... an int32 field which is cast to compare it (GH-39828)
   Simplify{greater(cast(i32, int64()), int64_10)}
       .WithGuarantee(nullable_range)
-      .ExpectUnchanged();
+      .Expect(not_(true_unless_null(i32)));
   // A small int64 value set on an int32 field skips SimplifyIsIn under a nullable range,
   // but still reaches range evaluation when it safely casts to int32.
   Simplify{is_in_int64_set}.WithGuarantee(nullable_range).Expect(false);
@@ -2891,6 +2891,40 @@ TEST(Projection, AugmentWithKnownValues) {
           equal(field_ref("f64"), literal(3.5)),
           is_null(field_ref("str")),
       }));
+}
+
+TEST(Expression, SimplifyWithGuaranteeDifferentIntegralTypes) {
+  // A uint64 field compared with an int64 literal is cast to int64 (GH-39828).
+  auto u64 = field_ref("u64");
+  auto schema_ = schema({field("u64", uint64())});
+
+  auto guarantee = and_(greater_equal(u64, literal<uint64_t>(100)),
+                        less_equal(u64, literal<uint64_t>(200)));
+  auto filter = and_(greater_equal(u64, literal<int64_t>(1535)),
+                     less_equal(u64, literal<int64_t>(2046)));
+  ASSERT_OK_AND_ASSIGN(auto bound_filter, filter.Bind(*schema_));
+  ASSERT_OK_AND_ASSIGN(auto bound_guarantee, guarantee.Bind(*schema_));
+  ASSERT_OK_AND_ASSIGN(auto simplified,
+                       SimplifyWithGuarantee(bound_filter, bound_guarantee));
+  EXPECT_EQ(simplified, literal(false));
+
+  // A range which may be null gives the same answer, true or false unless null.
+  auto nullable_guarantee =
+      or_(and_(greater_equal(u64, literal<uint64_t>(100)),
+               less_equal(u64, literal<uint64_t>(200))),
+          is_null(u64));
+  ASSERT_OK_AND_ASSIGN(auto bound_nullable_guarantee,
+                       nullable_guarantee.Bind(*schema_));
+  auto expect_nullable = [&](Expression expr, Expression expected) {
+    ASSERT_OK_AND_ASSIGN(auto bound, expr.Bind(*schema_));
+    ASSERT_OK_AND_ASSIGN(auto expected_bound, expected.Bind(*schema_));
+    ASSERT_OK_AND_ASSIGN(auto result,
+                         SimplifyWithGuarantee(bound, bound_nullable_guarantee));
+    EXPECT_EQ(result, expected_bound);
+  };
+  expect_nullable(greater_equal(u64, literal<int64_t>(50)), true_unless_null(u64));
+  expect_nullable(less_equal(u64, literal<int64_t>(50)),
+                  not_(true_unless_null(u64)));
 }
 
 }  // namespace compute
