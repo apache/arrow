@@ -19,7 +19,7 @@ from collections.abc import Iterable
 from typing import Literal
 
 from pyarrow._stubs_typing import Sink, Source
-from pyarrow.lib import NativeFile, Table, _Weakrefable
+from pyarrow.lib import Table, _Weakrefable
 
 class FeatherError(Exception): ...
 
@@ -35,7 +35,7 @@ def write_feather(
 class FeatherReader(_Weakrefable):
     def __init__(
         self,
-        source: Source | NativeFile,
+        source: Source,
         use_memory_map: bool,
         use_threads: bool,
     ) -> None: ...

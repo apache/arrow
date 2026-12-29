@@ -20,7 +20,7 @@ from typing import Any, Literal
 
 import pandas as pd
 from pyarrow._stubs_typing import Sink, Source
-from pyarrow.lib import ChunkedArray, NativeFile, Table
+from pyarrow.lib import ChunkedArray, Table
 
 from pyarrow._feather import FeatherError as FeatherError
 
@@ -53,14 +53,14 @@ def write_feather(
     version: Literal[1, 2] = 2,
 ) -> None: ...
 def read_feather(
-    source: Source | NativeFile,
+    source: Source,
     columns: Sequence[str] | Sequence[int] | None = None,
     use_threads: bool = True,
     memory_map: bool = False,
     **kwargs: Any,
 ) -> pd.DataFrame: ...
 def read_table(
-    source: Source | NativeFile,
+    source: Source,
     columns: Sequence[str] | Sequence[int] | None = None,
     memory_map: bool = False,
     use_threads: bool = True,
