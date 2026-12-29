@@ -1588,6 +1588,12 @@ TEST_F(TestTakeKernel, NullDataBuffers) {
     DoCheckTakeXA(ArrayFromJSON(type, "[null]"), empty_indices,
                   ArrayFromJSON(type, "[]"));
   }
+  auto type = fixed_size_list(int32(), 0);
+  auto empty_child = ArrayData::Make(int32(), 0, {nullptr, nullptr}, 0);
+  auto values = MakeArray(ArrayData::Make(type, 3, {nullptr}, {empty_child}, 0));
+  ASSERT_OK(values->ValidateFull());
+  DoCheckTakeXA(values, ArrayFromJSON(int32(), "[2, 0, null]"),
+                ArrayFromJSON(type, "[[], [], null]"));
 }
 
 TEST_F(TestTakeKernel, DefaultOptions) {

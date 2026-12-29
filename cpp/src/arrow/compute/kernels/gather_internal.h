@@ -224,7 +224,8 @@ class Gather : public GatherBaseCRTP<Gather<kValueWidthInBits, IndexCType, kWith
         out_(out),
         factor_(factor) {
     assert(zero_src_offset == 0);
-    assert((src || src_length == 0) && (idx || idx_length == 0) && out);
+    assert((src || src_length == 0 || kValueWidthInBits == 0) &&
+           (idx || idx_length == 0) && out);
     assert((kWithFactor || factor == 1) &&
            "When kWithFactor is false, the factor is assumed to be 1 at compile time");
   }
