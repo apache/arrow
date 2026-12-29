@@ -2892,6 +2892,8 @@ if(ARROW_WITH_SIMDJSON)
   resolve_dependency(simdjson
                      FORCE_ANY_NEWER_VERSION
                      TRUE
+                     PC_PACKAGE_NAMES
+                     simdjson
                      REQUIRED_VERSION
                      ${ARROW_SIMDJSON_REQUIRED_VERSION})
   if(SIMDJSON_VENDORED)
