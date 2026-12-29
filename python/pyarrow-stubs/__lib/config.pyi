@@ -38,6 +38,7 @@ class CppBuildInfo(NamedTuple):
 class BuildInfo(NamedTuple):
     build_type: str
     cpp_build_info: CppBuildInfo
+    use_side_wheels: bool
 
 class RuntimeInfo(NamedTuple):
     simd_level: str

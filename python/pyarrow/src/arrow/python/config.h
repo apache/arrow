@@ -27,6 +27,8 @@ namespace py {
 struct BuildInfo {
   // The uppercase build type, e.g. "DEBUG" or "RELEASE"
   std::string build_type;
+  // Whether side wheels are used for optional components
+  bool use_side_wheels;
 };
 
 /// \brief Get build info for PyArrow.

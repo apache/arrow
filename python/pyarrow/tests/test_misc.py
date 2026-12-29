@@ -98,6 +98,7 @@ def test_build_info():
     assert isinstance(pa.build_info, pa.BuildInfo)
     assert pa.build_info.build_type in (
         'debug', 'release', 'minsizerel', 'relwithdebinfo')
+    assert isinstance(pa.build_info.use_side_wheels, bool)
 
     # assert pa.version == pa.__version__  # XXX currently false
 

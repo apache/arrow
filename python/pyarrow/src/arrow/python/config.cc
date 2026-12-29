@@ -27,6 +27,7 @@ namespace {
 
 const BuildInfo kBuildInfo = {
     PYARROW_BUILD_TYPE,
+    PYARROW_USE_SIDE_WHEELS,
 };
 
 }  // namespace
