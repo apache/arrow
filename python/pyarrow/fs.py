@@ -70,7 +70,7 @@ def _warn_cloudfs_missing(extra):
         "Starting with pyarrow 29.0.0, S3, GCS and Azure filesystem support "
         "is provided by the separate 'pyarrow-cloudfs' package. Install it "
         f"with 'pip install \"pyarrow[{extra}]\"'.",
-        FutureWarning, stacklevel=3)
+        FutureWarning, stacklevel=2)
 
 
 _not_imported = []

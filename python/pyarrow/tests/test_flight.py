@@ -32,6 +32,7 @@ import tempfile
 import threading
 import time
 import traceback
+import warnings
 import weakref
 
 try:
@@ -2915,3 +2916,31 @@ def test_call_options_repr(call_options_args):
             continue
 
         assert f"{arg}={val}" in repr
+
+
+def test_flight_missing_detection():
+    # Only builds with use_side_wheels (PyPI wheels) expect pyarrow-flight.
+    if not pa.build_info.use_side_wheels:
+        assert flight._flight_missing() is False
+    else:
+        try:
+            import pyarrow_flight  # noqa: F401
+        except ImportError:
+            assert flight._flight_missing() is True
+        else:
+            assert flight._flight_missing() is False
+
+
+def test_flight_missing_warns(monkeypatch):
+    # Simulate a PyPI wheel (built with use_side_wheels) without
+    # pyarrow-flight installed.
+    monkeypatch.setattr(flight, "_flight_missing", lambda: True)
+    with pytest.warns(FutureWarning, match=r'pip install "pyarrow\[flight\]"'):
+        flight._warn_flight_missing()
+
+
+def test_flight_installed_no_warning(monkeypatch):
+    monkeypatch.setattr(flight, "_flight_missing", lambda: False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        flight._warn_flight_missing()
