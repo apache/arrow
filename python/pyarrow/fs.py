@@ -38,6 +38,41 @@ from pyarrow._fs import (  # noqa
 # For backward compatibility.
 FileStats = FileInfo
 
+
+def _cloudfs_missing():
+    """
+    Whether this pyarrow expects pyarrow-cloudfs but it isn't installed.
+
+    Only PyPI wheels are built with use_side_wheels; conda, distro
+    packages and source builds provide these filesystems themselves.
+    """
+    from pyarrow.lib import build_info
+    if not build_info.use_side_wheels:
+        return False
+    try:
+        import pyarrow_cloudfs  # noqa
+    except ImportError:
+        return True
+    return False
+
+
+_cloudfs_is_missing = _cloudfs_missing()
+_cloudfs_warned = False
+
+
+def _warn_cloudfs_missing(extra):
+    global _cloudfs_warned
+    if not _cloudfs_is_missing or _cloudfs_warned:
+        return
+    _cloudfs_warned = True
+    import warnings
+    warnings.warn(
+        "Starting with pyarrow 29.0.0, S3, GCS and Azure filesystem support "
+        "is provided by the separate 'pyarrow-cloudfs' package. Install it "
+        f"with 'pip install \"pyarrow[{extra}]\"'.",
+        FutureWarning, stacklevel=3)
+
+
 _not_imported = []
 try:
     from pyarrow._azurefs import AzureFileSystem  # noqa

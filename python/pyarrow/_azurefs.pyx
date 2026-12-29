@@ -112,6 +112,9 @@ cdef class AzureFileSystem(FileSystem):
             CAzureOptions options
             shared_ptr[CAzureFileSystem] wrapped
 
+        from pyarrow.fs import _warn_cloudfs_missing
+        _warn_cloudfs_missing("azure")
+
         options.account_name = tobytes(account_name)
         if blob_storage_authority:
             options.blob_storage_authority = tobytes(blob_storage_authority)

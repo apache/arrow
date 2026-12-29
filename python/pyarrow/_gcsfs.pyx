@@ -98,6 +98,9 @@ cdef class GcsFileSystem(FileSystem):
             shared_ptr[CGcsFileSystem] wrapped
             double time_limit_seconds
 
+        from pyarrow.fs import _warn_cloudfs_missing
+        _warn_cloudfs_missing("gcs")
+
         # Intentional use of truthiness because empty strings aren't valid and
         # for reconstruction from pickling will give empty strings.
         if anonymous and (target_service_account or access_token):
