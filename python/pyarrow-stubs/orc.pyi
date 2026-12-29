@@ -21,11 +21,11 @@ from typing import Any, Literal, Self
 from pyarrow import _orc
 from pyarrow._stubs_typing import Sink, Source
 from pyarrow.fs import _SupportedFileSystem
-from pyarrow.lib import KeyValueMetadata, NativeFile, RecordBatch, Schema, Table
+from pyarrow.lib import KeyValueMetadata, RecordBatch, Schema, Table
 
 class ORCFile:
     reader: _orc.ORCReader
-    def __init__(self, source: Source | NativeFile) -> None: ...
+    def __init__(self, source: Source) -> None: ...
     @property
     def metadata(self) -> KeyValueMetadata: ...
     @property
@@ -99,7 +99,7 @@ class ORCWriter:
     def close(self) -> None: ...
 
 def read_table(
-    source: Source | NativeFile,
+    source: Source,
     columns: Sequence[str] | Sequence[int] | None = None,
     filesystem: _SupportedFileSystem | str | None = None,
 ) -> Table: ...

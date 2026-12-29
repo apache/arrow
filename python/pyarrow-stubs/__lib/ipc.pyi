@@ -261,7 +261,7 @@ def read_message(
     source: NativeFile | IOBase | IO[bytes] | SupportsPyBuffer,
 ) -> Message: ...
 def read_schema(
-    obj: Message | Source | NativeFile,
+    obj: Message | Source,
     dictionary_memo: DictionaryMemo | None = None,
 ) -> Schema: ...
 def read_record_batch(

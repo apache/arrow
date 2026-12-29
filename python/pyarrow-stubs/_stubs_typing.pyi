@@ -155,7 +155,7 @@ IpcSource: TypeAlias = (
 Sink: TypeAlias = StrPath | NativeFile | IOBase | IO[bytes]
 
 # Sources of the csv, json and feather readers
-Source: TypeAlias = StrPath | IOBase | IO[bytes] | Buffer
+Source: TypeAlias = StrPath | NativeFile | IOBase | IO[bytes] | Buffer
 
 class SupportsArrowStream(Protocol):
     def __arrow_c_stream__(self, requested_schema: Any = None, /) -> Any: ...

@@ -31,7 +31,6 @@ from pyarrow.lib import (
     LargeListType,
     ListType,
     MemoryPool,
-    NativeFile,
     RecordBatch,
     Schema,
     Table,
@@ -401,7 +400,7 @@ class ParquetReader(_Weakrefable):
     def __init__(self, memory_pool: MemoryPool | None = None) -> None: ...
     def open(
         self,
-        source: Source | NativeFile,
+        source: Source,
         *,
         use_memory_map: bool = False,
         read_dictionary: Iterable[int | str] | None = None,

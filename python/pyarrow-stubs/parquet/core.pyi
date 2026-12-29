@@ -88,7 +88,7 @@ __all__ = (
 
 _Filters: TypeAlias = Expression | Sequence[FilterTuple | Sequence[FilterTuple]]
 _ParquetSource: TypeAlias = (
-    Source | NativeFile | list[str] | list[Path] | list[str | Path] | list[StrPath]
+    Source | list[str] | list[Path] | list[str | Path] | list[StrPath]
 )
 
 def filters_to_expression(filters: _Filters) -> Expression: ...
@@ -101,7 +101,7 @@ class ParquetFile:
 
     def __init__(
         self,
-        source: Source | NativeFile,
+        source: Source,
         *,
         metadata: FileMetaData | None = None,
         common_metadata: FileMetaData | None = None,
@@ -357,14 +357,14 @@ def write_metadata(
     **kwargs: Any,
 ) -> None: ...
 def read_metadata(
-    where: Source | NativeFile,
+    where: Source,
     memory_map: bool = False,
     decryption_properties: FileDecryptionProperties | None = None,
     filesystem: _SupportedFileSystem | str | None = None,
     arrow_extensions_enabled: bool = True,
 ) -> FileMetaData: ...
 def read_schema(
-    where: Source | NativeFile,
+    where: Source,
     memory_map: bool = False,
     decryption_properties: FileDecryptionProperties | None = None,
     filesystem: _SupportedFileSystem | str | None = None,

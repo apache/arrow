@@ -226,12 +226,12 @@ class FileFormat(_Weakrefable):
     default_fragment_scan_options: FragmentScanOptions | None
     def inspect(
         self,
-        file: Source | NativeFile,
+        file: Source,
         filesystem: FileSystem | None = None,
     ) -> Schema: ...
     def make_fragment(
         self,
-        file: Source | NativeFile,
+        file: Source,
         filesystem: FileSystem | None = None,
         partition_expression: Expression | None = None,
         *,
