@@ -2286,6 +2286,13 @@ def test_cast():
     assert pc.cast(arr, expected.type) == expected
 
 
+def test_cast_wrong_options_type():
+    options = pc.ScalarAggregateOptions()
+    for value in [pa.array([1, 2, 3]), pc.field("a")]:
+        with pytest.raises(TypeError, match="expected a .*CastOptions"):
+            value.cast(options=options)
+
+
 @pytest.mark.parametrize('value_type', [pa.date32(), pa.date64()])
 def test_identity_cast_dates(value_type):
     dt = datetime.date(1990, 3, 1)

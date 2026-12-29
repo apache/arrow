@@ -248,6 +248,12 @@ TEST(Cast, CastDoesNotProvideDefaultOptions) {
   ASSERT_RAISES(Invalid, CallFunction("cast", {arr}));
 }
 
+TEST(Cast, WrongOptionsType) {
+  auto arr = ArrayFromJSON(int32(), "[1, 2, 3]");
+  TakeOptions options;
+  ASSERT_RAISES(Invalid, CallFunction("cast", {arr}, &options));
+}
+
 TEST(Cast, FromBoolean) {
   std::string vals = "[1, 0, null, 1, 0, 1, 1, null, 0, 0, 1]";
   CheckCast(ArrayFromJSON(boolean(), vals), ArrayFromJSON(int32(), vals));

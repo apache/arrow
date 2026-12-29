@@ -81,7 +81,7 @@ class CastMetaFunction : public MetaFunction {
   CastMetaFunction() : MetaFunction("cast", Arity::Unary(), cast_doc) {}
 
   Result<const CastOptions*> ValidateOptions(const FunctionOptions* options) const {
-    auto cast_options = static_cast<const CastOptions*>(options);
+    auto cast_options = dynamic_cast<const CastOptions*>(options);
 
     if (cast_options == nullptr || cast_options->to_type == nullptr) {
       return Status::Invalid(
