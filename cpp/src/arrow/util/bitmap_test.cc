@@ -1609,7 +1609,7 @@ TEST(Bitmap, VisitWordsAnd) {
 namespace {
 
 void DoBitmapVisitAndWrite(int64_t part, bool with_offset) {
-  // Exercise aligned inputs even when the last word ends in a partial byte.
+  // Pack input bitmaps consecutively for WithOffset and byte-align them for NoOffset.
   const int64_t stride = with_offset ? part : bit_util::RoundUpToMultipleOf8(part);
   const int64_t bits = stride * 4;
 
