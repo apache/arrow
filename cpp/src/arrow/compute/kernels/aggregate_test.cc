@@ -32,6 +32,7 @@
 #include "arrow/compute/api_vector.h"
 #include "arrow/compute/cast.h"
 #include "arrow/compute/kernels/aggregate_internal.h"
+#include "arrow/compute/kernels/aggregate_var_std_internal.h"
 #include "arrow/compute/kernels/test_util_internal.h"
 #include "arrow/compute/registry.h"
 #include "arrow/type.h"
@@ -3773,6 +3774,26 @@ TEST_F(TestSkewKurtosis, LargeChunks) {
   ASSERT_OK_AND_ASSIGN(auto ones, MakeArrayFromScalar(DoubleScalar(1), kChunkLength));
   auto array = std::make_shared<ChunkedArray>(ArrayVector{zeros, ones});
   AssertSkewKurtosisAre(array, SkewOptions::Defaults(), 0.0, -2.0);
+}
+
+TEST(TestMoments, MergeLargeCounts) {
+  // Moments of 4e9 zeros and 1e9 ones; the squares of the counts do not fit into int64_t
+  using internal::Moments;
+  constexpr int kLevel = 4;
+  const Moments zeros(3500000000, /*mean=*/0, /*m2=*/0);
+  const Moments mixed = Moments::Merge(kLevel, Moments(500000000, /*mean=*/0, /*m2=*/0),
+                                       Moments(1000000000, /*mean=*/1, /*m2=*/0));
+  for (const auto& moments :
+       {Moments::Merge(kLevel, zeros, mixed), Moments::Merge(kLevel, mixed, zeros)}) {
+    ASSERT_EQ(moments.count, 5000000000);
+    ASSERT_NEAR(moments.Variance(/*ddof=*/0), 0.16, 1e-12);
+    for (bool biased : {true, false}) {
+      ARROW_SCOPED_TRACE("biased = ", biased);
+      // The bias correction is of the order of 1 / count
+      ASSERT_NEAR(moments.Skew(biased), 1.5, 1e-8);
+      ASSERT_NEAR(moments.Kurtosis(biased), 0.25, 1e-8);
+    }
+  }
 }
 
 TEST_F(TestSkewKurtosis, Decimal) {

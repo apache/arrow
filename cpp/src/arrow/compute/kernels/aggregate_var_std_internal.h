@@ -91,8 +91,8 @@ struct Moments {
       result = sqrt(count) * m3 / sqrt(m2 * m2 * m2);
     } else {
       auto m2_avg = m2 / count;
-      result = sqrt(count * (count - 1)) / (count - 2) * (m3 / count) /
-               sqrt(m2_avg * m2_avg * m2_avg);
+      result = sqrt(static_cast<double>(count) * (count - 1)) / (count - 2) *
+               (m3 / count) / sqrt(m2_avg * m2_avg * m2_avg);
     }
     return result;
   }
@@ -104,9 +104,11 @@ struct Moments {
       result = count * m4 / (m2 * m2) - 3;
     } else {
       auto m2_avg = m2 / count;
-      result = 1.0 / ((count - 2) * (count - 3)) *
-               (((count * count) - 1.0) * (m4 / count) / (m2_avg * m2_avg) -
-                3 * ((count - 1) * (count - 1)));
+      // 3 * (count - 1)^2 does not fit into int64_t from count = 1,753,413,058 on
+      result =
+          1.0 / (static_cast<double>(count - 2) * (count - 3)) *
+          ((static_cast<double>(count) * count - 1.0) * (m4 / count) / (m2_avg * m2_avg) -
+           3 * (static_cast<double>(count - 1) * (count - 1)));
     }
     return result;
   }
@@ -138,15 +140,23 @@ struct Moments {
     if (level >= 3) {
       double delta = b.mean - a.mean;
       double delta2 = delta * delta;
-      m3 = NeumaierSum({a.m3, b.m3, delta2 * delta * na * nb * (na - nb) / (n * n),
-                        3 * delta * (na * b.m2 - nb * a.m2) / n});
+      // n * n does not fit into int64_t from n = 3,037,000,500 on
+      m3 = NeumaierSum(
+          {a.m3, b.m3,
+           delta2 * delta * na * nb * (na - nb) / (static_cast<double>(n) * n),
+           3 * delta * (na * b.m2 - nb * a.m2) / n});
       if (level >= 4) {
         m4 = NeumaierSum(
             {a.m4, b.m4,
              // n * n * n does not fit into int64_t from n = 2^21 on
-             (delta2 * delta2) * na * nb * (na * na - na * nb + nb * nb) /
+             (delta2 * delta2) * na * nb *
+                 (static_cast<double>(na) * na - static_cast<double>(na) * nb +
+                  static_cast<double>(nb) * nb) /
                  (static_cast<double>(n) * n * n),
-             6 * delta2 * (na * na * b.m2 + nb * nb * a.m2) / (n * n),
+             6 * delta2 *
+                 (static_cast<double>(na) * na * b.m2 +
+                  static_cast<double>(nb) * nb * a.m2) /
+                 (static_cast<double>(n) * n),
              4 * delta * (na * b.m3 - nb * a.m3) / n});
       }
     }
