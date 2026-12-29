@@ -3353,20 +3353,6 @@ cdef class FileSystemFactoryOptions(_Weakrefable):
         self.options.selector_ignore_prefixes = [tobytes(v) for v in values]
 
 
-cdef vector[CFileInfo] unwrap_finfos(finfos):
-    cdef:
-        vector[CFileInfo] o_vect
-        CFileInfo c_info
-    for item in finfos:
-        if isinstance(item, FileInfo):
-            o_vect.push_back((<FileInfo> item).unwrap())
-        else:
-            c_info = CFileInfo()
-            c_info.set_path(tobytes(os.fspath(item)))
-            o_vect.push_back(c_info)
-    return o_vect
-
-
 cdef class FileSystemDatasetFactory(DatasetFactory):
     """
     Create a DatasetFactory from a list of paths with schema inspection.
@@ -3376,7 +3362,7 @@ cdef class FileSystemDatasetFactory(DatasetFactory):
     filesystem : pyarrow.fs.FileSystem
         Filesystem to discover.
     paths_or_selector : pyarrow.fs.FileSelector, or list of path-likes or FileInfo
-        Either a Selector object or a list of path-like or FileInfo objects.
+        A file selector or a sequence mixing paths and FileInfo objects.
     format : FileFormat
         Currently only ParquetFileFormat and IpcFileFormat are supported.
     options : FileSystemFactoryOptions, optional
@@ -3391,6 +3377,7 @@ cdef class FileSystemDatasetFactory(DatasetFactory):
                  FileSystemFactoryOptions options=None):
         cdef:
             vector[CFileInfo] finfos
+            CFileInfo info
             CFileSelector c_selector
             CResult[shared_ptr[CDatasetFactory]] result
             shared_ptr[CFileSystem] c_filesystem
@@ -3412,7 +3399,13 @@ cdef class FileSystemDatasetFactory(DatasetFactory):
                     c_options
                 )
         elif isinstance(paths_or_selector, (list, tuple)):
-            finfos = unwrap_finfos(paths_or_selector)
+            for source in paths_or_selector:
+                if isinstance(source, FileInfo):
+                    finfos.push_back((<FileInfo> source).unwrap())
+                else:
+                    info = CFileInfo()
+                    info.set_path(tobytes(os.fspath(source)))
+                    finfos.push_back(info)
             with nogil:
                 result = CFileSystemDatasetFactory.MakeFromFileInfos(
                     c_filesystem,

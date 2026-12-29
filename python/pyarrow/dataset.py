@@ -321,10 +321,8 @@ def _ensure_multiple_sources(paths, filesystem=None):
     """
     Treat a list of paths or FileInfo objects as files on one file system.
 
-    If the file system is local then also validates that all path-like inputs
-    are referencing existing *files* otherwise any non-file paths will be
-    silently skipped (for example on a remote filesystem). Supplied FileInfo
-    objects are preserved without additional metadata lookups.
+    Normalize paths, validating them on local filesystems. Preserve supplied
+    FileInfo objects as-is.
 
     Parameters
     ----------
@@ -336,8 +334,8 @@ def _ensure_multiple_sources(paths, filesystem=None):
 
     Returns
     -------
-    (FileSystem, list of FileInfo)
-        File system object and a list of FileInfo objects.
+    (FileSystem, list of str or FileInfo)
+        File system object and normalized sources.
 
     Raises
     ------
@@ -365,48 +363,31 @@ def _ensure_multiple_sources(paths, filesystem=None):
          isinstance(filesystem.base_fs, LocalFileSystem))
     )
 
-    # Preserve supplied FileInfo objects (including their size and mtime).
-    # Normalize path-like entries before validation or wrapping as FileInfo.
     sources = [
         p if isinstance(p, FileInfo) else
         filesystem.normalize_path(_stringify_path(p))
         for p in paths
     ]
-    path_entries = [p for p in sources if not isinstance(p, FileInfo)]
 
-    # validate that all of the paths are pointing to existing *files*
-    # possible improvement is to group the file_infos by type and raise for
-    # multiple paths per error category
-    if path_entries:
-        if is_local:
-            path_infos = filesystem.get_file_info(path_entries)
-            for info in path_infos:
-                file_type = info.type
-                if file_type == FileType.File:
+    if is_local:
+        path_entries = [p for p in sources if not isinstance(p, FileInfo)]
+        if path_entries:
+            for info in filesystem.get_file_info(path_entries):
+                if info.type == FileType.File:
                     continue
-                elif file_type == FileType.NotFound:
+                if info.type == FileType.NotFound:
                     raise FileNotFoundError(info.path)
-                elif file_type == FileType.Directory:
+                if info.type == FileType.Directory:
                     raise IsADirectoryError(
                         f'Path {info.path} points to a directory, but only '
                         'file paths are supported. To construct a nested or '
                         'union dataset pass a list of dataset objects instead.'
                     )
-                else:
-                    raise IOError(
-                        f'Path {info.path} exists but its type is unknown '
-                        '(could be a special file such as a Unix socket or '
-                        'character device, or Windows NUL / CON / ...)'
-                    )
-        else:
-            # Keep paths as FileInfo with unknown metadata, as MakeFromPaths does.
-            path_infos = [FileInfo(p) for p in path_entries]
-
-        path_infos_iter = iter(path_infos)
-        sources = [
-            p if isinstance(p, FileInfo) else next(path_infos_iter)
-            for p in sources
-        ]
+                raise IOError(
+                    f'Path {info.path} exists but its type is unknown '
+                    '(could be a special file such as a Unix socket or '
+                    'character device, or Windows NUL / CON / ...)'
+                )
 
     return filesystem, sources
 
