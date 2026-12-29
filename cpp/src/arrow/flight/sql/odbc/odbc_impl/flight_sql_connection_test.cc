@@ -18,7 +18,9 @@
 #include "arrow/flight/sql/odbc/odbc_impl/flight_sql_connection.h"
 
 #include "arrow/flight/sql/odbc/odbc_impl/platform.h"
+#include "arrow/flight/sql/server.h"
 #include "arrow/flight/types.h"
+#include "arrow/testing/gtest_util.h"
 #include "gtest/gtest.h"
 
 #include <optional>
@@ -229,6 +231,26 @@ TEST(PopulateCallOptionsTest, CatalogIsExcludedFromGenericHeaders) {
 
   // The catalog/project property must be handled as a session option.
   ASSERT_TRUE(options.headers.empty());
+}
+
+// FlightSqlServerBase rejects session options, so connecting with `catalog` fails.
+TEST(PopulateSessionOptionsTest, FailedConnectLeavesConnectionClosed) {
+  ASSERT_OK_AND_ASSIGN(auto location, Location::ForGrpcTcp("localhost", 0));
+  FlightSqlServerBase server;
+  ASSERT_OK(server.Init(FlightServerOptions(location)));
+
+  FlightSqlConnection connection(OdbcVersion::V_3);
+  Connection::ConnPropertyMap properties = {
+      {std::string(FlightSqlConnection::HOST), "localhost"},
+      {std::string(FlightSqlConnection::PORT), std::to_string(server.port())},
+      {std::string(FlightSqlConnection::USE_ENCRYPTION), "false"},
+      {std::string(FlightSqlConnection::CATALOG), "catalog"}};
+  std::vector<std::string_view> missing_attr;
+  EXPECT_THROW(connection.Connect(properties, missing_attr), DriverException);
+  EXPECT_THROW(connection.Close(), DriverException);
+
+  ASSERT_OK(server.Shutdown());
+  ASSERT_OK(server.Wait());
 }
 
 TEST(PopulateSessionOptionsTest, NoCatalogPropertyIsNoOp) {

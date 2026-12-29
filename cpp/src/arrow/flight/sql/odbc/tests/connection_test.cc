@@ -510,24 +510,78 @@ TEST_F(ConnectionRemoteTest, TestSQLDriverConnectInvalidUid) {
 
 namespace {
 
-// Minimal Flight SQL server that records the session options it receives, so
-// tests can verify the driver actually sent a given option to the server.
+// Minimal Flight SQL server that records the session options it receives and the
+// CloseSession calls it gets, so tests can verify what the driver sent. The
+// catalog option can be configured to be rejected.
 class SessionOptionRecordingServer : public FlightSqlServerBase {
  public:
+  enum class CatalogBehavior { kAccept, kNotImplemented, kRpcError, kInvalidName };
+
+  explicit SessionOptionRecordingServer(
+      CatalogBehavior behavior = CatalogBehavior::kAccept)
+      : behavior_(behavior) {}
+
   arrow::Result<SetSessionOptionsResult> SetSessionOptions(
       const ServerCallContext& context,
       const SetSessionOptionsRequest& request) override {
     received_session_options = request.session_options;
-    return SetSessionOptionsResult{};
+    switch (behavior_) {
+      case CatalogBehavior::kNotImplemented:
+        return arrow::Status::NotImplemented("SetSessionOptions rejected");
+      case CatalogBehavior::kRpcError:
+        return arrow::Status::IOError("SetSessionOptions RPC failed");
+      case CatalogBehavior::kInvalidName: {
+        SetSessionOptionsResult result;
+        result.errors.emplace("catalog", SetSessionOptionsResult::Error{
+                                             SetSessionOptionErrorValue::kInvalidName});
+        return result;
+      }
+      case CatalogBehavior::kAccept:
+        return SetSessionOptionsResult{};
+    }
+    return arrow::Status::Invalid("unknown catalog behavior");
+  }
+
+  arrow::Result<CloseSessionResult> CloseSession(
+      const ServerCallContext& context, const CloseSessionRequest& request) override {
+    ++close_session_calls;
+    return CloseSessionResult{CloseSessionStatus::kClosed};
   }
 
   std::map<std::string, SessionOptionValue> received_session_options;
+  int close_session_calls = 0;
+
+ private:
+  CatalogBehavior behavior_;
 };
+
+std::string MakeCatalogConnectStr(int port) {
+  return "driver={Apache Arrow Flight SQL ODBC Driver};HOST=localhost;port=" +
+         std::to_string(port) +
+         ";useEncryption=false;UseWideChar=true;catalog=arrow_odbc_test_catalog;";
+}
+
+// Returns true if any diagnostic record on the connection has SQLSTATE `state`.
+bool HasDiagnosticState(SQLHDBC conn, std::string_view state) {
+  for (SQLSMALLINT i = 1;; ++i) {
+    SQLWCHAR sql_state[6] = {};
+    SQLINTEGER native_error = 0;
+    SQLWCHAR message[kOdbcBufferSize] = {};
+    SQLSMALLINT message_len = 0;
+    if (SQLGetDiagRec(SQL_HANDLE_DBC, conn, i, sql_state, &native_error, message,
+                      kOdbcBufferSize, &message_len) != SQL_SUCCESS) {
+      return false;
+    }
+    if (ODBC::SqlWcharToString(sql_state) == state) {
+      return true;
+    }
+  }
+}
 
 }  // namespace
 
-// Regression test: the driver must send `catalog` to the server as a session
-// option when it is set on the connection.
+// The driver must send `catalog` to the server as a session option when it is set on
+// the connection.
 TEST(ConnectionTest, TestSQLDriverConnectSendsCatalogSessionOption) {
   ASSERT_OK_AND_ASSIGN(auto location, Location::ForGrpcTcp("localhost", 0));
   FlightServerOptions options(location);
@@ -546,6 +600,195 @@ TEST(ConnectionTest, TestSQLDriverConnectSendsCatalogSessionOption) {
   ASSERT_EQ(1u, server.received_session_options.count("catalog"));
   EXPECT_EQ("arrow_odbc_test_catalog",
             std::get<std::string>(server.received_session_options["catalog"]));
+
+  ASSERT_EQ(SQL_SUCCESS, SQLDisconnect(conn))
+      << GetOdbcErrorMessage(SQL_HANDLE_DBC, conn);
+  ODBCTestBase::FreeEnvConnHandles(env, conn);
+
+  ASSERT_OK(server.Shutdown());
+  ASSERT_OK(server.Wait());
+}
+
+// The server rejects `catalog` with NotImplemented, which is the base class default.
+// The connection must fail.
+TEST(ConnectionTest, TestSQLDriverConnectFailsWhenCatalogNotImplemented) {
+  ASSERT_OK_AND_ASSIGN(auto location, Location::ForGrpcTcp("localhost", 0));
+  FlightServerOptions options(location);
+  SessionOptionRecordingServer server(
+      SessionOptionRecordingServer::CatalogBehavior::kNotImplemented);
+  ASSERT_OK(server.Init(options));
+
+  SQLHENV env;
+  SQLHDBC conn;
+  ODBCTestBase::AllocEnvConnHandles(env, conn);
+
+  std::string connect_str = MakeCatalogConnectStr(server.port());
+  std::vector<SQLWCHAR> connect_str0(connect_str.begin(), connect_str.end());
+  SQLWCHAR out_str[kOdbcBufferSize];
+  SQLSMALLINT out_str_len;
+  EXPECT_EQ(SQL_ERROR,
+            SQLDriverConnect(conn, NULL, &connect_str0[0],
+                             static_cast<SQLSMALLINT>(connect_str0.size()), out_str,
+                             kOdbcBufferSize, &out_str_len, SQL_DRIVER_NOPROMPT));
+
+  EXPECT_EQ(1u, server.received_session_options.count("catalog"));
+  EXPECT_TRUE(HasDiagnosticState(conn, "01000"));
+  ODBCTestBase::FreeEnvConnHandles(env, conn);
+
+  ASSERT_OK(server.Shutdown());
+  ASSERT_OK(server.Wait());
+}
+
+// The SetSessionOptions RPC itself fails (not NotImplemented). The connection must
+// fail with a 01000 diagnostics warning, and the server-side session must be released.
+TEST(ConnectionTest, TestSQLDriverConnectFailsWhenSetSessionOptionsRpcFails) {
+  ASSERT_OK_AND_ASSIGN(auto location, Location::ForGrpcTcp("localhost", 0));
+  FlightServerOptions options(location);
+  SessionOptionRecordingServer server(
+      SessionOptionRecordingServer::CatalogBehavior::kRpcError);
+  ASSERT_OK(server.Init(options));
+
+  SQLHENV env;
+  SQLHDBC conn;
+  ODBCTestBase::AllocEnvConnHandles(env, conn);
+
+  std::string connect_str = MakeCatalogConnectStr(server.port());
+  std::vector<SQLWCHAR> connect_str0(connect_str.begin(), connect_str.end());
+  SQLWCHAR out_str[kOdbcBufferSize];
+  SQLSMALLINT out_str_len;
+  EXPECT_EQ(SQL_ERROR,
+            SQLDriverConnect(conn, NULL, &connect_str0[0],
+                             static_cast<SQLSMALLINT>(connect_str0.size()), out_str,
+                             kOdbcBufferSize, &out_str_len, SQL_DRIVER_NOPROMPT));
+
+  EXPECT_TRUE(HasDiagnosticState(conn, "01000"));
+  EXPECT_EQ(1, server.close_session_calls);
+  ODBCTestBase::FreeEnvConnHandles(env, conn);
+
+  ASSERT_OK(server.Shutdown());
+  ASSERT_OK(server.Wait());
+}
+
+// The server rejects `catalog` with INVALID_NAME. The connection must fail, with a
+// 01000 diagnostics warning, and the server-side session must be released.
+TEST(ConnectionTest, TestSQLDriverConnectFailsWhenCatalogInvalidNameAndClosesSession) {
+  ASSERT_OK_AND_ASSIGN(auto location, Location::ForGrpcTcp("localhost", 0));
+  FlightServerOptions options(location);
+  SessionOptionRecordingServer server(
+      SessionOptionRecordingServer::CatalogBehavior::kInvalidName);
+  ASSERT_OK(server.Init(options));
+
+  SQLHENV env;
+  SQLHDBC conn;
+  ODBCTestBase::AllocEnvConnHandles(env, conn);
+
+  std::string connect_str = MakeCatalogConnectStr(server.port());
+  std::vector<SQLWCHAR> connect_str0(connect_str.begin(), connect_str.end());
+  SQLWCHAR out_str[kOdbcBufferSize];
+  SQLSMALLINT out_str_len;
+  EXPECT_EQ(SQL_ERROR,
+            SQLDriverConnect(conn, NULL, &connect_str0[0],
+                             static_cast<SQLSMALLINT>(connect_str0.size()), out_str,
+                             kOdbcBufferSize, &out_str_len, SQL_DRIVER_NOPROMPT));
+
+  EXPECT_TRUE(HasDiagnosticState(conn, "01000"));
+  EXPECT_EQ(1, server.close_session_calls);
+  ODBCTestBase::FreeEnvConnHandles(env, conn);
+
+  ASSERT_OK(server.Shutdown());
+  ASSERT_OK(server.Wait());
+}
+
+// Disconnecting must release the server-side session created for `catalog`.
+TEST(ConnectionTest, TestSQLDisconnectClosesCatalogSession) {
+  ASSERT_OK_AND_ASSIGN(auto location, Location::ForGrpcTcp("localhost", 0));
+  FlightServerOptions options(location);
+  SessionOptionRecordingServer server;
+  ASSERT_OK(server.Init(options));
+
+  SQLHENV env;
+  SQLHDBC conn;
+  ASSERT_NO_FATAL_FAILURE(
+      ODBCTestBase::Connect(MakeCatalogConnectStr(server.port()), env, conn));
+  EXPECT_EQ(0, server.close_session_calls);
+
+  ASSERT_EQ(SQL_SUCCESS, SQLDisconnect(conn))
+      << GetOdbcErrorMessage(SQL_HANDLE_DBC, conn);
+  EXPECT_EQ(1, server.close_session_calls);
+  ODBCTestBase::FreeEnvConnHandles(env, conn);
+
+  ASSERT_OK(server.Shutdown());
+  ASSERT_OK(server.Wait());
+}
+
+// After the catalog is set on connect, both the current catalog attribute and
+// its SQL_DATABASE_NAME alias must report that catalog.
+TEST(ConnectionTest, TestCurrentCatalogReflectsCatalogOption) {
+  ASSERT_OK_AND_ASSIGN(auto location, Location::ForGrpcTcp("localhost", 0));
+  FlightServerOptions options(location);
+  SessionOptionRecordingServer server;
+  ASSERT_OK(server.Init(options));
+
+  SQLHENV env;
+  SQLHDBC conn;
+  ASSERT_NO_FATAL_FAILURE(
+      ODBCTestBase::Connect(MakeCatalogConnectStr(server.port()), env, conn));
+
+  SQLWCHAR attr_buf[kOdbcBufferSize] = {};
+  SQLINTEGER attr_len = 0;
+  ASSERT_EQ(SQL_SUCCESS, SQLGetConnectAttr(conn, SQL_ATTR_CURRENT_CATALOG, attr_buf,
+                                           sizeof(attr_buf), &attr_len))
+      << GetOdbcErrorMessage(SQL_HANDLE_DBC, conn);
+  EXPECT_EQ("arrow_odbc_test_catalog", ODBC::SqlWcharToString(attr_buf));
+
+  SQLWCHAR info_buf[kOdbcBufferSize] = {};
+  SQLSMALLINT info_len = 0;
+  ASSERT_EQ(SQL_SUCCESS,
+            SQLGetInfo(conn, SQL_DATABASE_NAME, info_buf, sizeof(info_buf), &info_len))
+      << GetOdbcErrorMessage(SQL_HANDLE_DBC, conn);
+  EXPECT_EQ("arrow_odbc_test_catalog", ODBC::SqlWcharToString(info_buf));
+
+  ASSERT_EQ(SQL_SUCCESS, SQLDisconnect(conn))
+      << GetOdbcErrorMessage(SQL_HANDLE_DBC, conn);
+  ODBCTestBase::FreeEnvConnHandles(env, conn);
+
+  ASSERT_OK(server.Shutdown());
+  ASSERT_OK(server.Wait());
+}
+
+// A reused connection without `catalog` must not retain the previous
+// connection's catalog.
+TEST(ConnectionTest, TestReconnectWithoutCatalogClearsCurrentCatalog) {
+  ASSERT_OK_AND_ASSIGN(auto location, Location::ForGrpcTcp("localhost", 0));
+  FlightServerOptions options(location);
+  SessionOptionRecordingServer server;
+  ASSERT_OK(server.Init(options));
+
+  SQLHENV env;
+  SQLHDBC conn;
+  ASSERT_NO_FATAL_FAILURE(
+      ODBCTestBase::Connect(MakeCatalogConnectStr(server.port()), env, conn));
+  ASSERT_EQ(SQL_SUCCESS, SQLDisconnect(conn))
+      << GetOdbcErrorMessage(SQL_HANDLE_DBC, conn);
+
+  std::string connect_str =
+      "driver={Apache Arrow Flight SQL ODBC Driver};HOST=localhost;port=" +
+      std::to_string(server.port()) + ";useEncryption=false;UseWideChar=true;";
+  std::vector<SQLWCHAR> connect_str0(connect_str.begin(), connect_str.end());
+  SQLWCHAR out_str[kOdbcBufferSize];
+  SQLSMALLINT out_str_len;
+  ASSERT_EQ(SQL_SUCCESS,
+            SQLDriverConnect(conn, NULL, &connect_str0[0],
+                             static_cast<SQLSMALLINT>(connect_str0.size()), out_str,
+                             kOdbcBufferSize, &out_str_len, SQL_DRIVER_NOPROMPT))
+      << GetOdbcErrorMessage(SQL_HANDLE_DBC, conn);
+
+  SQLWCHAR attr_buf[kOdbcBufferSize] = {};
+  SQLINTEGER attr_len = 0;
+  ASSERT_EQ(SQL_SUCCESS, SQLGetConnectAttr(conn, SQL_ATTR_CURRENT_CATALOG, attr_buf,
+                                           sizeof(attr_buf), &attr_len))
+      << GetOdbcErrorMessage(SQL_HANDLE_DBC, conn);
+  EXPECT_EQ("", ODBC::SqlWcharToString(attr_buf));
 
   ASSERT_EQ(SQL_SUCCESS, SQLDisconnect(conn))
       << GetOdbcErrorMessage(SQL_HANDLE_DBC, conn);

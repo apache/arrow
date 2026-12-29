@@ -48,8 +48,13 @@ class FlightSqlConnection : public Connection {
   GetInfoCache info_;
   Diagnostics diagnostics_;
   bool closed_;
+  bool has_catalog_session_;
 
   void PopulateMetadataSettings(const Connection::ConnPropertyMap& conn_property_map);
+
+  /// \brief Releases the server-side session created by PopulateSessionOptions and
+  /// clears the current catalog.
+  void CloseCatalogSession();
 
  public:
   /// \brief Known DSN keys supported by ODBC.
@@ -114,7 +119,8 @@ class FlightSqlConnection : public Connection {
   /// \note Visible for testing
   const FlightCallOptions& PopulateCallOptions(const ConnPropertyMap& properties);
 
-  /// \brief Sends the `"catalog"` option to the server
+  /// \brief Sends the `"catalog"` option to the server and, if accepted, makes it the
+  /// current catalog. Throws DriverException if the option cannot be set.
   /// \note Visible for testing
   void PopulateSessionOptions(const ConnPropertyMap& properties);
 
