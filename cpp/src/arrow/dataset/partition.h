@@ -171,6 +171,13 @@ class ARROW_DS_EXPORT PartitioningFactory {
   virtual Result<std::shared_ptr<Schema>> Inspect(
       const std::vector<std::string>& paths) = 0;
 
+  /// Inspect partitions with information from physical file schemas.
+  virtual Result<std::shared_ptr<Schema>> InspectWithFileSchemas(
+      const std::vector<std::string>& paths,
+      const std::vector<std::shared_ptr<Schema>>&) {
+    return Inspect(paths);
+  }
+
   /// Create a partitioning using the provided schema
   /// (fields may be dropped).
   virtual Result<std::shared_ptr<Partitioning>> Finish(

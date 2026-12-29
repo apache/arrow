@@ -252,9 +252,14 @@ Result<std::vector<std::shared_ptr<Schema>>> FileSystemDatasetFactory::InspectSc
     schemas.push_back(result.MoveValueUnsafe());
   }
 
-  ARROW_ASSIGN_OR_RAISE(auto partition_schema,
-                        options_.partitioning.GetOrInferSchema(
-                            StripPrefixAndFilename(files_, options_.partition_base_dir)));
+  auto paths = StripPrefixAndFilename(files_, options_.partition_base_dir);
+  auto& partitioning = options_.partitioning;
+
+  ARROW_ASSIGN_OR_RAISE(
+      auto partition_schema,
+      partitioning.factory()
+          ? partitioning.factory()->InspectWithFileSchemas(paths, schemas)
+          : partitioning.GetOrInferSchema(paths));
   schemas.push_back(partition_schema);
 
   return schemas;
