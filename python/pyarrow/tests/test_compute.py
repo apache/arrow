@@ -696,6 +696,16 @@ def test_trim():
     assert expected.equals(result)
 
 
+@pytest.mark.parametrize("start, stop, step", [
+    (1.2, 2, 1),
+    (1, 2.2, 1),
+    (1, None, 1.5),
+])
+def test_slice_non_integer_indices(start, stop, step):
+    with pytest.raises(TypeError):
+        pc.utf8_slice_codeunits(["abc"], start, stop, step)
+
+
 def test_slice_compatibility():
     arr = pa.array(["", "𝑓", "𝑓ö", "𝑓öõ", "𝑓öõḍ", "𝑓öõḍš"])
     for start in range(-6, 6):
