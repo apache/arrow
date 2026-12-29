@@ -194,3 +194,9 @@ fi
 # Move the verified wheels
 mkdir -p "${source_dir}/python/repaired_wheels"
 mv "${source_dir}"/python/dist/*.whl "${source_dir}"/python/repaired_wheels/
+
+echo "=== (${PYTHON_VERSION}) Building the pyarrow-cloudfs and pyarrow-flight wheels ==="
+pushd "${source_dir}/python"
+python -m build --wheel --no-isolation --outdir repaired_wheels pyarrow-cloudfs
+python -m build --wheel --no-isolation --outdir repaired_wheels pyarrow-flight
+popd

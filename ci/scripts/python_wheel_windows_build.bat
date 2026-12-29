@@ -156,4 +156,8 @@ echo "Wheel name: %WHEEL_NAME%"
     --ignore-existing --with-mangle ^
     -w repaired_wheels %WHEEL_NAME% || exit /B 1
 
+@REM Build the pyarrow-cloudfs and pyarrow-flight wheels: empty placeholders
+%PYTHON_CMD% -m build --wheel --no-isolation --outdir repaired_wheels pyarrow-cloudfs || exit /B 1
+%PYTHON_CMD% -m build --wheel --no-isolation --outdir repaired_wheels pyarrow-flight || exit /B 1
+
 popd

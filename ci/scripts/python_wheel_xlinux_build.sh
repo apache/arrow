@@ -228,4 +228,17 @@ rm -rf dist/temp-fix-wheel
 
 echo "=== (${PYTHON_VERSION}) Tag the wheel with ${LINUX_WHEEL_KIND}${LINUX_WHEEL_VERSION} ==="
 auditwheel repair dist/pyarrow-*.whl -w repaired_wheels
+
+echo "=== (${PYTHON_VERSION}) Building the pyarrow-cloudfs and pyarrow-flight wheels ==="
+# Empty placeholders in pyarrow 28.x.
+python -m build --wheel --no-isolation --outdir dist/side pyarrow-cloudfs
+python -m build --wheel --no-isolation --outdir dist/side pyarrow-flight
+# Fix platform tag for side wheels. We will be able to remove this once we ship the shared libraries.
+# https://github.com/apache/arrow/issues/56408
+pyarrow_wheel=$(basename repaired_wheels/pyarrow-*.whl .whl)
+platform_tag=${pyarrow_wheel##*-}
+for wheel in dist/side/*.whl; do
+  python -m wheel tags --remove --platform-tag "${platform_tag}" "${wheel}"
+done
+mv dist/side/*.whl repaired_wheels/
 popd

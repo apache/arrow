@@ -58,8 +58,17 @@ export ARROW_TEST_DATA=${source_dir}/testing/data
 export PARQUET_TEST_DATA=${source_dir}/cpp/submodules/parquet-testing/data
 
 if [ "${INSTALL_PYARROW}" == "ON" ]; then
-  # Install the built wheels
-  python -m pip install "${source_dir}"/python/repaired_wheels/*.whl
+  wheels_dir="${source_dir}/python/repaired_wheels"
+  # Install the pyarrow wheel alone first: without the pyarrow-cloudfs and
+  # pyarrow-flight side wheels, S3/GCS/Azure and Flight warn that they move
+  # there in pyarrow 29.0.0.
+  python -m pip install "${wheels_dir}"/pyarrow-*.whl
+  python "${source_dir}/ci/scripts/python_wheel_check_side_wheels.py" missing
+  # --no-index: the side wheels pin the exact pyarrow version, so a mismatch
+  # fails here instead of pulling another pyarrow from PyPI.
+  python -m pip install --no-index --find-links "${wheels_dir}" \
+    pyarrow-cloudfs pyarrow-flight
+  python "${source_dir}/ci/scripts/python_wheel_check_side_wheels.py" installed
 fi
 
 if [ "${CHECK_IMPORTS}" == "ON" ]; then
