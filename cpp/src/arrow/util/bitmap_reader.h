@@ -80,42 +80,31 @@ class BitmapUInt64Reader {
  public:
   BitmapUInt64Reader(const uint8_t* bitmap, int64_t start_offset, int64_t length)
       : bitmap_(util::MakeNonNull(bitmap) + start_offset / 8),
-        num_carry_bits_(8 - start_offset % 8),
+        num_carry_bits_((8 - start_offset % 8) % 8),
         length_(length),
-        remaining_length_(length_),
-        carry_bits_(0) {
-    if (length_ > 0) {
-      // Load carry bits from the first byte's MSBs
-      if (length_ >= num_carry_bits_) {
-        carry_bits_ =
-            LoadPartialWord(static_cast<int8_t>(8 - num_carry_bits_), num_carry_bits_);
-      } else {
-        carry_bits_ = LoadPartialWord(static_cast<int8_t>(8 - num_carry_bits_), length_);
-      }
+        remaining_length_(length_) {
+    if (length_ > 0 && num_carry_bits_ != 0) {
+      carry_bits_ = LoadPartialWord(static_cast<int8_t>(start_offset % 8),
+                                    std::min(length_, num_carry_bits_));
     }
   }
 
   uint64_t NextWord() {
+    uint64_t next_word;
     if (ARROW_PREDICT_TRUE(remaining_length_ >= 64 + num_carry_bits_)) {
-      // We can load a full word
-      uint64_t next_word = LoadFullWord();
-      // Carry bits come first, then the (64 - num_carry_bits_) LSBs from next_word
-      uint64_t word = carry_bits_ | (next_word << num_carry_bits_);
-      carry_bits_ = next_word >> (64 - num_carry_bits_);
+      next_word = LoadFullWord();
       remaining_length_ -= 64;
-      return word;
     } else if (remaining_length_ > num_carry_bits_) {
-      // We can load a partial word
-      uint64_t next_word =
-          LoadPartialWord(/*bit_offset=*/0, remaining_length_ - num_carry_bits_);
-      uint64_t word = carry_bits_ | (next_word << num_carry_bits_);
-      carry_bits_ = next_word >> (64 - num_carry_bits_);
+      next_word = LoadPartialWord(/*bit_offset=*/0, remaining_length_ - num_carry_bits_);
       remaining_length_ = std::max<int64_t>(remaining_length_ - 64, 0);
-      return word;
     } else {
       remaining_length_ = 0;
       return carry_bits_;
     }
+    const uint64_t word = carry_bits_ | (next_word << num_carry_bits_);
+    // Byte-aligned reads have no carry. Avoid shifting by the word width.
+    carry_bits_ = num_carry_bits_ != 0 ? next_word >> (64 - num_carry_bits_) : 0;
+    return word;
   }
 
   int64_t position() const { return length_ - remaining_length_; }
@@ -140,10 +129,10 @@ class BitmapUInt64Reader {
   }
 
   const uint8_t* bitmap_;
-  const int64_t num_carry_bits_;  // in [1, 8]
+  const int64_t num_carry_bits_;  // Zero for byte-aligned input, otherwise in [1, 7].
   const int64_t length_;
   int64_t remaining_length_;
-  uint64_t carry_bits_;
+  uint64_t carry_bits_{0};
 };
 
 // BitmapWordReader here is faster than BitmapUInt64Reader (in bitmap_reader.h)
