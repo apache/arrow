@@ -772,7 +772,8 @@ struct FixedSizeBinaryScalarMinMax {
               bit_util::GetBit(array.buffers[0].data, array.offset + row)) {
             const auto data = array.GetValues<uint8_t>(1, /*absolute_offset=*/0);
             visit_value(string_view(
-                reinterpret_cast<const char*>(data) + row * byte_width, byte_width));
+                reinterpret_cast<const char*>(data) + (array.offset + row) * byte_width,
+                byte_width));
             num_valid_values += 1;
           } else if (!options.skip_nulls) {
             // If we encounter a null, exit the loop and mark num_row_values to

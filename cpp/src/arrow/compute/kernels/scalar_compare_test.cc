@@ -1789,6 +1789,16 @@ TYPED_TEST(TestVarArgsCompareFixedSizeBinary, MinElementWise) {
                {this->array(R"(["abc", null, "abd", null, "abc"])"), this->scalar("null"),
                 this->scalar(R"("abc")")});
 
+  // Sliced arrays: values must be read from the slice's offset
+  this->Assert(
+      MinElementWise, this->array(R"(["ccc", "mmm", "bbc"])"),
+      {this->array(R"(["aaa", "zzz", "ccc", "mmm", null])").make_array()->Slice(2),
+       this->array(R"(["bbb", "yyy", "ccc", "nnn", "bbc"])").make_array()->Slice(2)});
+  this->Assert(
+      MinElementWise, this->array(R"(["abc", "abc"])"),
+      {this->array(R"(["aaa", "zzz", "ccc", "mmm", "bbb"])").make_array()->Slice(3),
+       this->scalar(R"("abc")"), this->scalar(R"("mmm")")});
+
   this->Assert(MinElementWise, this->scalar(R"("")", /*byte_width=*/0),
                {this->scalar(R"("")", /*byte_width=*/0)});
   this->Assert(MinElementWise, this->scalar("null", /*byte_width=*/0),
@@ -2195,6 +2205,16 @@ TYPED_TEST(TestVarArgsCompareFixedSizeBinary, MaxElementWise) {
   this->Assert(MaxElementWise, this->array(R"(["abc", "abc", "abd", "abc", "abc"])"),
                {this->array(R"(["abc", null, "abd", null, "abc"])"), this->scalar("null"),
                 this->scalar(R"("abc")")});
+
+  // Sliced arrays: values must be read from the slice's offset
+  this->Assert(
+      MaxElementWise, this->array(R"(["ccc", "nnn", "bbc"])"),
+      {this->array(R"(["aaa", "zzz", "ccc", "mmm", null])").make_array()->Slice(2),
+       this->array(R"(["bbb", "yyy", "ccc", "nnn", "bbc"])").make_array()->Slice(2)});
+  this->Assert(
+      MaxElementWise, this->array(R"(["mmm", "mmm"])"),
+      {this->array(R"(["aaa", "zzz", "ccc", "mmm", "bbb"])").make_array()->Slice(3),
+       this->scalar(R"("abc")"), this->scalar(R"("mmm")")});
 
   this->Assert(MaxElementWise, this->scalar(R"("")", /*byte_width=*/0),
                {this->scalar(R"("")", /*byte_width=*/0)});
