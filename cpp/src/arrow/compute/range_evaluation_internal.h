@@ -17,13 +17,30 @@
 
 #pragma once
 
+#include <cmath>
 #include <memory>
 
 #include "arrow/result.h"
-#include "arrow/type_fwd.h"
+#include "arrow/scalar.h"
+#include "arrow/util/checked_cast.h"
 #include "arrow/util/visibility.h"
 
 namespace arrow::compute::internal {
+
+inline bool IsNaNScalar(const Scalar& value) {
+  if (!value.is_valid) {
+    return false;
+  }
+  using ::arrow::internal::checked_cast;
+  switch (value.type->id()) {
+    case Type::FLOAT:
+      return std::isnan(checked_cast<const FloatScalar&>(value).value);
+    case Type::DOUBLE:
+      return std::isnan(checked_cast<const DoubleScalar&>(value).value);
+    default:
+      return false;
+  }
+}
 
 /// \brief The values the argument of a unary call is known to take, for example
 ///   from the statistics of a Parquet row group.

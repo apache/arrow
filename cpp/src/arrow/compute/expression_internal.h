@@ -24,6 +24,7 @@
 #include "arrow/compute/api_scalar.h"
 #include "arrow/compute/cast.h"
 #include "arrow/compute/cast_internal.h"
+#include "arrow/compute/range_evaluation_internal.h"
 #include "arrow/compute/registry.h"
 #include "arrow/record_batch.h"
 #include "arrow/table.h"
@@ -100,7 +101,11 @@ struct Comparison {
 
     ARROW_ASSIGN_OR_RAISE(auto equal, compute::CallFunction("equal", arguments));
 
-    if (!equal.scalar()->is_valid) return NA;
+    // Neither equality nor less-than holds for NaN, so we cannot infer GREATER.
+    if (!equal.scalar()->is_valid || internal::IsNaNScalar(*arguments[0].scalar()) ||
+        internal::IsNaNScalar(*arguments[1].scalar())) {
+      return NA;
+    }
     if (equal.scalar_as<BooleanScalar>().value) return EQUAL;
 
     ARROW_ASSIGN_OR_RAISE(auto less, compute::CallFunction("less", arguments));

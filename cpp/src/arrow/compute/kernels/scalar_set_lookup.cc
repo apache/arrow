@@ -15,7 +15,6 @@
 // specific language governing permissions and limitations
 // under the License.
 
-#include <cmath>
 #include <mutex>
 
 #include "arrow/array/array_base.h"
@@ -71,18 +70,6 @@ bool ExceedsSortedValueSetByteBudget(const Datum& value_set) {
     if ((total += bytes(*chunk)) > kIsInMaxSortedValueSetBytes) return true;
   }
   return false;
-}
-
-/// Whether a (valid) scalar of a floating point type is NaN.
-bool IsNaNScalar(const Scalar& value) {
-  switch (value.type->id()) {
-    case Type::FLOAT:
-      return std::isnan(checked_cast<const FloatScalar&>(value).value);
-    case Type::DOUBLE:
-      return std::isnan(checked_cast<const DoubleScalar&>(value).value);
-    default:
-      return false;
-  }
 }
 
 /// Whether value sets of this type are sorted by `sort_indices` and searched by
