@@ -357,8 +357,8 @@ class FileWriterImpl : public FileWriter {
     if (!closed_) {
       // Make idempotent
       closed_ = true;
-      if (auto* row_group = std::exchange(row_group_writer_, nullptr)) {
-        PARQUET_CATCH_NOT_OK(row_group->Close());
+      if (row_group_writer_ != nullptr) {
+        PARQUET_CATCH_NOT_OK(row_group_writer_->Close());
       }
       PARQUET_CATCH_NOT_OK(writer_->Close());
     }
@@ -520,17 +520,25 @@ class FileWriterImpl : public FileWriter {
     return writer_->metadata();
   }
 
-  int64_t current_row_group_compressed_bytes_written() const override {
-    return row_group_writer_ ? row_group_writer_->total_compressed_bytes_written() : 0;
-  }
-
-  int64_t current_row_group_compressed_bytes_buffered() const override {
-    return row_group_writer_ ? row_group_writer_->total_compressed_bytes() : 0;
-  }
-
-  RowGroupWriter::BufferedStats current_row_group_buffered_stats() const override {
-    return row_group_writer_ ? row_group_writer_->estimated_buffered_stats()
-                             : RowGroupWriter::BufferedStats{};
+  Result<int64_t> in_progress_row_group_size() const override {
+    if (closed_ || !row_group_writer_) {
+      return 0;
+    }
+    if (!row_group_writer_->buffered()) {
+      const int written = row_group_writer_->current_column() + 1;
+      if (written > 0 && written < row_group_writer_->num_columns()) {
+        // Only some columns have been written. Adding their size to Tell()
+        // would count those bytes twice.
+        return Status::NotImplemented(
+            "Estimating the size of a partially written row group");
+      }
+      return 0;
+    }
+    // In buffered mode even pages written by the page writer are still in memory.
+    const auto stats = row_group_writer_->estimated_buffered_stats();
+    return row_group_writer_->total_compressed_bytes_written() +
+           row_group_writer_->total_compressed_bytes() + stats.value_bytes +
+           stats.def_level_bytes + stats.rep_level_bytes + stats.dict_bytes;
   }
 
   /// \brief Append the key-value metadata to the file metadata
@@ -561,6 +569,10 @@ class FileWriterImpl : public FileWriter {
 };
 
 FileWriter::~FileWriter() {}
+
+Result<int64_t> FileWriter::in_progress_row_group_size() const {
+  return Status::NotImplemented("in_progress_row_group_size");
+}
 
 Status FileWriter::Make(::arrow::MemoryPool* pool,
                         std::unique_ptr<ParquetFileWriter> writer,

@@ -20,7 +20,6 @@
 #include <cstdint>
 #include <memory>
 
-#include "parquet/file_writer.h"
 #include "parquet/platform.h"
 #include "parquet/properties.h"
 
@@ -143,22 +142,14 @@ class PARQUET_EXPORT FileWriter {
   /// \brief Return the file metadata, only available after calling Close().
   virtual const std::shared_ptr<FileMetaData> metadata() const = 0;
 
-  /// \brief Compressed bytes written by the current row group's page writers.
+  /// \brief Estimate the encoded size in bytes of the in-progress row group.
   ///
-  /// In buffered mode these bytes can still be in memory.
-  /// Returns zero if there is no current row group.
-  virtual int64_t current_row_group_compressed_bytes_written() const { return 0; }
-
-  /// \brief Compressed bytes in the current row group awaiting a write to the
-  /// page writers. Returns zero if there is no current row group.
-  virtual int64_t current_row_group_compressed_bytes_buffered() const { return 0; }
-
-  /// \brief Return the current row group's estimated buffered sizes as reported
-  /// by RowGroupWriter::estimated_buffered_stats().
-  /// Returns zero sizes if there is no current row group.
-  virtual RowGroupWriter::BufferedStats current_row_group_buffered_stats() const {
-    return {};
-  }
+  /// Add this estimate to the output stream position to estimate the file size.
+  /// Accuracy depends on the encoding and compression codec.
+  /// Returns zero if no row group is in progress, including after WriteTable()
+  /// or Close(). Returns NotImplemented if only some columns have been written
+  /// with WriteColumnChunk().
+  virtual ::arrow::Result<int64_t> in_progress_row_group_size() const;
 };
 
 /// \brief Write Parquet file metadata only to indicated Arrow OutputStream

@@ -6750,94 +6750,49 @@ TEST(TestArrowReadWrite, WriteRecordBatchNotProduceEmptyRowGroup) {
   }
 }
 
-TEST(TestArrowReadWrite, CurrentRowGroupBufferedStats) {
-  auto schema = ::arrow::schema({::arrow::field("a", ::arrow::list(::arrow::int32()))});
-  auto batch = ::arrow::RecordBatchFromJSON(schema, R"([[[1, 2]], [null], [[3]]])");
+TEST(TestArrowReadWrite, InProgressRowGroupSize) {
+  auto schema = ::arrow::schema({::arrow::field("a", ::arrow::int32())});
+  auto batch = ::arrow::RecordBatchFromJSON(schema, "[[1]]");
   ASSERT_OK(batch->ValidateFull());
-  auto props = WriterProperties::Builder().disable_dictionary()->build();
+  auto props =
+      WriterProperties::Builder().disable_dictionary()->max_rows_per_page(2)->build();
   ASSERT_OK_AND_ASSIGN(auto writer, FileWriter::Open(*schema, default_memory_pool(),
                                                      CreateOutputStream(), props));
-  auto check_empty = [&] {
-    EXPECT_EQ(0, writer->current_row_group_compressed_bytes_written());
-    EXPECT_EQ(0, writer->current_row_group_compressed_bytes_buffered());
-    const auto stats = writer->current_row_group_buffered_stats();
-    EXPECT_EQ(0, stats.value_bytes);
-    EXPECT_EQ(0, stats.dict_bytes);
-    EXPECT_EQ(0, stats.def_level_bytes);
-    EXPECT_EQ(0, stats.rep_level_bytes);
-  };
-  check_empty();
+  ASSERT_OK_AND_EQ(0, writer->in_progress_row_group_size());
 
+  // The first row is buffered in the encoder.
   ASSERT_OK(writer->WriteRecordBatch(*batch));
-  EXPECT_EQ(0, writer->current_row_group_compressed_bytes_written());
-  EXPECT_EQ(0, writer->current_row_group_compressed_bytes_buffered());
-  const auto stats = writer->current_row_group_buffered_stats();
-  EXPECT_EQ(3 * sizeof(int32_t), stats.value_bytes);
-  EXPECT_GT(stats.def_level_bytes, 0);
-  EXPECT_GT(stats.rep_level_bytes, 0);
+  ASSERT_OK_AND_ASSIGN(auto size, writer->in_progress_row_group_size());
+  EXPECT_GT(size, 0);
+
+  // The second row completes the data page, but the row group is still buffered.
+  ASSERT_OK(writer->WriteRecordBatch(*batch));
+  ASSERT_OK_AND_ASSIGN(size, writer->in_progress_row_group_size());
+  EXPECT_GT(size, 0);
 
   ASSERT_OK(writer->NewBufferedRowGroup());
-  check_empty();
+  ASSERT_OK_AND_EQ(0, writer->in_progress_row_group_size());
   ASSERT_OK(writer->WriteRecordBatch(*batch));
   ASSERT_OK(writer->Close());
-  check_empty();
+  ASSERT_OK_AND_EQ(0, writer->in_progress_row_group_size());
 }
 
-TEST(TestArrowReadWrite, CurrentRowGroupCompressedBytes) {
-  auto schema = ::arrow::schema({::arrow::field("a", ::arrow::int32())});
-  auto batch = ::arrow::RecordBatchFromJSON(schema, "[[1], [2]]");
-  ASSERT_OK(batch->ValidateFull());
-  for (bool use_dictionary : {false, true}) {
-    SCOPED_TRACE(use_dictionary);
-    WriterProperties::Builder builder;
-    builder.max_rows_per_page(2)->max_row_group_length(2);
-    if (!use_dictionary) {
-      builder.disable_dictionary();
-    }
-    ASSERT_OK_AND_ASSIGN(auto writer,
-                         FileWriter::Open(*schema, default_memory_pool(),
-                                          CreateOutputStream(), builder.build()));
-    ASSERT_OK(writer->WriteRecordBatch(*batch));
-    // Dictionary-encoded pages wait for the dictionary page to be written first.
-    if (use_dictionary) {
-      EXPECT_GT(writer->current_row_group_buffered_stats().dict_bytes, 0);
-      EXPECT_GT(writer->current_row_group_compressed_bytes_buffered(), 0);
-      EXPECT_EQ(0, writer->current_row_group_compressed_bytes_written());
-    } else {
-      EXPECT_EQ(0, writer->current_row_group_buffered_stats().value_bytes);
-      EXPECT_EQ(0, writer->current_row_group_compressed_bytes_buffered());
-      EXPECT_GT(writer->current_row_group_compressed_bytes_written(), 0);
-    }
-
-    // The first row group is full, so the next write starts a new one.
-    ASSERT_OK(writer->WriteRecordBatch(*batch->Slice(0, 1)));
-    EXPECT_EQ(0, writer->current_row_group_compressed_bytes_written());
-    EXPECT_EQ(0, writer->current_row_group_compressed_bytes_buffered());
-    EXPECT_GT(writer->current_row_group_buffered_stats().value_bytes, 0);
-    ASSERT_OK(writer->Close());
-  }
-}
-
-TEST(TestArrowReadWrite, CurrentRowGroupBytesAfterWriteTable) {
+TEST(TestArrowReadWrite, InProgressRowGroupSizeUnbuffered) {
   auto schema = ::arrow::schema(
       {::arrow::field("a", ::arrow::int32()), ::arrow::field("b", ::arrow::int32())});
   auto table = ::arrow::TableFromJSON(schema, {"[[1, 2], [3, 4]]"});
   ASSERT_OK(table->ValidateFull());
-  WriterProperties::Builder builder;
-#ifdef ARROW_WITH_SNAPPY
-  builder.compression(Compression::SNAPPY);
-#endif
-  ASSERT_OK_AND_ASSIGN(
-      auto writer, FileWriter::Open(*schema, default_memory_pool(), CreateOutputStream(),
-                                    builder.build()));
+  ASSERT_OK_AND_ASSIGN(auto writer, FileWriter::Open(*schema, default_memory_pool(),
+                                                     CreateOutputStream()));
+
   ASSERT_OK(writer->WriteTable(*table, table->num_rows()));
-  const int64_t bytes_written = writer->current_row_group_compressed_bytes_written();
-  EXPECT_EQ(0, writer->current_row_group_compressed_bytes_buffered());
-  EXPECT_GT(writer->current_row_group_buffered_stats().dict_bytes, 0);
+  ASSERT_OK_AND_EQ(0, writer->in_progress_row_group_size());
+
+  ASSERT_OK(writer->NewRowGroup());
+  ASSERT_OK(writer->WriteColumnChunk(table->column(0)));
+  ASSERT_RAISES(NotImplemented, writer->in_progress_row_group_size());
+  ASSERT_OK(writer->WriteColumnChunk(table->column(1)));
   ASSERT_OK(writer->Close());
-  EXPECT_EQ(0, writer->current_row_group_compressed_bytes_written());
-  EXPECT_EQ(0, writer->current_row_group_buffered_stats().dict_bytes);
-  EXPECT_EQ(writer->metadata()->RowGroup(0)->total_compressed_size(), bytes_written);
 }
 
 TEST(TestArrowReadWrite, MultithreadedWrite) {
