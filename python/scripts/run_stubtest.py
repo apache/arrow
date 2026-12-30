@@ -104,7 +104,7 @@ def main(argv):
                 r"pyarrow\._cuda\.(BufferReader|BufferWriter|Context)\.__init__"
                 "\n")
             allowlists += ["--allowlist", str(cuda_allowlist)]
-        if any(Path(pyarrow.__file__).parent.glob("libarrow_python*.so")):
+        if any(Path(pyarrow.lib.__file__).parent.glob("libarrow_python*.so")):
             # If shared libraries of the C++ bindings end in .so stubtest looks
             # for their stubs.
             lib_allowlist = Path(tmpdir) / "lib_allowlist.txt"
