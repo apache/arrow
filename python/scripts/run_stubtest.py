@@ -83,7 +83,8 @@ def main(argv):
             # at runtime.
             cuda_allowlist = Path(tmpdir) / "cuda_allowlist.txt"
             cuda_allowlist.write_text(
-                r"pyarrow\._cuda\.(BufferReader|BufferWriter|Context)\.__init__"
+                r"pyarrow\._cuda\."
+                r"(BufferReader|BufferWriter|CudaBuffer|HostBuffer)\.__init__"
                 "\n")
             allowlists += ["--allowlist", str(cuda_allowlist)]
         options = stubtest.parse_options([
