@@ -1269,6 +1269,16 @@ TYPED_TEST(TestUnaryRoundUnsigned, Round) {
     this->AssertUnaryOpRaises(Round, "[255]", "overflow");
   }
 
+  // 10^19 is representable in uint64
+  if constexpr (std::is_same_v<TypeParam, UInt64Type>) {
+    this->SetRoundNdigits(-19);
+    this->SetRoundMode(RoundMode::HALF_TO_EVEN);
+    this->AssertUnaryOp(
+        Round, "[4000000000000000000, 9300000000000000000, 12000000000000000000]",
+        ArrayFromJSON(this->type_singleton(),
+                      "[0, 10000000000000000000, 10000000000000000000]"));
+  }
+
   // A larger than double uint64 should be correctly handled
   if constexpr (std::is_same_v<TypeParam, Int64Type>) {
     this->SetRoundNdigits(-2);
@@ -1442,6 +1452,16 @@ TYPED_TEST(TestBinaryRoundUnsigned, Round) {
     this->SetRoundMode(RoundMode::UP);
     this->AssertBinaryOpRaises(RoundBinary, "[255]", "[-1]", "overflow");
   }
+
+  // 10^19 is representable in uint64
+  if constexpr (std::is_same_v<TypeParam, UInt64Type>) {
+    this->SetRoundMode(RoundMode::HALF_TO_EVEN);
+    this->AssertBinaryOp(
+        RoundBinary, "[4000000000000000000, 9300000000000000000, 12000000000000000000]",
+        -19,
+        ArrayFromJSON(this->type_singleton(),
+                      "[0, 10000000000000000000, 10000000000000000000]"));
+  }
 }
 
 TYPED_TEST(TestBinaryRoundFloating, Round) {
@@ -1542,6 +1562,14 @@ TYPED_TEST(TestUnaryRoundToMultipleSigned, RoundToMultiple) {
     this->SetRoundMode(pair.first);
     this->AssertUnaryOp(RoundToMultiple, values,
                         ArrayFromJSON(this->type_singleton(), pair.second));
+  }
+
+  if constexpr (std::is_same_v<TypeParam, Int32Type>) {
+    // Doubling the remainder would overflow int32
+    this->SetRoundMultiple(2000000000);
+    this->SetRoundMode(RoundMode::HALF_TO_EVEN);
+    this->AssertUnaryOp(RoundToMultiple, "[1500000000, -1500000000, 900000000]",
+                        ArrayFromJSON(int32(), "[2000000000, -2000000000, 0]"));
   }
 
   if constexpr (std::is_same_v<TypeParam, Int32Type>) {
