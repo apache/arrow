@@ -46,6 +46,24 @@ and the component name in brackets. (for example: "GH-14736: [C++][Python]
 Ensure no validity bitmap in UnionArray::SetData"). Respecting this convention
 makes it easier for us to process the backlog of submitted Pull Requests.
 
+### First-time contributors (vouching)
+
+First-time contributors must be vouched in
+[`arctosalliance/arrow-vouched`](https://github.com/arctosalliance/arrow-vouched/blob/main/VOUCHED.td)
+before opening a pull request (contributors with prior merged commits in
+`apache/arrow` are already trusted unless explicitly denounced). A vouch
+applies across Apache Arrow repositories sharing this registry.
+
+To get vouched, discuss the bug or proposed change on the linked GitHub issue,
+GitHub Discussions, or the [dev@arrow.apache.org](https://lists.apache.org/list.html?dev@arrow.apache.org)
+mailing list; once a committer or collaborator vouches for you, you can open
+pull requests. Please do not `@`-mention individual maintainers to request a vouch.
+
+For maintainers and collaborators, commenting `/vouch` on an issue, pull request,
+or discussion vouches the thread author; in threads with multiple participants,
+use `/vouch @username [reason]` to target a specific contributor (and `/unvouch`
+or `/unvouch @username` to remove an entry).
+
 ### Minor Fixes
 
 Any functionality change should have a GitHub issue opened. For minor changes that

@@ -55,14 +55,23 @@ To contribute a patch:
 harder to merge in a large change with a lot of disjoint features.
 2. If one doesn't already exist, create a GitHub issue for your patch on the [Arrow Project
 GitHub](https://github.com/apache/arrow/issues).
-3. Submit the patch as a GitHub pull request against the main branch. For a
+3. First-time contributors must be vouched in
+[`arctosalliance/arrow-vouched`](https://github.com/arctosalliance/arrow-vouched/blob/main/VOUCHED.td)
+before opening a pull request (existing contributors are already trusted unless
+denounced, and a vouch applies across Apache Arrow repositories sharing the registry).
+Discuss your proposed change on the issue, GitHub Discussions, or
+[dev@arrow.apache.org](https://lists.apache.org/list.html?dev@arrow.apache.org); once
+a committer or collaborator vouches for you (`/vouch` for the thread author, or
+`/vouch @username [reason]` in multi-participant threads; `/unvouch` to remove), you
+can open pull requests. Please do not `@`-mention individual maintainers to request a vouch.
+4. Submit the patch as a GitHub pull request against the main branch. For a
 tutorial, see the GitHub guides on [forking a repo](https://help.github.com/en/articles/fork-a-repo)
 and [sending a pull request](https://help.github.com/en/articles/creating-a-pull-request-from-a-fork). Prefix your pull request
 name with the GitHub issue id (ex: [GH-767: [C++] Filesystem abstraction](https://github.com/apache/arrow/pull/4225))
-4. Make sure that your code passes the unit tests. You can find instructions
+5. Make sure that your code passes the unit tests. You can find instructions
 how to run the unit tests for each Arrow component in its respective README
 file.
-5. Add new unit tests for your code.
+6. Add new unit tests for your code.
 
 Thank you in advance for your contributions!
 
