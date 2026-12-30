@@ -1587,6 +1587,7 @@ TEST_F(TestTakeKernel, NullDataBuffers) {
                   ArrayFromJSON(type, "[null]"));
     DoCheckTakeXA(ArrayFromJSON(type, "[null]"), empty_indices,
                   ArrayFromJSON(type, "[]"));
+    ASSERT_RAISES(IndexError, TakeAAA(*empty_values, *ArrayFromJSON(int32(), "[0]")));
   }
   auto type = fixed_size_list(int32(), 0);
   auto empty_child = ArrayData::Make(int32(), 0, {nullptr, nullptr}, 0);

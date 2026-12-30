@@ -189,7 +189,8 @@ class Gather : public GatherBaseCRTP<Gather<kValueWidthInBits, IndexCType, kWith
       const int64_t scaled_factor = kValueWidth * factor_;
       memcpy(out_ + position * scaled_factor, src_ + idx_[position] * scaled_factor,
              scaled_factor);
-    } else {
+    } else if constexpr (kValueWidth > 0) {
+      // src_ may be null when kValueWidth is 0, so nothing is copied in that case.
       memcpy(out_ + FixedWidthByteOffset(position, kValueWidth),
              src_ + FixedWidthByteOffset(idx_[position], kValueWidth), kValueWidth);
     }
