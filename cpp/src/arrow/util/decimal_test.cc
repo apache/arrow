@@ -2362,6 +2362,51 @@ TEST(Decimal256Test, Divide) {
   }
 }
 
+TEST(Decimal256Test, DivideByPowersOfTen) {
+  // (10^k - 1) / 10^j has quotient 10^(k-j) - 1 and remainder 10^j - 1
+  for (int32_t k = 2; k <= 76; ++k) {
+    for (int32_t j = 1; j < k; ++j) {
+      ARROW_SCOPED_TRACE("k = ", k, ", j = ", j);
+      Decimal256 dividend(std::string(k, '9'));
+      Decimal256 result, remainder;
+      ASSERT_OK_AND_ASSIGN(std::tie(result, remainder),
+                           dividend.Divide(Decimal256::GetScaleMultiplier(j)));
+      ASSERT_EQ(Decimal256(std::string(k - j, '9')), result);
+      ASSERT_EQ(Decimal256(std::string(j, '9')), remainder);
+    }
+  }
+}
+
+TEST(Decimal128Test, DivideQuotientDigitAtMaximum) {
+  // Cases where a quotient digit equals the maximum 32-bit value, which needs
+  // the digit estimate to be corrected without truncating the partial remainder
+  struct Case {
+    const char* dividend;
+    const char* divisor;
+    const char* quotient;
+    const char* remainder;
+  };
+  for (const auto& c : std::vector<Case>{
+           {"39614081244583339926361210879", "9223372034707292159", "4294967295",
+            "5897915205446270974"},
+           {"170141183420855150497613565011775989562", "9223372035781033984",
+            "18446744071562067970", "2305843011888097082"},
+           {"85070591710427575246220144502143713279", "19807040627930741706840785730",
+            "4294967295", "2728776090246492019691012929"}}) {
+    ARROW_SCOPED_TRACE("dividend = ", c.dividend, ", divisor = ", c.divisor);
+    Decimal128 result, remainder;
+    ASSERT_OK_AND_ASSIGN(std::tie(result, remainder),
+                         Decimal128(c.dividend).Divide(Decimal128(c.divisor)));
+    ASSERT_EQ(Decimal128(c.quotient), result);
+    ASSERT_EQ(Decimal128(c.remainder), remainder);
+    Decimal256 result256, remainder256;
+    ASSERT_OK_AND_ASSIGN(std::tie(result256, remainder256),
+                         Decimal256(c.dividend).Divide(Decimal256(c.divisor)));
+    ASSERT_EQ(Decimal256(c.quotient), result256);
+    ASSERT_EQ(Decimal256(c.remainder), remainder256);
+  }
+}
+
 TEST(Decimal256Test, Rescale) {
   ASSERT_OK_AND_EQ(Decimal256(11100), Decimal256(111).Rescale(0, 2));
   ASSERT_OK_AND_EQ(Decimal256(111), Decimal256(11100).Rescale(2, 0));

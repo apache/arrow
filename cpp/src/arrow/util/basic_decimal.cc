@@ -908,16 +908,14 @@ static inline DecimalStatus DecimalDivide(const DecimalClass& dividend,
     }
 
     // catch all of the cases where guess is two too large and most of the
-    // cases where it is one too large
-    auto rhat = static_cast<uint32_t>(high_dividend -
-                                      guess * static_cast<uint64_t>(divisor_array[0]));
-    while (static_cast<uint64_t>(divisor_array[1]) * guess >
-           (static_cast<uint64_t>(rhat) << 32) + dividend_array[j + 2]) {
+    // cases where it is one too large. rhat can exceed 32 bits when the guess
+    // was capped above; then the guess is not too large by this test.
+    uint64_t rhat = high_dividend - guess * static_cast<uint64_t>(divisor_array[0]);
+    while (rhat <= std::numeric_limits<uint32_t>::max() &&
+           static_cast<uint64_t>(divisor_array[1]) * guess >
+               (rhat << 32) + dividend_array[j + 2]) {
       --guess;
       rhat += divisor_array[0];
-      if (static_cast<uint64_t>(rhat) < divisor_array[0]) {
-        break;
-      }
     }
 
     // subtract off the guess * divisor from the dividend
