@@ -23,6 +23,7 @@ from cython.operator cimport dereference as deref
 
 import codecs
 import collections
+import os
 from libcpp cimport bool
 
 import pyarrow as pa
@@ -3448,13 +3449,6 @@ cdef class FileSystemFactoryOptions(_Weakrefable):
         self.options.selector_ignore_prefixes = [tobytes(v) for v in values]
 
 
-cdef vector[CFileInfo] unwrap_finfos(finfos):
-    cdef vector[CFileInfo] o_vect
-    for fi in finfos:
-        o_vect.push_back((<FileInfo> fi).unwrap())
-    return o_vect
-
-
 cdef class FileSystemDatasetFactory(DatasetFactory):
     """
     Create a DatasetFactory from a list of paths with schema inspection.
@@ -3463,8 +3457,8 @@ cdef class FileSystemDatasetFactory(DatasetFactory):
     ----------
     filesystem : pyarrow.fs.FileSystem
         Filesystem to discover.
-    paths_or_selector : pyarrow.fs.FileSelector or list of path-likes
-        Either a Selector object or a list of path-like objects.
+    paths_or_selector : pyarrow.fs.FileSelector, or list of path-likes or FileInfo
+        A file selector or a sequence mixing paths and FileInfo objects.
     format : FileFormat
         Currently only ParquetFileFormat and IpcFileFormat are supported.
     options : FileSystemFactoryOptions, optional
@@ -3478,8 +3472,8 @@ cdef class FileSystemDatasetFactory(DatasetFactory):
                  FileFormat format not None,
                  FileSystemFactoryOptions options=None):
         cdef:
-            vector[c_string] paths
             vector[CFileInfo] finfos
+            CFileInfo info
             CFileSelector c_selector
             CResult[shared_ptr[CDatasetFactory]] result
             shared_ptr[CFileSystem] c_filesystem
@@ -3501,24 +3495,20 @@ cdef class FileSystemDatasetFactory(DatasetFactory):
                     c_options
                 )
         elif isinstance(paths_or_selector, (list, tuple)):
-            if len(paths_or_selector) > 0 and isinstance(paths_or_selector[0], FileInfo):
-                finfos = unwrap_finfos(paths_or_selector)
-                with nogil:
-                    result = CFileSystemDatasetFactory.MakeFromFileInfos(
-                        c_filesystem,
-                        finfos,
-                        c_format,
-                        c_options
-                    )
-            else:
-                paths = [tobytes(s) for s in paths_or_selector]
-                with nogil:
-                    result = CFileSystemDatasetFactory.MakeFromPaths(
-                        c_filesystem,
-                        paths,
-                        c_format,
-                        c_options
-                    )
+            for source in paths_or_selector:
+                if isinstance(source, FileInfo):
+                    finfos.push_back((<FileInfo> source).unwrap())
+                else:
+                    info = CFileInfo()
+                    info.set_path(tobytes(os.fspath(source)))
+                    finfos.push_back(info)
+            with nogil:
+                result = CFileSystemDatasetFactory.MakeFromFileInfos(
+                    c_filesystem,
+                    finfos,
+                    c_format,
+                    c_options
+                )
         else:
             raise TypeError('Must pass either paths or a FileSelector, but '
                             f'passed {type(paths_or_selector)}')

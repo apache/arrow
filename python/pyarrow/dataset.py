@@ -321,15 +321,14 @@ def _ensure_format(obj):
 
 def _ensure_multiple_sources(paths, filesystem=None):
     """
-    Treat a list of paths as files belonging to a single file system
+    Treat a list of paths or FileInfo objects as files on one file system.
 
-    If the file system is local then also validates that all paths
-    are referencing existing *files* otherwise any non-file paths will be
-    silently skipped (for example on a remote filesystem).
+    Normalize paths, validating them on local filesystems. Preserve supplied
+    FileInfo objects as-is.
 
     Parameters
     ----------
-    paths : list of path-like
+    paths : list of path-like or FileInfo
         Note that URIs are not allowed.
     filesystem : FileSystem or str, optional
         If an URI is passed, then its path component will act as a prefix for
@@ -337,8 +336,8 @@ def _ensure_multiple_sources(paths, filesystem=None):
 
     Returns
     -------
-    (FileSystem, list of str)
-        File system object and a list of normalized paths.
+    (FileSystem, list of str or FileInfo)
+        File system object and normalized sources.
 
     Raises
     ------
@@ -349,8 +348,8 @@ def _ensure_multiple_sources(paths, filesystem=None):
         not a file.
     """
     from pyarrow.fs import (
-        LocalFileSystem, SubTreeFileSystem, _MockFileSystem, FileType,
-        _ensure_filesystem
+        LocalFileSystem, SubTreeFileSystem, _MockFileSystem, FileInfo,
+        FileType, _ensure_filesystem
     )
 
     if filesystem is None:
@@ -366,32 +365,33 @@ def _ensure_multiple_sources(paths, filesystem=None):
          isinstance(filesystem.base_fs, LocalFileSystem))
     )
 
-    # allow normalizing irregular paths such as Windows local paths
-    paths = [filesystem.normalize_path(_stringify_path(p)) for p in paths]
+    sources = [
+        p if isinstance(p, FileInfo) else
+        filesystem.normalize_path(_stringify_path(p))
+        for p in paths
+    ]
 
-    # validate that all of the paths are pointing to existing *files*
-    # possible improvement is to group the file_infos by type and raise for
-    # multiple paths per error category
     if is_local:
-        for info in filesystem.get_file_info(paths):
-            file_type = info.type
-            if file_type == FileType.File:
-                continue
-            elif file_type == FileType.NotFound:
-                raise FileNotFoundError(info.path)
-            elif file_type == FileType.Directory:
-                raise IsADirectoryError(
-                    f'Path {info.path} points to a directory, but only file paths are '
-                    'supported. To construct a nested or union dataset pass '
-                    'a list of dataset objects instead.'
-                )
-            else:
+        path_entries = [p for p in sources if not isinstance(p, FileInfo)]
+        if path_entries:
+            for info in filesystem.get_file_info(path_entries):
+                if info.type == FileType.File:
+                    continue
+                if info.type == FileType.NotFound:
+                    raise FileNotFoundError(info.path)
+                if info.type == FileType.Directory:
+                    raise IsADirectoryError(
+                        f'Path {info.path} points to a directory, but only '
+                        'file paths are supported. To construct a nested or '
+                        'union dataset pass a list of dataset objects instead.'
+                    )
                 raise IOError(
-                    f'Path {info.path} exists but its type is unknown (could be a '
-                    'special file such as a Unix socket or character device, '
-                    'or Windows NUL / CON / ...)')
+                    f'Path {info.path} exists but its type is unknown '
+                    '(could be a special file such as a Unix socket or '
+                    'character device, or Windows NUL / CON / ...)'
+                )
 
-    return filesystem, paths
+    return filesystem, sources
 
 
 def _ensure_single_source(path, filesystem=None):
@@ -454,22 +454,11 @@ def _filesystem_dataset(source, schema=None, filesystem=None,
     -------
     FileSystemDataset
     """
-    from pyarrow.fs import LocalFileSystem, _ensure_filesystem, FileInfo
-
     format = _ensure_format(format or 'parquet')
     partitioning = _ensure_partitioning(partitioning)
 
     if isinstance(source, (list, tuple)):
-        if source and isinstance(source[0], FileInfo):
-            if filesystem is None:
-                # fall back to local file system as the default
-                fs = LocalFileSystem()
-            else:
-                # construct a filesystem if it is a valid URI
-                fs = _ensure_filesystem(filesystem)
-            paths_or_selector = source
-        else:
-            fs, paths_or_selector = _ensure_multiple_sources(source, filesystem)
+        fs, paths_or_selector = _ensure_multiple_sources(source, filesystem)
     else:
         fs, paths_or_selector = _ensure_single_source(source, filesystem)
 
@@ -601,17 +590,17 @@ def dataset(source, schema=None, format=None, filesystem=None,
 
     Parameters
     ----------
-    source : path, list of paths, dataset, list of datasets, (list of) \
-RecordBatch or Table, iterable of RecordBatch, RecordBatchReader, or URI
+    source : path, list of paths or FileInfo, dataset, list of datasets, \
+(list of) RecordBatch or Table, iterable of RecordBatch, RecordBatchReader, or URI
         Path pointing to a single file:
             Open a FileSystemDataset from a single file.
         Path pointing to a directory:
             The directory gets discovered recursively according to a
             partitioning scheme if given.
-        List of file paths:
+        List of file paths or FileInfo objects:
             Create a FileSystemDataset from explicitly given files. The files
             must be located on the same filesystem given by the filesystem
-            parameter.
+            parameter. Paths and FileInfo objects may be mixed.
             Note that in contrary of construction from a single file, passing
             URIs as paths is not allowed.
         List of datasets:

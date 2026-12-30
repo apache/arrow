@@ -21,6 +21,7 @@ import os
 import pathlib
 import posixpath
 import random
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -44,7 +45,7 @@ import pyarrow.json
 from pyarrow.lib import is_threading_enabled
 from pyarrow.tests.util import (FSProtocolClass, ProxyHandler,
                                 _configure_s3_limited_user, _filesystem_uri,
-                                change_cwd)
+                                change_cwd, get_modified_env_with_pythonpath)
 
 try:
     import pandas as pd
@@ -2586,14 +2587,68 @@ def test_construct_from_list_of_files(tempdir, dataset_reader):
 
 
 @pytest.mark.parquet
+def test_mixed_paths_and_file_infos_in_subprocess(tempdir):
+    _, paths = _create_directory_of_files(tempdir)
+    code = textwrap.dedent("""
+        import os
+        from pathlib import Path
+        import sys
+
+        import pyarrow.dataset as ds
+        import pyarrow.fs as fs
+
+        filesystem = fs.LocalFileSystem()
+        path = filesystem.normalize_path(sys.argv[1])
+        info = filesystem.get_file_info(filesystem.normalize_path(sys.argv[2]))
+        expected = [path, info.path, path]
+
+        for sources, files in (
+            ([Path(path), info, path], expected),
+            ((info, Path(path), info), [info.path, path, info.path]),
+        ):
+            dataset = ds.dataset(sources, filesystem=filesystem)
+            assert dataset.files == files
+            assert dataset.count_rows() == 27
+
+        for sources, files in (
+            ([os.fsencode(path), info, Path(path)], expected),
+            ([info, path], [info.path, path]),
+        ):
+            factory = ds.FileSystemDatasetFactory(
+                filesystem, sources, ds.ParquetFileFormat())
+            assert factory.finish().files == files
+        """)
+    subprocess.run(
+        [sys.executable, '-c', code, *map(str, paths)],
+        env=get_modified_env_with_pythonpath(), check=True, timeout=60,
+    )
+
+
+@pytest.mark.parquet
+def test_mixed_sources_preserve_file_info(mockfs, monkeypatch):
+    path = 'subdir/1/xxx/file0.parquet'
+    info = mockfs.get_file_info('subdir/2/yyy/file1.parquet')
+
+    def unexpected_lookup(self, paths):
+        pytest.fail(f'Unexpected metadata lookup for {paths}')
+
+    monkeypatch.setattr(ProxyHandler, 'get_file_info', unexpected_lookup)
+    filesystem = fs.PyFileSystem(ProxyHandler(mockfs))
+    _, sources = ds._ensure_multiple_sources([path, info], filesystem)
+    assert sources[0] == path
+    assert sources[1] is info
+
+
+@pytest.mark.parquet
 def test_construct_from_list_of_mixed_paths_fails(mockfs):
     # instantiate from a list of mixed paths
     files = [
         'subdir/1/xxx/file0.parquet',
         'subdir/1/xxx/doesnt-exist.parquet',
     ]
-    with pytest.raises(FileNotFoundError, match='doesnt-exist'):
-        ds.dataset(files, filesystem=mockfs)
+    for first in (files[0], mockfs.get_file_info(files[0])):
+        with pytest.raises(FileNotFoundError, match='doesnt-exist'):
+            ds.dataset([first, files[1]], filesystem=mockfs)
 
 
 @pytest.mark.parquet
