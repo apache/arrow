@@ -194,7 +194,7 @@ class RowGroupSerializer : public RowGroupWriter::Contents {
     if (closed_) {
       return total_compressed_bytes_written_;
     }
-    int64_t total_compressed_bytes_written = 0;
+    int64_t total_compressed_bytes_written = total_compressed_bytes_written_;
     for (size_t i = 0; i < column_writers_.size(); i++) {
       if (column_writers_[i]) {
         total_compressed_bytes_written +=

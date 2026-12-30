@@ -357,8 +357,8 @@ class FileWriterImpl : public FileWriter {
     if (!closed_) {
       // Make idempotent
       closed_ = true;
-      if (row_group_writer_ != nullptr) {
-        PARQUET_CATCH_NOT_OK(row_group_writer_->Close());
+      if (auto* row_group = std::exchange(row_group_writer_, nullptr)) {
+        PARQUET_CATCH_NOT_OK(row_group->Close());
       }
       PARQUET_CATCH_NOT_OK(writer_->Close());
     }
@@ -518,6 +518,19 @@ class FileWriterImpl : public FileWriter {
 
   const std::shared_ptr<FileMetaData> metadata() const override {
     return writer_->metadata();
+  }
+
+  int64_t current_row_group_compressed_bytes_written() const override {
+    return row_group_writer_ ? row_group_writer_->total_compressed_bytes_written() : 0;
+  }
+
+  int64_t current_row_group_compressed_bytes_buffered() const override {
+    return row_group_writer_ ? row_group_writer_->total_compressed_bytes() : 0;
+  }
+
+  RowGroupWriter::BufferedStats current_row_group_buffered_stats() const override {
+    return row_group_writer_ ? row_group_writer_->estimated_buffered_stats()
+                             : RowGroupWriter::BufferedStats{};
   }
 
   /// \brief Append the key-value metadata to the file metadata
