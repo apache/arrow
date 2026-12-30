@@ -225,9 +225,8 @@ Checking the PyArrow tests also needs their dependencies from
 
          $ python scripts/run_stubtest.py
 
-      Stubs that aren't written yet are skipped. The known mismatches are listed in
-      ``pyarrow-stubs-tests/stubtest_allowlist.txt``; remove the entries of the
-      mismatches you fix, as stubtest fails on unused entries.
+      The known mismatches are listed in ``pyarrow-stubs-tests/stubtest_allowlist.txt``;
+      remove the entries of the mismatches you fix, as stubtest fails on unused entries.
 
 .. admonition:: Note on type checking in the CI
    :class: note

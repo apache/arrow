@@ -132,6 +132,14 @@ class _BytesStream:
         return len(data)
 
 
+class _ClosableBytesStream(_BytesStream):
+    closed = False
+
+    def close(self) -> bool:
+        self.closed = True
+        return True
+
+
 def test_download_upload() -> None:
     # File objects
     dest = io.BytesIO()
@@ -143,6 +151,10 @@ def test_download_upload() -> None:
     assert_type(pa.BufferReader(b"abc").download(stream), None)
     sink = pa.BufferOutputStream()
     assert_type(sink.upload(_BytesStream(b"abc")), None)
+
+    closable = _ClosableBytesStream(b"abc")
+    check(assert_type(pa.input_stream(closable), pa.NativeFile), pa.NativeFile)
+    check(assert_type(pa.output_stream(closable), pa.NativeFile), pa.NativeFile)
 
 
 def test_binary_io() -> None:
@@ -323,6 +335,9 @@ def test_orc(tmp_path: Path) -> None:
 
 def test_invalid_usage() -> None:
     if TYPE_CHECKING:
+        # Unlike upload/download, stream factories also require close and closed.
+        pa.input_stream(_BytesStream())  # type: ignore[arg-type]
+        pa.output_stream(_BytesStream())  # type: ignore[arg-type]
         # Buffer defines __eq__ without __hash__
         _: Hashable = pa.py_buffer(b"abc")  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
         # str doesn't support the buffer protocol
