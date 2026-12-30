@@ -18,6 +18,8 @@
 #include "parquet/statistics.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -35,6 +37,7 @@
 #include "arrow/util/ubsan.h"
 #include "arrow/visit_data_inline.h"
 #include "parquet/encoding.h"
+#include "parquet/encoding_internal.h"
 #include "parquet/exception.h"
 #include "parquet/platform.h"
 #include "parquet/schema.h"
@@ -604,8 +607,49 @@ TypedComparatorImpl</*is_signed=*/false, Int32Type>::GetMinMax(const int32_t* va
   return {SafeCopy<int32_t>(min), SafeCopy<int32_t>(max)};
 }
 
-template <bool is_signed>
-std::pair<ByteArray, ByteArray> GetMinMaxBinaryHelper(const ::arrow::Array& values) {
+// Clearing and scanning a multi-word bitmap can outweigh savings on small pages.
+constexpr int kMinValuesForMultiWordBitmap = 256;
+
+template <typename Visit>
+void VisitDictValues(const internal::DictValuesView<ByteArrayType>& values,
+                     Visit&& visit) {
+  const int entries = values.memo_table.size();
+  const auto indices = values.indices;
+  // The dictionary can outgrow the bitmap while the page is being filled.
+  // Only the indices and dictionary are available at flush time.
+  if (entries > internal::kMaxDictionaryEntriesForBounds ||
+      (entries > 64 && indices.size() < kMinValuesForMultiWordBitmap)) {
+    for (int32_t index : indices) {
+      values.memo_table.VisitValue(index, visit);
+    }
+    return;
+  }
+
+  std::array<uint64_t, internal::kMaxDictionaryEntriesForBounds / 64> seen;
+  const int words = (entries + 63) / 64;
+  if (entries <= 64) {
+    uint64_t mask = 0;
+    for (int32_t index : indices) {
+      mask |= uint64_t{1} << index;
+    }
+    seen[0] = mask;
+  } else {
+    std::fill_n(seen.begin(), words, 0);
+    for (int32_t index : indices) {
+      const auto bit = static_cast<uint32_t>(index);
+      seen[bit / 64] |= uint64_t{1} << (bit % 64);
+    }
+  }
+
+  for (int word = 0; word < words; ++word) {
+    for (uint64_t mask = seen[word]; mask != 0; mask &= mask - 1) {
+      values.memo_table.VisitValue(word * 64 + std::countr_zero(mask), visit);
+    }
+  }
+}
+
+template <bool is_signed, typename Values>
+std::pair<ByteArray, ByteArray> GetMinMaxBinaryHelper(const Values& values) {
   using Helper = CompareHelper<ByteArrayType, is_signed>;
 
   ByteArray min = Helper::DefaultMin();
@@ -618,7 +662,9 @@ std::pair<ByteArray, ByteArray> GetMinMaxBinaryHelper(const ::arrow::Array& valu
   };
   const auto null_func = [&]() {};
 
-  if (::arrow::is_binary_like(values.type_id())) {
+  if constexpr (std::is_same_v<Values, internal::DictValuesView<ByteArrayType>>) {
+    VisitDictValues(values, valid_func);
+  } else if (::arrow::is_binary_like(values.type_id())) {
     ::arrow::VisitArraySpanInline<::arrow::BinaryType>(
         *values.data(), std::move(valid_func), std::move(null_func));
   } else if (::arrow::is_large_binary_like(values.type_id())) {
@@ -1111,6 +1157,17 @@ std::shared_ptr<Comparator> DoMakeComparator(Type::type physical_type,
 }
 
 }  // namespace
+
+template <typename DType>
+void TypedStatistics<DType>::UpdateMinMax(const internal::DictValuesView<DType>& values)
+  requires std::is_same_v<DType, ByteArrayType>
+{
+  const auto [min, max] = GetMinMaxBinaryHelper</*is_signed=*/false>(values);
+  SetMinMax(min, max);
+}
+
+template void TypedStatistics<ByteArrayType>::UpdateMinMax(
+    const internal::DictValuesView<ByteArrayType>&);
 
 // ----------------------------------------------------------------------
 // Public factory functions

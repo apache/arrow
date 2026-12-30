@@ -45,7 +45,6 @@
 #include "arrow/util/bitmap_ops.h"
 #include "arrow/util/byte_stream_split_internal.h"
 #include "arrow/util/checked_cast.h"
-#include "arrow/util/hashing.h"
 #include "arrow/util/int_util_overflow.h"
 #include "arrow/util/logging_internal.h"
 #include "arrow/util/rle_encoding_internal.h"
@@ -53,6 +52,7 @@
 #include "arrow/util/ubsan.h"
 #include "arrow/visit_data_inline.h"
 
+#include "parquet/encoding_internal.h"
 #include "parquet/exception.h"
 #include "parquet/platform.h"
 #include "parquet/schema.h"
@@ -465,22 +465,6 @@ void PlainEncoder<BooleanType>::Put(const std::vector<bool>& src, int num_values
 // ----------------------------------------------------------------------
 // DictEncoder<T> implementations
 
-template <typename DType>
-struct DictEncoderTraits {
-  using c_type = typename DType::c_type;
-  using MemoTableType = ::arrow::internal::ScalarMemoTable<c_type>;
-};
-
-template <>
-struct DictEncoderTraits<ByteArrayType> {
-  using MemoTableType = ::arrow::internal::BinaryMemoTable<::arrow::BinaryBuilder>;
-};
-
-template <>
-struct DictEncoderTraits<FLBAType> {
-  using MemoTableType = ::arrow::internal::BinaryMemoTable<::arrow::BinaryBuilder>;
-};
-
 // Initially 1024 elements
 static constexpr int32_t kInitialHashTableSize = 1 << 10;
 
@@ -501,7 +485,7 @@ int64_t RlePreserveBufferSize(int64_t num_values, int bit_width) {
 /// dictionary entries.
 template <typename DType>
 class DictEncoderImpl : public EncoderImpl, virtual public DictEncoder<DType> {
-  using MemoTableType = typename DictEncoderTraits<DType>::MemoTableType;
+  using MemoTableType = typename internal::DictEncoderTraits<DType>::MemoTableType;
 
  public:
   typedef typename DType::c_type T;
@@ -642,6 +626,10 @@ class DictEncoderImpl : public EncoderImpl, virtual public DictEncoder<DType> {
 
   /// The number of entries in the dictionary.
   int num_entries() const override { return memo_table_.size(); }
+
+  internal::DictValuesView<DType> buffered_values() const override {
+    return {buffered_indices_, memo_table_};
+  }
 
  private:
   /// Clears all the indices (but leaves the dictionary).

@@ -205,6 +205,11 @@ inline void TypedEncoder<BooleanType>::Put(const std::vector<bool>& src, int num
   // overridden later with the actual implementation
 }
 
+namespace internal {
+template <typename DType>
+struct DictValuesView;
+}  // namespace internal
+
 // Base class for dictionary encoders
 template <typename DType>
 class DictEncoder : virtual public TypedEncoder<DType> {
@@ -239,6 +244,10 @@ class DictEncoder : virtual public TypedEncoder<DType> {
   /// \param[in] values the dictionary values. Only valid for certain
   /// Parquet/Arrow type combinations, like BYTE_ARRAY/BinaryArray
   virtual void PutDictionary(const ::arrow::Array& values) = 0;
+
+  /// View the buffered non-null indices and their shared dictionary.
+  /// The next mutation of the encoder invalidates the view.
+  virtual internal::DictValuesView<DType> buffered_values() const = 0;
 };
 
 // ----------------------------------------------------------------------

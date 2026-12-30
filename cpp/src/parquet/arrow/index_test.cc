@@ -28,6 +28,7 @@
 #include <set>
 #include <vector>
 
+#include "arrow/array/builder_binary.h"
 #include "arrow/chunked_array.h"
 #include "arrow/compute/api.h"
 #include "arrow/scalar.h"
@@ -47,6 +48,7 @@
 #include "parquet/file_writer.h"
 #include "parquet/page_index.h"
 #include "parquet/properties.h"
+#include "parquet/statistics.h"
 
 using arrow::Array;
 using arrow::Buffer;
@@ -378,6 +380,127 @@ TEST_F(ParquetPageIndexRoundTripTest, MultiplePages) {
                             /*min_values=*/{"a", "c", "f", ""},
                             /*max_values=*/{"b", "d", "f", ""}, BoundaryOrder::Ascending,
                             /*null_counts=*/{0, 0, 1, 2}}));
+}
+
+TEST_F(ParquetPageIndexRoundTripTest, SharedDictionary) {
+  constexpr int kPageSize = 256;
+  auto properties = WriterProperties::Builder()
+                        .enable_dictionary()
+                        ->enable_write_page_index()
+                        ->max_rows_per_page(kPageSize)
+                        ->write_batch_size(kPageSize)
+                        ->build();
+  auto schema = ::arrow::schema({::arrow::field("s", ::arrow::binary())});
+
+  for (int entries : {64, 65}) {
+    SCOPED_TRACE(entries);
+    std::vector<std::string> values = {"", "\xff", "m"};
+    while (static_cast<int>(values.size()) < entries - 1) {
+      values.push_back(std::to_string(values.size()));
+    }
+    values.emplace_back("m\0", 2);
+
+    ::arrow::BinaryBuilder builder;
+    for (int i = 0; i < kPageSize; ++i) {
+      ASSERT_OK(builder.Append(values[i % entries]));
+    }
+    // Later pages reuse the last dictionary entry but neither extreme of page one.
+    for (int i = 0; i < kPageSize; ++i) {
+      ASSERT_OK(builder.Append(i % 2 == 0 ? values[2] : values.back()));
+    }
+    for (int i = 0; i < kPageSize - 1; ++i) {
+      ASSERT_OK(builder.Append(values.back()));
+    }
+    ASSERT_OK(builder.AppendNull());
+    ASSERT_OK_AND_ASSIGN(auto array, builder.Finish());
+    ASSERT_OK(array->ValidateFull());
+    WriteFile(properties, Table::Make(schema, {array}));
+
+    column_indexes_.clear();
+    ReadPageIndexes(/*expect_num_row_groups=*/1, /*expect_num_pages=*/3);
+    ASSERT_EQ(column_indexes_.size(), 1);
+    EXPECT_THAT(column_indexes_[0].min_values,
+                ::testing::ElementsAre("", "m", values.back()));
+    EXPECT_THAT(column_indexes_[0].max_values,
+                ::testing::ElementsAre("\xff", values.back(), values.back()));
+    EXPECT_THAT(column_indexes_[0].null_counts, ::testing::ElementsAre(0, 0, 1));
+  }
+}
+
+TEST_F(ParquetPageIndexRoundTripTest, DictionaryGrowth) {
+  constexpr int kPageSize = 4096;
+  auto properties = WriterProperties::Builder()
+                        .enable_dictionary()
+                        ->enable_write_page_index()
+                        ->max_rows_per_page(kPageSize)
+                        ->write_batch_size(kPageSize / 2)
+                        ->build();
+
+  ::arrow::StringBuilder builder;
+  for (int i = 0; i < kPageSize; ++i) {
+    ASSERT_OK(builder.Append(std::to_string(10000 + i)));
+  }
+  // Page two starts with 4096 dictionary entries. Adding the 4097th in the
+  // second batch must preserve the minimum from the first batch.
+  ASSERT_OK(builder.Append("10001"));
+  for (int i = 1; i < kPageSize - 1; ++i) {
+    ASSERT_OK(builder.Append("10002"));
+  }
+  ASSERT_OK(builder.Append("20000"));
+  ASSERT_OK(builder.Append("30000"));
+  ASSERT_OK_AND_ASSIGN(auto array, builder.Finish());
+  ASSERT_OK(array->ValidateFull());
+  auto schema = ::arrow::schema({::arrow::field("s", ::arrow::utf8())});
+  WriteFile(properties, Table::Make(schema, {array}));
+
+  ReadPageIndexes(/*expect_num_row_groups=*/1, /*expect_num_pages=*/3);
+  ASSERT_EQ(column_indexes_.size(), 1);
+  EXPECT_THAT(column_indexes_[0].min_values,
+              ::testing::ElementsAre("10000", "10001", "30000"));
+  EXPECT_THAT(column_indexes_[0].max_values,
+              ::testing::ElementsAre("14095", "20000", "30000"));
+}
+
+TEST_F(ParquetPageIndexRoundTripTest, DictionaryToPlain) {
+  // Each one-byte value adds five dictionary bytes including the length.
+  // The second batch crosses the limit and flushes the first two batches.
+  auto properties = WriterProperties::Builder()
+                        .enable_dictionary()
+                        ->enable_write_page_index()
+                        ->write_batch_size(4)
+                        ->dictionary_pagesize_limit(15)
+                        ->build();
+  auto schema = ::arrow::schema({::arrow::field("s", ::arrow::utf8())});
+  auto table = ::arrow::TableFromJSON(schema, {R"([
+    ["a"], ["f"], [null], ["f"],
+    ["b"], ["k"], [null], ["e"],
+    ["m"], ["z"], [null], ["o"]
+  ])"});
+  ASSERT_OK(table->ValidateFull());
+  WriteFile(properties, table);
+
+  ReadPageIndexes(/*expect_num_row_groups=*/1, /*expect_num_pages=*/2);
+  ASSERT_EQ(column_indexes_.size(), 1);
+  EXPECT_THAT(column_indexes_[0].min_values, ::testing::ElementsAre("a", "m"));
+  EXPECT_THAT(column_indexes_[0].max_values, ::testing::ElementsAre("k", "z"));
+  EXPECT_THAT(column_indexes_[0].null_counts, ::testing::ElementsAre(2, 1));
+
+  auto reader = ParquetFileReader::Open(std::make_shared<BufferReader>(buffer_));
+  auto pages = reader->RowGroup(0)->GetColumnPageReader(0);
+  std::vector<Encoding::type> encodings;
+  while (auto page = pages->NextPage()) {
+    if (page->type() == PageType::DATA_PAGE || page->type() == PageType::DATA_PAGE_V2) {
+      encodings.push_back(std::static_pointer_cast<DataPage>(page)->encoding());
+    }
+  }
+  EXPECT_THAT(encodings,
+              ::testing::ElementsAre(Encoding::RLE_DICTIONARY, Encoding::PLAIN));
+  auto stats = reader->metadata()->RowGroup(0)->ColumnChunk(0)->statistics();
+  ASSERT_NE(stats, nullptr);
+  EXPECT_EQ(stats->EncodeMin(), "a");
+  EXPECT_EQ(stats->EncodeMax(), "z");
+  EXPECT_EQ(stats->null_count(), 3);
+  EXPECT_EQ(stats->num_values(), 9);
 }
 
 TEST_F(ParquetPageIndexRoundTripTest, DoubleWithNaNs) {

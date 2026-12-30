@@ -265,10 +265,13 @@ BENCHMARK(BM_WriteBinaryColumn)
     // We vary unique values to trigger the dictionary-encoded (for low-cardinality)
     // and plain (for high-cardinality) code paths.
     ->Args({0, 32})
+    ->Args({0, 256})
+    ->Args({0, 4096})
     ->Args({0, kInfiniteUniqueValues})
     ->Args({1, 32})
     ->Args({50, 32})
     ->Args({99, 32})
+    ->Args({99, 4096})
     ->Args({1, kInfiniteUniqueValues})
     ->Args({50, kInfiniteUniqueValues})
     ->Args({99, kInfiniteUniqueValues});
