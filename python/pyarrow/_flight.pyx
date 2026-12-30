@@ -1524,7 +1524,7 @@ cdef class FlightClient(_Weakrefable):
 
         Parameters
         ----------
-        timeout : int, default 5
+        timeout : float, default 5
             The maximum seconds to wait.
         """
         deadline = time.time() + timeout
@@ -1573,16 +1573,16 @@ cdef class FlightClient(_Weakrefable):
 
         Parameters
         ----------
-        username : string
+        username : str or bytes
             Username to authenticate with
-        password : string
+        password : str or bytes
             Password to authenticate with
         options  : FlightCallOptions
             Options for this call
 
         Returns
         -------
-        tuple : Tuple[str, str]
+        tuple : Tuple[bytes, bytes]
             A tuple representing the FlightCallOptions authorization
             header entry of a bearer token.
         """
@@ -2146,6 +2146,7 @@ cdef CStatus _data_stream_next(void* self, CFlightPayload* payload) except *:
                 raise ValueError("Can only return metadata alongside a "
                                  "RecordBatch.")
             result = RecordBatchStream(result)
+            (<RecordBatchStream> result).write_options = stream.c_options
 
         stream_schema = pyarrow_wrap_schema(stream.schema)
         if isinstance(result, FlightDataStream):

@@ -2068,6 +2068,14 @@ def test_read_csv_does_not_close_passed_file_handles():
     assert not buf.closed
 
 
+def test_csv_readers_native_file():
+    # GH-56290
+    data = b"a,b\n1,x\n2,y\n"
+    expected = pa.table({"a": [1, 2], "b": ["x", "y"]})
+    assert read_csv(pa.BufferReader(data)).equals(expected)
+    assert open_csv(pa.BufferReader(data)).read_all().equals(expected)
+
+
 def test_write_read_round_trip():
     t = pa.Table.from_arrays([[1, 2, 3], ["a", "b", "c"]], ["c1", "c2"])
     record_batch = t.to_batches(max_chunksize=4)[0]

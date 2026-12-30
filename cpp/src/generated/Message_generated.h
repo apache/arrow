@@ -8,9 +8,9 @@
 
 // Ensure the included flatbuffers.h is the same version as when this file was
 // generated, otherwise it may not be compatible.
-static_assert(FLATBUFFERS_VERSION_MAJOR == 24 &&
-              FLATBUFFERS_VERSION_MINOR == 3 &&
-              FLATBUFFERS_VERSION_REVISION == 6,
+static_assert(FLATBUFFERS_VERSION_MAJOR == 26 &&
+              FLATBUFFERS_VERSION_MINOR == 12 &&
+              FLATBUFFERS_VERSION_REVISION == 11,
              "Non-compatible flatbuffers version included");
 
 #include "Schema_generated.h"
@@ -36,17 +36,21 @@ struct DictionaryBatchBuilder;
 struct Message;
 struct MessageBuilder;
 
-enum CompressionType : int8_t {
-  CompressionType_LZ4_FRAME = 0,
-  CompressionType_ZSTD = 1,
-  CompressionType_MIN = CompressionType_LZ4_FRAME,
-  CompressionType_MAX = CompressionType_ZSTD
+enum class CompressionType : int8_t {
+  /// LZ4 frame format, for portability, as provided by lz4frame.h or wrappers
+  /// thereof. Not to be confused with "raw" (also called "block") format
+  /// provided by lz4.h
+  LZ4_FRAME = 0,
+  /// Zstandard
+  ZSTD = 1,
+  MIN = LZ4_FRAME,
+  MAX = ZSTD
 };
 
 inline const CompressionType (&EnumValuesCompressionType())[2] {
   static const CompressionType values[] = {
-    CompressionType_LZ4_FRAME,
-    CompressionType_ZSTD
+    CompressionType::LZ4_FRAME,
+    CompressionType::ZSTD
   };
   return values;
 }
@@ -61,7 +65,7 @@ inline const char * const *EnumNamesCompressionType() {
 }
 
 inline const char *EnumNameCompressionType(CompressionType e) {
-  if (::flatbuffers::IsOutRange(e, CompressionType_LZ4_FRAME, CompressionType_ZSTD)) return "";
+  if (::flatbuffers::IsOutRange(e, CompressionType::LZ4_FRAME, CompressionType::ZSTD)) return "";
   const size_t index = static_cast<size_t>(e);
   return EnumNamesCompressionType()[index];
 }
@@ -69,7 +73,7 @@ inline const char *EnumNameCompressionType(CompressionType e) {
 /// Provided for forward compatibility in case we need to support different
 /// strategies for compressing the IPC message body (like whole-body
 /// compression rather than buffer-level) in the future
-enum BodyCompressionMethod : int8_t {
+enum class BodyCompressionMethod : int8_t {
   /// Each constituent buffer is first compressed with the indicated
   /// compressor, and then written with the uncompressed length in the first 8
   /// bytes as a 64-bit little-endian signed integer followed by the compressed
@@ -77,14 +81,16 @@ enum BodyCompressionMethod : int8_t {
   /// uncompressed length may be set to -1 to indicate that the data that
   /// follows is not compressed, which can be useful for cases where
   /// compression does not yield appreciable savings.
-  BodyCompressionMethod_BUFFER = 0,
-  BodyCompressionMethod_MIN = BodyCompressionMethod_BUFFER,
-  BodyCompressionMethod_MAX = BodyCompressionMethod_BUFFER
+  /// Also, empty buffers can optionally be written out as 0-byte compressed
+  /// buffers, thereby omitting the 8-bytes length header.
+  BUFFER = 0,
+  MIN = BUFFER,
+  MAX = BUFFER
 };
 
 inline const BodyCompressionMethod (&EnumValuesBodyCompressionMethod())[1] {
   static const BodyCompressionMethod values[] = {
-    BodyCompressionMethod_BUFFER
+    BodyCompressionMethod::BUFFER
   };
   return values;
 }
@@ -98,7 +104,7 @@ inline const char * const *EnumNamesBodyCompressionMethod() {
 }
 
 inline const char *EnumNameBodyCompressionMethod(BodyCompressionMethod e) {
-  if (::flatbuffers::IsOutRange(e, BodyCompressionMethod_BUFFER, BodyCompressionMethod_BUFFER)) return "";
+  if (::flatbuffers::IsOutRange(e, BodyCompressionMethod::BUFFER, BodyCompressionMethod::BUFFER)) return "";
   const size_t index = static_cast<size_t>(e);
   return EnumNamesBodyCompressionMethod()[index];
 }
@@ -110,26 +116,30 @@ inline const char *EnumNameBodyCompressionMethod(BodyCompressionMethod e) {
 ///
 /// Arrow implementations do not need to implement all of the message types,
 /// which may include experimental metadata types. For maximum compatibility,
-/// it is best to send data using RecordBatch
-enum MessageHeader : uint8_t {
-  MessageHeader_NONE = 0,
-  MessageHeader_Schema = 1,
-  MessageHeader_DictionaryBatch = 2,
-  MessageHeader_RecordBatch = 3,
-  MessageHeader_Tensor = 4,
-  MessageHeader_SparseTensor = 5,
-  MessageHeader_MIN = MessageHeader_NONE,
-  MessageHeader_MAX = MessageHeader_SparseTensor
+/// it is best to send data using RecordBatch.
+///
+/// Tensor and SparseTensor are DEPRECATED. The recommended way to pass dense
+/// tensors over Arrow IPC is a RecordBatch field with the `arrow.fixed_shape_tensor`
+/// canonical type. Sparse tensors currently do not have a recommended replacement.
+enum class MessageHeader : uint8_t {
+  NONE = 0,
+  Schema = 1,
+  DictionaryBatch = 2,
+  RecordBatch = 3,
+  Tensor = 4,
+  SparseTensor = 5,
+  MIN = NONE,
+  MAX = SparseTensor
 };
 
 inline const MessageHeader (&EnumValuesMessageHeader())[6] {
   static const MessageHeader values[] = {
-    MessageHeader_NONE,
-    MessageHeader_Schema,
-    MessageHeader_DictionaryBatch,
-    MessageHeader_RecordBatch,
-    MessageHeader_Tensor,
-    MessageHeader_SparseTensor
+    MessageHeader::NONE,
+    MessageHeader::Schema,
+    MessageHeader::DictionaryBatch,
+    MessageHeader::RecordBatch,
+    MessageHeader::Tensor,
+    MessageHeader::SparseTensor
   };
   return values;
 }
@@ -148,37 +158,39 @@ inline const char * const *EnumNamesMessageHeader() {
 }
 
 inline const char *EnumNameMessageHeader(MessageHeader e) {
-  if (::flatbuffers::IsOutRange(e, MessageHeader_NONE, MessageHeader_SparseTensor)) return "";
+  if (::flatbuffers::IsOutRange(e, MessageHeader::NONE, MessageHeader::SparseTensor)) return "";
   const size_t index = static_cast<size_t>(e);
   return EnumNamesMessageHeader()[index];
 }
 
 template<typename T> struct MessageHeaderTraits {
-  static const MessageHeader enum_value = MessageHeader_NONE;
+  static const MessageHeader enum_value = MessageHeader::NONE;
 };
 
 template<> struct MessageHeaderTraits<org::apache::arrow::flatbuf::Schema> {
-  static const MessageHeader enum_value = MessageHeader_Schema;
+  static const MessageHeader enum_value = MessageHeader::Schema;
 };
 
 template<> struct MessageHeaderTraits<org::apache::arrow::flatbuf::DictionaryBatch> {
-  static const MessageHeader enum_value = MessageHeader_DictionaryBatch;
+  static const MessageHeader enum_value = MessageHeader::DictionaryBatch;
 };
 
 template<> struct MessageHeaderTraits<org::apache::arrow::flatbuf::RecordBatch> {
-  static const MessageHeader enum_value = MessageHeader_RecordBatch;
+  static const MessageHeader enum_value = MessageHeader::RecordBatch;
 };
 
 template<> struct MessageHeaderTraits<org::apache::arrow::flatbuf::Tensor> {
-  static const MessageHeader enum_value = MessageHeader_Tensor;
+  static const MessageHeader enum_value = MessageHeader::Tensor;
 };
 
 template<> struct MessageHeaderTraits<org::apache::arrow::flatbuf::SparseTensor> {
-  static const MessageHeader enum_value = MessageHeader_SparseTensor;
+  static const MessageHeader enum_value = MessageHeader::SparseTensor;
 };
 
-bool VerifyMessageHeader(::flatbuffers::Verifier &verifier, const void *obj, MessageHeader type);
-bool VerifyMessageHeaderVector(::flatbuffers::Verifier &verifier, const ::flatbuffers::Vector<::flatbuffers::Offset<void>> *values, const ::flatbuffers::Vector<uint8_t> *types);
+template <bool B = false>
+bool VerifyMessageHeader(::flatbuffers::VerifierTemplate<B> &verifier, const void *obj, MessageHeader type);
+template <bool B = false>
+bool VerifyMessageHeaderVector(::flatbuffers::VerifierTemplate<B> &verifier, const ::flatbuffers::Vector<::flatbuffers::Offset<void>> *values, const ::flatbuffers::Vector<MessageHeader> *types);
 
 /// ----------------------------------------------------------------------
 /// Data structures for describing a table row batch (a collection of
@@ -195,6 +207,7 @@ FLATBUFFERS_MANUALLY_ALIGNED_STRUCT(8) FieldNode FLATBUFFERS_FINAL_CLASS {
   int64_t null_count_;
 
  public:
+  struct Traits;
   FieldNode()
       : length_(0),
         null_count_(0) {
@@ -217,11 +230,16 @@ FLATBUFFERS_MANUALLY_ALIGNED_STRUCT(8) FieldNode FLATBUFFERS_FINAL_CLASS {
 };
 FLATBUFFERS_STRUCT_END(FieldNode, 16);
 
+struct FieldNode::Traits {
+  using type = FieldNode;
+};
+
 /// Optional compression for the memory buffers constituting IPC message
 /// bodies. Intended for use with RecordBatch but could be used for other
 /// message types
 struct BodyCompression FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   typedef BodyCompressionBuilder Builder;
+  struct Traits;
   enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
     VT_CODEC = 4,
     VT_METHOD = 6
@@ -235,7 +253,8 @@ struct BodyCompression FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   org::apache::arrow::flatbuf::BodyCompressionMethod method() const {
     return static_cast<org::apache::arrow::flatbuf::BodyCompressionMethod>(GetField<int8_t>(VT_METHOD, 0));
   }
-  bool Verify(::flatbuffers::Verifier &verifier) const {
+  template <bool B = false>
+  bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<int8_t>(verifier, VT_CODEC, 1) &&
            VerifyField<int8_t>(verifier, VT_METHOD, 1) &&
@@ -266,19 +285,25 @@ struct BodyCompressionBuilder {
 
 inline ::flatbuffers::Offset<BodyCompression> CreateBodyCompression(
     ::flatbuffers::FlatBufferBuilder &_fbb,
-    org::apache::arrow::flatbuf::CompressionType codec = org::apache::arrow::flatbuf::CompressionType_LZ4_FRAME,
-    org::apache::arrow::flatbuf::BodyCompressionMethod method = org::apache::arrow::flatbuf::BodyCompressionMethod_BUFFER) {
+    org::apache::arrow::flatbuf::CompressionType codec = org::apache::arrow::flatbuf::CompressionType::LZ4_FRAME,
+    org::apache::arrow::flatbuf::BodyCompressionMethod method = org::apache::arrow::flatbuf::BodyCompressionMethod::BUFFER) {
   BodyCompressionBuilder builder_(_fbb);
   builder_.add_method(method);
   builder_.add_codec(codec);
   return builder_.Finish();
 }
 
+struct BodyCompression::Traits {
+  using type = BodyCompression;
+  static auto constexpr Create = CreateBodyCompression;
+};
+
 /// A data header describing the shared memory layout of a "record" or "row"
 /// batch. Some systems call this a "row batch" internally and others a "record
 /// batch".
 struct RecordBatch FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   typedef RecordBatchBuilder Builder;
+  struct Traits;
   enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
     VT_LENGTH = 4,
     VT_NODES = 6,
@@ -310,7 +335,7 @@ struct RecordBatch FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   }
   /// Some types such as Utf8View are represented using a variable number of buffers.
   /// For each such Field in the pre-ordered flattened logical schema, there will be
-  /// an entry in variadicBufferCounts to indicate the number of number of variadic
+  /// an entry in variadicBufferCounts to indicate the number of variadic
   /// buffers which belong to that Field in the current RecordBatch.
   ///
   /// For example, the schema
@@ -325,7 +350,8 @@ struct RecordBatch FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   const ::flatbuffers::Vector<int64_t> *variadicBufferCounts() const {
     return GetPointer<const ::flatbuffers::Vector<int64_t> *>(VT_VARIADICBUFFERCOUNTS);
   }
-  bool Verify(::flatbuffers::Verifier &verifier) const {
+  template <bool B = false>
+  bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<int64_t>(verifier, VT_LENGTH, 8) &&
            VerifyOffset(verifier, VT_NODES) &&
@@ -386,6 +412,11 @@ inline ::flatbuffers::Offset<RecordBatch> CreateRecordBatch(
   return builder_.Finish();
 }
 
+struct RecordBatch::Traits {
+  using type = RecordBatch;
+  static auto constexpr Create = CreateRecordBatch;
+};
+
 inline ::flatbuffers::Offset<RecordBatch> CreateRecordBatchDirect(
     ::flatbuffers::FlatBufferBuilder &_fbb,
     int64_t length = 0,
@@ -413,6 +444,7 @@ inline ::flatbuffers::Offset<RecordBatch> CreateRecordBatchDirect(
 /// flag
 struct DictionaryBatch FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   typedef DictionaryBatchBuilder Builder;
+  struct Traits;
   enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
     VT_ID = 4,
     VT_DATA = 6,
@@ -430,7 +462,8 @@ struct DictionaryBatch FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   bool isDelta() const {
     return GetField<uint8_t>(VT_ISDELTA, 0) != 0;
   }
-  bool Verify(::flatbuffers::Verifier &verifier) const {
+  template <bool B = false>
+  bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<int64_t>(verifier, VT_ID, 8) &&
            VerifyOffset(verifier, VT_DATA) &&
@@ -476,8 +509,14 @@ inline ::flatbuffers::Offset<DictionaryBatch> CreateDictionaryBatch(
   return builder_.Finish();
 }
 
+struct DictionaryBatch::Traits {
+  using type = DictionaryBatch;
+  static auto constexpr Create = CreateDictionaryBatch;
+};
+
 struct Message FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   typedef MessageBuilder Builder;
+  struct Traits;
   enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
     VT_VERSION = 4,
     VT_HEADER_TYPE = 6,
@@ -496,19 +535,19 @@ struct Message FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   }
   template<typename T> const T *header_as() const;
   const org::apache::arrow::flatbuf::Schema *header_as_Schema() const {
-    return header_type() == org::apache::arrow::flatbuf::MessageHeader_Schema ? static_cast<const org::apache::arrow::flatbuf::Schema *>(header()) : nullptr;
+    return header_type() == org::apache::arrow::flatbuf::MessageHeader::Schema ? static_cast<const org::apache::arrow::flatbuf::Schema *>(header()) : nullptr;
   }
   const org::apache::arrow::flatbuf::DictionaryBatch *header_as_DictionaryBatch() const {
-    return header_type() == org::apache::arrow::flatbuf::MessageHeader_DictionaryBatch ? static_cast<const org::apache::arrow::flatbuf::DictionaryBatch *>(header()) : nullptr;
+    return header_type() == org::apache::arrow::flatbuf::MessageHeader::DictionaryBatch ? static_cast<const org::apache::arrow::flatbuf::DictionaryBatch *>(header()) : nullptr;
   }
   const org::apache::arrow::flatbuf::RecordBatch *header_as_RecordBatch() const {
-    return header_type() == org::apache::arrow::flatbuf::MessageHeader_RecordBatch ? static_cast<const org::apache::arrow::flatbuf::RecordBatch *>(header()) : nullptr;
+    return header_type() == org::apache::arrow::flatbuf::MessageHeader::RecordBatch ? static_cast<const org::apache::arrow::flatbuf::RecordBatch *>(header()) : nullptr;
   }
   const org::apache::arrow::flatbuf::Tensor *header_as_Tensor() const {
-    return header_type() == org::apache::arrow::flatbuf::MessageHeader_Tensor ? static_cast<const org::apache::arrow::flatbuf::Tensor *>(header()) : nullptr;
+    return header_type() == org::apache::arrow::flatbuf::MessageHeader::Tensor ? static_cast<const org::apache::arrow::flatbuf::Tensor *>(header()) : nullptr;
   }
   const org::apache::arrow::flatbuf::SparseTensor *header_as_SparseTensor() const {
-    return header_type() == org::apache::arrow::flatbuf::MessageHeader_SparseTensor ? static_cast<const org::apache::arrow::flatbuf::SparseTensor *>(header()) : nullptr;
+    return header_type() == org::apache::arrow::flatbuf::MessageHeader::SparseTensor ? static_cast<const org::apache::arrow::flatbuf::SparseTensor *>(header()) : nullptr;
   }
   int64_t bodyLength() const {
     return GetField<int64_t>(VT_BODYLENGTH, 0);
@@ -516,7 +555,8 @@ struct Message FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   const ::flatbuffers::Vector<::flatbuffers::Offset<org::apache::arrow::flatbuf::KeyValue>> *custom_metadata() const {
     return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<org::apache::arrow::flatbuf::KeyValue>> *>(VT_CUSTOM_METADATA);
   }
-  bool Verify(::flatbuffers::Verifier &verifier) const {
+  template <bool B = false>
+  bool Verify(::flatbuffers::VerifierTemplate<B> &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<int16_t>(verifier, VT_VERSION, 2) &&
            VerifyField<uint8_t>(verifier, VT_HEADER_TYPE, 1) &&
@@ -582,8 +622,8 @@ struct MessageBuilder {
 
 inline ::flatbuffers::Offset<Message> CreateMessage(
     ::flatbuffers::FlatBufferBuilder &_fbb,
-    org::apache::arrow::flatbuf::MetadataVersion version = org::apache::arrow::flatbuf::MetadataVersion_V1,
-    org::apache::arrow::flatbuf::MessageHeader header_type = org::apache::arrow::flatbuf::MessageHeader_NONE,
+    org::apache::arrow::flatbuf::MetadataVersion version = org::apache::arrow::flatbuf::MetadataVersion::V1,
+    org::apache::arrow::flatbuf::MessageHeader header_type = org::apache::arrow::flatbuf::MessageHeader::NONE,
     ::flatbuffers::Offset<void> header = 0,
     int64_t bodyLength = 0,
     ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<org::apache::arrow::flatbuf::KeyValue>>> custom_metadata = 0) {
@@ -596,10 +636,15 @@ inline ::flatbuffers::Offset<Message> CreateMessage(
   return builder_.Finish();
 }
 
+struct Message::Traits {
+  using type = Message;
+  static auto constexpr Create = CreateMessage;
+};
+
 inline ::flatbuffers::Offset<Message> CreateMessageDirect(
     ::flatbuffers::FlatBufferBuilder &_fbb,
-    org::apache::arrow::flatbuf::MetadataVersion version = org::apache::arrow::flatbuf::MetadataVersion_V1,
-    org::apache::arrow::flatbuf::MessageHeader header_type = org::apache::arrow::flatbuf::MessageHeader_NONE,
+    org::apache::arrow::flatbuf::MetadataVersion version = org::apache::arrow::flatbuf::MetadataVersion::V1,
+    org::apache::arrow::flatbuf::MessageHeader header_type = org::apache::arrow::flatbuf::MessageHeader::NONE,
     ::flatbuffers::Offset<void> header = 0,
     int64_t bodyLength = 0,
     const std::vector<::flatbuffers::Offset<org::apache::arrow::flatbuf::KeyValue>> *custom_metadata = nullptr) {
@@ -613,28 +658,29 @@ inline ::flatbuffers::Offset<Message> CreateMessageDirect(
       custom_metadata__);
 }
 
-inline bool VerifyMessageHeader(::flatbuffers::Verifier &verifier, const void *obj, MessageHeader type) {
+template <bool B>
+inline bool VerifyMessageHeader(::flatbuffers::VerifierTemplate<B> &verifier, const void *obj, MessageHeader type) {
   switch (type) {
-    case MessageHeader_NONE: {
+    case MessageHeader::NONE: {
       return true;
     }
-    case MessageHeader_Schema: {
+    case MessageHeader::Schema: {
       auto ptr = reinterpret_cast<const org::apache::arrow::flatbuf::Schema *>(obj);
       return verifier.VerifyTable(ptr);
     }
-    case MessageHeader_DictionaryBatch: {
+    case MessageHeader::DictionaryBatch: {
       auto ptr = reinterpret_cast<const org::apache::arrow::flatbuf::DictionaryBatch *>(obj);
       return verifier.VerifyTable(ptr);
     }
-    case MessageHeader_RecordBatch: {
+    case MessageHeader::RecordBatch: {
       auto ptr = reinterpret_cast<const org::apache::arrow::flatbuf::RecordBatch *>(obj);
       return verifier.VerifyTable(ptr);
     }
-    case MessageHeader_Tensor: {
+    case MessageHeader::Tensor: {
       auto ptr = reinterpret_cast<const org::apache::arrow::flatbuf::Tensor *>(obj);
       return verifier.VerifyTable(ptr);
     }
-    case MessageHeader_SparseTensor: {
+    case MessageHeader::SparseTensor: {
       auto ptr = reinterpret_cast<const org::apache::arrow::flatbuf::SparseTensor *>(obj);
       return verifier.VerifyTable(ptr);
     }
@@ -642,7 +688,8 @@ inline bool VerifyMessageHeader(::flatbuffers::Verifier &verifier, const void *o
   }
 }
 
-inline bool VerifyMessageHeaderVector(::flatbuffers::Verifier &verifier, const ::flatbuffers::Vector<::flatbuffers::Offset<void>> *values, const ::flatbuffers::Vector<uint8_t> *types) {
+template <bool B>
+inline bool VerifyMessageHeaderVector(::flatbuffers::VerifierTemplate<B> &verifier, const ::flatbuffers::Vector<::flatbuffers::Offset<void>> *values, const ::flatbuffers::Vector<MessageHeader> *types) {
   if (!values || !types) return !values && !types;
   if (values->size() != types->size()) return false;
   for (::flatbuffers::uoffset_t i = 0; i < values->size(); ++i) {
@@ -662,14 +709,16 @@ inline const org::apache::arrow::flatbuf::Message *GetSizePrefixedMessage(const 
   return ::flatbuffers::GetSizePrefixedRoot<org::apache::arrow::flatbuf::Message>(buf);
 }
 
+template <bool B = false>
 inline bool VerifyMessageBuffer(
-    ::flatbuffers::Verifier &verifier) {
-  return verifier.VerifyBuffer<org::apache::arrow::flatbuf::Message>(nullptr);
+    ::flatbuffers::VerifierTemplate<B> &verifier) {
+  return verifier.template VerifyBuffer<org::apache::arrow::flatbuf::Message>(nullptr);
 }
 
+template <bool B = false>
 inline bool VerifySizePrefixedMessageBuffer(
-    ::flatbuffers::Verifier &verifier) {
-  return verifier.VerifySizePrefixedBuffer<org::apache::arrow::flatbuf::Message>(nullptr);
+    ::flatbuffers::VerifierTemplate<B> &verifier) {
+  return verifier.template VerifySizePrefixedBuffer<org::apache::arrow::flatbuf::Message>(nullptr);
 }
 
 inline void FinishMessageBuffer(

@@ -61,6 +61,12 @@ class Accessor {
 
   virtual ~Accessor() = default;
 
+  /// \brief Sets the metadata settings that accessors can use to adjust their
+  /// behavior as needed. The settings must outlive the accessor.
+  void SetMetadataSettings(const MetadataSettings* settings) {
+    metadata_settings_ = settings;
+  }
+
   /// \brief Populates next cells
   virtual size_t GetColumnarData(ColumnBinding* binding, int64_t starting_row,
                                  size_t cells, int64_t& value_offset,
@@ -68,6 +74,16 @@ class Accessor {
                                  uint16_t* row_status_array) = 0;
 
   virtual size_t GetCellLength(ColumnBinding* binding) const = 0;
+
+ protected:
+  /// \brief Return metadata settings. If not set, default setting is returned.
+  const MetadataSettings& metadata_settings() const {
+    static const MetadataSettings kDefaultSettings{};
+    return metadata_settings_ ? *metadata_settings_ : kDefaultSettings;
+  }
+
+ private:
+  const MetadataSettings* metadata_settings_ = nullptr;
 };
 
 template <typename ARROW_ARRAY, CDataType TARGET_TYPE, typename DERIVED>

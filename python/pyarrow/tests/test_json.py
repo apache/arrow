@@ -676,3 +676,11 @@ class TestSerialStreamingJSONRead(BaseTestStreamingJSONRead, unittest.TestCase):
 class TestThreadedStreamingJSONRead(BaseTestStreamingJSONRead, unittest.TestCase):
 
     use_threads = True
+
+
+def test_json_readers_native_file():
+    # GH-56290
+    data = b'{"a": 1, "b": "x"}\n{"a": 2, "b": "y"}\n'
+    expected = pa.table({"a": [1, 2], "b": ["x", "y"]})
+    assert read_json(pa.BufferReader(data)).equals(expected)
+    assert open_json(pa.BufferReader(data)).read_all().equals(expected)

@@ -17,22 +17,23 @@
 
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from types import EllipsisType
-from typing import Any, ClassVar, Literal, Protocol, TypeAlias, TypedDict
+from typing import Any, ClassVar, Literal, TypeAlias, TypedDict
 
 # Placeholder (Any) until ipc.pyi is annotated; mypy rejects it as a type
 # when imported through pyarrow.lib.
 from pyarrow.__lib.ipc import RecordBatchReader
 from pyarrow._stubs_typing import (
+    ArrayOrChunkedArray,
     NullEncoding,
     NullPlacement,
     NullSelectionBehavior,
     Order,
+    SubstraitMessage,
     TimeUnit,
 )
 from pyarrow.lib import (
     Array,
     Buffer,
-    ChunkedArray,
     DataType,
     KeyValueMetadata,
     MemoryPool,
@@ -322,7 +323,7 @@ class ModeOptions(FunctionOptions):
 
 class SetLookupOptions(FunctionOptions):
     def __init__(
-        self, value_set: Array | ChunkedArray, *, skip_nulls: bool = False
+        self, value_set: ArrayOrChunkedArray, *, skip_nulls: bool = False
     ) -> None: ...
 
 class StrptimeOptions(FunctionOptions):
@@ -480,15 +481,12 @@ class PivotWiderOptions(FunctionOptions):
 
 # ==================== Expression ====================
 
-class _SubstraitMessage(Protocol):
-    def SerializeToString(self) -> bytes: ...
-
 class Expression(_Weakrefable):
     __hash__: ClassVar[None]  # type: ignore[assignment]
 
     @staticmethod
     def from_substrait(
-        message: bytes | memoryview | Buffer | _SubstraitMessage,
+        message: bytes | memoryview | Buffer | SubstraitMessage,
     ) -> Expression: ...
     def to_substrait(
         self, schema: Schema, allow_arrow_extensions: bool = False

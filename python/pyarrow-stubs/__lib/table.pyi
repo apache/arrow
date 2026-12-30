@@ -39,10 +39,14 @@ from pyarrow.__lib.ipc import RecordBatchReader
 from pyarrow._compute import CastOptions, _AggregateOptions
 from pyarrow._stubs_typing import (
     AggregationName,
+    ArrayConstructorInput,
+    ArrayOrChunkedArray,
     Indices,
     JoinType,
     MapsAsPydicts,
     Mask,
+    MetadataMapping,
+    NonChunkedIndices,
     NullEncoding,
     NullPlacement,
     NullSelectionBehavior,
@@ -50,7 +54,6 @@ from pyarrow._stubs_typing import (
     SupportsArrowArray,
     SupportsArrowDeviceArray,
     SupportsArrowStream,
-    SupportsPyArrowArray,
 )
 from pyarrow.lib import (
     Array,
@@ -73,19 +76,8 @@ from typing_extensions import CapsuleType
 from pyarrow._compute import Expression
 from pyarrow.interchange.dataframe import _PyArrowDataFrame
 
-_ArrayOrChunkedArray: TypeAlias = Array | ChunkedArray
-
 _ChunkedArrayConstructorInput: TypeAlias = (
-    Iterable[
-        Array
-        | Iterable[Any]
-        | SupportsArrowArray
-        | SupportsArrowDeviceArray
-        | SupportsPyArrowArray
-    ]
-    | Array
-    | SupportsArrowArray
-    | SupportsArrowStream
+    Iterable[ArrayConstructorInput] | Array | SupportsArrowArray | SupportsArrowStream
 )
 
 _UnarySelector: TypeAlias = str
@@ -117,9 +109,9 @@ class ChunkedArray(_PandasConvertible[pd.Series]):
     def get_total_buffer_size(self) -> int: ...
     def __sizeof__(self) -> int: ...
     @overload
-    def __getitem__(self, key: SupportsIndex) -> Scalar: ...
+    def __getitem__(self, key: SupportsIndex, /) -> Scalar: ...
     @overload
-    def __getitem__(self, key: builtins.slice) -> ChunkedArray: ...
+    def __getitem__(self, key: builtins.slice, /) -> ChunkedArray: ...
     __hash__: ClassVar[None]  # type: ignore[assignment]
     def is_null(self, *, nan_is_null: bool = False) -> ChunkedArray: ...
     def is_nan(self) -> ChunkedArray: ...
@@ -202,9 +194,9 @@ class _Tabular(_PandasConvertible[pd.DataFrame], Generic[_ColumnT]):
         self, nan_as_null: bool = False, allow_copy: bool = True
     ) -> _PyArrowDataFrame: ...
     @overload
-    def __getitem__(self, key: int | str) -> _ColumnT: ...
+    def __getitem__(self, key: int | str, /) -> _ColumnT: ...
     @overload
-    def __getitem__(self, key: slice) -> Self: ...
+    def __getitem__(self, key: slice, /) -> Self: ...
     def __len__(self) -> int: ...
     __hash__: ClassVar[None]  # type: ignore[assignment]
     def column(self, i: int | str) -> _ColumnT: ...
@@ -219,20 +211,20 @@ class _Tabular(_PandasConvertible[pd.DataFrame], Generic[_ColumnT]):
         cls,
         mapping: Mapping[
             Any,
-            _ArrayOrChunkedArray
+            ArrayOrChunkedArray
             | Iterable[Any]
             | SupportsArrowArray
             | SupportsArrowDeviceArray,
         ],
         schema: Schema | None = None,
-        metadata: Mapping[str | bytes, str | bytes] | None = None,
+        metadata: MetadataMapping | None = None,
     ) -> Self: ...
     @classmethod
     def from_pylist(
         cls,
         mapping: Sequence[Mapping[str, Any]],
         schema: Schema | None = None,
-        metadata: Mapping[str | bytes, str | bytes] | None = None,
+        metadata: MetadataMapping | None = None,
     ) -> Self: ...
     def itercolumns(self) -> Iterator[_ColumnT]: ...
     @property
@@ -248,7 +240,7 @@ class _Tabular(_PandasConvertible[pd.DataFrame], Generic[_ColumnT]):
         sorting: str | Sequence[tuple[str, Order] | tuple[str, Order, NullPlacement]],
         **kwargs: Any,
     ) -> Self: ...
-    def take(self, indices: Indices) -> Self: ...
+    def take(self, indices: NonChunkedIndices) -> Self: ...
     def filter(
         self,
         mask: Mask | Expression,
@@ -269,21 +261,17 @@ class _Tabular(_PandasConvertible[pd.DataFrame], Generic[_ColumnT]):
         self,
         i: int,
         field_: str | Field,
-        column: _ArrayOrChunkedArray | list[list[Any]],
+        column: ArrayOrChunkedArray | list[list[Any]],
     ) -> Self: ...
     def append_column(
-        self, field_: str | Field, column: _ArrayOrChunkedArray | list[list[Any]]
+        self, field_: str | Field, column: ArrayOrChunkedArray | list[list[Any]]
     ) -> Self: ...
 
 class RecordBatch(_Tabular[Array]):
     def validate(self, *, full: bool = False) -> None: ...
     def replace_schema_metadata(
         self,
-        metadata: dict[str, str]
-        | dict[bytes, bytes]
-        | dict[bytes, str]
-        | dict[str, bytes]
-        | None = None,
+        metadata: MetadataMapping | None = None,
     ) -> RecordBatch: ...
     @property
     def num_columns(self) -> int: ...
@@ -296,14 +284,14 @@ class RecordBatch(_Tabular[Array]):
     def get_total_buffer_size(self) -> int: ...
     def __sizeof__(self) -> int: ...
     def add_column(
-        self, i: int, field_: str | Field, column: _ArrayOrChunkedArray | list[Any]
+        self, i: int, field_: str | Field, column: ArrayOrChunkedArray | list[Any]
     ) -> RecordBatch: ...
     def append_column(
-        self, field_: str | Field, column: _ArrayOrChunkedArray | list[Any]
+        self, field_: str | Field, column: ArrayOrChunkedArray | list[Any]
     ) -> RecordBatch: ...
     def remove_column(self, i: int) -> RecordBatch: ...
     def set_column(
-        self, i: int, field_: str | Field, column: _ArrayOrChunkedArray | list[Any]
+        self, i: int, field_: str | Field, column: ArrayOrChunkedArray | list[Any]
     ) -> RecordBatch: ...
     def rename_columns(self, names: list[str] | dict[str, str]) -> RecordBatch: ...
     def serialize(self, memory_pool: MemoryPool | None = None) -> Buffer: ...
@@ -323,11 +311,7 @@ class RecordBatch(_Tabular[Array]):
         arrays: list[Any],
         names: Sequence[str] | None = None,
         schema: Schema | None = None,
-        metadata: Mapping[bytes, bytes]
-        | Mapping[str, str]
-        | Mapping[bytes, str]
-        | Mapping[str, bytes]
-        | None = None,
+        metadata: MetadataMapping | None = None,
     ) -> RecordBatch: ...
     @classmethod
     def from_pandas(
@@ -377,16 +361,13 @@ class RecordBatch(_Tabular[Array]):
     def copy_to(self, destination: MemoryManager | Device) -> RecordBatch: ...
 
 class Table(_Tabular[ChunkedArray]):
+    def take(self, indices: Indices) -> Self: ...
     def validate(self, *, full: bool = False) -> None: ...
     def slice(self, offset: int = 0, length: int | None = None) -> Table: ...
     def select(self, columns: Iterable[str | int]) -> Table: ...
     def replace_schema_metadata(
         self,
-        metadata: dict[str, str]
-        | dict[bytes, bytes]
-        | dict[bytes, str]
-        | dict[str, bytes]
-        | None = None,
+        metadata: MetadataMapping | None = None,
     ) -> Table: ...
     def flatten(self, memory_pool: MemoryPool | None = None) -> Table: ...
     def combine_chunks(self, memory_pool: MemoryPool | None = None) -> Table: ...
@@ -411,22 +392,10 @@ class Table(_Tabular[ChunkedArray]):
     # When no schema, arrays should also support indexing
     @staticmethod
     def from_arrays(
-        arrays: Sequence[
-            Array
-            | ChunkedArray
-            | Iterable[Any]
-            | SupportsArrowArray
-            | SupportsArrowDeviceArray
-            | SupportsPyArrowArray
-        ]
-        | NDArray[Any],
+        arrays: Sequence[ArrayConstructorInput | ChunkedArray] | NDArray[Any],
         names: Sequence[str] | None = None,
         schema: Schema | None = None,
-        metadata: Mapping[bytes, bytes]
-        | Mapping[str, str]
-        | Mapping[bytes, str]
-        | Mapping[str, bytes]
-        | None = None,
+        metadata: MetadataMapping | None = None,
     ) -> Table: ...
     @staticmethod
     def from_struct_array(struct_array: StructArray | ChunkedArray) -> Table: ...
@@ -511,7 +480,7 @@ def record_batch(
     | SupportsArrowDeviceArray,
     names: list[str] | Schema | None = None,
     schema: Schema | None = None,
-    metadata: Mapping[str | bytes, str | bytes] | None = None,
+    metadata: MetadataMapping | None = None,
 ) -> RecordBatch: ...
 def table(
     data: dict[str, Any]
@@ -523,7 +492,7 @@ def table(
     | SupportsArrowDeviceArray,
     names: list[str] | Schema | None = None,
     schema: Schema | None = None,
-    metadata: Mapping[str | bytes, str | bytes] | None = None,
+    metadata: MetadataMapping | None = None,
     nthreads: int | None = None,
 ) -> Table: ...
 def concat_tables(

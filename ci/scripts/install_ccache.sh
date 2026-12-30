@@ -48,6 +48,13 @@ case $(uname) in
     mv ccache.exe "${prefix}/bin/"
     popd
     ;;
+  Darwin)
+    url="https://github.com/ccache/ccache/releases/download/v${version}/ccache-${version}-darwin.tar.gz"
+    curl --fail --location "${url}" | \
+      tar -xzf - --directory /tmp/ccache --strip-components=1
+    mkdir -p "${prefix}/bin"
+    mv /tmp/ccache/ccache "${prefix}/bin/"
+    ;;
   *)
     url="https://github.com/ccache/ccache/archive/v${version}.tar.gz"
 

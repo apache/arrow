@@ -1117,8 +1117,9 @@ TEST_F(TestPartitioning, UrlEncodedHiveWithKeyEncoded) {
       partitioning_->Parse("/%AF=2021-05-04/%BF=2021-05-04 07%3A27%3A00/str=%24/"));
 }
 
-TEST_F(TestPartitioning, WriteHiveWithSlashesInValues) {
-  // ARROW-18269: partition values should be URI-encoded when writing a Hive-like dataset
+TEST_F(TestPartitioning, WriteHiveWithSlashesInKeysAndValues) {
+  // Partition keys and values should be URI-encoded when writing a Hive-like dataset
+  // (ARROW-18269, GH-56032).
   fs::TimePoint mock_now = std::chrono::system_clock::now();
   ASSERT_OK_AND_ASSIGN(std::shared_ptr<fs::FileSystem> filesystem,
                        fs::internal::MockFileSystem::Make(mock_now, {}));
@@ -1126,7 +1127,7 @@ TEST_F(TestPartitioning, WriteHiveWithSlashesInValues) {
   ASSERT_OK(filesystem->CreateDir(base_path));
   // Create an Arrow Table
   auto schema = arrow::schema(
-      {arrow::field("a", arrow::int64()), arrow::field("part", arrow::utf8())});
+      {arrow::field("a", arrow::int64()), arrow::field("pa/rt", arrow::utf8())});
 
   auto table = TableFromJSON(schema, {
                                          R"([
@@ -1143,7 +1144,7 @@ TEST_F(TestPartitioning, WriteHiveWithSlashesInValues) {
   ASSERT_OK_AND_ASSIGN(auto scanner_builder, dataset->NewScan());
   ASSERT_OK_AND_ASSIGN(auto scanner, scanner_builder->Finish());
 
-  auto partition_schema = arrow::schema({arrow::field("part", arrow::utf8())});
+  auto partition_schema = arrow::schema({arrow::field("pa/rt", arrow::utf8())});
   auto partitioning = std::make_shared<dataset::HivePartitioning>(partition_schema);
   auto ipc_format = std::make_shared<dataset::IpcFileFormat>();
   dataset::FileSystemDatasetWriteOptions write_options;
@@ -1163,7 +1164,7 @@ TEST_F(TestPartitioning, WriteHiveWithSlashesInValues) {
       "experiment/A/f.csv", "experiment/B/f.csv", "experiment/C/k.csv",
       "experiment/M/i.csv"};
   for (auto partition : unique_partitions) {
-    encoded_paths.push_back("part=" + arrow::util::UriEscape(partition));
+    encoded_paths.push_back("pa%2Frt=" + arrow::util::UriEscape(partition));
   }
 
   ASSERT_EQ(all_dirs.size(), encoded_paths.size());
