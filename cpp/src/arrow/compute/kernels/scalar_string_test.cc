@@ -767,6 +767,8 @@ TYPED_TEST(TestBaseBinaryKernels, BinaryJoinElementWise) {
                      R"(["d", "a", null, "ccc---"])", &options_skip);
   this->CheckVarArgs("binary_join_element_wise", {arr1, arr2, scalar2, sep1}, ty,
                      R"(["d-bar", "a-bar", "bb-e-bar", "ccc--bar"])", &options_skip);
+  this->CheckVarArgs("binary_join_element_wise", {arr1, scalar_null, sep1}, ty,
+                     R"(["", "a", "bb", "ccc"])", &options_skip);
   this->CheckVarArgs("binary_join_element_wise", {arr1, arr2, scalar_null, scalar_null},
                      ty, R"([null, null, null, null])", &options_skip);
 
