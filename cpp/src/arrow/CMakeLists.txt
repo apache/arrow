@@ -424,7 +424,8 @@ set(ARROW_SRCS
     type_traits.cc
     visitor.cc
     c/bridge.cc
-    c/dlpack.cc)
+    c/dlpack.cc
+    testing/random.cc)
 
 arrow_add_object_library(ARROW_ARRAY
                          array/array_base.cc
@@ -727,7 +728,6 @@ set(ARROW_TESTING_SRCS
     testing/gtest_util.cc
     testing/math.cc
     testing/process.cc
-    testing/random.cc
     testing/util.cc)
 
 #

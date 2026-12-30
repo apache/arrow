@@ -21,6 +21,7 @@ from decimal import Decimal
 import io
 import itertools
 import json
+import random
 import string
 import sys
 import unittest
@@ -32,6 +33,7 @@ except ImportError:
 import pytest
 
 import pyarrow as pa
+from pyarrow.tests import util
 from pyarrow.json import read_json, open_json, ReadOptions, ParseOptions
 
 
@@ -46,21 +48,24 @@ def generate_col_names():
 
 def make_random_json(num_cols=2, num_rows=10, linesep='\r\n',
                      *, extra_whitespace=False):
-    rnd = np.random.RandomState(42)
-    arr = rnd.randint(0, 1000, size=(num_cols, num_rows))
     col_names = list(itertools.islice(generate_col_names(), num_cols))
+    columns = [
+        util.random_array(pa.int64(), num_rows, seed=42 + i, min=0, max=999)
+        for i in range(num_cols)
+    ]
+    expected = pa.Table.from_arrays(columns, col_names)
+    rnd = random.Random(42)
+    cols = [col.to_pylist() for col in columns]
     lines = []
     max_line_len = 0
-    for row in arr.T:
-        json_obj = OrderedDict([(k, int(v)) for (k, v) in zip(col_names, row)])
+    for row in zip(*cols):
+        json_obj = OrderedDict(zip(col_names, row))
         line = json.dumps(json_obj)
         if extra_whitespace:
-            line += ' ' * rnd.randint(0, 5)
+            line += ' ' * rnd.randint(0, 4)
         lines.append(line)
         max_line_len = max(max_line_len, len(line))
     data = linesep.join(lines).encode()
-    columns = [pa.array(col, type=pa.int64()) for col in arr]
-    expected = pa.Table.from_arrays(columns, col_names)
     return data, max_line_len, expected
 
 
@@ -300,7 +305,6 @@ class BaseTestJSON(abc.ABC):
                            match="JSON parse error: unexpected field"):
             self.read_bytes(rows, parse_options=opts)
 
-    @pytest.mark.numpy
     def test_small_random_json(self):
         for extra_whitespace in (False, True):
             data, _, expected = make_random_json(num_cols=2, num_rows=10,
@@ -310,7 +314,6 @@ class BaseTestJSON(abc.ABC):
             assert table.equals(expected)
             assert table.to_pydict() == expected.to_pydict()
 
-    @pytest.mark.numpy
     def test_load_large_json(self):
         for extra_whitespace in (False, True):
             data, _, expected = make_random_json(num_cols=2, num_rows=100100,
@@ -321,7 +324,6 @@ class BaseTestJSON(abc.ABC):
             assert table.num_rows == 100100
             assert expected.num_rows == 100100
 
-    @pytest.mark.numpy
     def test_stress_block_sizes(self):
         # Test a number of small block sizes to stress block stitching
         for extra_whitespace in (False, True):

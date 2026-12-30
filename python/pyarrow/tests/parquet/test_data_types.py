@@ -177,7 +177,6 @@ def test_direct_read_dictionary_subfield():
     assert result[0].num_chunks == 1
 
 
-@pytest.mark.numpy
 def test_dictionary_array_automatically_read():
     # ARROW-3246
 
@@ -190,10 +189,10 @@ def test_dictionary_array_automatically_read():
     chunk_size = 100
     chunks = []
     for i in range(num_chunks):
-        indices = np.random.randint(0, dict_length,
-                                    size=chunk_size).astype(np.int32)
-        chunks.append(pa.DictionaryArray.from_arrays(pa.array(indices),
-                                                     dict_values))
+        indices = util.random_array(
+            pa.int32(), chunk_size, seed=i, min=0, max=dict_length - 1
+        )
+        chunks.append(pa.DictionaryArray.from_arrays(indices, dict_values))
 
     table = pa.table([pa.chunked_array(chunks)], names=['f0'])
     result = _simple_table_write_read(table)
