@@ -150,9 +150,6 @@ class BrowserDriver:
         # Chrome on CI takes longer than locally to compile.
         self.driver.set_script_timeout(1200)
 
-    def load_pyodide(self, dist_dir):
-        pass
-
     def load_arrow(self):
         code = (f"import pyodide_js as pjs\n"
                 f"await pjs.loadPackage('{PYARROW_WHEEL_PATH.name}')\n")
@@ -312,8 +309,6 @@ with launch_server(dist_dir) as (hostname, port):
     elif args.runtime == "firefox":
         driver = FirefoxDriver(hostname, port)
 
-    print("Load pyodide in browser")
-    driver.load_pyodide(dist_dir)
     print("Load pyarrow in browser")
     _load_pyarrow_in_runner(driver, Path(args.wheel).name)
     driver.clear_logs()
