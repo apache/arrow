@@ -48,13 +48,12 @@ class FlightSqlConnection : public Connection {
   GetInfoCache info_;
   Diagnostics diagnostics_;
   bool closed_;
-  bool has_catalog_session_;
 
   void PopulateMetadataSettings(const Connection::ConnPropertyMap& conn_property_map);
 
-  /// \brief Releases the server-side session created by PopulateSessionOptions and
-  /// clears the current catalog.
-  void CloseCatalogSession();
+  /// \brief Releases the server-side session, if any, and clears the current catalog.
+  /// Failures are ignored, as servers may not support sessions.
+  void CloseServerSession();
 
  public:
   /// \brief Known DSN keys supported by ODBC.

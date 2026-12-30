@@ -633,6 +633,7 @@ TEST(ConnectionTest, TestSQLDriverConnectFailsWhenCatalogNotImplemented) {
 
   EXPECT_EQ(1u, server.received_session_options.count("catalog"));
   EXPECT_TRUE(HasDiagnosticState(conn, "01000"));
+  EXPECT_EQ(1, server.close_session_calls);
   ODBCTestBase::FreeEnvConnHandles(env, conn);
 
   ASSERT_OK(server.Shutdown());
@@ -699,23 +700,32 @@ TEST(ConnectionTest, TestSQLDriverConnectFailsWhenCatalogInvalidNameAndClosesSes
   ASSERT_OK(server.Wait());
 }
 
-// Disconnecting must release the server-side session created for `catalog`.
-TEST(ConnectionTest, TestSQLDisconnectClosesCatalogSession) {
+// Disconnecting must release the server-side session, with or without `catalog`.
+TEST(ConnectionTest, TestSQLDisconnectClosesSession) {
   ASSERT_OK_AND_ASSIGN(auto location, Location::ForGrpcTcp("localhost", 0));
   FlightServerOptions options(location);
   SessionOptionRecordingServer server;
   ASSERT_OK(server.Init(options));
 
-  SQLHENV env;
-  SQLHDBC conn;
-  ASSERT_NO_FATAL_FAILURE(
-      ODBCTestBase::Connect(MakeCatalogConnectStr(server.port()), env, conn));
-  EXPECT_EQ(0, server.close_session_calls);
+  const std::string without_catalog =
+      "driver={Apache Arrow Flight SQL ODBC Driver};HOST=localhost;port=" +
+      std::to_string(server.port()) + ";useEncryption=false;UseWideChar=true;";
 
-  ASSERT_EQ(SQL_SUCCESS, SQLDisconnect(conn))
-      << GetOdbcErrorMessage(SQL_HANDLE_DBC, conn);
-  EXPECT_EQ(1, server.close_session_calls);
-  ODBCTestBase::FreeEnvConnHandles(env, conn);
+  for (const auto& connect_str :
+       {without_catalog, MakeCatalogConnectStr(server.port())}) {
+    SCOPED_TRACE(connect_str);
+    server.close_session_calls = 0;
+
+    SQLHENV env;
+    SQLHDBC conn;
+    ASSERT_NO_FATAL_FAILURE(ODBCTestBase::Connect(connect_str, env, conn));
+    EXPECT_EQ(0, server.close_session_calls);
+
+    ASSERT_EQ(SQL_SUCCESS, SQLDisconnect(conn))
+        << GetOdbcErrorMessage(SQL_HANDLE_DBC, conn);
+    EXPECT_EQ(1, server.close_session_calls);
+    ODBCTestBase::FreeEnvConnHandles(env, conn);
+  }
 
   ASSERT_OK(server.Shutdown());
   ASSERT_OK(server.Wait());

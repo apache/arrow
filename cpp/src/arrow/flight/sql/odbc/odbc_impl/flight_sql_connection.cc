@@ -114,6 +114,9 @@ inline std::string GetCerts() { return ""; }
 
 #endif
 
+// Bounds CloseSession so that disconnecting cannot hang on an unresponsive server.
+constexpr double kCloseSessionTimeoutSeconds = 5.0;
+
 const std::set<std::string_view, CaseInsensitiveComparator> BUILT_IN_PROPERTIES = {
     FlightSqlConnection::DRIVER,
     FlightSqlConnection::DSN,
@@ -200,7 +203,7 @@ void FlightSqlConnection::Connect(const ConnPropertyMap& properties,
     attribute_[CONNECTION_DEAD] = static_cast<uint32_t>(SQL_FALSE);
   } catch (...) {
     attribute_[CONNECTION_DEAD] = static_cast<uint32_t>(SQL_TRUE);
-    CloseCatalogSession();
+    CloseServerSession();
     sql_client_.reset();
     closed_ = true;
 
@@ -310,8 +313,6 @@ void FlightSqlConnection::PopulateSessionOptions(const ConnPropertyMap& properti
     return;
   }
 
-  // Set before the RPC: the server may create a session even if it rejects the option.
-  has_catalog_session_ = true;
   SetSessionOptionsRequest request({{"catalog", catalog_iterator->second}});
   auto result_or_error = sql_client_->SetSessionOptions(call_options_, request);
   if (!result_or_error.ok()) {
@@ -336,13 +337,14 @@ void FlightSqlConnection::PopulateSessionOptions(const ConnPropertyMap& properti
                         catalog_iterator->second + ". Check diagnostics for details.");
 }
 
-void FlightSqlConnection::CloseCatalogSession() {
-  if (!has_catalog_session_ || !sql_client_) {
+void FlightSqlConnection::CloseServerSession() {
+  if (!sql_client_) {
     return;
   }
-  has_catalog_session_ = false;
   attribute_[CURRENT_CATALOG] = "";
-  ARROW_UNUSED(sql_client_->CloseSession(call_options_, CloseSessionRequest()));
+  FlightCallOptions options = call_options_;
+  options.timeout = TimeoutDuration{kCloseSessionTimeoutSeconds};
+  ARROW_UNUSED(sql_client_->CloseSession(options, CloseSessionRequest()));
 }
 
 FlightClientOptions FlightSqlConnection::BuildFlightClientOptions(
@@ -426,7 +428,7 @@ void FlightSqlConnection::Close() {
     throw DriverException("Connection already closed.");
   }
 
-  CloseCatalogSession();
+  CloseServerSession();
   sql_client_.reset();
   closed_ = true;
   attribute_[CONNECTION_DEAD] = static_cast<uint32_t>(SQL_TRUE);
@@ -484,8 +486,7 @@ FlightSqlConnection::FlightSqlConnection(OdbcVersion odbc_version,
                                          const std::string& driver_version)
     : info_(client_options_, call_options_, sql_client_, driver_version),
       diagnostics_("Apache Arrow", "Flight SQL", odbc_version),
-      closed_(true),
-      has_catalog_session_(false) {
+      closed_(true) {
   attribute_[CONNECTION_DEAD] = static_cast<uint32_t>(SQL_TRUE);
   attribute_[LOGIN_TIMEOUT] = static_cast<uint32_t>(0);
   attribute_[CONNECTION_TIMEOUT] = static_cast<uint32_t>(0);
