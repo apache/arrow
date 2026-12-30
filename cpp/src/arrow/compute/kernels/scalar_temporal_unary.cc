@@ -80,6 +80,15 @@ using StrptimeState = OptionsWrapper<StrptimeOptions>;
 using AssumeTimezoneState = OptionsWrapper<AssumeTimezoneOptions>;
 using RoundTemporalState = OptionsWrapper<RoundTemporalOptions>;
 
+Result<std::unique_ptr<KernelState>> Init(KernelContext* ctx,
+                                          const KernelInitArgs& args) {
+  ARROW_ASSIGN_OR_RAISE(auto state, RoundTemporalState::Init(ctx, args));
+  if (RoundTemporalState::Get(*state).multiple <= 0) {
+    return Status::Invalid("Rounding multiple must be positive");
+  }
+  return state;
+}
+
 const std::shared_ptr<DataType>& IsoCalendarType() {
   static auto type = struct_({field("iso_year", int64()), field("iso_week", int64()),
                               field("iso_day_of_week", int64())});
@@ -2050,19 +2059,19 @@ void RegisterScalarTemporalUnary(FunctionRegistry* registry) {
       UnaryTemporalFactory<FloorTemporal, TemporalComponentExtractRound, TimestampType>::
           Make<WithDates, WithTimes, WithTimestamps, WithDurations>(
               "floor_temporal", OutputType(FirstType), floor_temporal_doc,
-              &default_round_temporal_options, RoundTemporalState::Init);
+              &default_round_temporal_options, Init);
   DCHECK_OK(registry->AddFunction(std::move(floor_temporal)));
   auto ceil_temporal =
       UnaryTemporalFactory<CeilTemporal, TemporalComponentExtractRound, TimestampType>::
           Make<WithDates, WithTimes, WithTimestamps, WithDurations>(
               "ceil_temporal", OutputType(FirstType), ceil_temporal_doc,
-              &default_round_temporal_options, RoundTemporalState::Init);
+              &default_round_temporal_options, Init);
   DCHECK_OK(registry->AddFunction(std::move(ceil_temporal)));
   auto round_temporal =
       UnaryTemporalFactory<RoundTemporal, TemporalComponentExtractRound, TimestampType>::
           Make<WithDates, WithTimes, WithTimestamps, WithDurations>(
               "round_temporal", OutputType(FirstType), round_temporal_doc,
-              &default_round_temporal_options, RoundTemporalState::Init);
+              &default_round_temporal_options, Init);
   DCHECK_OK(registry->AddFunction(std::move(round_temporal)));
 }
 

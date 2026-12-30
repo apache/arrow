@@ -329,7 +329,7 @@ def read_json(input_file, read_options=None, parse_options=None,
 
     Parameters
     ----------
-    input_file : str, path or file-like object
+    input_file : str, path, pyarrow.NativeFile, or file-like object
         The location of JSON data. Currently only the line-delimited JSON
         format is supported.
     read_options : pyarrow.json.ReadOptions, optional
@@ -375,7 +375,7 @@ def open_json(input_file, read_options=None, parse_options=None,
 
     Parameters
     ----------
-    input_file : string, path or file-like object
+    input_file : string, path, pyarrow.NativeFile, or file-like object
         The location of JSON data.  If a string or path, and if it ends
         with a recognized compressed file extension (e.g. ".gz" or ".bz2"),
         the data is automatically decompressed when reading.

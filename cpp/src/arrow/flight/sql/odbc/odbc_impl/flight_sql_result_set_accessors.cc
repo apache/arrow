@@ -150,12 +150,14 @@ const std::unordered_map<SourceAndTargetPair, AccessorConstructor,
          }}};
 }  // namespace
 
-std::unique_ptr<Accessor> CreateAccessor(Array* source_array, CDataType target_type) {
+std::unique_ptr<Accessor> CreateAccessor(Array* source_array, CDataType target_type,
+                                         const MetadataSettings* metadata_settings) {
   auto it = ACCESSORS_CONSTRUCTORS.find(
       SourceAndTargetPair(source_array->type_id(), target_type));
   if (it != ACCESSORS_CONSTRUCTORS.end()) {
-    auto accessor = it->second(source_array);
-    return std::unique_ptr<Accessor>(accessor);
+    std::unique_ptr<Accessor> accessor(it->second(source_array));
+    accessor->SetMetadataSettings(metadata_settings);
+    return accessor;
   }
 
   std::stringstream ss;

@@ -52,7 +52,13 @@ if sha256sum --version 2>&1 | grep -q BusyBox; then
   SHA_ARGS=(-sc)
 fi
 
-sha256sum "${SHA_ARGS[@]}" $SCCACHE_ARCHIVE.sha256
+# macOS doesn't ship sha256sum (it comes from GNU coreutils) but
+# provides shasum, which accepts the same --check --status flags.
+if type sha256sum > /dev/null 2>&1; then
+  sha256sum "${SHA_ARGS[@]}" $SCCACHE_ARCHIVE.sha256
+else
+  shasum -a 256 "${SHA_ARGS[@]}" $SCCACHE_ARCHIVE.sha256
+fi
 
 if [ ! -d "$PREFIX" ]; then
     mkdir -p "$PREFIX"

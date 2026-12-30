@@ -3014,15 +3014,16 @@ macro(build_zlib)
     set(ZLIB_PREFIX "${CMAKE_CURRENT_BINARY_DIR}/zlib_ep/src/zlib_ep-install")
     if(MSVC)
       if(${UPPERCASE_BUILD_TYPE} STREQUAL "DEBUG")
-        set(ZLIB_STATIC_LIB_NAME zlibstaticd.lib)
+        set(ZLIB_STATIC_LIB_NAME libzsd.lib)
       else()
-        set(ZLIB_STATIC_LIB_NAME zlibstatic.lib)
+        set(ZLIB_STATIC_LIB_NAME libzs.lib)
       endif()
     else()
       set(ZLIB_STATIC_LIB_NAME libz.a)
     endif()
     set(ZLIB_STATIC_LIB "${ZLIB_PREFIX}/lib/${ZLIB_STATIC_LIB_NAME}")
-    set(ZLIB_CMAKE_ARGS ${EP_COMMON_CMAKE_ARGS} "-DCMAKE_INSTALL_PREFIX=${ZLIB_PREFIX}")
+    set(ZLIB_CMAKE_ARGS ${EP_COMMON_CMAKE_ARGS} "-DCMAKE_INSTALL_PREFIX=${ZLIB_PREFIX}"
+                        -DZLIB_BUILD_SHARED=OFF -DZLIB_BUILD_TESTING=OFF)
 
     externalproject_add(zlib_ep
                         ${EP_COMMON_OPTIONS}
@@ -3120,6 +3121,20 @@ macro(build_zstd)
     endif()
   else()
     set(ZSTD_STATIC_LIB "${ZSTD_PREFIX}/lib/libzstd.a")
+  endif()
+
+  if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+    # Pyodide's main module exports its own zstd, and the dynamic linker
+    # resolves function pointers to that copy. Hide our symbols so that
+    # the two copies do not mix.
+    list(APPEND
+         ZSTD_CMAKE_ARGS
+         "-DCMAKE_C_FLAGS=${EP_C_FLAGS} -fvisibility=hidden"
+         -DZSTDLIB_VISIBLE=hidden
+         -DZSTDLIB_STATIC_API=hidden
+         -DZSTDERRORLIB_VISIBLE=hidden
+         -DZDICTLIB_VISIBLE=hidden
+         -DZDICTLIB_STATIC_API=hidden)
   endif()
 
   externalproject_add(zstd_ep
