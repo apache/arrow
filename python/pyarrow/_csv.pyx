@@ -719,6 +719,12 @@ cdef class ConvertOptions(_Weakrefable):
         when attempting to infer or convert timestamp values (the special
         value ISO8601() can also be given).  By default, a fast built-in
         ISO-8601 parser is used.
+    date_parsers : list, optional
+        A sequence of strptime()-compatible format strings, tried in order
+        when attempting to infer or convert date values (the special value
+        ISO8601() can also be given).  A parsed timestamp is floored to the
+        day, and a value with a zone offset is rejected.  By default, a
+        built-in YYYY-MM-DD parser is used.
 
     Examples
     --------
@@ -774,6 +780,22 @@ cdef class ConvertOptions(_Weakrefable):
     animals: [["Flamingo","Horse","Brittle stars","Centipede",""]]
     n_legs: [[2,4,5,100,6]]
     entry: [[2022-01-03 00:00:00,2022-02-03 00:00:00,2022-03-03 00:00:00,2022-04-03 00:00:00,2022-05-03 00:00:00]]
+    fast: [["Yes","Yes","No","No",""]]
+
+    Define a date parsing format to get a date type column:
+
+    >>> convert_options = csv.ConvertOptions(
+    ...                   date_parsers=["%m/%d/%Y", "%m-%d-%Y"])
+    >>> csv.read_csv(io.BytesIO(s.encode()), convert_options=convert_options)
+    pyarrow.Table
+    animals: string
+    n_legs: int64
+    entry: date32[day]
+    fast: string
+    ----
+    animals: [["Flamingo","Horse","Brittle stars","Centipede",""]]
+    n_legs: [[2,4,5,100,6]]
+    entry: [[2022-01-03,2022-02-03,2022-03-03,2022-04-03,2022-05-03]]
     fast: [["Yes","Yes","No","No",""]]
 
     Specify a subset of columns to be read:
@@ -911,7 +933,7 @@ cdef class ConvertOptions(_Weakrefable):
                  strings_can_be_null=None, quoted_strings_can_be_null=None,
                  include_columns=None, include_missing_columns=None,
                  auto_dict_encode=None, auto_dict_max_cardinality=None,
-                 timestamp_parsers=None):
+                 timestamp_parsers=None, date_parsers=None):
         if check_utf8 is not None:
             self.check_utf8 = check_utf8
         if column_types is not None:
@@ -940,6 +962,8 @@ cdef class ConvertOptions(_Weakrefable):
             self.auto_dict_max_cardinality = auto_dict_max_cardinality
         if timestamp_parsers is not None:
             self.timestamp_parsers = timestamp_parsers
+        if date_parsers is not None:
+            self.date_parsers = date_parsers
 
     @property
     def check_utf8(self):
@@ -1162,6 +1186,45 @@ cdef class ConvertOptions(_Weakrefable):
 
         deref(self.options).timestamp_parsers = move(c_parsers)
 
+    @property
+    def date_parsers(self):
+        """
+        A sequence of strptime()-compatible format strings, tried in order
+        when attempting to infer or convert date values (the special value
+        ISO8601() can also be given).  A parsed timestamp is floored to the
+        day, and a value with a zone offset is rejected.  By default, a
+        built-in YYYY-MM-DD parser is used.
+        """
+        cdef:
+            shared_ptr[CTimestampParser] c_parser
+            c_string kind
+
+        parsers = []
+        for c_parser in deref(self.options).date_parsers:
+            kind = deref(c_parser).kind()
+            if kind == b'strptime':
+                parsers.append(frombytes(deref(c_parser).format()))
+            else:
+                assert kind == b'iso8601'
+                parsers.append(ISO8601)
+
+        return parsers
+
+    @date_parsers.setter
+    def date_parsers(self, value):
+        cdef:
+            vector[shared_ptr[CTimestampParser]] c_parsers
+
+        for v in value:
+            if isinstance(v, str):
+                c_parsers.push_back(CTimestampParser.MakeStrptime(tobytes(v)))
+            elif v == ISO8601:
+                c_parsers.push_back(CTimestampParser.MakeISO8601())
+            else:
+                raise TypeError("Expected list of str or ISO8601 objects")
+
+        deref(self.options).date_parsers = move(c_parsers)
+
     @staticmethod
     cdef ConvertOptions wrap(CCSVConvertOptions options):
         out = ConvertOptions()
@@ -1190,6 +1253,7 @@ cdef class ConvertOptions(_Weakrefable):
             self.false_values == other.false_values and
             self.decimal_point == other.decimal_point and
             self.timestamp_parsers == other.timestamp_parsers and
+            self.date_parsers == other.date_parsers and
             self.strings_can_be_null == other.strings_can_be_null and
             self.quoted_strings_can_be_null ==
             other.quoted_strings_can_be_null and
@@ -1203,7 +1267,7 @@ cdef class ConvertOptions(_Weakrefable):
     def __getstate__(self):
         return (self.check_utf8, self.column_types, self.default_column_type,
                 self.null_values, self.true_values, self.false_values,
-                self.decimal_point, self.timestamp_parsers,
+                self.decimal_point, self.timestamp_parsers, self.date_parsers,
                 self.strings_can_be_null, self.quoted_strings_can_be_null,
                 self.auto_dict_encode, self.auto_dict_max_cardinality,
                 self.include_columns, self.include_missing_columns)
@@ -1211,10 +1275,10 @@ cdef class ConvertOptions(_Weakrefable):
     def __setstate__(self, state):
         (self.check_utf8, self.column_types, self.default_column_type,
          self.null_values, self.true_values, self.false_values,
-         self.decimal_point, self.timestamp_parsers, self.strings_can_be_null,
-         self.quoted_strings_can_be_null, self.auto_dict_encode,
-         self.auto_dict_max_cardinality, self.include_columns,
-         self.include_missing_columns) = state
+         self.decimal_point, self.timestamp_parsers, self.date_parsers,
+         self.strings_can_be_null, self.quoted_strings_can_be_null,
+         self.auto_dict_encode, self.auto_dict_max_cardinality,
+         self.include_columns, self.include_missing_columns) = state
 
     def __eq__(self, other):
         try:
@@ -1237,7 +1301,8 @@ cdef class ConvertOptions(_Weakrefable):
     include_missing_columns={self.include_missing_columns},
     auto_dict_encode={self.auto_dict_encode},
     auto_dict_max_cardinality={self.auto_dict_max_cardinality},
-    timestamp_parsers={[str(i) for i in self.timestamp_parsers]}""")
+    timestamp_parsers={[str(i) for i in self.timestamp_parsers]},
+    date_parsers={[str(i) for i in self.date_parsers]}""")
 
     def __repr__(self):
         return (f"<pyarrow.csv.ConvertOptions>({self._repr_base()})")

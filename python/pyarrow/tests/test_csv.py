@@ -317,7 +317,8 @@ def test_convert_options(pickle_module):
         include_columns=[[], ['def', 'abc']],
         include_missing_columns=[False, True],
         auto_dict_encode=[False, True],
-        timestamp_parsers=[[], [ISO8601, '%y-%m']])
+        timestamp_parsers=[[], [ISO8601, '%y-%m']],
+        date_parsers=[[], [ISO8601, '%y-%m']])
 
     check_options_class_pickling(
         cls, pickler=pickle_module,
@@ -329,6 +330,7 @@ def test_convert_options(pickle_module):
         include_missing_columns=False,
         auto_dict_encode=True,
         timestamp_parsers=[ISO8601, '%y-%m'],
+        date_parsers=[ISO8601, '%d/%m'],
         default_column_type=pa.int16())
 
     with pytest.raises(ValueError):
@@ -386,11 +388,18 @@ def test_convert_options(pickle_module):
     opts.timestamp_parsers = [ISO8601]
     assert opts.timestamp_parsers == [ISO8601]
 
+    assert opts.date_parsers == []
+    opts.date_parsers = [ISO8601]
+    assert opts.date_parsers == [ISO8601]
+    with pytest.raises(TypeError, match='Expected list of str or ISO8601'):
+        opts.date_parsers = [1]
+
     opts = cls(column_types={'a': pa.null()},
                default_column_type=pa.int16(),
                null_values=['N', 'nn'], true_values=['T', 'tt'],
                false_values=['F', 'ff'], auto_dict_max_cardinality=999,
-               timestamp_parsers=[ISO8601, '%Y-%m-%d'])
+               timestamp_parsers=[ISO8601, '%Y-%m-%d'],
+               date_parsers=['%d/%m/%Y', ISO8601])
     assert opts.column_types == {'a': pa.null()}
     assert opts.default_column_type == pa.int16()
     assert opts.null_values == ['N', 'nn']
@@ -398,6 +407,7 @@ def test_convert_options(pickle_module):
     assert opts.true_values == ['T', 'tt']
     assert opts.auto_dict_max_cardinality == 999
     assert opts.timestamp_parsers == [ISO8601, '%Y-%m-%d']
+    assert opts.date_parsers == ['%d/%m/%Y', ISO8601]
 
     expected_repr_inner = ("""
     check_utf8=True,
@@ -413,7 +423,8 @@ def test_convert_options(pickle_module):
     include_missing_columns=False,
     auto_dict_encode=False,
     auto_dict_max_cardinality=999,
-    timestamp_parsers=['ISO8601', '%Y-%m-%d']""")
+    timestamp_parsers=['ISO8601', '%Y-%m-%d'],
+    date_parsers=['%d/%m/%Y', 'ISO8601']""")
     assert repr(opts) == f"<pyarrow.csv.ConvertOptions>({expected_repr_inner})"
     assert str(opts) == f"ConvertOptions({expected_repr_inner})"
 
@@ -1185,6 +1196,34 @@ class BaseCSVTableRead(BaseTestCSV):
             'a': [datetime(1970, 1, 1), datetime(1971, 1, 1)],
             'b': [datetime(1970, 1, 2), datetime(1971, 1, 2)],
         }
+
+    def test_date_parsers(self):
+        rows = b"a,b\n15/10/2015,1970-01-02 12:00:00\n18/06/1990,1971-01-02\n"
+
+        # Explicit date types
+        opts = ConvertOptions(column_types={'a': pa.date32(), 'b': pa.date64()},
+                              date_parsers=['%d/%m/%Y', ISO8601])
+        table = self.read_bytes(rows, convert_options=opts)
+        schema = pa.schema([('a', pa.date32()),
+                            ('b', pa.date64())])
+        assert table.schema == schema
+        assert table.to_pydict() == {
+            'a': [date(2015, 10, 15), date(1990, 6, 18)],
+            'b': [date(1970, 1, 2), date(1971, 1, 2)],
+        }
+
+        # Inference
+        opts = ConvertOptions(date_parsers=['%d/%m/%Y'])
+        table = self.read_bytes(rows, convert_options=opts)
+        schema = pa.schema([('a', pa.date32()),
+                            ('b', pa.timestamp('s'))])
+        assert table.schema == schema
+
+        opts.date_parsers = ['%d/%m/%Y', ISO8601]
+        table = self.read_bytes(rows, convert_options=opts)
+        schema = pa.schema([('a', pa.date32()),
+                            ('b', pa.date32())])
+        assert table.schema == schema
 
     def test_times(self):
         # Times are inferred as time32[s] by default
