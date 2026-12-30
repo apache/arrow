@@ -62,6 +62,26 @@ const int64_t kSecondMin = static_cast<int64_t>(std::ceil(kMilliMin / 1000));
 
 static constexpr random::SeedType kRandomSeed = 0x0ff1ce;
 
+class MemoryInputStream : public liborc::InputStream {
+ public:
+  explicit MemoryInputStream(std::shared_ptr<Buffer> buffer)
+      : buffer_(std::move(buffer)), name_("MemoryInputStream") {}
+
+  uint64_t getLength() const override { return buffer_->size(); }
+
+  uint64_t getNaturalReadSize() const override { return 128 * 1024; }
+
+  void read(void* buf, uint64_t length, uint64_t offset) override {
+    memcpy(buf, buffer_->data() + offset, length);
+  }
+
+  const std::string& getName() const override { return name_; }
+
+ private:
+  std::shared_ptr<Buffer> buffer_;
+  std::string name_;
+};
+
 class MemoryOutputStream : public liborc::OutputStream {
  public:
   explicit MemoryOutputStream(size_t capacity)
@@ -1153,6 +1173,53 @@ TEST_F(TestORCWriterSingleArray, WriteStructOfStruct) {
   std::shared_ptr<Array> array = std::make_shared<StructArray>(
       struct_({field("struct2", struct_(subsubfields))}), num_rows, av0, bitmap);
   AssertArrayWriteReadEqual(array, array, kDefaultSmallMemStreamSize * 10);
+}
+
+TEST_F(TestORCWriterSingleArray, WriteNullStructInStructWithoutNulls) {
+  // GH-55618: the nulls of a struct must reach its children even if none of the
+  // enclosing types has nulls.
+  auto inner = struct_({field("c", int32())});
+  auto outer = struct_({field("i", inner)});
+  for (const auto& array : {
+           ArrayFromJSON(outer, R"([{"i": {"c": 1}}, {"i": null}, {"i": {"c": 3}}])"),
+           ArrayFromJSON(struct_({field("o", outer)}),
+                         R"([{"o": {"i": {"c": 1}}}, {"o": {"i": null}},
+                             {"o": {"i": {"c": 3}}}])"),
+           ArrayFromJSON(list(outer),
+                         R"([[{"i": {"c": 1}}, {"i": null}], [{"i": {"c": 3}}]])"),
+           ArrayFromJSON(struct_({field("l", list(inner))}),
+                         R"([{"l": [null, {"c": 1}]}, {"l": [{"c": 3}]}])"),
+           ArrayFromJSON(
+               struct_({field("m", map(int32(), inner))}),
+               R"([{"m": [[1, null], [2, {"c": 2}]]}, {"m": [[3, {"c": 3}]]}])"),
+       }) {
+    ARROW_SCOPED_TRACE("type = ", array->type()->ToString());
+    AssertArrayWriteReadEqual(array, array);
+    auto sliced = array->Slice(1);
+    AssertArrayWriteReadEqual(sliced, sliced);
+  }
+}
+
+TEST_F(TestORCWriterSingleArray, NullStructInStructWithoutNullsStatistics) {
+  // GH-55618: rows where the enclosing struct is null must not be counted.
+  auto array = ArrayFromJSON(struct_({field("i", struct_({field("c", int32())}))}),
+                             R"([{"i": {"c": 1}}, {"i": null}, {"i": {"c": 3}}])");
+  auto table = Table::Make(schema({field("col0", array->type())}), {array});
+  ASSERT_OK_AND_ASSIGN(auto stream, io::BufferOutputStream::Create());
+  ASSERT_OK_AND_ASSIGN(auto writer, adapters::orc::ORCFileWriter::Open(stream.get()));
+  ASSERT_OK(writer->Write(*table));
+  ASSERT_OK(writer->Close());
+  ASSERT_OK_AND_ASSIGN(auto buffer, stream->Finish());
+
+  auto reader = liborc::createReader(std::make_unique<MemoryInputStream>(buffer),
+                                     liborc::ReaderOptions());
+  // Column ids: 0 = root, 1 = col0, 2 = i, 3 = c
+  auto statistics = reader->getColumnStatistics(/*columnId=*/3);
+  auto c = checked_cast<const liborc::IntegerColumnStatistics*>(statistics.get());
+  EXPECT_EQ(c->getNumberOfValues(), 2);
+  EXPECT_TRUE(c->hasNull());
+  EXPECT_EQ(c->getMinimum(), 1);
+  EXPECT_EQ(c->getMaximum(), 3);
 }
 
 TEST_F(TestORCWriterSingleArray, WriteList) {
