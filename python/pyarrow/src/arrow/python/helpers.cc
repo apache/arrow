@@ -30,6 +30,7 @@
 
 #include "arrow/python/common.h"
 #include "arrow/python/decimal.h"
+#include "arrow/python/numpy_internal.h"
 #include "arrow/type_fwd.h"
 #include "arrow/util/checked_cast.h"
 #include "arrow/util/float16.h"
@@ -268,7 +269,7 @@ Status CIntFromPythonImpl(PyObject* obj, Int* out, const std::string& overflow_m
 
 template <typename Int>
 Status CIntFromPython(PyObject* obj, Int* out, const std::string& overflow_message) {
-  if (PyBool_Check(obj)) {
+  if (PyBoolScalar_Check(obj)) {
     return Status::TypeError("Expected integer, got bool");
   }
   return CIntFromPythonImpl(obj, out, overflow_message);

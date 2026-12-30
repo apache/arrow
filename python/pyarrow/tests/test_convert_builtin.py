@@ -2654,3 +2654,21 @@ def test_array_accepts_pyarrow_scalar_errors(seq):
                        match="Cannot append scalar of type int64 "
                              "to builder for type null"):
         pa.array([pa.scalar(1)], type=pa.null())
+
+
+@pytest.mark.numpy
+def test_numpy_bool_not_converted_to_integer():
+    # GH-40906
+    msg = "tried to convert to int64"
+
+    with pytest.raises(pa.ArrowInvalid, match=msg):
+        pa.array([np.bool_(True), 1])
+
+    with pytest.raises(pa.ArrowInvalid, match=msg):
+        pa.array([1, np.bool_(True)])
+
+    with pytest.raises(pa.ArrowInvalid, match=msg):
+        pa.array([np.bool_(True)], type=pa.int64())
+
+    with pytest.raises(pa.ArrowTypeError, match="Expected integer, got bool"):
+        pa.array([np.bool_(True)], type=pa.date32())

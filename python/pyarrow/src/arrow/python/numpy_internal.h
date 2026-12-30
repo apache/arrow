@@ -23,6 +23,7 @@
 #include "arrow/python/numpy_interop.h"
 
 #include "arrow/status.h"
+#include "arrow/util/logging.h"
 
 #include "arrow/python/platform.h"
 
