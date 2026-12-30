@@ -5509,6 +5509,25 @@ TEST_F(TestAsyncDeviceArrayStreamRoundTrip, NullSchema) {
   ASSERT_FINISHES_AND_RAISES(UnknownError, fut_gen);
 }
 
+TEST_F(TestAsyncDeviceArrayStreamRoundTrip, NullProducer) {
+  struct ArrowAsyncDeviceStreamHandler handler;
+  auto fut_gen = CreateAsyncDeviceStreamHandler(&handler, internal::GetCpuThreadPool(), 1,
+                                                TestDeviceArrayRoundtrip::DeviceMapper);
+  ASSERT_FALSE(fut_gen.is_finished());
+
+  struct ArrowSchema c_schema;
+  ASSERT_OK(ExportSchema(*arrow::schema({field("ints", int32())}), &c_schema));
+
+  // The spec requires the producer to be set before calling any callback
+  handler.producer = nullptr;
+  EXPECT_EQ(EINVAL, handler.on_schema(&handler, &c_schema));
+  // The handler owns the schema even when it returns an error
+  EXPECT_TRUE(ArrowSchemaIsReleased(&c_schema));
+  handler.release(&handler);
+
+  ASSERT_FINISHES_AND_RAISES(Invalid, fut_gen);
+}
+
 TEST_F(TestAsyncDeviceArrayStreamRoundTrip, PropagateError) {
   std::shared_ptr<Device> device = std::make_shared<MyDevice>(1);
   auto orig_schema = arrow::schema({field("ints", int32())});
