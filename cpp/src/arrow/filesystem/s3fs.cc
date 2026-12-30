@@ -3400,8 +3400,12 @@ Status S3FileSystem::DeleteDir(const std::string& s) {
   if (path.empty()) {
     return Status::NotImplemented("Cannot delete all S3 buckets");
   }
+  if (path.key.empty() && !options().allow_bucket_deletion) {
+    return Status::IOError("Would delete bucket '", path.bucket, "'. ",
+                           "To delete buckets, enable the allow_bucket_deletion option.");
+  }
   RETURN_NOT_OK(impl_->DeleteDirContentsAsync(path.bucket, path.key).status());
-  if (path.key.empty() && options().allow_bucket_deletion) {
+  if (path.key.empty()) {
     // Delete bucket
     ARROW_ASSIGN_OR_RAISE(auto client_lock, impl_->holder_->Lock());
     S3Model::DeleteBucketRequest req;
@@ -3409,9 +3413,6 @@ Status S3FileSystem::DeleteDir(const std::string& s) {
     return OutcomeToStatus(
         std::forward_as_tuple("When deleting bucket '", path.bucket, "': "),
         "DeleteBucket", client_lock.Move()->DeleteBucket(req));
-  } else if (path.key.empty()) {
-    return Status::IOError("Would delete bucket '", path.bucket, "'. ",
-                           "To delete buckets, enable the allow_bucket_deletion option.");
   } else {
     // Delete "directory"
     RETURN_NOT_OK(impl_->DeleteObject(path.bucket, path.key + kSep));

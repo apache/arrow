@@ -1730,6 +1730,48 @@ TEST_F(TestS3FS, NoCreateDeleteBucket) {
               ::testing::HasSubstr("Would delete bucket 'test-no-delete'"));
 }
 
+TEST_F(TestS3FS, NoDeleteNonEmptyBucket) {
+  options_.allow_bucket_deletion = false;
+  MakeFileSystem();
+
+  for (const auto& path : {"bucket", "bucket/"}) {
+    ARROW_SCOPED_TRACE(path);
+    auto status = fs_->DeleteDir(path);
+    ASSERT_RAISES(IOError, status);
+    ASSERT_THAT(status.message(), ::testing::HasSubstr("Would delete bucket 'bucket'"));
+    AssertFileInfo(fs_.get(), "bucket", FileType::Directory);
+    AssertObjectContents(client_.get(), "bucket", "emptydir/", "");
+    AssertObjectContents(client_.get(), "bucket", "somefile", "some data");
+    AssertObjectContents(client_.get(), "bucket", "somedir/subdir/subfile", "sub data");
+    AssertObjectContents(client_.get(), "bucket", "otherdir/1/2/3/otherfile",
+                         "other data");
+  }
+}
+
+TEST_F(TestS3FS, DeleteSubDirWithoutBucketDeletion) {
+  options_.allow_bucket_deletion = false;
+  MakeFileSystem();
+
+  ASSERT_OK(fs_->DeleteDir("bucket/somedir"));
+  AssertFileInfo(fs_.get(), "bucket", FileType::Directory);
+  AssertFileInfo(fs_.get(), "bucket/somedir", FileType::NotFound);
+  AssertObjectContents(client_.get(), "bucket", "somefile", "some data");
+  AssertObjectContents(client_.get(), "bucket", "otherdir/1/2/3/otherfile", "other data");
+}
+
+TEST_F(TestS3FS, DeleteDirContentsWithoutBucketDeletion) {
+  options_.allow_bucket_deletion = false;
+  MakeFileSystem();
+
+  ASSERT_OK(fs_->DeleteDirContents("bucket"));
+  AssertFileInfo(fs_.get(), "bucket", FileType::Directory);
+  FileSelector select;
+  select.base_dir = "bucket";
+  select.recursive = true;
+  ASSERT_OK_AND_ASSIGN(auto infos, fs_->GetFileInfo(select));
+  ASSERT_TRUE(infos.empty());
+}
+
 // Simple retry strategy that records errors encountered and its emitted retry delays
 class TestRetryStrategy : public S3RetryStrategy {
  public:
