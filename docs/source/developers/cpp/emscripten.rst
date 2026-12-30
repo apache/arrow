@@ -78,6 +78,11 @@ Pyodide in the ``dist`` subdirectory.
 To test the wheel, you can create a Pyodide virtual environment, which
 runs Python in Node.js, and run the PyArrow test suite in it:
 
+.. note::
+   ``pyodide venv`` requires ``node`` on your ``PATH``. To use the
+   version bundled with ``emsdk``, run
+   ``export PATH="$(dirname "$EMSDK_NODE"):$PATH"``.
+
 .. code:: shell
 
    # create the environment outside of the source tree, so that the
