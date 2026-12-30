@@ -329,6 +329,8 @@ cdef class Action(_Weakrefable):
         return Action.deserialize, (self.serialize(),)
 
     def __eq__(self, Action other):
+        if other is None:
+            return NotImplemented
         return self.action == other.action
 
     def __repr__(self):
@@ -399,6 +401,8 @@ cdef class Result(_Weakrefable):
         return Result.deserialize, (self.serialize(),)
 
     def __eq__(self, Result other):
+        if other is None:
+            return NotImplemented
         return deref(self.result.get()) == deref(other.result.get())
 
     def __repr__(self):
@@ -448,6 +452,8 @@ cdef class BasicAuth(_Weakrefable):
         return BasicAuth.deserialize, (self.serialize(),)
 
     def __eq__(self, BasicAuth other):
+        if other is None:
+            return NotImplemented
         return deref(self.basic_auth.get()) == deref(other.basic_auth.get())
 
     def __repr__(self):
@@ -610,6 +616,8 @@ cdef class FlightDescriptor(_Weakrefable):
         return FlightDescriptor.deserialize, (self.serialize(),)
 
     def __eq__(self, FlightDescriptor other):
+        if other is None:
+            return NotImplemented
         return self.descriptor == other.descriptor
 
 
@@ -652,6 +660,8 @@ cdef class Ticket(_Weakrefable):
         return Ticket.deserialize, (self.serialize(),)
 
     def __eq__(self, Ticket other):
+        if other is None:
+            return NotImplemented
         return self.c_ticket == other.c_ticket
 
     def __repr__(self):
@@ -859,6 +869,8 @@ cdef class FlightEndpoint(_Weakrefable):
                 f"app_metadata={self.app_metadata}>")
 
     def __eq__(self, FlightEndpoint other):
+        if other is None:
+            return NotImplemented
         return self.endpoint == other.endpoint
 
 
@@ -915,6 +927,8 @@ cdef class SchemaResult(_Weakrefable):
         return SchemaResult.deserialize, (self.serialize(),)
 
     def __eq__(self, SchemaResult other):
+        if other is None:
+            return NotImplemented
         return deref(self.result.get()) == deref(other.result.get())
 
     def __repr__(self):
@@ -1062,6 +1076,8 @@ cdef class FlightInfo(_Weakrefable):
         return FlightInfo.deserialize, (self.serialize(),)
 
     def __eq__(self, FlightInfo other):
+        if other is None:
+            return NotImplemented
         return deref(self.info.get()) == deref(other.info.get())
 
     def __repr__(self):

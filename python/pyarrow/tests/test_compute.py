@@ -219,6 +219,8 @@ def test_option_class_equality(request):
 
     for option in options:
         assert option == option
+        assert option != None  # noqa: E711
+        assert not (option == None)  # noqa: E711
         assert repr(option).startswith(option.__class__.__name__)
         buf = option.serialize()
         deserialized = pc.FunctionOptions.deserialize(buf)
