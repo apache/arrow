@@ -2757,6 +2757,21 @@ class TestConvertListTypes:
         bytes_end = pa.total_allocated_bytes()
         assert bytes_end == bytes_start
 
+    @pytest.mark.parametrize("typ", [
+        pa.list_view(pa.int8()),
+        pa.large_list_view(pa.int8()),
+        pa.list_(pa.list_view(pa.int8())),
+        pa.list_view(pa.list_view(pa.int8())),
+    ])
+    def test_list_view_to_pandas_zero_chunks(self, typ):
+        # GH-56479: this used to abort the process
+        arr = pa.chunked_array([], type=typ)
+
+        actual = arr.to_pandas()
+        expected = pd.Series([], dtype=object)
+
+        tm.assert_series_equal(actual, expected)
+
 
 class TestConvertStructTypes:
     """

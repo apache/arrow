@@ -860,7 +860,11 @@ enable_if_list_view<T, Status> ConvertListsLike(PandasOptions options,
                           NonViewClass::FromListView(arr, options.pool));
     list_arrays.emplace_back(non_view_array);
   }
-  auto chunked_array = std::make_shared<ChunkedArray>(list_arrays);
+  // Pass the type explicitly, it cannot be inferred if there are no chunks
+  const auto& list_view_type = checked_cast<const T&>(*data.type());
+  auto chunked_array = std::make_shared<ChunkedArray>(
+      std::move(list_arrays),
+      std::make_shared<NonViewType>(list_view_type.value_field()));
   return ConvertListsLike<NonViewType>(options, *chunked_array, out_values);
 }
 
