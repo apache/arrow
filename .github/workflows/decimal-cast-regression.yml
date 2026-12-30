@@ -1,0 +1,16 @@
+name: Decimal cast regression
+on:
+  push:
+    branches: [fix/decimal-integer-cast-bounds]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build libboost-dev
+      - run: cmake -S cpp -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DARROW_BUILD_TESTS=ON -DARROW_COMPUTE=ON -DARROW_DEPENDENCY_SOURCE=BUNDLED -DARROW_BUILD_SHARED=ON -DARROW_BUILD_STATIC=OFF
+      - run: cmake --build build --target arrow-compute-scalar-cast-test -j 2
+      - run: find build -type f -name arrow-compute-scalar-cast-test -executable -exec {} --gtest_filter='Cast.*Decimal*Int*' \;
