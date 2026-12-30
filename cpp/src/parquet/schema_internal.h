@@ -55,5 +55,14 @@ void SchemaToThrift(const GroupNode* schema, std::vector<format::SchemaElement>*
 PARQUET_EXPORT
 bool IsFloatingPointType(const ColumnDescriptor& descr);
 
+inline bool CanComputeMinMax(const ColumnDescriptor& descr) {
+  if (descr.column_order().get_order() == ColumnOrder::UNDEFINED) {
+    // The writer defaults to TYPE_DEFINED_ORDER for schemas without column_orders.
+    // Only legacy min/max require signed comparison.
+    return descr.sort_order() != SortOrder::UNKNOWN;
+  }
+  return descr.can_use_min_max();
+}
+
 }  // namespace schema
 }  // namespace parquet

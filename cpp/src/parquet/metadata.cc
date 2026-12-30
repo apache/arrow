@@ -2085,15 +2085,16 @@ class FileMetaDataBuilder::FileMetaDataBuilderImpl {
     for (int column_index = 0; column_index < schema_->num_columns(); ++column_index) {
       format::ColumnOrder column_order;
       switch (schema_->Column(column_index)->column_order().get_order()) {
+        // Default to TYPE_ORDER for schemas from files without column_orders.
+        // The input schema must retain UNDEFINED for reading legacy statistics.
+        case ColumnOrder::UNDEFINED:
         case ColumnOrder::TYPE_DEFINED_ORDER:
           column_order.__set_TYPE_ORDER(format::TypeDefinedOrder{});
           break;
         case ColumnOrder::IEEE_754_TOTAL_ORDER:
           column_order.__set_IEEE_754_TOTAL_ORDER(format::IEEE754TotalOrder{});
           break;
-        case ColumnOrder::UNDEFINED:
         case ColumnOrder::UNKNOWN:
-          // Writer schemas have an effective order for every column.
           throw ParquetException("Invalid writer column order");
       }
       metadata_->column_orders.push_back(std::move(column_order));

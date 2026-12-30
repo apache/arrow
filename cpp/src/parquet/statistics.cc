@@ -43,6 +43,7 @@
 #include "parquet/exception.h"
 #include "parquet/platform.h"
 #include "parquet/schema.h"
+#include "parquet/schema_internal.h"
 #include "parquet/statistics_internal.h"
 #include "parquet/types.h"
 #include "parquet/visit_type_inline.h"
@@ -839,7 +840,7 @@ class TypedStatisticsImpl : public TypedStatistics<DType> {
         min_buffer_(AllocateBuffer(pool_, 0)),
         max_buffer_(AllocateBuffer(pool_, 0)),
         logical_type_(LogicalTypeId(descr_)) {
-    if (descr->can_use_min_max()) {
+    if (schema::CanComputeMinMax(*descr)) {
       comparator_ = MakeComparator<DType>(descr);
     }
     TypedStatisticsImpl::Reset();
@@ -1172,7 +1173,7 @@ class TypedStatisticsImpl : public TypedStatistics<DType> {
       UpdateFloatingBoundsWithOrder<ColumnOrder::IEEE_754_TOTAL_ORDER>(
           std::forward<VisitValues>(visit_values), update_nan_count);
     } else {
-      DCHECK(descr_->can_use_min_max());
+      DCHECK(schema::CanComputeMinMax(*descr_));
       UpdateFloatingBoundsWithOrder<ColumnOrder::TYPE_DEFINED_ORDER>(
           std::forward<VisitValues>(visit_values), update_nan_count);
     }
@@ -1490,7 +1491,7 @@ std::shared_ptr<Comparator> Comparator::Make(Type::type physical_type,
 }
 
 std::shared_ptr<Comparator> Comparator::Make(const ColumnDescriptor* descr) {
-  if (!descr->can_use_min_max()) {
+  if (!schema::CanComputeMinMax(*descr)) {
     throw ParquetException("Column order does not define a supported comparison");
   }
   if (descr->column_order().get_order() == ColumnOrder::IEEE_754_TOTAL_ORDER) {

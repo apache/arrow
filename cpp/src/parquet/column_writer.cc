@@ -63,6 +63,7 @@
 #include "parquet/platform.h"
 #include "parquet/properties.h"
 #include "parquet/schema.h"
+#include "parquet/schema_internal.h"
 #include "parquet/size_statistics.h"
 #include "parquet/statistics.h"
 #include "parquet/thrift_internal.h"
@@ -86,9 +87,10 @@ namespace parquet {
 namespace {
 
 bool CanWriteLegacyStatistics(const ColumnDescriptor& descr) {
-  // Legacy min/max fields use signed comparison; only populate them for
-  // TypeDefinedOrder with signed sort order, not for IEEE total order.
-  return descr.column_order().get_order() == ColumnOrder::TYPE_DEFINED_ORDER &&
+  // The footer writes UNDEFINED as TYPE_ORDER. Only signed type-defined
+  // comparisons are compatible with legacy min/max.
+  const auto order = descr.column_order().get_order();
+  return (order == ColumnOrder::TYPE_DEFINED_ORDER || order == ColumnOrder::UNDEFINED) &&
          descr.sort_order() == SortOrder::SIGNED;
 }
 
@@ -1322,7 +1324,7 @@ class TypedColumnWriterImpl : public ColumnWriterImpl,
     // SortOrder::UNKNOWN. Currently, the presence of statistics is tied to
     // having a known sort order and so null counts will be missing.
     if (properties->statistics_enabled(descr_->path())) {
-      if (descr_->can_use_min_max()) {
+      if (schema::CanComputeMinMax(*descr_)) {
         page_statistics_ = MakeStatistics<ParquetType>(descr_, allocator_);
         chunk_statistics_ = MakeStatistics<ParquetType>(descr_, allocator_);
       }
