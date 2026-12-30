@@ -352,8 +352,8 @@ struct DecimalToIntegerMixin {
         return val;
       }
     }();
-    if (!allow_int_overflow_ &&
-        ARROW_PREDICT_FALSE(comparison_value < min_value || comparison_value > max_value)) {
+    if (!allow_int_overflow_ && ARROW_PREDICT_FALSE(comparison_value < min_value ||
+                                                    comparison_value > max_value)) {
       *st = Status::Invalid("Integer value out of bounds");
       return OutValue{};  // Zero
     } else {
