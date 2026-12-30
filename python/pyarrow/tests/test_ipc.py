@@ -1453,3 +1453,15 @@ def read_options_args(request):
 def test_read_options_repr(read_options_args):
     # https://github.com/apache/arrow/issues/47358
     check_ipc_options_repr(pa.ipc.IpcReadOptions, read_options_args)
+
+
+def test_get_record_batch_deprecation():
+    batch = pa.record_batch({'foo': [1.5]})
+    sink = pa.BufferOutputStream()
+    write_file(batch, sink)
+    reader = pa.ipc.open_file(sink.getvalue())
+
+    with pytest.warns(FutureWarning, match="get_record_batch is deprecated"):
+        result = reader.get_record_batch(0)
+
+    assert result == batch
