@@ -341,7 +341,7 @@ class PARQUET_EXPORT Statistics {
   // Only used by the deprecated MakeStatistics overload. Remove it after that
   // overload has been removed.
   PARQUET_DEPRECATED(
-      "Deprecated in 26.0.0. Use a ColumnDescriptor-based overload instead.")
+      "Deprecated in 28.0.0. Use a ColumnDescriptor-based overload instead.")
   static std::shared_ptr<Statistics> Make(Type::type physical_type, const void* min,
                                           const void* max, int64_t num_values,
                                           int64_t null_count, int64_t distinct_count);
@@ -366,7 +366,7 @@ class TypedStatistics : public Statistics {
   virtual void Update(const T* values, int64_t num_values, int64_t null_count) = 0;
 
   /// \brief Batch statistics update from a contiguous range
-  virtual void Update(std::span<const T> values, int64_t null_count) {
+  void Update(std::span<const T> values, int64_t null_count) {
     Update(values.data(), static_cast<int64_t>(values.size()), null_count);
   }
 
