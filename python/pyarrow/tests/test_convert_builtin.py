@@ -1247,6 +1247,9 @@ def test_sequence_timestamp_from_mixed_builtin_and_pandas_datetimes():
         ),
         None,
     ]
+    assert data[0] is not None
+    assert data[1] is not None
+    assert data[2] is not None
     utcdata = [
         data[0].astimezone(pytz.utc),
         pytz.utc.localize(data[1]),
