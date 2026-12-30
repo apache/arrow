@@ -27,7 +27,7 @@ pyodide_dist_dir=${2}
 # keep the virtual environment outside of the source tree, so that
 # pytest imports the installed wheel and does not pick up the
 # python/setup.cfg (its faulthandler_timeout setting needs threads)
-pyodide_venv_dir=${1}/pyodide-venv
+pyodide_venv_dir=$(cd "${1}" && pwd)/pyodide-venv
 
 cd "${build_dir}"
 
