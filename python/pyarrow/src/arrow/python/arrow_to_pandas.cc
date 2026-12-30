@@ -679,9 +679,13 @@ Status ConvertStruct(PandasOptions options, const ChunkedArray& data,
   }
   // ChunkedArray has at least one chunk
   auto arr = checked_cast<const StructArray*>(data.chunk(0).get());
-  // Use it to cache the struct type and number of fields for all chunks
   int32_t num_fields = arr->num_fields();
-  auto array_type = arr->type();
+  std::vector<OwnedRef> field_names(num_fields);
+  for (int32_t i = 0; i < num_fields; ++i) {
+    const auto& name = arr->type()->field(i)->name();
+    field_names[i].reset(PyUnicode_FromStringAndSize(name.data(), name.size()));
+    RETURN_IF_PYERROR();
+  }
   std::vector<OwnedRef> fields_data(num_fields * data.num_chunks());
   OwnedRef dict_item;
 
@@ -718,7 +722,6 @@ Status ConvertStruct(PandasOptions options, const ChunkedArray& data,
         RETURN_IF_PYERROR();
         for (int32_t field_idx = 0; field_idx < num_fields; ++field_idx) {
           OwnedRef field_value;
-          auto name = array_type->field(static_cast<int>(field_idx))->name();
           if (!arr->field(static_cast<int>(field_idx))->IsNull(i)) {
             // Value exists in child array, obtain it
             auto array = reinterpret_cast<PyArrayObject*>(
@@ -731,9 +734,8 @@ Status ConvertStruct(PandasOptions options, const ChunkedArray& data,
             Py_INCREF(Py_None);
             field_value.reset(Py_None);
           }
-          // PyDict_SetItemString increments reference count
-          auto setitem_result =
-              PyDict_SetItemString(dict_item.obj(), name.c_str(), field_value.obj());
+          auto setitem_result = PyDict_SetItem(
+              dict_item.obj(), field_names[field_idx].obj(), field_value.obj());
           RETURN_IF_PYERROR();
           ARROW_DCHECK_EQ(setitem_result, 0);
         }
