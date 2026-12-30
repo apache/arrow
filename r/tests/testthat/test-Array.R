@@ -1703,3 +1703,12 @@ test_that("binary_view Array roundtrips", {
   bin_long <- list(as.raw(1:20), as.raw(1:5))
   expect_array_roundtrip(bin_long, binary_view(), as = binary_view())
 })
+
+test_that("as_arrow_array() works for blob::blob() with binary_view()", {
+  skip_if_not_installed("blob")
+
+  expect_equal(
+    as_arrow_array(blob::blob(as.raw(1:5), NULL), type = binary_view()),
+    as_arrow_array(list(as.raw(1:5), NULL), type = binary_view())
+  )
+})

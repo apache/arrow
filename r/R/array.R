@@ -325,7 +325,7 @@ as_arrow_array.vctrs_list_of <- function(x, ..., type = NULL) {
 #' @export
 as_arrow_array.blob <- function(x, ..., type = NULL) {
   type <- type %||% infer_type(x)
-  if (!type$Equals(binary()) && !type$Equals(large_binary())) {
+  if (!type$Equals(binary()) && !type$Equals(large_binary()) && !type$Equals(binary_view())) {
     stop_cant_convert_array(x, type)
   }
 
