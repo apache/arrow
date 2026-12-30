@@ -680,11 +680,14 @@ Status ConvertStruct(PandasOptions options, const ChunkedArray& data,
   // ChunkedArray has at least one chunk
   auto arr = checked_cast<const StructArray*>(data.chunk(0).get());
   int32_t num_fields = arr->num_fields();
-  std::vector<OwnedRef> field_names(num_fields);
-  for (int32_t i = 0; i < num_fields; ++i) {
-    const auto& name = arr->type()->field(i)->name();
-    field_names[i].reset(PyUnicode_FromStringAndSize(name.data(), name.size()));
-    RETURN_IF_PYERROR();
+  std::vector<OwnedRef> field_names;
+  if (data.null_count() < data.length()) {
+    field_names.resize(num_fields);
+    for (int32_t i = 0; i < num_fields; ++i) {
+      const auto& name = arr->type()->field(i)->name();
+      field_names[i].reset(PyUnicode_FromStringAndSize(name.data(), name.size()));
+      RETURN_IF_PYERROR();
+    }
   }
   std::vector<OwnedRef> fields_data(num_fields * data.num_chunks());
   OwnedRef dict_item;

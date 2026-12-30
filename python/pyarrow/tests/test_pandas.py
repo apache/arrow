@@ -2803,6 +2803,16 @@ class TestConvertStructTypes:
         assert np.asarray(arr).tolist() == expected
         assert arr.to_pandas().tolist() == expected
 
+    @pytest.mark.parametrize('length', [0, 1])
+    def test_invalid_utf8_field_name_without_valid_rows(self, length):
+        struct_type = pa.struct([pa.field(b'\xff', pa.int64())])
+        arr = pa.nulls(length, type=struct_type)
+        expected = [None] * length
+
+        assert arr.to_numpy(zero_copy_only=False).tolist() == expected
+        assert np.asarray(arr).tolist() == expected
+        assert arr.to_pandas().tolist() == expected
+
     def test_to_pandas_multiple_chunks(self):
         # ARROW-11855
         gc.collect()
