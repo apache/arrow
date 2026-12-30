@@ -605,7 +605,7 @@ TEST_F(TestFixedShapeTensorType, ComputeStrides) {
   ASSERT_EQ(ext_type_6->Serialize(), R"({"shape":[3,4,7],"permutation":[1,2,0]})");
   auto ext_type_7 = internal::checked_pointer_cast<FixedShapeTensorType>(
       fixed_shape_tensor(int32(), {3, 4, 7}, {2, 0, 1}, {}));
-  ASSERT_EQ(ext_type_7->strides(), (std::vector<int64_t>{4, 112, 16}));
+  ASSERT_EQ(ext_type_7->strides(), (std::vector<int64_t>{4, 112, 28}));
   ASSERT_EQ(ext_type_7->Serialize(), R"({"shape":[3,4,7],"permutation":[2,0,1]})");
 }
 
@@ -676,7 +676,7 @@ TEST_F(TestFixedShapeTensorType, GetTensor) {
     // Get tensor from extension array with non-trivial permutation
     ASSERT_OK_AND_ASSIGN(auto expected_permuted_tensor,
                          Tensor::Make(value_type_, Buffer::Wrap(element_values[i]),
-                                      {4, 3}, {8, 24}, {"y", "x"}));
+                                      {4, 3}, {8, 32}, {"y", "x"}));
     ASSERT_OK_AND_ASSIGN(scalar, permuted_array->GetScalar(i));
     ASSERT_OK_AND_ASSIGN(auto actual_permuted_tensor,
                          exact_permuted_ext_type->MakeTensor(
@@ -1000,6 +1000,50 @@ TEST_F(TestVariableShapeTensorType, ComputeStrides) {
   ASSERT_EQ(tensor->is_contiguous(), t->is_contiguous());
   ASSERT_EQ(tensor->is_column_major(), t->is_column_major());
   ASSERT_TRUE(tensor->Equals(*t));
+}
+
+TEST_F(TestVariableShapeTensorType, ComputeStridesWithNonTrivialPermutation) {
+  auto permuted_ext_type = internal::checked_pointer_cast<VariableShapeTensorType>(
+      variable_shape_tensor(value_type_, ndim_, {1, 0, 2}, dim_names_, uniform_shape_));
+
+  auto shape = ArrayFromJSON(shape_type_, "[[2,3,1]]");
+  auto data = ArrayFromJSON(data_type_, "[[1,1,2,3,4,5]]");
+  std::vector<std::shared_ptr<Field>> fields = {field("data", data_type_),
+                                                field("shape", shape_type_)};
+  ASSERT_OK_AND_ASSIGN(auto storage_arr, StructArray::Make({data, shape}, fields));
+  auto ext_arr = ExtensionType::WrapArray(permuted_ext_type, storage_arr);
+  auto ext_array = std::static_pointer_cast<VariableShapeTensorArray>(ext_arr);
+
+  ASSERT_OK_AND_ASSIGN(auto scalar, ext_array->GetScalar(0));
+  ASSERT_OK_AND_ASSIGN(auto tensor,
+                       permuted_ext_type->MakeTensor(
+                           internal::checked_pointer_cast<ExtensionScalar>(scalar)));
+
+  ASSERT_EQ(tensor->shape(), (std::vector<int64_t>{3, 2, 1}));
+  ASSERT_EQ(tensor->strides(), (std::vector<int64_t>{sizeof(int64_t), sizeof(int64_t) * 3,
+                                                     sizeof(int64_t)}));
+  ASSERT_EQ(tensor->dim_names(), (std::vector<std::string>{"y", "x", "z"}));
+
+  // Non-self-inverse 3-cycle permutation with distinct dimension sizes
+  auto cyclic_ext_type = internal::checked_pointer_cast<VariableShapeTensorType>(
+      variable_shape_tensor(value_type_, ndim_, {2, 0, 1}, dim_names_, {}));
+  auto cyclic_shape = ArrayFromJSON(shape_type_, "[[2,3,4]]");
+  auto cyclic_data = ArrayFromJSON(
+      data_type_, "[[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23]]");
+  ASSERT_OK_AND_ASSIGN(auto cyclic_storage,
+                       StructArray::Make({cyclic_data, cyclic_shape}, fields));
+  auto cyclic_arr = std::static_pointer_cast<VariableShapeTensorArray>(
+      ExtensionType::WrapArray(cyclic_ext_type, cyclic_storage));
+  ASSERT_OK_AND_ASSIGN(auto cyclic_scalar, cyclic_arr->GetScalar(0));
+  ASSERT_OK_AND_ASSIGN(
+      auto cyclic_tensor,
+      cyclic_ext_type->MakeTensor(
+          internal::checked_pointer_cast<ExtensionScalar>(cyclic_scalar)));
+  ASSERT_EQ(cyclic_tensor->shape(), (std::vector<int64_t>{4, 2, 3}));
+  ASSERT_EQ(
+      cyclic_tensor->strides(),
+      (std::vector<int64_t>{sizeof(int64_t), sizeof(int64_t) * 12, sizeof(int64_t) * 4}));
+  ASSERT_EQ(cyclic_tensor->dim_names(), (std::vector<std::string>{"z", "x", "y"}));
 }
 
 TEST_F(TestVariableShapeTensorType, ToString) {

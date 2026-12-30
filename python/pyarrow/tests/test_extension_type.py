@@ -1613,7 +1613,7 @@ def test_array_from_extension_scalars():
     assert result.equals(pa.array([u1, u2], type=pa.uuid()))
 
 
-def test_tensor_type():
+def test_fixed_shape_tensor_type():
     tensor_type = pa.fixed_shape_tensor(pa.int8(), [2, 3])
     assert tensor_type.extension_name == "arrow.fixed_shape_tensor"
     assert tensor_type.storage_type == pa.list_(pa.int8(), 6)
@@ -1636,6 +1636,56 @@ def test_tensor_type():
     assert tensor_type.shape == [2, 2, 3]
     assert tensor_type.dim_names == ['C', 'H', 'W']
     assert tensor_type.permutation is None
+
+
+def test_variable_shape_tensor_type():
+    tensor_type = pa.variable_shape_tensor(pa.int8(), 2)
+    expected_storage_type = pa.struct([
+        pa.field("data", pa.list_(pa.int8())),
+        pa.field("shape", pa.list_(pa.int32(), 2))
+    ])
+    assert tensor_type.extension_name == "arrow.variable_shape_tensor"
+    assert tensor_type.storage_type == expected_storage_type
+    assert tensor_type.ndim == 2
+    assert tensor_type.dim_names is None
+    assert tensor_type.permutation is None
+    assert tensor_type.uniform_shape is None
+
+    tensor_type = pa.variable_shape_tensor(pa.int64(), 3, dim_names=['C', 'H', 'W'])
+    expected_storage_type = pa.struct([
+        pa.field("data", pa.list_(pa.int64())),
+        pa.field("shape", pa.list_(pa.int32(), 3))
+    ])
+    assert tensor_type.extension_name == "arrow.variable_shape_tensor"
+    assert tensor_type.storage_type == expected_storage_type
+    assert tensor_type.ndim == 3
+    assert tensor_type.dim_names == ['C', 'H', 'W']
+    assert tensor_type.permutation is None
+    assert tensor_type.uniform_shape is None
+
+    tensor_type = pa.variable_shape_tensor(pa.bool_(), 2, permutation=[1, 0])
+    expected_storage_type = pa.struct([
+        pa.field("data", pa.list_(pa.bool_())),
+        pa.field("shape", pa.list_(pa.int32(), 2))
+    ])
+    assert tensor_type.extension_name == "arrow.variable_shape_tensor"
+    assert tensor_type.storage_type == expected_storage_type
+    assert tensor_type.ndim == 2
+    assert tensor_type.dim_names is None
+    assert tensor_type.permutation == [1, 0]
+    assert tensor_type.uniform_shape is None
+
+    tensor_type = pa.variable_shape_tensor(pa.float64(), 2, uniform_shape=[1, None])
+    expected_storage_type = pa.struct([
+        pa.field("data", pa.list_(pa.float64())),
+        pa.field("shape", pa.list_(pa.int32(), 2))
+    ])
+    assert tensor_type.extension_name == "arrow.variable_shape_tensor"
+    assert tensor_type.storage_type == expected_storage_type
+    assert tensor_type.ndim == 2
+    assert tensor_type.dim_names is None
+    assert tensor_type.permutation is None
+    assert tensor_type.uniform_shape == [1, None]
 
 
 @pytest.mark.numpy
@@ -1688,13 +1738,13 @@ def test_tensor_class_methods(np_type_str):
     tensor_type = pa.fixed_shape_tensor(arrow_type, [2, 2, 3], permutation=[2, 0, 1])
     result = pa.ExtensionArray.from_storage(tensor_type, storage)
     expected = as_strided(flat_arr, shape=(1, 3, 2, 2),
-                          strides=(bw * 12, bw, bw * 6, bw * 2))
+                          strides=(bw * 12, bw, bw * 6, bw * 3))
     np.testing.assert_array_equal(result.to_numpy_ndarray(), expected)
 
     assert result.type.permutation == [2, 0, 1]
     assert result.type.shape == [2, 2, 3]
     assert result.to_tensor().shape == (1, 3, 2, 2)
-    assert result.to_tensor().strides == (12 * bw, 1 * bw, 6 * bw, 2 * bw)
+    assert result.to_tensor().strides == (12 * bw, 1 * bw, 6 * bw, 3 * bw)
 
     tensor_type = pa.fixed_shape_tensor(arrow_type, [2, 2, 3], permutation=[2, 1, 0])
     result = pa.ExtensionArray.from_storage(tensor_type, storage)
@@ -1774,6 +1824,14 @@ def test_tensor_array_from_numpy(np_type_str):
     tensor_array_from_numpy = pa.FixedShapeTensorArray.from_numpy_ndarray(arr)
     assert tensor_array_from_numpy.type.shape == [2, 2, 3]
     assert tensor_array_from_numpy.type.permutation == [0, 2, 1]
+    assert tensor_array_from_numpy.type.dim_names is None
+    assert tensor_array_from_numpy.to_tensor() == pa.Tensor.from_numpy(arr)
+
+    arr = np.arange(48, dtype=np.dtype(np_type_str)).reshape((2, 2, 3, 4))
+    arr = np.transpose(arr, (0, 2, 3, 1))
+    tensor_array_from_numpy = pa.FixedShapeTensorArray.from_numpy_ndarray(arr)
+    assert tensor_array_from_numpy.type.shape == [2, 3, 4]
+    assert tensor_array_from_numpy.type.permutation == [1, 2, 0]
     assert tensor_array_from_numpy.type.dim_names is None
     assert tensor_array_from_numpy.to_tensor() == pa.Tensor.from_numpy(arr)
 
@@ -1900,6 +1958,273 @@ def test_tensor_array_from_list_of_0d_arrays():
 
 
 @pytest.mark.numpy
+@pytest.mark.parametrize("value_type", (
+    "int8", "int32", "int64", "float64"))
+def test_variable_shape_tensor_class_methods(value_type):
+    value_type = getattr(np, value_type)
+    ndim = 2
+    shape_type = pa.list_(pa.int32(), ndim)
+    arrow_type = pa.from_numpy_dtype(value_type)
+    tensor_type = pa.variable_shape_tensor(
+        arrow_type,
+        ndim,
+        dim_names=["H", "W"],
+        permutation=[0, 1],
+        uniform_shape=[None, None],
+    )
+    fields = [pa.field("data", pa.list_(arrow_type)), pa.field("shape", shape_type)]
+
+    shapes = pa.array([[2, 3], [2, 1]], shape_type)
+    values = pa.array([[1, 2, 3, 4, 5, 6], [7, 8]], pa.list_(arrow_type))
+    struct_arr = pa.StructArray.from_arrays([values, shapes], fields=fields)
+    arr = pa.ExtensionArray.from_storage(tensor_type, struct_arr)
+    basic_arr = pa.ExtensionArray.from_storage(
+        pa.variable_shape_tensor(arrow_type, ndim, uniform_shape=[2, None]), struct_arr
+    )
+
+    storage = pa.array(
+        [([1, 2, 3, 4, 5, 6], [2, 3]), ([7, 8], [2, 1])], type=pa.struct(fields)
+    )
+    assert pa.ExtensionArray.from_storage(tensor_type, storage).equals(arr)
+
+    assert arr.type == tensor_type
+
+    ndarray_list = [
+        np.array([[1, 2, 3], [4, 5, 6]], dtype=value_type),
+        np.array([[7], [8]], dtype=value_type),
+    ]
+    for x, y in zip(arr, ndarray_list):
+        np.testing.assert_array_equal(x.to_numpy(), y)
+
+    from_numpy = pa.VariableShapeTensorArray.from_numpy_ndarray(ndarray_list)
+    assert from_numpy.equals(basic_arr)
+    assert from_numpy.type.uniform_shape == [2, None]
+
+    assert arr.to_pylist() == [
+        {"data": [1, 2, 3, 4, 5, 6], "shape": [2, 3]},
+        {"data": [7, 8], "shape": [2, 1]},
+    ]
+
+    expected_0 = np.array([[1, 2, 3], [4, 5, 6]], dtype=value_type)
+    expected_1 = np.array([[7], [8]], dtype=value_type)
+
+    np.testing.assert_array_equal(arr[0].to_tensor().to_numpy(), expected_0)
+    np.testing.assert_array_equal(arr[1].to_tensor().to_numpy(), expected_1)
+
+    np.testing.assert_array_equal(arr[0].to_numpy(), expected_0)
+    np.testing.assert_array_equal(arr[1].to_numpy(), expected_1)
+
+    assert arr[0].to_tensor().equals(
+        pa.Tensor.from_numpy(expected_0, dim_names=["H", "W"]))
+
+    assert arr[1].to_tensor().equals(
+        pa.Tensor.from_numpy(expected_1, dim_names=["H", "W"]))
+
+    shapes = pa.array([[2, 3], [0, 0]], shape_type)
+    values = pa.array([[1, 2, 3, 4, 5, 6], []], pa.list_(arrow_type))
+    struct_arr = pa.StructArray.from_arrays([values, shapes], fields=fields)
+    arr = pa.ExtensionArray.from_storage(tensor_type, struct_arr)
+    np.testing.assert_array_equal(arr[1].to_tensor().to_numpy(), np.array(
+        [], dtype=value_type).reshape(shapes[1].as_py()))
+
+
+@pytest.mark.numpy
+@pytest.mark.parametrize("value_type", ("int8", "int64", "float32"))
+def test_variable_shape_tensor_array_from_numpy(value_type):
+    value_type = np.dtype(value_type).type()
+    arrow_type = pa.from_numpy_dtype(value_type)
+
+    arr = np.array([[[1, 2, 3], [4, 5, 6]], [[7, 8, 9], [10, 11, 12]]],
+                   dtype=value_type, order="C")
+    tensor_array_from_numpy = pa.VariableShapeTensorArray.from_numpy_ndarray([arr])
+    assert isinstance(tensor_array_from_numpy.type, pa.VariableShapeTensorType)
+    assert tensor_array_from_numpy.type.value_type == arrow_type
+    assert tensor_array_from_numpy.type.ndim == 3
+    assert tensor_array_from_numpy.type.permutation is None
+    assert tensor_array_from_numpy.type.uniform_shape == [2, 2, 3]
+
+    f_arr = np.array([[[1, 2, 3], [4, 5, 6]], [[7, 8, 9], [10, 11, 12]]],
+                     dtype=value_type, order="F")
+    with pytest.raises(ValueError, match=r"obj\[1\] has permutation"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray([f_arr, arr])
+    with pytest.raises(ValueError, match=r"obj\[1\] has ndim"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray([arr.reshape((12, 1)), arr])
+    with pytest.raises(TypeError, match=r"obj\[1\] has dtype"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray([arr.astype(np.int32()), arr])
+
+    from numpy.lib.stride_tricks import as_strided
+
+    flat_arr = np.array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], dtype=value_type)
+    bw = value_type.itemsize
+
+    arr = flat_arr.reshape(1, 3, 4)
+    tensor_array_from_numpy = pa.VariableShapeTensorArray.from_numpy_ndarray([arr])
+    assert tensor_array_from_numpy.type.ndim == 3
+    assert tensor_array_from_numpy.type.permutation is None
+    assert tensor_array_from_numpy.type.uniform_shape == [1, 3, 4]
+
+    arr = as_strided(flat_arr, shape=(1, 2, 3, 2),
+                     strides=(bw * 12, bw * 6, bw, bw * 3))
+    tensor_array_from_numpy = pa.VariableShapeTensorArray.from_numpy_ndarray([arr])
+    assert tensor_array_from_numpy.type.ndim == 4
+    assert tensor_array_from_numpy.type.permutation == [0, 1, 3, 2]
+    assert tensor_array_from_numpy[0].to_tensor() == pa.Tensor.from_numpy(arr)
+    assert tensor_array_from_numpy.type.uniform_shape == [1, 2, 2, 3]
+
+    arr = flat_arr.reshape(1, 2, 3, 2)
+    result = pa.VariableShapeTensorArray.from_numpy_ndarray([arr])
+    expected = np.array(
+        [[[[1, 2], [3, 4], [5, 6]], [[7, 8], [9, 10], [11, 12]]]], dtype=value_type)
+    np.testing.assert_array_equal(result[0].to_numpy(), expected)
+
+    arr = np.arange(24, dtype=value_type).reshape((2, 3, 4))
+    arr = np.transpose(arr, (2, 0, 1))
+    result = pa.VariableShapeTensorArray.from_numpy_ndarray([arr])
+    assert result.type.permutation == [2, 0, 1]
+    assert result[0].to_tensor() == pa.Tensor.from_numpy(arr)
+    np.testing.assert_array_equal(result[0].to_numpy(), arr)
+
+    arr = np.array([1, 2, 3, 4], dtype=value_type)
+    result = pa.VariableShapeTensorArray.from_numpy_ndarray([arr])
+    assert result.type.ndim == 1
+    assert result.type.uniform_shape == [4]
+    np.testing.assert_array_equal(result[0].to_numpy(), arr)
+
+    arr = np.array(1, dtype=value_type)
+    with pytest.raises(ValueError, match="Cannot convert scalar"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray([arr])
+
+    arr = np.array([], dtype=value_type).reshape((0))
+    result = pa.VariableShapeTensorArray.from_numpy_ndarray([arr])
+    assert result.type.ndim == 1
+    np.testing.assert_array_equal(result[0].to_numpy(), arr)
+
+    arr = np.array([], dtype=value_type).reshape((0, 3, 2))
+    result = pa.VariableShapeTensorArray.from_numpy_ndarray([arr])
+    assert result.type.ndim == 3
+    np.testing.assert_array_equal(result[0].to_numpy(), arr)
+
+    arr = np.array([], dtype=value_type).reshape((3, 0, 2))
+    result = pa.VariableShapeTensorArray.from_numpy_ndarray([arr])
+    assert result.type.ndim == 3
+    np.testing.assert_array_equal(result[0].to_numpy(), arr)
+
+
+@pytest.mark.numpy
+@pytest.mark.parametrize("dtype", (
+    "int8", "int16", "int32", "int64", "float32", "float64"))
+def test_variable_shape_tensor_roundtrip_2d(dtype):
+    """Roundtrip C-contiguous 2D arrays through variable shape tensor."""
+    dtype = np.dtype(dtype)
+    arr = np.array([[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]], dtype=dtype)
+
+    result = pa.VariableShapeTensorArray.from_numpy_ndarray([arr])
+    assert result.type.permutation is None
+    assert result.type.ndim == 2
+
+    tensor = result[0].to_tensor()
+    assert tensor == pa.Tensor.from_numpy(arr)
+    assert list(tensor.shape) == list(arr.shape)
+    assert list(tensor.strides) == list(arr.strides)
+    np.testing.assert_array_equal(result[0].to_numpy(), arr)
+
+    stored_shape = result.storage.field("shape")[0].as_py()
+    assert stored_shape == list(arr.shape)
+
+    # from_storage constructor path
+    arrow_type = pa.from_numpy_dtype(dtype)
+    tensor_type = pa.variable_shape_tensor(arrow_type, 2)
+    fields = [
+        pa.field("data", pa.list_(arrow_type)),
+        pa.field("shape", pa.list_(pa.int32(), 2)),
+    ]
+    values = pa.array([[1, 2, 3, 4, 5, 6], [7, 8]],
+                      pa.list_(arrow_type))
+    shapes = pa.array([[2, 3], [2, 1]], pa.list_(pa.int32(), 2))
+    storage = pa.StructArray.from_arrays([values, shapes], fields=fields)
+    ext_arr = pa.ExtensionArray.from_storage(tensor_type, storage)
+
+    assert isinstance(ext_arr, pa.VariableShapeTensorArray)
+    assert ext_arr.type == tensor_type
+    expected_0 = np.array([[1, 2, 3], [4, 5, 6]], dtype=dtype)
+    expected_1 = np.array([[7], [8]], dtype=dtype)
+    np.testing.assert_array_equal(ext_arr[0].to_numpy(), expected_0)
+    np.testing.assert_array_equal(ext_arr[1].to_numpy(), expected_1)
+
+
+@pytest.mark.numpy
+def test_variable_shape_tensor_from_numpy_empty_input_rejected():
+    with pytest.raises(ValueError, match="non-empty sequence of ndarrays"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray([])
+
+
+@pytest.mark.numpy
+def test_variable_shape_tensor_from_numpy_validation():
+    arr = np.array([[1, 2], [3, 4]], dtype=np.int32)
+    result = pa.VariableShapeTensorArray.from_numpy_ndarray((arr,))
+    assert result.type.ndim == 2
+
+    with pytest.raises(TypeError, match="obj must be a sequence of numpy arrays"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray(arr)
+
+    with pytest.raises(TypeError, match=r"obj\[1\] must be a numpy.ndarray"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray([arr, [1, 2]])
+
+    with pytest.raises(ValueError, match="permutation must contain each dimension"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray([arr], permutation=[0, 0])
+
+    with pytest.raises(ValueError, match=r"obj\[0\] has permutation"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray([arr], permutation=[1, 0])
+
+    with pytest.raises(ValueError, match=r"uniform_shape\[0\]=3"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray([arr], uniform_shape=[3, None])
+
+
+@pytest.mark.numpy
+def test_variable_shape_tensor_to_numpy_ndarray_list_with_nulls():
+    tensor_type = pa.variable_shape_tensor(pa.int32(), 2)
+
+    data = pa.array([[1, 2, 3, 4, 5, 6], [10, 20], [7, 8]], pa.list_(pa.int32()))
+    shapes = pa.array([[2, 3], [1, 2], [2, 1]],
+                      pa.list_(pa.int32(), 2))
+    mask = pa.array([False, True, False])
+
+    storage = pa.StructArray.from_arrays(
+        [data, shapes], names=["data", "shape"], mask=mask)
+    arr = pa.ExtensionArray.from_storage(tensor_type, storage)
+
+    result = arr.to_numpy_ndarray_list()
+    assert len(result) == 3
+    np.testing.assert_array_equal(
+        result[0], np.array([[1, 2, 3], [4, 5, 6]], dtype=np.int32))
+    assert result[1] is None
+    np.testing.assert_array_equal(
+        result[2], np.array([[7], [8]], dtype=np.int32))
+
+
+@pytest.mark.numpy
+def test_variable_shape_tensor_metadata_roundtrip_from_numpy():
+    ndarray_list = [
+        np.array([[1, 2, 3], [4, 5, 6]], dtype=np.int32),
+        np.array([[7], [8]], dtype=np.int32),
+    ]
+    arr = pa.VariableShapeTensorArray.from_numpy_ndarray(
+        ndarray_list, dim_names=["H", "W"])
+    batch = pa.RecordBatch.from_arrays([arr], ["ext"])
+
+    buf = ipc_write_batch(batch)
+    batch = ipc_read_batch(buf)
+    result = batch.column(0)
+
+    assert isinstance(result, pa.VariableShapeTensorArray)
+    assert result.type.dim_names == ["H", "W"]
+    assert result.type.permutation is None
+    assert result.type.uniform_shape == [2, None]
+    out_list = result.to_numpy_ndarray_list()
+    np.testing.assert_array_equal(out_list[0], ndarray_list[0])
+    np.testing.assert_array_equal(out_list[1], ndarray_list[1])
+
+
 @pytest.mark.parametrize("tensor_type", (
     pa.fixed_shape_tensor(pa.int8(), [2, 2, 3]),
     pa.fixed_shape_tensor(pa.int8(), [2, 2, 3], permutation=[0, 2, 1]),
@@ -1930,12 +2255,62 @@ def test_tensor_type_ipc(tensor_type):
     assert result.type.shape == [2, 2, 3]
 
 
+@pytest.mark.parametrize("tensor_type", (
+    pa.variable_shape_tensor(pa.int8(), 2),
+    pa.variable_shape_tensor(pa.int8(), 2, permutation=[1, 0]),
+    pa.variable_shape_tensor(pa.int8(), 2, dim_names=['H', 'W']),
+    pa.variable_shape_tensor(pa.int8(), 2, uniform_shape=[None, None]),
+))
+def test_variable_shape_tensor_type_ipc(tensor_type):
+    values_type = tensor_type.storage_type.field(0).type
+    shape_type = tensor_type.storage_type.field(1).type
+    values = pa.array([[1, 2, 3, 4, 5, 6], [7, 8]], values_type)
+    shapes = pa.array([[2, 3], [1, 2]], shape_type)
+
+    struct_arr = pa.StructArray.from_arrays([values, shapes], names=["data", "shape"])
+    arr = pa.ExtensionArray.from_storage(tensor_type, struct_arr)
+    batch = pa.RecordBatch.from_arrays([arr], ["ext"])
+
+    # check the built array has exactly the expected clss
+    tensor_class = tensor_type.__arrow_ext_class__()
+    assert isinstance(arr, tensor_class)
+
+    buf = ipc_write_batch(batch)
+    del batch
+    batch = ipc_read_batch(buf)
+
+    result = batch.column(0)
+    # check the deserialized array class is the expected one
+    assert isinstance(result, tensor_class)
+    assert result.type.extension_name == "arrow.variable_shape_tensor"
+    assert result.storage.to_pylist() == [
+        {"data": [1, 2, 3, 4, 5, 6], "shape": [2, 3]},
+        {"data": [7, 8], "shape": [1, 2]},
+    ]
+
+    # we get back an actual TensorType
+    assert isinstance(result.type, pa.VariableShapeTensorType)
+    assert result.type.value_type == pa.int8()
+    assert result.type.ndim == 2
+    assert result.type.permutation == tensor_type.permutation
+    assert result.type.dim_names == tensor_type.dim_names
+    assert result.type.uniform_shape == tensor_type.uniform_shape
+
+
 def test_tensor_type_equality():
     tensor_type = pa.fixed_shape_tensor(pa.int8(), [2, 2, 3])
     assert tensor_type.extension_name == "arrow.fixed_shape_tensor"
 
     tensor_type2 = pa.fixed_shape_tensor(pa.int8(), [2, 2, 3])
     tensor_type3 = pa.fixed_shape_tensor(pa.uint8(), [2, 2, 3])
+    assert tensor_type == tensor_type2
+    assert not tensor_type == tensor_type3
+
+    tensor_type = pa.variable_shape_tensor(pa.int8(), 2)
+    assert tensor_type.extension_name == "arrow.variable_shape_tensor"
+
+    tensor_type2 = pa.variable_shape_tensor(pa.int8(), 2)
+    tensor_type3 = pa.variable_shape_tensor(pa.uint8(), 2)
     assert tensor_type == tensor_type2
     assert not tensor_type == tensor_type3
 
@@ -2000,7 +2375,7 @@ def test_extension_to_pandas_storage_type(registered_period_type):
     assert isinstance(result["ext"].dtype, pd.ArrowDtype)
 
 
-def test_tensor_type_is_picklable(pickle_module):
+def test_fixed_shape_tensor_type_is_picklable(pickle_module):
     # GH-35599
 
     expected_type = pa.fixed_shape_tensor(pa.int32(), (2, 2))
@@ -2014,6 +2389,308 @@ def test_tensor_type_is_picklable(pickle_module):
     result = pickle_module.loads(pickle_module.dumps(expected_arr))
 
     assert result == expected_arr
+
+
+def test_variable_shape_tensor_type_is_picklable(pickle_module):
+    expected_type = pa.variable_shape_tensor(pa.int32(), 2)
+    result = pickle_module.loads(pickle_module.dumps(expected_type))
+
+    assert result == expected_type
+
+    shapes = pa.array([[2, 3], [1, 2]], pa.list_(pa.int32(), 2))
+    values = pa.array([[1, 2, 3, 4, 5, 6], [7, 8]], pa.list_(pa.int32()))
+    arr = pa.StructArray.from_arrays([values, shapes], names=["data", "shape"])
+    expected_arr = pa.ExtensionArray.from_storage(expected_type, arr)
+
+    result = pickle_module.loads(pickle_module.dumps(expected_arr))
+
+    assert result == expected_arr
+
+    # Pickle with all optional params populated
+    expected_type = pa.variable_shape_tensor(
+        pa.float32(), 3,
+        dim_names=['C', 'H', 'W'],
+        permutation=[0, 2, 1],
+        uniform_shape=[3, None, None])
+    result = pickle_module.loads(pickle_module.dumps(expected_type))
+    assert result == expected_type
+    assert result.dim_names == ['C', 'H', 'W']
+    assert result.permutation == [0, 2, 1]
+    assert result.uniform_shape == [3, None, None]
+
+
+@pytest.mark.numpy
+def test_variable_shape_tensor_scalar():
+    tensor_type = pa.variable_shape_tensor(pa.int32(), 2)
+    values = pa.array([[1, 2, 3, 4, 5, 6], [7, 8]], pa.list_(pa.int32()))
+    shapes = pa.array([[2, 3], [2, 1]], pa.list_(pa.int32(), 2))
+    storage = pa.StructArray.from_arrays(
+        [values, shapes], names=["data", "shape"])
+    arr = pa.ExtensionArray.from_storage(tensor_type, storage)
+
+    scalar = arr[0]
+    assert isinstance(scalar, pa.VariableShapeTensorScalar)
+    np.testing.assert_array_equal(
+        scalar.to_numpy(),
+        np.array([[1, 2, 3], [4, 5, 6]], dtype=np.int32))
+
+    tensor = scalar.to_tensor()
+    assert isinstance(tensor, pa.Tensor)
+    np.testing.assert_array_equal(
+        tensor.to_numpy(),
+        np.array([[1, 2, 3], [4, 5, 6]], dtype=np.int32))
+
+    # null scalar
+    mask = pa.array([True, False])
+    storage_with_null = pa.StructArray.from_arrays(
+        [values, shapes], names=["data", "shape"], mask=mask)
+    arr_with_null = pa.ExtensionArray.from_storage(tensor_type, storage_with_null)
+    null_scalar = arr_with_null[0]
+
+    assert not null_scalar.is_valid
+    with pytest.raises(ValueError, match="Cannot convert null scalar to numpy array"):
+        null_scalar.to_numpy()
+    with pytest.raises(ValueError, match="Cannot convert null scalar to Tensor"):
+        null_scalar.to_tensor()
+
+
+@pytest.mark.numpy
+def test_fixed_shape_tensor_scalar_null():
+    tensor_type = pa.fixed_shape_tensor(pa.int32(), [2, 3])
+    storage = pa.array([[1, 2, 3, 4, 5, 6], None],
+                       pa.list_(pa.int32(), 6))
+    arr = pa.ExtensionArray.from_storage(tensor_type, storage)
+    null_scalar = arr[1]
+
+    assert not null_scalar.is_valid
+    with pytest.raises(ValueError, match="Cannot convert null scalar to numpy array"):
+        null_scalar.to_numpy()
+    with pytest.raises(ValueError, match="Cannot convert null scalar to Tensor"):
+        null_scalar.to_tensor()
+
+
+def test_variable_shape_tensor_type_cast():
+    tensor_type = pa.variable_shape_tensor(pa.int32(), 2)
+    values = pa.array([[1, 2, 3, 4, 5, 6], [7, 8]], pa.list_(pa.int32()))
+    shapes = pa.array([[2, 3], [2, 1]], pa.list_(pa.int32(), 2))
+    storage = pa.StructArray.from_arrays(
+        [values, shapes], names=["data", "shape"])
+
+    # cast storage -> extension type
+    result = storage.cast(tensor_type)
+    expected = pa.ExtensionArray.from_storage(tensor_type, storage)
+    assert result.equals(expected)
+
+    # cast extension type -> storage type
+    storage_result = result.cast(storage.type)
+    assert storage_result.equals(storage)
+
+
+@pytest.mark.parametrize(("tensor_type", "text"), [
+    (
+        pa.variable_shape_tensor(pa.int8(), 2),
+        'variable_shape_tensor[value_type=int8, ndim=2]'
+    ),
+    (
+        pa.variable_shape_tensor(pa.int32(), 3, permutation=[0, 2, 1]),
+        'variable_shape_tensor[value_type=int32, ndim=3, permutation=[0,2,1]]'
+    ),
+    (
+        pa.variable_shape_tensor(pa.int64(), 3, dim_names=['C', 'H', 'W']),
+        'variable_shape_tensor[value_type=int64, ndim=3, dim_names=[C,H,W]]'
+    ),
+    (
+        pa.variable_shape_tensor(pa.int32(), 2, uniform_shape=[2, None]),
+        'variable_shape_tensor[value_type=int32, ndim=2, uniform_shape=[2,null]]'
+    ),
+])
+def test_variable_shape_tensor_type_str(tensor_type, text):
+    tensor_type_str = tensor_type.__str__()
+    assert text in tensor_type_str
+
+
+@pytest.mark.numpy
+def test_variable_shape_tensor_from_numpy_dim_names_validation():
+    arrays = [np.array([[1, 2, 3], [4, 5, 6]], dtype=np.int32)]
+
+    # Wrong-length dim_names
+    with pytest.raises(ValueError, match="length of dim_names"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray(
+            arrays, dim_names=["only_one"])
+
+    # Non-string dim_names
+    with pytest.raises(TypeError, match="Each element of dim_names must be a string"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray(
+            arrays, dim_names=[1, 2])
+
+    # String passed as dim_names/permutation/uniform_shape must be rejected
+    with pytest.raises(TypeError, match="dim_names must be a tuple or list"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray(arrays, dim_names="HW")
+    with pytest.raises(TypeError, match="permutation must be a tuple or list"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray(arrays, permutation="01")
+    with pytest.raises(TypeError, match="uniform_shape must be a tuple or list"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray(arrays, uniform_shape="23")
+
+    # Bool / float rejected in permutation and uniform_shape
+    with pytest.raises(TypeError, match="Each element of permutation must be an integer"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray(
+            arrays, permutation=[False, True])
+    with pytest.raises(TypeError, match="Each element of permutation must be an integer"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray(arrays, permutation=[0.0, 1.0])
+    with pytest.raises(TypeError, match="Each non-None element of uniform_shape must be an integer"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray(
+            arrays, uniform_shape=[True, None])
+
+
+def test_variable_shape_tensor_type_validation_and_equality():
+    with pytest.raises(TypeError, match="value_type must not be None"):
+        pa.variable_shape_tensor(None, 2)
+    with pytest.raises(TypeError, match="ndim must not be None"):
+        pa.variable_shape_tensor(pa.int32(), None)
+    with pytest.raises(pa.ArrowInvalid, match="ndim must be non-negative"):
+        pa.variable_shape_tensor(pa.int32(), -1)
+    with pytest.raises(pa.ArrowInvalid, match="non-fixed-width"):
+        pa.variable_shape_tensor(pa.string(), 2)
+    with pytest.raises(pa.ArrowInvalid, match="dim_names size must match ndim"):
+        pa.variable_shape_tensor(pa.int32(), 2, dim_names=["H"])
+    with pytest.raises(pa.ArrowInvalid, match="permutation size must match ndim"):
+        pa.variable_shape_tensor(pa.int32(), 2, permutation=[0])
+    with pytest.raises(pa.ArrowInvalid, match="uniform_shape size must match ndim"):
+        pa.variable_shape_tensor(pa.int32(), 2, uniform_shape=[2])
+    with pytest.raises(pa.ArrowInvalid, match="uniform_shape must have non-negative"):
+        pa.variable_shape_tensor(pa.int32(), 2, uniform_shape=[-1, None])
+
+    # Trivial permutation equals omitted permutation
+    t_none = pa.variable_shape_tensor(pa.int32(), 2)
+    t_trivial = pa.variable_shape_tensor(pa.int32(), 2, permutation=[0, 1])
+    t_perm = pa.variable_shape_tensor(pa.int32(), 2, permutation=[1, 0])
+    assert t_none == t_trivial
+    assert t_none != t_perm
+
+    # dim_names and uniform_shape affect equality
+    assert t_none != pa.variable_shape_tensor(pa.int32(), 2, dim_names=["H", "W"])
+    assert t_none != pa.variable_shape_tensor(pa.int32(), 2, uniform_shape=[None, None])
+    assert (
+        pa.variable_shape_tensor(pa.int32(), 2, uniform_shape=[2, None])
+        != pa.variable_shape_tensor(pa.int32(), 2, uniform_shape=[3, None])
+    )
+
+
+@pytest.mark.numpy
+def test_variable_shape_tensor_from_numpy_edge_cases():
+    # NaN values must round-trip cleanly
+    nan_arr = np.array([[1.0, np.nan, 3.0], [4.0, 5.0, np.nan]], dtype=np.float64)
+    res_nan = pa.VariableShapeTensorArray.from_numpy_ndarray([nan_arr])
+    np.testing.assert_array_equal(res_nan[0].to_numpy(), nan_arr)
+
+    # Non-contiguous strided slice must round-trip cleanly
+    base = np.arange(24, dtype=np.int32).reshape(4, 6)
+    sliced = base[:, ::2]
+    res_sliced = pa.VariableShapeTensorArray.from_numpy_ndarray([sliced])
+    np.testing.assert_array_equal(res_sliced[0].to_numpy(), sliced)
+
+    # Negative strides must be rejected (including when not the first element)
+    valid = np.array([[1, 2], [3, 4]], dtype=np.int32)
+    neg_stride = valid[::-1]
+    with pytest.raises(ValueError, match="non-positive stride"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray([neg_stride])
+    with pytest.raises(ValueError, match="non-positive stride"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray([valid, neg_stride])
+
+    # Zero (broadcast) strides must be rejected
+    broadcast = np.broadcast_to(np.array([1, 2], dtype=np.int32), (3, 2))
+    with pytest.raises(ValueError, match="non-positive stride"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray([broadcast])
+
+    # Mixed size-1 C-order and F-order arrays must be rejected rather than corrupted
+    c_with_one = np.arange(6, dtype=np.int32).reshape(1, 2, 3)
+    f_arr = np.asfortranarray(np.arange(24, dtype=np.int32).reshape(2, 3, 4))
+    with pytest.raises(ValueError, match=r"obj\[0\] has permutation"):
+        pa.VariableShapeTensorArray.from_numpy_ndarray([c_with_one, f_arr])
+
+    # Explicit F-order permutation with matching arrays
+    f_arr_1 = np.asfortranarray(np.arange(6, dtype=np.int32).reshape(2, 3))
+    f_arr_2 = np.asfortranarray(np.arange(8, dtype=np.int32).reshape(4, 2))
+    res_f = pa.VariableShapeTensorArray.from_numpy_ndarray(
+        [f_arr_1, f_arr_2], permutation=[1, 0])
+    assert res_f.type.permutation == [1, 0]
+    np.testing.assert_array_equal(res_f[0].to_numpy(), f_arr_1)
+    np.testing.assert_array_equal(res_f[1].to_numpy(), f_arr_2)
+
+
+@pytest.mark.numpy
+def test_variable_shape_tensor_slice_and_inner_nulls():
+    arrays = [
+        np.array([[1, 2, 3], [4, 5, 6]], dtype=np.int32),
+        np.array([[7, 8]], dtype=np.int32),
+        np.array([[9], [10], [11]], dtype=np.int32),
+    ]
+    arr = pa.VariableShapeTensorArray.from_numpy_ndarray(arrays)
+    sliced = arr.slice(1, 2)
+    assert len(sliced) == 2
+    np.testing.assert_array_equal(sliced[0].to_numpy(), arrays[1])
+    np.testing.assert_array_equal(sliced[1].to_numpy(), arrays[2])
+
+    # Inner data list containing nulls cannot be converted to Tensor
+    tensor_type = pa.variable_shape_tensor(pa.int32(), 2)
+    values = pa.array([[1, None, 3, 4]], pa.list_(pa.int32()))
+    shapes = pa.array([[2, 2]], pa.list_(pa.int32(), 2))
+    storage = pa.StructArray.from_arrays([values, shapes], names=["data", "shape"])
+    arr_inner_null = pa.ExtensionArray.from_storage(tensor_type, storage)
+    with pytest.raises(pa.ArrowInvalid, match="Cannot convert data with nulls"):
+        arr_inner_null[0].to_tensor()
+
+
+_TENSOR_PERMUTATION_CASES = [
+    ((3, 5), (0, 1)),
+    ((3, 5), (1, 0)),
+    ((2, 3, 5), (0, 2, 1)),
+    ((2, 3, 5), (1, 2, 0)),
+    ((2, 3, 5), (2, 0, 1)),
+    ((2, 3, 5), (2, 1, 0)),
+    ((2, 3, 5, 7), (3, 0, 1, 2)),
+    ((2, 3, 5, 7), (1, 3, 0, 2)),
+]
+
+
+@pytest.mark.numpy
+@pytest.mark.parametrize(("physical_shape", "perm"), _TENSOR_PERMUTATION_CASES)
+def test_fixed_shape_tensor_permutation_matches_numpy_strides(physical_shape, perm):
+    base = np.arange(int(np.prod(physical_shape)), dtype=np.int32).reshape(
+        physical_shape)
+    batched = np.stack([base, base + base.size]).transpose(
+        (0,) + tuple(p + 1 for p in perm))
+
+    arr = pa.FixedShapeTensorArray.from_numpy_ndarray(batched)
+    assert arr.type.shape == list(physical_shape)
+    assert arr.type.permutation == list(perm)
+
+    out = arr.to_numpy_ndarray()
+    assert out.shape == batched.shape
+    assert out.strides == batched.strides
+    np.testing.assert_array_equal(out, batched)
+
+
+@pytest.mark.numpy
+@pytest.mark.parametrize(
+    ("physical_shape", "perm"),
+    _TENSOR_PERMUTATION_CASES + [((2, 1, 3), (2, 0, 1))],
+)
+def test_variable_shape_tensor_permutation_matches_numpy_strides(physical_shape, perm):
+    base = np.arange(int(np.prod(physical_shape)), dtype=np.int32).reshape(
+        physical_shape)
+    expected = np.transpose(base, perm)
+    explicit_perm = perm if 1 in physical_shape else None
+
+    arr = pa.VariableShapeTensorArray.from_numpy_ndarray(
+        [expected], permutation=explicit_perm)
+    expected_perm = None if perm == tuple(range(len(perm))) else list(perm)
+    assert arr.type.permutation == expected_perm
+
+    out = arr[0].to_numpy()
+    assert out.shape == expected.shape
+    assert out.strides == expected.strides
+    np.testing.assert_array_equal(out, expected)
 
 
 @pytest.mark.parametrize(("tensor_type", "text"), [
