@@ -181,7 +181,7 @@ register_bindings_type_inspect <- function() {
   register_binding("base::is.character", function(x) {
     is.character(x) ||
       (inherits(x, "Expression") &&
-        x$type_id() %in% Type[c("STRING", "LARGE_STRING")])
+        x$type_id() %in% Type[c("STRING", "LARGE_STRING", "STRING_VIEW")])
   })
   register_binding("base::is.numeric", function(x) {
     is.numeric(x) ||

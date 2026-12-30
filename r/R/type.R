@@ -359,6 +359,11 @@ NestedType <- R6Class("NestedType", inherit = DataType)
 #' * When called inside an `arrow` function, such as `schema()` or `cast()`,
 #' `double()` also is supported as a way of creating a `float64()`
 #'
+#' `utf8_view()` and `binary_view()` data can be converted to and from R, but
+#' most compute functions do not support these types, so many `dplyr` verbs and
+#' string functions fail on columns that have them. Cast those columns to
+#' `utf8()` or `binary()` before querying the data.
+#'
 #' `date32()` creates a datetime type with a "day" unit, like the R `Date`
 #' class. `date64()` has a "ms" unit.
 #'

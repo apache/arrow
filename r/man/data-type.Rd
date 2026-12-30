@@ -177,6 +177,11 @@ A few functions have aliases:
 \code{double()} also is supported as a way of creating a \code{float64()}
 }
 
+\code{utf8_view()} and \code{binary_view()} data can be converted to and from R, but
+most compute functions do not support these types, so many \code{dplyr} verbs and
+string functions fail on columns that have them. Cast those columns to
+\code{utf8()} or \code{binary()} before querying the data.
+
 \code{date32()} creates a datetime type with a "day" unit, like the R \code{Date}
 class. \code{date64()} has a "ms" unit.
 
