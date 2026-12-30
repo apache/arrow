@@ -59,7 +59,7 @@ labelPRBasedOnFilePath:
     - "**/*.Rd"
 
 verifyTitles:
-  titleRegexp: '^GH-[0-9]+|^MINOR: '
+  titleRegexp: '^(GH-[0-9]+|MINOR): \[[^\]]+\]'
   alwaysUsePrTitle: true
   validateEitherPrOrSingleCommitTitle: false
   statusTitle: "PR Title"

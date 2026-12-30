@@ -26,6 +26,7 @@ namespace arrow::flight::sql::odbc {
 class Accessor;
 class FlightSqlResultSet;
 
-std::unique_ptr<Accessor> CreateAccessor(Array* source_array, CDataType target_type);
+std::unique_ptr<Accessor> CreateAccessor(Array* source_array, CDataType target_type,
+                                         const MetadataSettings* metadata_settings);
 
 }  // namespace arrow::flight::sql::odbc

@@ -243,12 +243,14 @@ tasks:
     artifacts:
       - r-libarrow-windows-x86_64-rtools40-{no_rc_r_version}\.zip
       - r-libarrow-windows-x86_64-rtools45-{no_rc_r_version}\.zip
+      - r-libarrow-windows-arm64-rtools45-{no_rc_r_version}\.zip
       - r-libarrow-linux-x86_64-{no_rc_r_version}\.zip
       - r-libarrow-linux-arm64-{no_rc_r_version}\.zip
       - r-libarrow-darwin-arm64-{no_rc_r_version}\.zip
       - r-libarrow-darwin-x86_64-{no_rc_r_version}\.zip
       - r-pkg__bin__windows__contrib__4.5__arrow_{no_rc_r_version}\.zip
       - r-pkg__bin__windows__contrib__4.6__arrow_{no_rc_r_version}\.zip
+      - r-pkg__bin__windows__arm64__contrib__4.6__arrow_{no_rc_r_version}\.zip
       - r-pkg__bin__macosx__big-sur-x86_64__contrib__4.5__arrow_{no_rc_r_version}\.tgz
       - r-pkg__bin__macosx__big-sur-x86_64__contrib__4.6__arrow_{no_rc_r_version}\.tgz
       - r-pkg__bin__macosx__big-sur-arm64__contrib__4.5__arrow_{no_rc_r_version}\.tgz
@@ -708,8 +710,6 @@ tasks:
     ci: github
     template: docs/github.linux.yml
     params:
-      env:
-        JDK: 17
       pr_number: Unset
       image: debian-docs
       publish: false
@@ -785,23 +785,15 @@ tasks:
       image: conda-python-hdfs
 {% endfor %}
 
-{% for python_version, spark_version, test_pyarrow_only, numpy_version, jdk_version in [("3.11", "master", "false", "latest", "21")] %}
-  test-conda-python-{{ python_version }}-spark-{{ spark_version }}:
+  test-conda-python-spark:
     ci: github
     template: docker-tests/github.linux.yml
     params:
-      env:
-        PYTHON: "{{ python_version }}"
-        SPARK: "{{ spark_version }}"
-        TEST_PYARROW_ONLY: "{{ test_pyarrow_only }}"
-        NUMPY: "{{ numpy_version }}"
-        JDK: "{{ jdk_version }}"
       fetch_depth: 0
       # Fetch the latest Spark master instead of reusing a cached checkout
       flags: --no-leaf-cache
       image: conda-python-spark
       timeout: 90
-{% endfor %}
 
 {% for kind in ["static", "static-system-dependency"] %}
   example-cpp-minimal-build-{{ kind }}:
@@ -824,8 +816,6 @@ tasks:
     ci: github
     template: docs/github.linux.yml
     params:
-      env:
-        JDK: 17
       pr_number: Unset
       image: debian-docs
       publish: true

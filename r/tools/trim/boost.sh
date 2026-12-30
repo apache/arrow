@@ -75,13 +75,13 @@ fi
 #   true, i.e. with ARROW_TESTING, ARROW_GANDIVA, ARROW_USE_UBSAN or a
 #   compiler without a native 128-bit integer (ARROW_USE_NATIVE_INT128).
 #   The R package builds none of those, and gcc/clang on the 64-bit
-#   platforms that nixlibs.R builds for all have __int128 (32-bit targets
+#   platforms that get-libarrow.R builds for all have __int128 (32-bit targets
 #   don't). Including it would more than double the size of the trimmed
 #   tarball (~5 MB, 54 libraries -> ~11 MB, 58 libraries). If a build that
 #   needs it uses this tarball, configuring libarrow fails in build_boost()
 #   because the boost_multiprecision target doesn't exist. Such builds
 #   should set LIBARROW_VENDORED_DEPS=false to use the full upstream
-#   tarball instead (see nixlibs.R).
+#   tarball instead (see get-libarrow.R).
 # - beast, variant, xpressive: only for ARROW_FLIGHT_SQL_ODBC.
 EXCLUDED_LIBRARIES=(multiprecision beast variant xpressive)
 

@@ -201,8 +201,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - architecture: AMD64
-            macos-version: "15-intel"
           - architecture: ARM64
             macos-version: "26"
     env:
@@ -268,19 +266,6 @@ jobs:
           key: cpp-ccache-macos-${{ matrix.macos-version }}
       - name: Build
         run: |
-          if [ "${{ matrix.macos-version }}" = "15-intel" ]; then
-            # This is a workaround.
-            #
-            # Homebrew uses /usr/local as prefix. So packages
-            # installed by Homebrew also use /usr/local/include. We
-            # want to include headers for packages installed by
-            # Homebrew as system headers to ignore warnings in them.
-            # But "-isystem /usr/local/include" isn't used by CMake
-            # because /usr/local/include is marked as the default
-            # include path. So we disable -Werror to avoid build error
-            # by warnings from packages installed by Homebrew.
-            export BUILD_WARNING_LEVEL=PRODUCTION
-          fi
           ci/scripts/cpp_build.sh $(pwd) $(pwd)/build
       - name: Save ccache
         if: ${{ !cancelled() }}
@@ -318,8 +303,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - msystem_lower: mingw64
-            msystem_upper: MINGW64
+          - msystem_lower: ucrt64
+            msystem_upper: UCRT64
           - msystem_lower: clang64
             msystem_upper: CLANG64
     env:

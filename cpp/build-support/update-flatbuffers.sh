@@ -25,7 +25,7 @@ set -euo pipefail
 CWD="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 SOURCE_DIR="$CWD/../src"
 FORMAT_DIR="$CWD/../../format"
-FLATC="flatc --cpp --cpp-std c++11 --scoped-enums"
+FLATC="flatc --cpp --cpp-std c++17 --scoped-enums"
 
 OUT_DIR="$SOURCE_DIR/generated"
 # Avoid word splitting (SC2207) while maintaining Bash 3 compatibility.

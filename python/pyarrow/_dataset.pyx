@@ -176,6 +176,9 @@ cdef class Dataset(_Weakrefable):
         self.dataset = sp.get()
         self._scan_options = dict()
 
+    def __setstate__(self, state):
+        self._scan_options = state
+
     @staticmethod
     cdef wrap(const shared_ptr[CDataset]& sp):
         type_name = frombytes(sp.get().type_name())
@@ -1103,7 +1106,8 @@ cdef class UnionDataset(Dataset):
         self.union_dataset = <CUnionDataset*> sp.get()
 
     def __reduce__(self):
-        return UnionDataset, (self.schema, self.children)
+        return (UnionDataset, (self.schema, self.children),
+                self._scan_options.copy())
 
     @property
     def children(self):
@@ -1145,9 +1149,6 @@ cdef class FilteredDataset(Dataset):
     def __reduce__(self):
         return (FilteredDataset, (self.child, self.filter_expression),
                 self._scan_options.copy())
-
-    def __setstate__(self, state):
-        self._scan_options = state
 
     @property
     def child(self):
@@ -1251,13 +1252,13 @@ cdef class FileSystemDataset(Dataset):
         self.filesystem_dataset = <CFileSystemDataset*> sp.get()
 
     def __reduce__(self):
-        return FileSystemDataset, (
-            list(self.get_fragments()),
+        return (FileSystemDataset, (
+            list(self._get_fragments(None)),
             self.schema,
             self.format,
             self.filesystem,
             self.partition_expression
-        )
+        ), self._scan_options.copy())
 
     @classmethod
     def from_paths(cls, paths, schema=None, format=None,
