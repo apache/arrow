@@ -1220,11 +1220,18 @@ cdef class FileMetaData(_Weakrefable):
     def _copy_without_row_groups(self):
         """
         Return an independent copy of this metadata without its row groups.
+
+        Raises ValueError for metadata of a file encrypted with a plaintext
+        footer, whose footer encryption settings would otherwise be copied.
         """
         cdef:
             FileMetaData metadata = FileMetaData.__new__(FileMetaData)
             shared_ptr[CFileMetaData] c_metadata
 
+        if self._metadata.is_encryption_algorithm_set():
+            raise ValueError(
+                "Cannot copy the metadata of a file encrypted with a "
+                "plaintext footer")
         with nogil:
             c_metadata = self._metadata.Subset(vector[int]())
         metadata.init(c_metadata)
