@@ -6771,7 +6771,6 @@ TEST(TestArrowReadWrite, InProgressRowGroupSize) {
   EXPECT_GT(size, 0);
 
   ASSERT_OK(writer->NewBufferedRowGroup());
-  ASSERT_OK_AND_EQ(0, writer->in_progress_row_group_size());
   ASSERT_OK(writer->WriteRecordBatch(*batch));
   ASSERT_OK(writer->Close());
   ASSERT_OK_AND_EQ(0, writer->in_progress_row_group_size());

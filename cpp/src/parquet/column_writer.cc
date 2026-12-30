@@ -1514,8 +1514,7 @@ class TypedColumnWriterImpl : public ColumnWriterImpl,
   }
 
   int64_t estimated_buffered_value_bytes() const override {
-    // Some encoders reserve space even when there are no values to encode.
-    return num_buffered_values_ == 0 ? 0 : current_encoder_->EstimatedDataEncodedSize();
+    return current_encoder_->EstimatedDataEncodedSize();
   }
 
   int64_t estimated_buffered_def_level_bytes() const override {
@@ -1527,7 +1526,7 @@ class TypedColumnWriterImpl : public ColumnWriterImpl,
   }
 
   int64_t estimated_buffered_dict_bytes() const override {
-    if (!closed_ && current_dict_encoder_) {
+    if (current_dict_encoder_) {
       return current_dict_encoder_->dict_encoded_size();
     }
     return 0;

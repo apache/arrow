@@ -571,6 +571,7 @@ class FileWriterImpl : public FileWriter {
 FileWriter::~FileWriter() {}
 
 Result<int64_t> FileWriter::in_progress_row_group_size() const {
+  // TODO(YinZheng-Sun): Revisit making this pure virtual in a future major release.
   return Status::NotImplemented("in_progress_row_group_size");
 }
 
