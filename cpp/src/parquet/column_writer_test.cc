@@ -448,9 +448,9 @@ class TestPrimitiveWriter : public PrimitiveTypedTest<TestType> {
     // Metadata accessor must be created lazily.
     // This is because the ColumnChunkMetaData semantics dictate the metadata object is
     // complete (no changes to the metadata buffer can be made after instantiation)
-    ApplicationVersion app_version(this->writer_properties_->created_by());
+    app_version_ = ApplicationVersion(this->writer_properties_->created_by());
     return ColumnChunkMetaData::Make(metadata_->contents(), this->descr_,
-                                     default_reader_properties(), &app_version);
+                                     default_reader_properties(), &app_version_);
   }
 
   EncodedStatistics metadata_encoded_stats() { return metadata_stats()->Encode(); }
@@ -478,6 +478,8 @@ class TestPrimitiveWriter : public PrimitiveTypedTest<TestType> {
   std::unique_ptr<ColumnChunkMetaDataBuilder> metadata_;
   std::shared_ptr<::arrow::io::BufferOutputStream> sink_;
   std::shared_ptr<WriterProperties> writer_properties_;
+  // Must outlive the metadata returned by metadata_accessor().
+  ApplicationVersion app_version_;
   std::vector<std::vector<uint8_t>> data_buffer_;
 };
 
@@ -2238,9 +2240,11 @@ TEST_F(TestGeometryValuesWriter, TestWriteAndRead) {
     EXPECT_EQ(*xy, std::make_pair(expected_x, expected_y));
   }
 
-  // Statistics are unset because the sort order is unknown
-  ASSERT_FALSE(metadata_accessor()->is_stats_set());
-  ASSERT_EQ(metadata_accessor()->statistics(), nullptr);
+  auto statistics = metadata_stats();
+  ASSERT_NE(statistics, nullptr);
+  ASSERT_TRUE(statistics->HasNullCount());
+  EXPECT_EQ(statistics->null_count(), 0);
+  EXPECT_FALSE(statistics->HasMinMax());
 
   ASSERT_TRUE(metadata_accessor()->is_geo_stats_set());
   std::shared_ptr<geospatial::GeoStatistics> geospatial_statistics = metadata_geo_stats();
@@ -2288,6 +2292,11 @@ TEST_F(TestGeometryValuesWriter, TestWriteAndReadSpaced) {
   this->ReadColumn();
   size_t expected_values_read = non_null_indices.size();
   EXPECT_EQ(expected_values_read, values_read_);
+  auto statistics = metadata_stats();
+  ASSERT_NE(statistics, nullptr);
+  ASSERT_TRUE(statistics->HasNullCount());
+  EXPECT_EQ(statistics->null_count(), num_values - expected_values_read);
+  EXPECT_FALSE(statistics->HasMinMax());
   for (int64_t i = 0; i < values_read_; i++) {
     const ByteArray& value = this->values_out_[i];
     auto xy = GetWKBPointCoordinateXY(value);
@@ -2323,9 +2332,11 @@ TEST_F(TestGeometryValuesWriter, TestWriteAndReadAllNull) {
     EXPECT_EQ(this->definition_levels_out_[i], 0);
   }
 
-  // Statistics are unset because the sort order is unknown
-  ASSERT_FALSE(metadata_accessor()->is_stats_set());
-  ASSERT_EQ(metadata_accessor()->statistics(), nullptr);
+  auto statistics = metadata_stats();
+  ASSERT_NE(statistics, nullptr);
+  ASSERT_TRUE(statistics->HasNullCount());
+  EXPECT_EQ(statistics->null_count(), SMALL_SIZE);
+  EXPECT_FALSE(statistics->HasMinMax());
 
   // GeoStatistics should exist but all components should be marked as uncalculated
   ASSERT_TRUE(metadata_accessor()->is_geo_stats_set());
