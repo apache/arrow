@@ -2533,11 +2533,25 @@ macro(build_jemalloc)
     list(APPEND JEMALLOC_BUILD_COMMAND "SDKROOT=${CMAKE_OSX_SYSROOT}")
   endif()
 
+  set(JEMALLOC_PATCH_COMMAND touch doc/jemalloc.3 doc/jemalloc.html)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    # Remove this backport when the bundled release includes jemalloc/jemalloc#3041.
+    find_program(PATCH patch REQUIRED)
+    list(APPEND
+         JEMALLOC_PATCH_COMMAND
+         COMMAND
+         ${PATCH}
+         -p1
+         -i
+         "${CMAKE_CURRENT_LIST_DIR}/jemalloc-qemu-x86_64.patch")
+  endif()
+
   externalproject_add(jemalloc_ep
                       ${EP_COMMON_OPTIONS}
                       URL ${JEMALLOC_SOURCE_URL}
                       URL_HASH "SHA256=${ARROW_JEMALLOC_BUILD_SHA256_CHECKSUM}"
-                      PATCH_COMMAND touch doc/jemalloc.3 doc/jemalloc.html
+                      PATCH_COMMAND ${JEMALLOC_PATCH_COMMAND}
                                     # The prefix "je_arrow_" must be kept in sync with the value in memory_pool.cc
                       CONFIGURE_COMMAND ${JEMALLOC_CONFIGURE_COMMAND}
                       BUILD_IN_SOURCE 1
