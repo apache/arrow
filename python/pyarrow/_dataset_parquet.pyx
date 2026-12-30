@@ -1157,6 +1157,6 @@ cdef class ParquetDatasetFactory(DatasetFactory):
                 c_path, c_filesystem, c_format, c_options)
         self.init(GetResultValue(result))
 
-    cdef init(self, shared_ptr[CDatasetFactory]& sp):
+    cdef init(self, const shared_ptr[CDatasetFactory]& sp):
         DatasetFactory.init(self, sp)
         self.parquet_factory = <CParquetDatasetFactory*> sp.get()

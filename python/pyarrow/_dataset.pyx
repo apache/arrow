@@ -3525,7 +3525,7 @@ cdef class FileSystemDatasetFactory(DatasetFactory):
 
         self.init(GetResultValue(result))
 
-    cdef init(self, shared_ptr[CDatasetFactory]& sp):
+    cdef init(self, const shared_ptr[CDatasetFactory]& sp):
         DatasetFactory.init(self, sp)
         self.filesystem_factory = <CFileSystemDatasetFactory*> sp.get()
 
