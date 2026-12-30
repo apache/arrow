@@ -487,7 +487,9 @@ def test_numpy_scalars_mixed_type():
     assert arr.equals(expected)
 
     data = [np.longdouble(0.5), 1]
-    arr = pa.array(data)
+    with pytest.raises(pa.ArrowNotImplementedError, match="numpy.longdouble"):
+        pa.array(data)
+    arr = pa.array(data, type="float64")
     expected = pa.array([0.5, 1], type="float64")
     assert arr.equals(expected)
 

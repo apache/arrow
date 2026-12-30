@@ -571,9 +571,12 @@ class TypeInferrer {
         case NPY_FLOAT16:
         case NPY_FLOAT32:
         case NPY_FLOAT64:
-        case NPY_LONGDOUBLE:
           float_count_ += numpy_dtype_count_;
           break;
+        case NPY_LONGDOUBLE:
+          return Status::NotImplemented(
+              "numpy.longdouble scalars cannot be mixed "
+              "with other Python scalar values without an explicit type");
         case NPY_DATETIME:
           return Status::Invalid(
               "numpy.datetime64 scalars cannot be mixed "
