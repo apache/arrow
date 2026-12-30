@@ -1347,6 +1347,13 @@ auto GenerateTypeAgnosticVarBinaryBase(detail::GetTypeId get_id) {
                             Args...>(get_id);
 }
 
+// Similar to GenerateTypeAgnosticVarBinaryBase, but for binary view types
+template <template <typename...> class Generator, typename... Args>
+auto GenerateTypeAgnosticVarBinaryViewBase(detail::GetTypeId get_id) {
+  return GenerateKernelExec<TypeIdToPhysicalBinary, kBinaryViewLikeTypeIds, Generator,
+                            Args...>(get_id);
+}
+
 // Generate a kernel given a templated functor for base binary types. Generates
 // a single kernel for binary/string and large binary/large string. If your kernel
 // implementation needs access to the specific type at compile time, please use
