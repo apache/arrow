@@ -25,6 +25,9 @@
 
 namespace arrow::util::internal {
 
+// Scattered nulls split compaction and expansion into many small copies or
+// moves. These loops use NextRunInline() to avoid a reader call for each one.
+
 /// \brief Compress the buffer to spaced, excluding the null entries.
 ///
 /// \param[in] src the source buffer
@@ -40,7 +43,7 @@ inline int SpacedCompress(const T* src, int num_values, const uint8_t* valid_bit
 
   arrow::internal::SetBitRunReader reader(valid_bits, valid_bits_offset, num_values);
   while (true) {
-    const auto run = reader.NextRun();
+    const auto run = reader.NextRunInline();
     if (run.length == 0) {
       break;
     }
@@ -79,7 +82,7 @@ inline void SpacedExpandRightward(T* buffer, int num_values, int null_count,
   arrow::internal::ReverseSetBitRunReader reader(valid_bits, valid_bits_offset,
                                                  num_values);
   while (true) {
-    const auto run = reader.NextRun();
+    const auto run = reader.NextRunInline();
     if (run.length == 0) {
       break;
     }
@@ -119,10 +122,14 @@ inline void SpacedExpandLeftward(uint8_t* buffer, int byte_width, int64_t length
   // Depending on the number of nulls, some of the value slots in buffer may
   // be uninitialized, and this will cause valgrind warnings / potentially UB
   memset(buffer, 0, idx_decode);
+  if (null_count == length) {
+    // All nulls, nothing more to do
+    return;
+  }
 
   arrow::internal::SetBitRunReader reader(valid_bits, valid_bits_offset, length);
   while (true) {
-    const auto run = reader.NextRun();
+    const auto run = reader.NextRunInline();
     if (run.length == 0) {
       break;
     }
