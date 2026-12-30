@@ -2349,6 +2349,15 @@ def write_to_dataset(table, root_path, partition_cols=None,
     return
 
 
+def _is_schema_compatible(schema, collected_schema):
+    if schema.equals(collected_schema):
+        return True
+    try:
+        return schema.to_arrow_schema().equals(collected_schema.to_arrow_schema())
+    except pa.ArrowException:
+        return False
+
+
 def write_metadata(schema, where, metadata_collector=None, filesystem=None,
                    **kwargs):
     """
@@ -2361,7 +2370,10 @@ def write_metadata(schema, where, metadata_collector=None, filesystem=None,
     schema : pyarrow.Schema
     where : string or pyarrow.NativeFile
     metadata_collector : list
-        where to collect metadata information.
+        where to collect metadata information. If it is not empty, the
+        Parquet schema and the file-level metadata of the written file are
+        taken from the first FileMetaData in it, and `schema` must have the
+        same Parquet schema or convert to the same Arrow schema.
     filesystem : FileSystem, default None
         If nothing passed, will be inferred from `where` if path-like, else
         `where` is already a file-like object so no filesystem is needed.
@@ -2412,8 +2424,18 @@ def write_metadata(schema, where, metadata_collector=None, filesystem=None,
         if hasattr(where, "seek"):
             where.seek(cursor_position)  # file-like, set cursor back.
 
+        collected = None
         for m in metadata_collector:
-            metadata.append_row_groups(m)
+            if collected is None:
+                if not _is_schema_compatible(metadata.schema, m.schema):
+                    # Raises an error describing the differing columns.
+                    metadata.append_row_groups(m)
+                # Converting a Parquet schema to Arrow and back can lose
+                # information, so keep the first collected schema as is.
+                collected = m._copy_without_row_groups()
+            collected.append_row_groups(m)
+        if collected is not None:
+            metadata = collected
         if filesystem is not None:
             with filesystem.open_output_stream(where) as f:
                 metadata.write_metadata_file(f)

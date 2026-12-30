@@ -1217,6 +1217,19 @@ cdef class FileMetaData(_Weakrefable):
         c_metadata = other.sp_metadata
         self._metadata.AppendRowGroups(deref(c_metadata))
 
+    def _copy_without_row_groups(self):
+        """
+        Return an independent copy of this metadata without its row groups.
+        """
+        cdef:
+            FileMetaData metadata = FileMetaData.__new__(FileMetaData)
+            shared_ptr[CFileMetaData] c_metadata
+
+        with nogil:
+            c_metadata = self._metadata.Subset(vector[int]())
+        metadata.init(c_metadata)
+        return metadata
+
     def write_metadata_file(self, where):
         """
         Write the metadata to a metadata-only Parquet file.

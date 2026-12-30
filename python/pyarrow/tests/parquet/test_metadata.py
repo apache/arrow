@@ -588,6 +588,114 @@ def test_write_metadata(tempdir):
         )
 
 
+def _int96_metadata_collector(tempdir, schema, lengths):
+    # INT96 timestamps are read as Arrow timestamps, which are written back
+    # as INT64, so the Parquet schema does not survive a round trip.
+    collector = []
+    start = 0
+    for i, length in enumerate(lengths):
+        table = pa.table([pa.array(range(start, start + length), "int64")
+                          .cast(schema.field("ts").type)], schema=schema)
+        start += length
+        path = tempdir / f"part-{i}.parquet"
+        pq.write_table(table, path, use_deprecated_int96_timestamps=True)
+        metadata = pq.read_metadata(path)
+        metadata.set_file_path(path.name)
+        collector.append(metadata)
+    return collector
+
+
+def _snapshot(collector):
+    return [(m.to_dict(), m.metadata) for m in collector]
+
+
+# GH-56474
+def test_write_metadata_keeps_collected_parquet_schema(parquet_test_datadir,
+                                                       tempdir):
+    # BSON has no Arrow type: it is read as binary, which is written back
+    # without the BSON logical and converted types.
+    path = parquet_test_datadir / "bson.parquet"
+    collected = pq.read_metadata(path)
+    out = tempdir / "_metadata"
+
+    pq.write_metadata(pq.read_schema(path), out,
+                      metadata_collector=[collected, collected])
+
+    metadata = pq.read_metadata(out)
+    assert metadata.schema.equals(collected.schema)
+    assert metadata.schema.column(0).converted_type == "BSON"
+    assert str(metadata.schema.column(0).logical_type) == "BSON"
+    assert metadata.created_by == collected.created_by
+    assert metadata.metadata == collected.metadata
+    assert metadata.num_row_groups == 2
+    assert metadata.num_rows == 2 * collected.num_rows
+
+
+@pytest.mark.parametrize("sink", ["path", "file-like"])
+def test_write_metadata_combines_collected_files(tempdir, sink):
+    schema = pa.schema([("ts", pa.timestamp("ns"))], metadata={"key": "value"})
+    collector = _int96_metadata_collector(tempdir, schema, [2, 1, 3])
+    before = _snapshot(collector)
+    out = tempdir / "_metadata"
+    # File-level metadata comes from the first collected file.
+    supplied = schema.with_metadata({"supplied": "value"})
+
+    def write():
+        if sink == "path":
+            pq.write_metadata(supplied, out, metadata_collector=collector)
+        else:
+            with out.open("wb+") as f:
+                pq.write_metadata(supplied, f, metadata_collector=collector)
+        return pq.read_metadata(out)
+
+    metadata = write()
+    assert metadata.schema.equals(collector[0].schema)
+    assert metadata.schema.column(0).physical_type == "INT96"
+    assert metadata.metadata == collector[0].metadata
+    assert metadata.metadata[b"key"] == b"value"
+    assert b"supplied" not in metadata.metadata
+    assert metadata.num_row_groups == 3
+    assert metadata.num_rows == 6
+    assert [metadata.row_group(i).column(0).file_path for i in range(3)] == [
+        "part-0.parquet", "part-1.parquet", "part-2.parquet"]
+    assert _snapshot(collector) == before
+    # The collected metadata is not modified, so writing again gives the
+    # same result.
+    assert write().equals(metadata)
+    assert _snapshot(collector) == before
+
+
+def test_write_metadata_empty_collector(tempdir):
+    schema = pa.schema([("ts", pa.timestamp("ns"))], metadata={"key": "value"})
+    out = tempdir / "_metadata"
+
+    pq.write_metadata(schema, out, metadata_collector=[])
+
+    metadata = pq.read_metadata(out)
+    assert metadata.num_row_groups == 0
+    assert metadata.schema.column(0).physical_type == "INT64"
+    assert metadata.schema.to_arrow_schema().equals(schema)
+    assert metadata.metadata[b"key"] == b"value"
+
+
+@pytest.mark.parametrize("mismatch", ["collected", "supplied"])
+def test_write_metadata_incompatible_schema(tempdir, mismatch):
+    schema = pa.schema([("ts", pa.timestamp("ns"))])
+    collector = _int96_metadata_collector(tempdir, schema, [2])
+    if mismatch == "collected":
+        other = tempdir / "other.parquet"
+        pq.write_table(pa.table({"ts": pa.array([1], "int64")}), other)
+        collector.append(pq.read_metadata(other))
+    else:
+        schema = pa.schema([("ts", pa.int64())])
+    before = _snapshot(collector)
+
+    with pytest.raises(RuntimeError, match="AppendRowGroups requires equal schemas"):
+        pq.write_metadata(schema, tempdir / "_metadata",
+                          metadata_collector=collector)
+    assert _snapshot(collector) == before
+
+
 def test_table_large_metadata():
     # ARROW-8694
     my_schema = pa.schema([pa.field('f0', 'double')],
