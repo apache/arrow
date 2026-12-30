@@ -89,7 +89,8 @@ runs Python in Node.js, and run the PyArrow test suite in it:
    # installed wheel is imported and python/setup.cfg is not used
    pyodide venv /tmp/pyarrow-pyodide-venv
    source /tmp/pyarrow-pyodide-venv/bin/activate
-   pip install dist/pyarrow-*.whl hypothesis pandas pytest
+   pip install dist/pyarrow-*.whl cffi cloudpickle fsspec hypothesis \
+       packaging pandas pytest pytz scipy tzdata
    cd /tmp/pyarrow-pyodide-venv
    python -m pytest --pyargs pyarrow
 
