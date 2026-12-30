@@ -435,7 +435,7 @@ class TestHashKernelBinaryTypes : public TestHashKernel {
   }
 };
 
-TYPED_TEST_SUITE(TestHashKernelBinaryTypes, BaseBinaryArrowTypes);
+TYPED_TEST_SUITE(TestHashKernelBinaryTypes, BaseBinaryOrBinaryViewLikeArrowTypes);
 
 TYPED_TEST(TestHashKernelBinaryTypes, ZeroChunks) {
   auto type = this->type();

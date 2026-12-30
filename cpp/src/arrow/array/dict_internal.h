@@ -169,9 +169,16 @@ struct DictionaryTraits<T, enable_if_binary_view_like<T>> {
     memo_table.VisitValues(static_cast<int32_t>(start_offset),
                            [&](std::string_view s) { builder.UnsafeAppend(s); });
 
+    int64_t null_count = 0;
+    std::shared_ptr<Buffer> null_bitmap = nullptr;
+    RETURN_NOT_OK(
+        ComputeNullBitmap(pool, memo_table, start_offset, &null_count, &null_bitmap));
+
     std::shared_ptr<ArrayData> out;
     RETURN_NOT_OK(builder.FinishInternal(&out));
     out->type = type;
+    out->buffers[0] = std::move(null_bitmap);
+    out->null_count = null_count;
     return out;
   }
 };
