@@ -2491,13 +2491,7 @@ class TestDictionaryReplacement : public ::testing::Test {
 
     write_options_.unify_dictionaries = true;
     CheckRoundtrip(batches);
-    if (WriterHelper::kIsFileFormat) {
-      // This fails because unification of nested dictionaries is not supported.
-      // However, perhaps this should work because the dictionaries are simply equal.
-      CheckWritingTableFails(batches, StatusCode::NotImplemented);
-    } else {
-      CheckRoundtripTable(batches);
-    }
+    CheckRoundtripTable(batches);
   }
 
   void TestDifferentDictValues() {
@@ -2573,10 +2567,19 @@ class TestDictionaryReplacement : public ::testing::Test {
       write_options_.unify_dictionaries = true;
       CheckWritingFails(DifferentValuesNestedDictBatches1(), 1);
       CheckWritingFails(DifferentValuesNestedDictBatches2(), 1);
-      CheckWritingTableFails(DifferentValuesNestedDictBatches1(),
-                             StatusCode::NotImplemented);
-      CheckWritingTableFails(DifferentValuesNestedDictBatches2(),
-                             StatusCode::NotImplemented);
+      CheckRoundtripTable(DifferentValuesNestedDictBatches1());
+      EXPECT_EQ(read_stats_.num_messages, 5);  // including schema message
+      EXPECT_EQ(read_stats_.num_record_batches, 2);
+      EXPECT_EQ(read_stats_.num_dictionary_batches, 2);
+      EXPECT_EQ(read_stats_.num_replaced_dictionaries, 0);
+      EXPECT_EQ(read_stats_.num_dictionary_deltas, 0);
+
+      CheckRoundtripTable(DifferentValuesNestedDictBatches2());
+      EXPECT_EQ(read_stats_.num_messages, 5);  // including schema message
+      EXPECT_EQ(read_stats_.num_record_batches, 2);
+      EXPECT_EQ(read_stats_.num_dictionary_batches, 2);
+      EXPECT_EQ(read_stats_.num_replaced_dictionaries, 0);
+      EXPECT_EQ(read_stats_.num_dictionary_deltas, 0);
       return;
     }
     CheckRoundtrip(DifferentValuesNestedDictBatches1());

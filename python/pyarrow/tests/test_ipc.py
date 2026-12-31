@@ -689,6 +689,98 @@ def test_dictionary_delta(format_fixture):
         assert st.num_dictionary_deltas == 0
 
 
+def test_ipc_nested_dictionary_replacement():
+    a_type = pa.struct([("x", pa.int64()), ("y", pa.string())])
+    b_type = pa.struct([("z", pa.float64())])
+    union_type = pa.dense_union([
+        pa.field("a", a_type),
+        pa.field("b", b_type),
+        pa.field("c", pa.null()),
+    ])
+    schema = pa.schema([
+        pa.field("id", pa.int64()),
+        pa.field("val", pa.dictionary(pa.int32(), union_type)),
+    ])
+
+    dict0 = pa.UnionArray.from_dense(
+        pa.array([0, 1, 0, 2], type=pa.int8()),
+        pa.array([0, 0, 1, 0], type=pa.int32()),
+        [
+            pa.array([{"x": 1, "y": "p"}, None], type=a_type),
+            pa.array([{"z": 2.5}], type=b_type),
+            pa.nulls(1),
+        ],
+        field_names=["a", "b", "c"],
+    )
+    batch0 = pa.record_batch([
+        pa.array([10, 11, 12], type=pa.int64()),
+        pa.DictionaryArray.from_arrays(pa.array([0, 1, 3], type=pa.int32()), dict0),
+    ], schema=schema)
+
+    dict1 = pa.UnionArray.from_dense(
+        pa.array([2, 0, 1, 0, 2], type=pa.int8()),
+        pa.array([0, 0, 0, 1, 1], type=pa.int32()),
+        [
+            pa.array([{"x": 7, "y": None}, {"x": 1, "y": "p"}], type=a_type),
+            pa.array([None], type=b_type),
+            pa.nulls(2),
+        ],
+        field_names=["a", "b", "c"],
+    )
+    batch1 = pa.record_batch([
+        pa.array([20, 21, 22], type=pa.int64()),
+        pa.DictionaryArray.from_arrays(pa.array([1, 2, 4], type=pa.int32()), dict1),
+    ], schema=schema)
+
+    # IPC stream with replacement dictionary
+    stream_buf = pa.BufferOutputStream()
+    with pa.ipc.new_stream(stream_buf, schema) as writer:
+        writer.write_batch(batch0)
+        writer.write_batch(batch1)
+    table = pa.ipc.open_stream(stream_buf.getvalue()).read_all()
+    assert table["val"].num_chunks == 2
+    assert not table["val"].chunk(0).dictionary.equals(
+        table["val"].chunk(1).dictionary
+    )
+
+    taken = table.take(pa.array([5, 0, 3]))
+    taken.validate(full=True)
+    assert taken.to_pydict() == {
+        "id": [22, 10, 20],
+        "val": [None, {"x": 1, "y": "p"}, {"x": 7, "y": None}],
+    }
+    combined = table.combine_chunks()
+    combined.validate(full=True)
+    assert combined.to_pydict() == {
+        "id": [10, 11, 12, 20, 21, 22],
+        "val": [
+            {"x": 1, "y": "p"}, {"z": 2.5}, None,
+            {"x": 7, "y": None}, None, None,
+        ],
+    }
+
+    # Concatenating tables from separate IPC files
+    file_buf0 = pa.BufferOutputStream()
+    with pa.ipc.new_file(file_buf0, schema) as writer:
+        writer.write_batch(batch0)
+    file_buf1 = pa.BufferOutputStream()
+    with pa.ipc.new_file(file_buf1, schema) as writer:
+        writer.write_batch(batch1)
+    t0 = pa.ipc.open_file(file_buf0.getvalue()).read_all()
+    t1 = pa.ipc.open_file(file_buf1.getvalue()).read_all()
+    t_concat = pa.concat_tables([t0, t1])
+    assert t_concat.take(pa.array([5, 0, 3])).to_pydict() == taken.to_pydict()
+
+    # Writing unified table to a single IPC file
+    unified_file_buf = pa.BufferOutputStream()
+    opts = pa.ipc.IpcWriteOptions(unify_dictionaries=True)
+    with pa.ipc.new_file(unified_file_buf, schema, options=opts) as writer:
+        writer.write_table(table)
+    t_roundtrip = pa.ipc.open_file(unified_file_buf.getvalue()).read_all()
+    t_roundtrip.validate(full=True)
+    assert t_roundtrip.to_pydict() == table.to_pydict()
+
+
 def test_envvar_set_legacy_ipc_format():
     schema = pa.schema([pa.field('foo', pa.int32())])
 

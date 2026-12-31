@@ -493,6 +493,73 @@ def test_chunked_array_unify_dictionaries():
     assert arr.to_pylist() == ["foo", "bar", None, "foo", "quux", None, "foo"]
 
 
+@pytest.mark.parametrize("kind", ["struct", "list", "dense_union", "sparse_union"])
+def test_chunked_array_nested_dictionary_operations(kind):
+    if kind == "struct":
+        ty = pa.struct([("x", pa.int64())])
+        d0 = pa.array([{"x": 1}, {"x": 2}], type=ty)
+        d1 = pa.array([{"x": 2}, None], type=ty)
+        c0 = pa.DictionaryArray.from_arrays(pa.array([0, 1], pa.int32()), d0)
+        c1 = pa.DictionaryArray.from_arrays(pa.array([0, None, 1], pa.int32()), d1)
+    elif kind == "list":
+        ty = pa.list_(pa.int64())
+        d0 = pa.array([[1, 2], None], type=ty)
+        d1 = pa.array([[3], [1, 2]], type=ty)
+        c0 = pa.DictionaryArray.from_arrays(pa.array([0, 1], pa.int32()), d0)
+        c1 = pa.DictionaryArray.from_arrays(pa.array([0, 1, None], pa.int32()), d1)
+    elif kind == "dense_union":
+        st = pa.struct([("x", pa.int64())])
+        d0 = pa.UnionArray.from_dense(
+            pa.array([0, 1], pa.int8()), pa.array([0, 0], pa.int32()),
+            [pa.array([{"x": 1}], type=st), pa.nulls(1)], field_names=["s", "n"]
+        )
+        d1 = pa.UnionArray.from_dense(
+            pa.array([1, 0], pa.int8()), pa.array([0, 0], pa.int32()),
+            [pa.array([{"x": 2}], type=st), pa.nulls(1)], field_names=["s", "n"]
+        )
+        c0 = pa.DictionaryArray.from_arrays(pa.array([0, 1], pa.int32()), d0)
+        c1 = pa.DictionaryArray.from_arrays(pa.array([0, 1, None], pa.int32()), d1)
+    else:
+        d0 = pa.UnionArray.from_sparse(
+            pa.array([0, 1], pa.int8()),
+            [pa.array([10, 0], pa.int64()), pa.nulls(2)], field_names=["i", "n"]
+        )
+        d1 = pa.UnionArray.from_sparse(
+            pa.array([1, 0], pa.int8()),
+            [pa.array([0, 20], pa.int64()), pa.nulls(2)], field_names=["i", "n"]
+        )
+        c0 = pa.DictionaryArray.from_arrays(pa.array([0, 1], pa.int32()), d0)
+        c1 = pa.DictionaryArray.from_arrays(pa.array([0, 1, None], pa.int32()), d1)
+
+    expected_py = c0.to_pylist() + c1.to_pylist()
+    col = pa.chunked_array([c0, c1])
+
+    unified = col.unify_dictionaries()
+    unified.validate(full=True)
+    assert unified.chunk(0).dictionary.equals(unified.chunk(1).dictionary)
+    assert unified.to_pylist() == expected_py
+
+    combined = col.combine_chunks()
+    combined.validate(full=True)
+    assert combined.to_pylist() == expected_py
+    assert pa.concat_arrays([c0, c1]).equals(combined)
+
+    taken = pc.take(col, pa.array([4, 1, 2, 0]))
+    taken.validate(full=True)
+    assert taken.to_pylist() == [expected_py[i] for i in [4, 1, 2, 0]]
+    filtered = pc.filter(col, pa.array([True, False, True, False, True]))
+    filtered.validate(full=True)
+    assert filtered.to_pylist() == [expected_py[0], expected_py[2], expected_py[4]]
+
+    # Identical dictionaries across chunks
+    same_col = pa.chunked_array([c0, c0])
+    assert same_col.unify_dictionaries().to_pylist() == c0.to_pylist() * 2
+    assert same_col.combine_chunks().to_pylist() == c0.to_pylist() * 2
+    assert pc.take(same_col, pa.array([3, 0])).to_pylist() == [
+        c0.to_pylist()[1], c0.to_pylist()[0]
+    ]
+
+
 def test_recordbatch_dunder_init():
     with pytest.raises(TypeError, match='RecordBatch'):
         pa.RecordBatch()

@@ -131,6 +131,11 @@ class ARROW_EXPORT DictionaryUnifier {
   virtual ~DictionaryUnifier() = default;
 
   /// \brief Construct a DictionaryUnifier
+  ///
+  /// Primitive and binary-like value types are deduplicated during unification;
+  /// nested and other non-memoizable value types are concatenated without
+  /// deduplication.
+  ///
   /// \param[in] value_type the data type of the dictionaries
   /// \param[in] pool MemoryPool to use for memory allocations
   static Result<std::unique_ptr<DictionaryUnifier>> Make(
@@ -141,8 +146,9 @@ class ARROW_EXPORT DictionaryUnifier {
   /// The dictionaries in the array chunks will be unified, their indices
   /// accordingly transposed.
   ///
-  /// Only dictionaries with a primitive value type are currently supported.
-  /// However, dictionaries nested inside a more complex type are correctly unified.
+  /// Primitive and binary-like value types are deduplicated during unification;
+  /// nested and other non-memoizable value types are concatenated without
+  /// deduplication.
   static Result<std::shared_ptr<ChunkedArray>> UnifyChunkedArray(
       const std::shared_ptr<ChunkedArray>& array,
       MemoryPool* pool = default_memory_pool());
@@ -152,8 +158,9 @@ class ARROW_EXPORT DictionaryUnifier {
   /// The dictionaries in each table column will be unified, their indices
   /// accordingly transposed.
   ///
-  /// Only dictionaries with a primitive value type are currently supported.
-  /// However, dictionaries nested inside a more complex type are correctly unified.
+  /// Primitive and binary-like value types are deduplicated during unification;
+  /// nested and other non-memoizable value types are concatenated without
+  /// deduplication.
   static Result<std::shared_ptr<Table>> UnifyTable(
       const Table& table, MemoryPool* pool = default_memory_pool());
 
