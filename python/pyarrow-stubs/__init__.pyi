@@ -15,11 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from typing import Any
-
-# The names that pyarrow/__init__.py imports from pyarrow.lib and that have
-# stubs already. Type checkers only fall back to __getattr__ below for the
-# names that aren't defined here.
+# Re-exports from pyarrow.lib.
 from pyarrow.lib import (
     Array as Array,
     ArrowCancelled as ArrowCancelled,
@@ -327,8 +323,3 @@ from pyarrow.ipc import (
 
 # pyarrow/__init__.py imports pyarrow.lib._NULL as NULL
 NULL: NullScalar
-
-# TODO(GH-48970): remove __getattr__ before release as this
-# will annotate non-existing attributes as Any.
-# https://github.com/apache/arrow/issues/48970
-def __getattr__(name: str) -> Any: ...
