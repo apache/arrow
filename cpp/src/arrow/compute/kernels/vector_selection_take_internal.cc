@@ -581,6 +581,11 @@ class TakeMetaFunction : public MetaFunction {
       const std::shared_ptr<ChunkedArray>& values,
       const std::shared_ptr<ChunkedArray>& indices, const TakeOptions& options,
       ExecContext* ctx) {
+    const auto num_chunks = indices->num_chunks();
+    if (num_chunks == 0) {
+      return std::make_shared<ChunkedArray>(ArrayVector{}, values->type());
+    }
+
     // XXX: for every chunk in indices, values are gathered from all chunks in values to
     // form a new chunk in the result. Performing this concatenation is not ideal, but
     // greatly simplifies the implementation before something more efficient is
@@ -589,8 +594,8 @@ class TakeMetaFunction : public MetaFunction {
                           ChunkedArrayAsArray(values, ctx->memory_pool()));
     std::vector<Datum> args = {std::move(values_array), {}};
     std::vector<std::shared_ptr<Array>> new_chunks;
-    new_chunks.resize(indices->num_chunks());
-    for (int i = 0; i < indices->num_chunks(); i++) {
+    new_chunks.resize(num_chunks);
+    for (int i = 0; i < num_chunks; i++) {
       args[1] = indices->chunk(i);
       // XXX: this loop can use TakeCAA once it can handle ChunkedArray
       // without concatenating first
