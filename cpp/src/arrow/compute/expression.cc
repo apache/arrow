@@ -1209,30 +1209,35 @@ struct Inequality {
   bool nullable;
   // Whether the inequality was extracted from a range which may be null, see Extract
   bool from_nullable_range = false;
+  // Whether target can be NaN, which does not satisfy the comparison
+  bool may_be_nan = false;
 
   // Extract the inequalities implied by a guarantee, derived from "less",
   // "greater", "less_equal", "greater_equal" and "equal" expressions, possibly
-  // disjuncted with an "is_null" Expression:
+  // disjuncted with an "is_null" or "is_nan" Expression:
   //   cmp(a, 2)
   //   cmp(a, 2) or is_null(a)
   //   (cmp(a, 2) and cmp(a, 5)) or is_null(a)
-  // The last is the shape of a Parquet row group's statistics when it may contain
-  // nulls. In a disjunction each bound only holds for non-null values of the field.
+  //   (cmp(a, 2) and cmp(a, 5)) or is_nan(a)
+  // The disjunctions are the shapes of a Parquet row group's statistics when it may
+  // contain nulls or NaN (or both, using the `nan_is_null` option of "is_null"). Each
+  // bound then only holds for the other values of the field.
   //
-  // Inequalities of the last shape (`members.size() > 1`, newly recognized here) are
-  // used with more care than the others, whose handling is left as it is (GH-51491):
-  // - only where no types need to be reconciled, see AppliesTo;
-  // - for floating point fields, only where NaN evaluates alike, see Simplify.
+  // Inequalities of a range which may be null are only used where no types need to be
+  // reconciled, see AppliesTo.
   static std::vector<Inequality> Extract(const Expression& guarantee) {
     if (auto inequality = ExtractOneFromComparison(guarantee)) return {*inequality};
 
     auto call = guarantee.call();
     if (!call || call->function_name != "or_kleene") return {};
 
-    // expect the RHS to be an is_null expression ...
-    auto null_call = call->arguments[1].call();
-    if (!null_call || null_call->function_name != "is_null") return {};
-    auto target = null_call->arguments[0].field_ref();
+    // expect the RHS to be an is_null or is_nan expression ...
+    auto rhs_call = call->arguments[1].call();
+    if (!rhs_call) return {};
+    const bool nullable = rhs_call->function_name == "is_null";
+    if (!nullable && rhs_call->function_name != "is_nan") return {};
+    const bool may_be_nan = !nullable || NanIsNull(*rhs_call);
+    auto target = rhs_call->arguments[0].field_ref();
     if (!target) return {};
 
     // ... and the LHS to be a conjunction of usable inequalities on the same field
@@ -1241,11 +1246,19 @@ struct Inequality {
     for (const auto& member : members) {
       auto inequality = ExtractOneFromComparison(member);
       if (!inequality || inequality->target != *target) continue;
-      inequality->nullable = true;
-      inequality->from_nullable_range = members.size() > 1;
+      inequality->nullable = nullable;
+      inequality->from_nullable_range = nullable && members.size() > 1;
+      inequality->may_be_nan = may_be_nan;
       inequalities.push_back(*inequality);
     }
     return inequalities;
+  }
+
+  /// Whether an `is_null` call is also true for NaN.
+  static bool NanIsNull(const Expression::Call& is_null_call) {
+    DCHECK_EQ(is_null_call.function_name, "is_null");
+    auto options = checked_pointer_cast<NullOptions>(is_null_call.options);
+    return options && options->nan_is_null;
   }
 
   static std::optional<Inequality> ExtractOneFromComparison(const Expression& guarantee) {
@@ -1394,7 +1407,9 @@ struct Inequality {
       if (!lhs.field_ref()) return expr;
       if (*lhs.field_ref() != guarantee.target) return expr;
 
-      return call->function_name == "is_valid" ? literal(true) : literal(false);
+      if (call->function_name == "is_valid") return literal(true);
+      if (guarantee.may_be_nan && NanIsNull(*call)) return expr;
+      return literal(false);
     }
 
     if (call->function_name == "is_in") {
@@ -1414,14 +1429,11 @@ struct Inequality {
     if (!lhs.field_ref()) return expr;
     if (*lhs.field_ref() != guarantee.target) return expr;
     if (!guarantee.AppliesTo(call->arguments[0])) return expr;
-    // The statistics of a row group ignore NaN, so a range which may be null bounds
-    // the values of a floating point field other than NaN. A comparison is then only
-    // decided the way it evaluates for NaN: true for not_equal, false for the others.
-    const bool may_be_nan =
-        guarantee.from_nullable_range && is_floating(lhs.type()->id());
+    // If the field can be NaN, a comparison is only decided the way it evaluates for
+    // NaN: true for not_equal, false for the others.
     auto simplified_to = [&](const Expression& bound_target,
                              bool value) -> Result<Expression> {
-      if (may_be_nan && value != (*cmp == Comparison::NOT_EQUAL)) return expr;
+      if (guarantee.may_be_nan && value != (*cmp == Comparison::NOT_EQUAL)) return expr;
       return guarantee.simplified_to(bound_target, value);
     };
 
@@ -1523,17 +1535,6 @@ internal::ArgumentRange ResolveRange(const std::vector<Inequality>& inequalities
   return range;
 }
 
-/// \brief Whether `guarantee` has the shape of a multi-bound nullable range,
-///   `(cmp(...) and cmp(...)) or is_null(field)`.
-bool IsNullableRangeGuarantee(const Expression& guarantee) {
-  auto call = guarantee.call();
-  if (!call || call->function_name != "or_kleene") return false;
-  auto lhs = call->arguments[0].call();
-  auto rhs = call->arguments[1].call();
-  return lhs && lhs->function_name == "and_kleene" && rhs &&
-         rhs->function_name == "is_null" && rhs->arguments[0].field_ref() != nullptr;
-}
-
 /// \brief Return the RangeEvaluator for `call` if it should be evaluated by
 ///   SimplifyOverRange, or nullptr otherwise.
 const internal::RangeEvaluator* GetRangeEvaluator(const Expression::Call& call) {
@@ -1610,17 +1611,6 @@ Result<Expression> SimplifyWithGuarantee(Expression expr,
   auto conjunction_members = GuaranteeConjunctionMembers(guaranteed_true_predicate);
 
   RETURN_NOT_OK(ExtractKnownFieldValues(&conjunction_members, &known_values));
-
-  // Apply nullable ranges after other guarantees so a sub-expression they fold to a
-  // constant (e.g. `f64 > cast(is_in(i32, ...), float64)` -> `f64 > 0.0`) is not then
-  // simplified against a non-null float bound like `f64 >= 1.0`. Non-null float bounds
-  // currently ignore NaN (GH-51491), so folding `f64 > 0.0` to `true` would drop NaN
-  // rows when negated.
-  // TODO(GH-51491): Remove this reordering and the test pinning it once non-null float
-  // bounds account for NaN.
-  std::stable_partition(
-      conjunction_members.begin(), conjunction_members.end(),
-      [](const Expression& guarantee) { return !IsNullableRangeGuarantee(guarantee); });
 
   ARROW_ASSIGN_OR_RAISE(expr,
                         ReplaceFieldsWithKnownValues(known_values, std::move(expr)));
