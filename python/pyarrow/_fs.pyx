@@ -408,6 +408,17 @@ cdef class FileSelector(_Weakrefable):
         return f"<FileSelector base_dir={self.base_dir!r} recursive={self.recursive}>"
 
 
+# URI schemes whose filesystems ship in pyarrow-cloudfs package for PyPI
+# wheels, mapped to the pip extra that installs it.
+_CLOUDFS_SCHEMES = {
+    "s3": "s3",
+    "gs": "gcs",
+    "gcs": "gcs",
+    "abfs": "azure",
+    "abfss": "azure",
+}
+
+
 cdef class FileSystem(_Weakrefable):
     """
     Abstract file system API.
@@ -499,8 +510,14 @@ cdef class FileSystem(_Weakrefable):
         """
         if isinstance(uri, str) and uri.startswith(("fsspec+", "hf://")):
             return FileSystem._fsspec_from_uri(uri)
-        else:
-            return FileSystem._native_from_uri(uri)
+        result = FileSystem._native_from_uri(uri)
+        uri_str = frombytes(uri) if isinstance(uri, bytes) else uri
+        if isinstance(uri_str, str):
+            extra = _CLOUDFS_SCHEMES.get(uri_str.split("://")[0].lower())
+            if extra is not None:
+                from pyarrow.fs import _warn_cloudfs_missing
+                _warn_cloudfs_missing(extra)
+        return result
 
     cdef init(self, const shared_ptr[CFileSystem]& wrapped):
         self.wrapped = wrapped

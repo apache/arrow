@@ -116,6 +116,7 @@ popd
 
 echo "=== (%PYTHON%) Building wheel ==="
 set PYARROW_BUNDLE_ARROW_CPP=ON
+set PYARROW_USE_SIDE_WHEELS=ON
 rem TODO(GH-32609): Re-enable when pyarrow-stubs are shipped in wheels again.
 rem set PYARROW_REQUIRE_STUB_DOCSTRINGS=ON
 set PYARROW_WITH_ACERO=%ARROW_ACERO%
@@ -154,5 +155,9 @@ echo "Wheel name: %WHEEL_NAME%"
 %PYTHON_CMD% -m delvewheel repair -vv ^
     --ignore-existing --with-mangle ^
     -w repaired_wheels %WHEEL_NAME% || exit /B 1
+
+@REM Build the pyarrow-cloudfs and pyarrow-flight wheels: empty placeholders
+%PYTHON_CMD% -m build --wheel --no-isolation --outdir repaired_wheels pyarrow-cloudfs || exit /B 1
+%PYTHON_CMD% -m build --wheel --no-isolation --outdir repaired_wheels pyarrow-flight || exit /B 1
 
 popd

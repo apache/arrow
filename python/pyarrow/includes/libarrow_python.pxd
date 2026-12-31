@@ -296,6 +296,7 @@ cdef extern from "arrow/python/gdb.h" namespace "arrow::gdb" nogil:
 cdef extern from "arrow/python/config.h" namespace "arrow::py":
     cdef cppclass CBuildInfo "arrow::py::BuildInfo":
         c_string build_type
+        c_bool use_side_wheels
 
     const CBuildInfo& GetBuildInfo "arrow::py::GetBuildInfo"()
 

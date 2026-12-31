@@ -298,6 +298,9 @@ cdef class S3FileSystem(FileSystem):
             optional[CS3Options] options
             shared_ptr[CS3FileSystem] wrapped
 
+        from pyarrow.fs import _warn_cloudfs_missing
+        _warn_cloudfs_missing("s3")
+
         # Need to do this before initializing `options` as the S3Options
         # constructor has a debug check against use after S3 finalization.
         ensure_s3_initialized()

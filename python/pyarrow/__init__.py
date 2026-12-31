@@ -74,6 +74,7 @@ def show_versions():
     print_entry("Package kind", build_info.cpp_build_info.package_kind
                 if len(build_info.cpp_build_info.package_kind) > 0
                 else "not indicated")
+    print_entry("Use side wheels", build_info.use_side_wheels)
     print_entry("Arrow C++ library version", build_info.cpp_build_info.version)
     print_entry("Arrow C++ compiler",
                 (f"{build_info.cpp_build_info.compiler_id} "

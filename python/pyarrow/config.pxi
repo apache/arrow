@@ -48,7 +48,7 @@ def runtime_info():
 
 BuildInfo = namedtuple(
     'BuildInfo',
-    ('build_type', 'cpp_build_info'))
+    ('build_type', 'cpp_build_info', 'use_side_wheels'))
 
 CppBuildInfo = namedtuple(
     'CppBuildInfo',
@@ -89,7 +89,8 @@ def _build_info():
                                   )
 
     return BuildInfo(build_type=c_info.build_type.decode('utf-8').lower(),
-                     cpp_build_info=cpp_build_info)
+                     cpp_build_info=cpp_build_info,
+                     use_side_wheels=c_info.use_side_wheels)
 
 
 build_info = _build_info()

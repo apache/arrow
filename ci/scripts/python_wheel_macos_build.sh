@@ -154,6 +154,7 @@ popd
 
 echo "=== (${PYTHON_VERSION}) Building wheel ==="
 export PYARROW_BUNDLE_ARROW_CPP=ON
+export PYARROW_USE_SIDE_WHEELS=ON
 # TODO(GH-32609): Re-enable when pyarrow-stubs are shipped in wheels again.
 # export PYARROW_REQUIRE_STUB_DOCSTRINGS=ON
 export PYARROW_WITH_ACERO="${ARROW_ACERO}"
@@ -193,3 +194,9 @@ fi
 # Move the verified wheels
 mkdir -p "${source_dir}/python/repaired_wheels"
 mv "${source_dir}"/python/dist/*.whl "${source_dir}"/python/repaired_wheels/
+
+echo "=== (${PYTHON_VERSION}) Building the pyarrow-cloudfs and pyarrow-flight wheels ==="
+pushd "${source_dir}/python"
+python -m build --wheel --no-isolation --outdir repaired_wheels pyarrow-cloudfs
+python -m build --wheel --no-isolation --outdir repaired_wheels pyarrow-flight
+popd

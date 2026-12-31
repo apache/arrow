@@ -42,6 +42,12 @@ py -0p
 @REM Install the built wheels
 %PYTHON_CMD% -m pip install --no-index --find-links=C:\arrow\python\repaired_wheels pyarrow || exit /B 1
 
+@REM Without the pyarrow-cloudfs and pyarrow-flight side wheels, S3/GCS/Azure
+@REM and Flight warn that they move there in pyarrow 29.0.0.
+%PYTHON_CMD% C:\arrow\ci\scripts\python_wheel_check_side_wheels.py missing || exit /B 1
+%PYTHON_CMD% -m pip install --no-index --find-links=C:\arrow\python\repaired_wheels pyarrow-cloudfs pyarrow-flight || exit /B 1
+%PYTHON_CMD% C:\arrow\ci\scripts\python_wheel_check_side_wheels.py installed || exit /B 1
+
 @REM Test that the modules are importable
 %PYTHON_CMD% -c "import pyarrow" || exit /B 1
 %PYTHON_CMD% -c "import pyarrow._azurefs" || exit /B 1

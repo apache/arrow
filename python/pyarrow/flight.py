@@ -67,3 +67,36 @@ except ImportError as exc:
     raise ImportError(
         f"The pyarrow installation is not built with support for 'flight' ({str(exc)})"
     ) from None
+
+
+def _flight_missing():
+    """
+    Whether this pyarrow expects pyarrow-flight but it isn't installed.
+
+    Only PyPI wheels are built with use_side_wheels; conda, distro
+    packages and source builds provide Flight themselves.
+    """
+    from pyarrow.lib import build_info
+    if not build_info.use_side_wheels:
+        return False
+    try:
+        import pyarrow_flight  # noqa: F401
+    except ImportError:
+        return True
+    return False
+
+
+def _warn_flight_missing():
+    if not _flight_missing():
+        return
+    import warnings
+    warnings.warn(
+        "Starting with pyarrow 29.0.0, Flight support is provided by the "
+        "separate 'pyarrow-flight' package. Install it with "
+        "'pip install \"pyarrow[flight]\"'.",
+        FutureWarning, stacklevel=3)
+
+
+# Importing pyarrow.flight is the use point: warn here, once per process
+# (the module body only runs once).
+_warn_flight_missing()
