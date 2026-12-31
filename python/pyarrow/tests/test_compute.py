@@ -2294,6 +2294,18 @@ def test_identity_cast_dates(value_type):
     assert pc.cast(arr, value_type) == arr
 
 
+def test_struct_cast_null_field():
+    # GH-35408
+    arr = pa.array([{'a': 1, 'b': None}, {'a': 2, 'b': None}])
+    assert arr.type == pa.struct([('a', pa.int64()), ('b', pa.null())])
+
+    target = pa.struct([('a', pa.int64()), ('b', pa.int64())])
+    result = arr.cast(target)
+    result.validate(full=True)
+    assert result.type == target
+    assert result.to_pylist() == [{'a': 1, 'b': None}, {'a': 2, 'b': None}]
+
+
 @pytest.mark.parametrize('value_type', numerical_arrow_types)
 def test_fsl_to_fsl_cast(value_type):
     # Different field name and different type.
