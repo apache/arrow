@@ -172,7 +172,7 @@ IPC Format
 +-----------------------------+-------+-------+-------+----+-------+-------+-------+-------+-----------+
 | Sparse tensors              | ✓     |       |       |    |       |       |       |       |           |
 +-----------------------------+-------+-------+-------+----+-------+-------+-------+-------+-----------+
-| Buffer compression          | ✓     | ✓ (3) | ✓     |    | ✓     |  ✓    | ✓     |       | ✓ (5)     |
+| Buffer compression          | ✓     | ✓ (3) | ✓     | ✓  | ✓     |  ✓    | ✓     |       | ✓ (5)     |
 +-----------------------------+-------+-------+-------+----+-------+-------+-------+-------+-----------+
 | Endianness conversion       | ✓ (2) |       | ✓ (2) |    |       |       |       |       | ✓ (2)     |
 +-----------------------------+-------+-------+-------+----+-------+-------+-------+-------+-----------+
@@ -190,6 +190,9 @@ Notes:
 * \(4) nanoarrow can read, but not yet write, dictionary-encoded IPC streams.
 
 * \(5) nanoarrow can read, but not yet write, IPC streams with compressed buffers.
+
+JavaScript can read and write IPC buffers compressed with LZ4 frame or Zstandard
+when the corresponding codec is registered with ``compressionRegistry``.
 
 .. seealso::
    The :ref:`format-ipc` specification.
