@@ -1265,9 +1265,9 @@ struct IfElseFunction : ScalarFunction {
     // TODO(ARROW-14105): apply implicit casts to dictionary types too
     TypeHolder* right_arg = &(*types)[2];
     if (is_dictionary(left_arg->id()) && left_arg->type->Equals(*right_arg->type)) {
-      auto kernel = DispatchExactImpl(this, *types);
-      DCHECK(kernel);
-      return kernel;
+      // No kernel matches if the condition is not boolean
+      if (auto kernel = DispatchExactImpl(this, *types)) return kernel;
+      return arrow::compute::detail::NoMatchingKernel(this, *types);
     }
 
     internal::EnsureDictionaryDecoded(left_arg, num_args);
