@@ -1090,7 +1090,7 @@ if(PYARROW_BUILD_S3)
 endif()
 
 #
-# Type stubs
+# Type stubs with docstring injection
 #
 # Stubs live in pyarrow-stubs/ during development (with pyarrow.lib split
 # across pyarrow-stubs/__lib/) and are installed alongside the package so
@@ -1123,5 +1123,13 @@ add_custom_target(pyarrow_lib_stub ALL DEPENDS "${_pyarrow_merged_lib_stub}")
 install(FILES "${_pyarrow_merged_lib_stub}" DESTINATION ".")
 
 if(PYARROW_REQUIRE_STUB_DOCSTRINGS)
-  message(FATAL_ERROR "PYARROW_REQUIRE_STUB_DOCSTRINGS is pending GH-55596.")
+  install(CODE "
+    execute_process(
+      COMMAND \"${Python3_EXECUTABLE}\"
+              \"${CMAKE_CURRENT_SOURCE_DIR}/scripts/update_stub_docstrings.py\"
+              \"\${CMAKE_INSTALL_PREFIX}\"
+              \"${CMAKE_CURRENT_SOURCE_DIR}\"
+      COMMAND_ERROR_IS_FATAL ANY
+    )
+  ")
 endif()

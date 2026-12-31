@@ -116,8 +116,7 @@ popd
 
 echo "=== (%PYTHON%) Building wheel ==="
 set PYARROW_BUNDLE_ARROW_CPP=ON
-rem TODO(GH-55596): Re-enable once stub docstrings are injected with docstring-adder.
-rem set PYARROW_REQUIRE_STUB_DOCSTRINGS=ON
+set PYARROW_REQUIRE_STUB_DOCSTRINGS=ON
 set PYARROW_WITH_ACERO=%ARROW_ACERO%
 set PYARROW_WITH_AZURE=%ARROW_AZURE%
 set PYARROW_WITH_DATASET=%ARROW_DATASET%

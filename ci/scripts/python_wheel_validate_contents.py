@@ -17,23 +17,63 @@
 
 import argparse
 import ast
+from itertools import pairwise
 from pathlib import Path
 import re
 import zipfile
 
 
-def _count_docstrings(source):
-    """Count docstrings in module, function, and class bodies."""
-    tree = ast.parse(source)
+def _validate_stub_docstrings(filename, source):
+    tree = ast.parse(source, filename=filename)
     count = 0
     for node in ast.walk(tree):
         if isinstance(node, (ast.Module, ast.FunctionDef,
                              ast.AsyncFunctionDef, ast.ClassDef)):
-            if (node.body
-                    and isinstance(node.body[0], ast.Expr)
-                    and isinstance(node.body[0].value, ast.Constant)
-                    and isinstance(node.body[0].value.value, str)):
+            doc = ast.get_docstring(node)
+            if doc is not None:
+                assert doc != "None", (
+                    f"Literal 'None' docstring in {filename}:{node.body[0].lineno}"
+                )
+                if isinstance(node, ast.ClassDef):
+                    assert not doc.startswith(f"{node.name}("), (
+                        f"Embedded constructor signature for {node.name} in {filename}"
+                    )
                 count += 1
+
+        # Attribute docstrings are string literals following an assignment.
+        if isinstance(node, (ast.Module, ast.ClassDef)):
+            suites = (node.body,)
+        elif isinstance(node, ast.If):
+            suites = (node.body, node.orelse)
+        else:
+            continue
+        for suite in suites:
+            for stmt, following in pairwise([*suite, None]):
+                doc = None
+                if (isinstance(following, ast.Expr)
+                        and isinstance(following.value, ast.Constant)
+                        and isinstance(following.value.value, str)):
+                    doc = following.value.value.strip()
+                match stmt:
+                    case ast.Assign(
+                        value=ast.Call(func=ast.Name(id="_clone_signature"))
+                    ):
+                        assert doc and doc != "None", (
+                            f"Missing compute alias docstring in "
+                            f"{filename}:{stmt.lineno}"
+                        )
+                    case ast.AnnAssign(
+                        target=ast.Name(id=name), annotation=ann
+                    ) if doc is not None:
+                        prefixes = (
+                            (f"{name}(", f"{ann.id}(")
+                            if isinstance(ann, ast.Name)
+                            else (f"{name}(",)
+                        )
+                        assert doc != "None" and not doc.startswith(prefixes), (
+                            f"Invalid attribute docstring in "
+                            f"{filename}:{following.lineno}"
+                        )
     return count
 
 
@@ -81,14 +121,17 @@ def validate_wheel(path):
             f"Unexpected in wheel: {sorted(wheel_stub_files - expected_stub_files)}"
         )
 
-        wheel_docstring_count = sum(
-            _count_docstrings(wheel_zip.read(wsf).decode("utf-8"))
-            for wsf in wheel_stub_files
-        )
-
-        print(f"Found {wheel_docstring_count} docstring(s) in wheel stubs.")
-        # TODO(GH-55596): Validate stub docstrings once docstring-adder is enabled.
-        assert wheel_docstring_count == 0, "Docstrings found in wheel stub files."
+        counts = {
+            name: _validate_stub_docstrings(name, wheel_zip.read(name).decode("utf-8"))
+            for name in wheel_stub_files
+        }
+        print(f"Found {sum(counts.values())} docstring(s) in wheel stubs.")
+        for required in (
+            "pyarrow/lib.pyi",
+            "pyarrow/_compute.pyi",
+            "pyarrow/compute.pyi",
+        ):
+            assert counts[required], f"No docstrings found in wheel {required}"
 
     print(f"The wheel: {wheels[0]} seems valid.")
 

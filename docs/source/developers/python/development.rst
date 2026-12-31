@@ -109,7 +109,9 @@ stubs are located in the ``pyarrow-stubs/`` directory, which is laid out as a
 :pep:`561` stub-only package for ``pyarrow``, so type checkers and IDEs pick
 it up from the ``arrow/python`` directory. The stubs and ``py.typed`` marker
 are installed alongside the package, with ``__lib/*.pyi`` merged into
-``lib.pyi`` at build time.
+``lib.pyi`` at build time. Wheel builds add runtime docstrings to the stubs
+with `docstring-adder <https://github.com/astral-sh/docstring-adder>`_
+(``PYARROW_REQUIRE_STUB_DOCSTRINGS=ON``).
 
 Run all the commands in this section from the ``arrow/python`` directory,
 which holds the type checker configurations in ``pyproject.toml``:
