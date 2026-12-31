@@ -93,7 +93,7 @@ and pass it to :func:`read_csv`:
 .. code-block:: python
 
     >>> def skip_handler(row):
-    ...     pass
+    ...     return 'skip'
     >>> table = csv.read_csv('tips.csv.gz', parse_options=csv.ParseOptions(
     ...    delimiter=";",
     ...    invalid_row_handler=skip_handler
