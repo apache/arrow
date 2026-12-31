@@ -4142,9 +4142,13 @@ cdef class Scanner(_Weakrefable):
         -------
         RecordBatchReader
         """
-        cdef RecordBatchReader reader
+        cdef:
+            CResult[shared_ptr[CRecordBatchReader]] result
+            RecordBatchReader reader
+        with nogil:
+            result = self.scanner.ToRecordBatchReader()
         reader = RecordBatchReader.__new__(RecordBatchReader)
-        reader.reader = GetResultValue(self.scanner.ToRecordBatchReader())
+        reader.reader = GetResultValue(result)
         return reader
 
 
