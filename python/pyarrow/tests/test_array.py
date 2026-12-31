@@ -3713,7 +3713,7 @@ def test_array_from_numpy_str_utf8():
     assert arr.equals(expected)
 
     # UTF8 validation failures
-    vec = np.array([('mañana').encode('utf-16-le')])
+    vec = np.array([('mañana').encode('latin-1')])
     with pytest.raises(ValueError):
         pa.array(vec, pa.string())
 
@@ -3924,6 +3924,15 @@ def test_binary_array_strided():
     nparray = np.array([b"ab", b"cd", b"ef"])
     arrow_array = pa.array(nparray[::2], pa.binary(2))
     assert [b"ab", b"ef"] == arrow_array.to_pylist()
+
+
+@pytest.mark.numpy
+def test_fixed_width_bytes_to_string_strips_padding():
+    # GH-36308
+    nparray = np.array([b"a", b"", b"abc"])
+    arrow_array = pa.array(nparray, type=pa.string())
+    arrow_array.validate(full=True)
+    assert arrow_array.to_pylist() == ["a", "", "abc"]
 
 
 @pytest.mark.numpy
