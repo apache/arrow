@@ -1265,9 +1265,28 @@ test_that("as_arrow_array() works for blob::blob()", {
     as_arrow_array(list(as.raw(1:5)), type = large_binary())
   )
 
+  x <- blob::blob(as.raw(1:5), NULL)
+  type <- fixed_size_binary(5)
+  expect_equal(as_arrow_array(x, type = type), Array$create(x, type = type))
+  expect_error(as_arrow_array(x, type = fixed_size_binary(4)), "invalid size")
+
   expect_snapshot_error(
     as_arrow_array(blob::blob(as.raw(1:5)), type = int32())
   )
+})
+
+test_that("as_arrow_array() preserves Arrow blob types", {
+  inputs <- list(list(), list(NULL, NULL), list(as.raw(1:3), NULL, as.raw(4:6)))
+  for (type in list(large_binary(), fixed_size_binary(3))) {
+    for (values in inputs) {
+      array <- Array$create(values, type = type)
+      x <- as.vector(array)
+
+      expect_equal(infer_type(x), type)
+      expect_equal(as_arrow_array(x), array)
+      expect_equal(as_arrow_array(x, type = type), array)
+    }
+  }
 })
 
 test_that("as_arrow_array() works for vctrs::list_of()", {

@@ -121,7 +121,9 @@ infer_type.vctrs_list_of <- function(x, ...) {
 
 #' @export
 infer_type.blob <- function(x, ...) {
-  if (sum(lengths(x)) > .Machine$integer.max) {
+  if (inherits(x, c("arrow_fixed_size_binary", "arrow_large_binary"))) {
+    Array__infer_type(x)
+  } else if (sum(lengths(x)) > .Machine$integer.max) {
     large_binary()
   } else {
     binary()
