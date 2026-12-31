@@ -61,6 +61,14 @@ GitHub issues.
 The issues labeled as good first issues should take no more than two days or
 a weekend to fix them.
 
+Before working on an issue, make sure it has been accepted for
+implementation. Issues labeled ``Status: pending`` are still awaiting
+triage. Contributors are encouraged to work on issues labeled
+``Status: accepted``.
+
+Pull requests associated with pending issues will be automatically
+closed and can be reopened once the issue has been accepted.
+
 Another way to find issues is to look for the **"Status: needs champion"**
 label. These are enhancement requests that the community has confirmed are
 still wanted, but that have no current owner. They may be more complex than
