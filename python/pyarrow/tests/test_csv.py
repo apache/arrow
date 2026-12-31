@@ -1082,6 +1082,35 @@ class BaseCSVTableRead(BaseTestCSV):
         table = self.read_bytes(rows, convert_options=ConvertOptions(thousands_sep=','))
         assert table.to_pydict() == {'a': [1234], 'b': [-1234.5], 'c': ['12,34']}
 
+    @pytest.mark.parametrize("valid,invalid,dtype,expected", [
+        ("1,234", "12,34", pa.int64(), 1234),
+        ("1,234.5", "12,34.5", pa.float64(), 1234.5),
+    ])
+    def test_thousands_sep_mixed_inference(self, valid, invalid, dtype, expected):
+        rows = (f'mixed,numeric\n"{valid}","{valid}"\n'
+                f'"{invalid}",42\n7,7\n').encode()
+        options = ConvertOptions(thousands_sep=',')
+        table = self.read_bytes(rows, convert_options=options)
+
+        # Falling back to strings must preserve the original separators.
+        assert table.schema == pa.schema([('mixed', pa.string()),
+                                          ('numeric', dtype)])
+        assert table.to_pydict() == {
+            'mixed': [valid, invalid, '7'],
+            'numeric': [expected, 42, 7],
+        }
+
+    @pytest.mark.parametrize("valid,invalid,dtype", [
+        ("1,234", "12,34", pa.int64()),
+        ("1,234.5", "12,34.5", pa.float64()),
+    ])
+    def test_thousands_sep_mixed_explicit_type(self, valid, invalid, dtype):
+        rows = f'amount\n"{valid}"\n"{invalid}"\n7\n'.encode()
+        options = ConvertOptions(thousands_sep=',', column_types={'amount': dtype})
+        with pytest.raises(pa.ArrowInvalid) as exc:
+            self.read_bytes(rows, convert_options=options)
+        assert f"invalid value '{invalid}'" in str(exc.value)
+
     def test_decimal_point(self):
         # Infer floats with a custom decimal point
         parse_options = ParseOptions(delimiter=';')
@@ -1744,6 +1773,19 @@ class BaseStreamingCSVRead(BaseTestCSV):
                             'b': [b'456', b'de\xff']},
                            {'a': ['gh'],
                             'b': [b'ij']}])
+
+    def test_thousands_sep_mixed_blocks(self):
+        # The first block fixes the type before the malformed value arrives.
+        first = b'amount\n"1,234"\n'
+        reader = self.open_bytes(
+            first + b'"12,34"\n',
+            read_options=ReadOptions(block_size=len(first)),
+            convert_options=ConvertOptions(thousands_sep=','),
+        )
+        assert reader.schema == pa.schema([('amount', pa.int64())])
+        assert reader.read_next_batch().to_pydict() == {'amount': [1234]}
+        with pytest.raises(pa.ArrowInvalid, match="invalid value '12,34'"):
+            reader.read_next_batch()
 
     def test_inference_failure(self):
         # Inference on first block, then conversion failure on second block
