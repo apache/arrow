@@ -24,6 +24,7 @@
 #include "arrow/compute/kernels/common_internal.h"
 #include "arrow/compute/registry_internal.h"
 #include "arrow/type.h"
+#include "arrow/type_traits.h"
 #include "arrow/util/bit_util.h"
 #include "arrow/util/bitmap_ops.h"
 #include "arrow/util/logging_internal.h"
@@ -328,6 +329,25 @@ void AddPrimitiveCompare(const std::shared_ptr<DataType>& ty, ScalarFunction* fu
   DCHECK_OK(func->AddKernel(kernel));
 }
 
+// False and True are exactly representable as 0 and 1 in every integer and
+// physical floating-point type, so a boolean operand can be promoted to the
+// other operand's type.
+TypeHolder PromoteBoolToNumeric(const std::vector<TypeHolder>& types) {
+  if (types.size() != 2) {
+    return TypeHolder{};
+  }
+  const bool lhs_is_bool = types[0].id() == Type::BOOL;
+  const bool rhs_is_bool = types[1].id() == Type::BOOL;
+  if (lhs_is_bool == rhs_is_bool) {
+    return TypeHolder{};
+  }
+  const TypeHolder& other = lhs_is_bool ? types[1] : types[0];
+  if (!is_integer(other.id()) && !is_physical_floating(other.id())) {
+    return TypeHolder{};
+  }
+  return other;
+}
+
 struct CompareFunction : ScalarFunction {
   using ScalarFunction::ScalarFunction;
 
@@ -345,7 +365,9 @@ struct CompareFunction : ScalarFunction {
 
     if (auto kernel = DispatchExactImpl(this, *types)) return kernel;
 
-    if (auto type = CommonNumeric(*types)) {
+    if (auto type = PromoteBoolToNumeric(*types)) {
+      ReplaceTypes(type, types);
+    } else if (auto type = CommonNumeric(*types)) {
       ReplaceTypes(type, types);
     } else if (auto type = CommonTemporal(types->data(), types->size())) {
       ReplaceTypes(type, types);

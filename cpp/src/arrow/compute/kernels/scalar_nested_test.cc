@@ -515,8 +515,7 @@ TEST(TestScalarNested, ListContainsInvalid) {
   // Null values must be comparable too
   for (Datum value :
        {Datum(ArrayFromJSON(utf8(), R"(["a", "b"])")),
-        Datum(ScalarFromJSON(utf8(), R"("a")")), Datum(ScalarFromJSON(boolean(), "true")),
-        Datum(ScalarFromJSON(utf8(), "null")),
+        Datum(ScalarFromJSON(utf8(), R"("a")")), Datum(ScalarFromJSON(utf8(), "null")),
         Datum(ArrayFromJSON(utf8(), "[null, null]"))}) {
     EXPECT_THAT(CallFunction("list_contains", {input, value}),
                 Raises(StatusCode::NotImplemented));
@@ -601,6 +600,29 @@ static const VarLenListLikeTypeFactory kVarLenListTypeFactories[] = {
     list_view,
     large_list_view,
 };
+
+TEST(TestScalarNested, ListContainsBooleanNumeric) {
+  // Booleans compare with numeric list values like "equal" does
+  auto ints = ArrayFromJSON(list(int32()), "[[1, 2], [3]]");
+  CheckListContains(ints, ScalarFromJSON(boolean(), "true"), "[true, false]");
+  CheckListContains(ints, ScalarFromJSON(boolean(), "false"), "[false, false]");
+  CheckListContains(ArrayFromJSON(list(float64()), "[[1.0, 2.0], [3.0]]"),
+                    ScalarFromJSON(boolean(), "true"), "[true, false]");
+
+  auto bools = ArrayFromJSON(list(boolean()), "[[true, false], [false]]");
+  CheckListContains(bools, ScalarFromJSON(int32(), "1"), "[true, false]");
+
+  // Null queries match lists holding a null, as for other value types
+  CheckListContains(ArrayFromJSON(list(int32()), "[[1, null], [null]]"),
+                    ScalarFromJSON(boolean(), "null"), "[true, true]");
+
+  ASSERT_OK_AND_ASSIGN(
+      Datum result,
+      CallFunction("list_contains", {ScalarFromJSON(list(int32()), "[1]"),
+                                     ArrayFromJSON(boolean(), "[null, null]")}));
+  AssertDatumsEqual(ArrayFromJSON(boolean(), "[false, false]"), result,
+                    /*verbose=*/true);
+}
 
 TEST(TestScalarNested, ListSliceVariableOutput) {
   const auto value_types = {float32(), int32()};
