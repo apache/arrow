@@ -337,6 +337,21 @@ TEST(TestArrayView, ListAsListSimple) {
   CheckView(expected, arr);
 }
 
+TEST(TestArrayView, ListViewFixedSizeListChild) {
+  auto nested =
+      ArrayFromJSON(list_view(fixed_size_list(int32(), 2)), "[[[1, 2], [3, 4]]]");
+  auto flat = ArrayFromJSON(list_view(int32()), "[[1, 2]]");
+  ASSERT_OK(nested->ValidateFull());
+  ASSERT_OK(flat->ValidateFull());
+
+  CheckViewFails(nested, flat->type());
+  CheckViewFails(flat, nested->type());
+
+  auto expected =
+      ArrayFromJSON(list_view(fixed_size_list(uint32(), 2)), "[[[1, 2], [3, 4]]]");
+  CheckView(nested, expected);
+}
+
 TEST(TestArrayView, FixedSizeListAsFixedSizeList) {
   auto ty1 = fixed_size_list(int16(), 3);
   auto ty2 = fixed_size_list(uint16(), 3);
