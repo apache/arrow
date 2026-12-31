@@ -20,12 +20,16 @@
 #include <chrono>
 #include <mutex>
 #include <optional>
+#include <ostream>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include "arrow/array/builder_primitive.h"
 #include "arrow/dataset/file_ipc.h"
+#include "arrow/filesystem/localfs.h"
 #include "arrow/filesystem/mockfs.h"
+#include "arrow/filesystem/path_util.h"
 #include "arrow/filesystem/test_util.h"
 #include "arrow/io/memory.h"
 #include "arrow/ipc/reader.h"
@@ -33,6 +37,7 @@
 #include "arrow/testing/future_util.h"
 #include "arrow/testing/gtest_util.h"
 #include "arrow/util/config.h"
+#include "arrow/util/io_util.h"
 #include "gtest/gtest.h"
 
 using namespace std::string_view_literals;  // NOLINT
@@ -630,6 +635,185 @@ TEST_F(DatasetWriterTestFixture, ErrOnExistingData) {
   ASSERT_RAISES(Invalid,
                 DatasetWriter::Make(write_options_, scheduler_, [] {}, [] {}, [] {}));
   AssertEmptyFiles({"testdir/part-0.arrow"});
+}
+
+TEST_F(DatasetWriterTestFixture, MaxOpenFilesOpenError) {
+#ifndef ARROW_ENABLE_THREADING
+  GTEST_SKIP() << "Concurrent writes tests need threads";
+#endif
+  auto gated_fs = UseGatedFs();
+  // Opening the file fails because a directory has the same name
+  ASSERT_OK(gated_fs->CreateDir("testdir/part0/chunk-0.arrow"));
+  write_options_.existing_data_behavior = ExistingDataBehavior::kOverwriteOrIgnore;
+  write_options_.max_open_files = 1;
+  auto dataset_writer = MakeDatasetWriter();
+  dataset_writer->WriteRecordBatch(MakeBatch(10), "part0");
+  dataset_writer->WriteRecordBatch(MakeBatch(10), "part1");
+  // part1 is waiting for the file in part0 to be closed
+  ASSERT_TRUE(paused_);
+
+  ASSERT_OK(gated_fs->UnlockOpenOutputStream(2));
+  dataset_writer->Finish();
+  test_done_with_tasks_.MarkFinished();
+  ASSERT_FINISHES_AND_RAISES(IOError, scheduler_finished_);
+}
+
+TEST_F(DatasetWriterTestFixture, MaxRowsQueuedOpenError) {
+#ifndef ARROW_ENABLE_THREADING
+  GTEST_SKIP() << "Concurrent writes tests need threads";
+#endif
+  auto gated_fs = UseGatedFs();
+  // Opening the file fails because a directory has the same name
+  ASSERT_OK(gated_fs->CreateDir("testdir/part0/chunk-0.arrow"));
+  write_options_.existing_data_behavior = ExistingDataBehavior::kOverwriteOrIgnore;
+  auto dataset_writer = MakeDatasetWriter(/*max_rows=*/10);
+  dataset_writer->WriteRecordBatch(MakeBatch(10), "part0");
+  dataset_writer->WriteRecordBatch(MakeBatch(10), "part1");
+  // part1 is waiting for the rows in part0 to be written
+  ASSERT_TRUE(paused_);
+
+  ASSERT_OK(gated_fs->UnlockOpenOutputStream(2));
+  dataset_writer->Finish();
+  test_done_with_tasks_.MarkFinished();
+  ASSERT_FINISHES_AND_RAISES(IOError, scheduler_finished_);
+}
+
+TEST_F(DatasetWriterTestFixture, MaxOpenFilesCreateDirError) {
+#ifndef ARROW_ENABLE_THREADING
+  GTEST_SKIP() << "Concurrent writes tests need threads";
+#endif
+  auto gated_fs = UseGatedFs();
+  // Creating the directory fails because a file has the same name
+  ASSERT_OK(gated_fs->UnlockOpenOutputStream(1));
+  ASSERT_OK(gated_fs->CreateFile("testdir/part1", ""));
+  write_options_.existing_data_behavior = ExistingDataBehavior::kOverwriteOrIgnore;
+  write_options_.max_open_files = 1;
+  auto dataset_writer = MakeDatasetWriter();
+  dataset_writer->WriteRecordBatch(MakeBatch(10), "part0");
+  // part1 can fail before or after it starts waiting for the file in part0 to be closed
+  dataset_writer->WriteRecordBatch(MakeBatch(10), "part1");
+  ASSERT_OK(gated_fs->UnlockOpenOutputStream(2));
+  dataset_writer->Finish();
+  test_done_with_tasks_.MarkFinished();
+  ASSERT_FINISHES_AND_RAISES(IOError, scheduler_finished_);
+}
+
+struct WriteDestination {
+  std::string directory;
+  std::string prefix;
+
+  friend std::ostream& operator<<(std::ostream& os, const WriteDestination& destination) {
+    return os << "'" << destination.directory << "/" << destination.prefix << "'";
+  }
+};
+
+class LocalDatasetWriterTest : public DatasetWriterTestFixture {
+ protected:
+  void SetUp() override {
+    DatasetWriterTestFixture::SetUp();
+    ASSERT_OK_AND_ASSIGN(temp_dir_,
+                         ::arrow::internal::TemporaryDir::Make("dataset-writer-test-"));
+    write_options_.filesystem = std::make_shared<fs::LocalFileSystem>();
+    write_options_.base_dir = temp_dir_->path().ToString() + "base";
+  }
+
+  bool IsCaseSensitive() {
+    const std::string root = temp_dir_->path().ToString();
+    fs::LocalFileSystem filesystem;
+    ARROW_EXPECT_OK(filesystem.CreateDir(root + "case"));
+    EXPECT_OK_AND_ASSIGN(auto info, filesystem.GetFileInfo(root + "CASE"));
+    return info.type() == fs::FileType::NotFound;
+  }
+
+  // Write one batch of 100 rows to each destination
+  Future<> Write(const std::vector<WriteDestination>& destinations) {
+    dataset_writer_ = MakeDatasetWriter();
+    for (const auto& destination : destinations) {
+      dataset_writer_->WriteRecordBatch(MakeBatch(100), destination.directory,
+                                        destination.prefix);
+    }
+    dataset_writer_->Finish();
+    test_done_with_tasks_.MarkFinished();
+    return scheduler_finished_;
+  }
+
+  // Check the batches written by Write()
+  void AssertWritten(const std::vector<WriteDestination>& destinations) {
+    counter_ = 0;
+    for (const auto& destination : destinations) {
+      const std::string path = fs::internal::ConcatAbstractPath(
+          fs::internal::ConcatAbstractPath(write_options_.base_dir,
+                                           destination.directory),
+          destination.prefix + "chunk-0.arrow");
+      ARROW_SCOPED_TRACE("path = ", path);
+      ASSERT_OK_AND_ASSIGN(auto file, write_options_.filesystem->OpenInputFile(path));
+      ASSERT_OK_AND_ASSIGN(auto size, file->GetSize());
+      ASSERT_OK_AND_ASSIGN(auto data, file->Read(size));
+      int num_batches = 0;
+      AssertBatchesEqual(*MakeBatch(100),
+                         *ReadAsBatch(std::string_view(*data), &num_batches));
+    }
+  }
+
+  std::unique_ptr<::arrow::internal::TemporaryDir> temp_dir_;
+  std::unique_ptr<DatasetWriter> dataset_writer_;
+};
+
+// GH-38804
+class CollidingDestinationsTest
+    : public LocalDatasetWriterTest,
+      public testing::WithParamInterface<std::vector<WriteDestination>> {};
+
+TEST_P(CollidingDestinationsTest, SameLocation) {
+  ASSERT_FINISHES_AND_RAISES(Invalid, Write(GetParam()));
+}
+
+// "." makes the paths differ but refer to the same location on all platforms
+INSTANTIATE_TEST_SUITE_P(
+    CollidingDestinations, CollidingDestinationsTest,
+    testing::Values(std::vector<WriteDestination>{{"a", ""}, {"./a", ""}},
+                    std::vector<WriteDestination>{{"a/x", ""}, {"./a/y", ""}}));
+
+class CaseVariantsTest
+    : public LocalDatasetWriterTest,
+      public testing::WithParamInterface<std::vector<WriteDestination>> {};
+
+TEST_P(CaseVariantsTest, CollideIfCaseInsensitive) {
+  if (IsCaseSensitive()) {
+    ASSERT_FINISHES_OK(Write(GetParam()));
+    AssertWritten(GetParam());
+  } else {
+    ASSERT_FINISHES_AND_RAISES(Invalid, Write(GetParam()));
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    CaseVariants, CaseVariantsTest,
+    testing::Values(std::vector<WriteDestination>{{"a", ""}, {"A", ""}},
+                    std::vector<WriteDestination>{{"a/x", ""}, {"A/y", ""}},
+                    std::vector<WriteDestination>{{"a", "x_"}, {"a", "X_"}}));
+
+TEST_F(LocalDatasetWriterTest, CollidingDestinationsInSubTree) {
+  write_options_.filesystem = std::make_shared<fs::SubTreeFileSystem>(
+      temp_dir_->path().ToString(), write_options_.filesystem);
+  write_options_.base_dir = "base";
+  ASSERT_FINISHES_AND_RAISES(Invalid, Write({{"a", ""}, {"./a", ""}}));
+}
+
+TEST_F(LocalDatasetWriterTest, DistinctDestinations) {
+  const std::vector<WriteDestination> destinations = {
+      {"a/x", ""}, {"a/y", ""}, {"b//x", ""}, {"b//x", "1_"}};
+  ASSERT_FINISHES_OK(Write(destinations));
+  AssertWritten(destinations);
+}
+
+TEST_F(LocalDatasetWriterTest, FilesDeletedWhileWriting) {
+  // The filesystem can reuse the identity of a deleted file for the next one
+  write_options_.max_open_files = 1;
+  write_options_.writer_post_finish = [this](FileWriter* writer) {
+    return write_options_.filesystem->DeleteFile(writer->destination().path);
+  };
+  ASSERT_FINISHES_OK(Write({{"a", ""}, {"b", ""}, {"c", ""}}));
 }
 
 }  // namespace internal

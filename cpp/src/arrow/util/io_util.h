@@ -21,7 +21,9 @@
 #  define ARROW_HAVE_SIGACTION 1
 #endif
 
+#include <array>
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -126,6 +128,20 @@ Result<bool> DeleteFile(const PlatformFilename& file_path, bool allow_not_found 
 /// Return whether a file exists.
 ARROW_EXPORT
 Result<bool> FileExists(const PlatformFilename& path);
+
+/// Identifies a file or directory regardless of how its path is spelled.
+///
+/// The members are specific to the filesystem and only meant to be compared.
+using FileIdentity = std::array<uint64_t, 3>;
+
+/// Get the identity of a file or directory, following symlinks.
+///
+/// Two paths that exist at the same time refer to the same file or directory if they
+/// have the same identity. Identities can be reused after a file is deleted.
+///
+/// Return std::nullopt if the path doesn't exist or can't be identified reliably.
+ARROW_EXPORT
+std::optional<FileIdentity> GetFileIdentity(const PlatformFilename& path);
 
 // TODO expose this more publicly to make it available from io/file.h?
 /// A RAII wrapper for a file descriptor.

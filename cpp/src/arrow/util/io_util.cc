@@ -42,6 +42,7 @@
 #include <cstring>
 #include <iostream>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <sstream>
 #include <string>
@@ -111,6 +112,7 @@
 
 #elif __APPLE__
 #  include <mach/mach.h>
+#  include <sys/mount.h>
 #  include <sys/sysctl.h>
 
 #elif __linux__
@@ -1002,6 +1004,90 @@ Result<bool> FileExists(const PlatformFilename& path) {
     }
     return false;
   }
+#endif
+}
+
+#ifdef _WIN32
+namespace {
+
+struct FileId {
+  // The volume serial number and a 128-bit ID, or a 64-bit ID followed by 0
+  FileIdentity value;
+  bool is_unique;
+};
+
+std::optional<FileId> GetFileId(const PlatformFilename& path) {
+  // FILE_FLAG_BACKUP_SEMANTICS is required to open a directory
+  HANDLE h = CreateFileW(path.ToNative().c_str(), FILE_READ_ATTRIBUTES,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                         OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+  if (h == INVALID_HANDLE_VALUE) {
+    return std::nullopt;
+  }
+  // FileIdInfo (18) and FILE_ID_INFO are only declared when targeting Windows 8 or later
+  FileId id{};
+  static_assert(sizeof(id.value) == 24, "should have the size of FILE_ID_INFO");
+  id.is_unique =
+      GetFileInformationByHandleEx(h, static_cast<FILE_INFO_BY_HANDLE_CLASS>(18),
+                                   id.value.data(), sizeof(id.value)) != 0;
+  bool ok = id.is_unique;
+  if (!ok) {
+    // Only some filesystems, such as NTFS and ReFS, provide a 128-bit ID
+    BY_HANDLE_FILE_INFORMATION info;
+    ok = GetFileInformationByHandle(h, &info) != 0;
+    if (ok) {
+      id.value = {info.dwVolumeSerialNumber,
+                  (static_cast<uint64_t>(info.nFileIndexHigh) << 32) | info.nFileIndexLow,
+                  0};
+    }
+  }
+  CloseHandle(h);
+  return ok ? std::make_optional(id) : std::nullopt;
+}
+
+}  // namespace
+#endif
+
+std::optional<FileIdentity> GetFileIdentity(const PlatformFilename& path) {
+#ifdef _WIN32
+  auto id = GetFileId(path);
+  if (!id) {
+    return std::nullopt;
+  }
+  FileIdentity& identity = id->value;
+  // Filesystems report 0 or -1 if they can't provide an ID
+  if ((identity[1] == 0 && identity[2] == 0) || identity[1] == UINT64_MAX) {
+    return std::nullopt;
+  }
+  if (!id->is_unique) {
+    // FAT and exFAT can give files in different directories the same 64-bit ID
+    const auto parent_id = GetFileId(path.Parent());
+    if (!parent_id) {
+      return std::nullopt;
+    }
+    identity[2] = parent_id->value[1];
+  }
+  return identity;
+#else
+  struct stat st;
+  if (stat(path.ToNative().c_str(), &st) != 0) {
+    return std::nullopt;
+  }
+#  ifdef __APPLE__
+  // FAT and exFAT can give all empty files the same inode number
+  if (S_ISREG(st.st_mode)) {
+    struct statfs fs_info;
+    if (statfs(path.ToNative().c_str(), &fs_info) != 0) {
+      return std::nullopt;
+    }
+    const std::string_view fs_type = fs_info.f_fstypename;
+    if (fs_type == "msdos" || fs_type == "exfat") {
+      return std::nullopt;
+    }
+  }
+#  endif
+  return FileIdentity{static_cast<uint64_t>(st.st_dev), static_cast<uint64_t>(st.st_ino),
+                      0};
 #endif
 }
 
