@@ -30,6 +30,7 @@
 #include "arrow/filesystem/test_util.h"
 #include "arrow/filesystem/util_internal.h"
 #include "arrow/io/interfaces.h"
+#include "arrow/io/memory.h"
 #include "arrow/testing/gtest_util.h"
 #include "arrow/util/key_value_metadata.h"
 
@@ -795,6 +796,38 @@ TEST_F(TestSubTreeFileSystem, CopyFiles) {
       {"sub/tree/CD/CD/cd", time_, "cd"},
       {"sub/tree/EF/EF/EF/ef", time_, "ef"},
   });
+}
+
+namespace {
+
+class FailingCloseOutputStream : public io::MockOutputStream {
+ public:
+  Future<> CloseAsync() override {
+    return Future<>::MakeFinished(Status::IOError("CloseAsync failed"));
+  }
+};
+
+class FailingCloseFileSystem : public MockFileSystem {
+ public:
+  using MockFileSystem::MockFileSystem;
+
+  Result<std::shared_ptr<io::OutputStream>> OpenOutputStream(
+      const std::string&, const std::shared_ptr<const KeyValueMetadata>&) override {
+    return std::make_shared<FailingCloseOutputStream>();
+  }
+};
+
+}  // namespace
+
+TEST(FileSystemCopyFiles, CrossFileSystemCloseAsyncError) {
+  auto time = TimePoint(TimePoint::duration(42));
+  auto source_fs = std::make_shared<MockFileSystem>(time);
+  ASSERT_OK(source_fs->CreateFile("source", "data"));
+  auto dest_fs = std::make_shared<FailingCloseFileSystem>(time);
+
+  FileLocator source{source_fs, "source"};
+  FileLocator destination{dest_fs, "destination"};
+  ASSERT_RAISES(IOError, CopyFiles({source}, {destination}));
 }
 
 TEST_F(TestSubTreeFileSystem, OpenInputStream) {

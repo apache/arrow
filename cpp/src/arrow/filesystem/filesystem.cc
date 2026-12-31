@@ -657,10 +657,11 @@ Status CopyFiles(const std::vector<FileLocator>& sources,
 
   // Wait for all the futures returned by copy_one_file to complete. When the destination
   // filesystem uses background_writes this is when most of the upload happens.
+  Status status;
   for (const auto& result : copy_close_async_future) {
-    result.Wait();
+    status &= result.status();
   }
-  return Status::OK();
+  return status;
 }
 
 Status CopyFiles(const std::shared_ptr<FileSystem>& source_fs,
