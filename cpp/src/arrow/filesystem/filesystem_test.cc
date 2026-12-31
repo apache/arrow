@@ -31,8 +31,11 @@
 #include "arrow/filesystem/util_internal.h"
 #include "arrow/io/interfaces.h"
 #include "arrow/io/memory.h"
+#include "arrow/testing/future_util.h"
 #include "arrow/testing/gtest_util.h"
+#include "arrow/util/future.h"
 #include "arrow/util/key_value_metadata.h"
+#include "arrow/util/thread_pool.h"
 
 namespace arrow {
 namespace fs {
@@ -800,21 +803,34 @@ TEST_F(TestSubTreeFileSystem, CopyFiles) {
 
 namespace {
 
-class FailingCloseOutputStream : public io::MockOutputStream {
+class CloseAsyncOutputStream : public io::MockOutputStream {
  public:
+  explicit CloseAsyncOutputStream(Future<> close_result)
+      : close_result_(std::move(close_result)) {}
+
   Future<> CloseAsync() override {
-    return Future<>::MakeFinished(Status::IOError("CloseAsync failed"));
+    close_started.MarkFinished();
+    return close_result_;
   }
+
+  Future<> close_started = Future<>::Make();
+
+ private:
+  Future<> close_result_;
 };
 
-class FailingCloseFileSystem : public MockFileSystem {
+class CloseAsyncFileSystem : public MockFileSystem {
  public:
-  using MockFileSystem::MockFileSystem;
+  CloseAsyncFileSystem(TimePoint time, std::shared_ptr<io::OutputStream> stream)
+      : MockFileSystem(time), stream_(std::move(stream)) {}
 
   Result<std::shared_ptr<io::OutputStream>> OpenOutputStream(
       const std::string&, const std::shared_ptr<const KeyValueMetadata>&) override {
-    return std::make_shared<FailingCloseOutputStream>();
+    return stream_;
   }
+
+ private:
+  std::shared_ptr<io::OutputStream> stream_;
 };
 
 }  // namespace
@@ -823,12 +839,50 @@ TEST(FileSystemCopyFiles, CrossFileSystemCloseAsyncError) {
   auto time = TimePoint(TimePoint::duration(42));
   auto source_fs = std::make_shared<MockFileSystem>(time);
   ASSERT_OK(source_fs->CreateFile("source", "data"));
-  auto dest_fs = std::make_shared<FailingCloseFileSystem>(time);
 
-  FileLocator source{source_fs, "source"};
-  FileLocator destination{dest_fs, "destination"};
-  ASSERT_RAISES(IOError, CopyFiles({source}, {destination}));
+  for (bool use_threads : {false, true}) {
+    SCOPED_TRACE(use_threads);
+    auto stream = std::make_shared<CloseAsyncOutputStream>(
+        Future<>::MakeFinished(Status::IOError("CloseAsync failed")));
+    auto dest_fs = std::make_shared<CloseAsyncFileSystem>(time, stream);
+    FileLocator source{source_fs, "source"};
+    FileLocator destination{dest_fs, "destination"};
+    ASSERT_RAISES_WITH_MESSAGE(
+        IOError, "IOError: CloseAsync failed",
+        CopyFiles({source}, {destination}, io::default_io_context(), 1024, use_threads));
+  }
 }
+
+#ifdef ARROW_ENABLE_THREADING
+TEST(FileSystemCopyFiles, CloseAsyncErrorWaitsForAllFiles) {
+  auto time = TimePoint(TimePoint::duration(42));
+  auto source_fs = std::make_shared<MockFileSystem>(time);
+  ASSERT_OK(source_fs->CreateFile("source", "data"));
+  ASSERT_OK_AND_ASSIGN(auto pool, ::arrow::internal::ThreadPool::Make(1));
+
+  for (bool use_threads : {false, true}) {
+    SCOPED_TRACE(use_threads);
+    auto failed_stream = std::make_shared<CloseAsyncOutputStream>(
+        Future<>::MakeFinished(Status::IOError("CloseAsync failed")));
+    auto pending_close = Future<>::Make();
+    auto pending_stream = std::make_shared<CloseAsyncOutputStream>(pending_close);
+    auto failed_fs = std::make_shared<CloseAsyncFileSystem>(time, failed_stream);
+    auto pending_fs = std::make_shared<CloseAsyncFileSystem>(time, pending_stream);
+    std::vector<FileLocator> sources{{source_fs, "source"}, {source_fs, "source"}};
+    std::vector<FileLocator> destinations{{failed_fs, "failed"}, {pending_fs, "pending"}};
+    ASSERT_OK_AND_ASSIGN(auto copy, pool->Submit([sources, destinations, use_threads] {
+      return CopyFiles(sources, destinations, io::default_io_context(), 1024,
+                       use_threads);
+    }));
+
+    EXPECT_TRUE(pending_stream->close_started.Wait(10));
+    EXPECT_FALSE(copy.Wait(0.1));
+    pending_close.MarkFinished();
+    ASSERT_FINISHES_AND_RAISES(IOError, copy);
+    ASSERT_EQ(copy.status().message(), "CloseAsync failed");
+  }
+}
+#endif
 
 TEST_F(TestSubTreeFileSystem, OpenInputStream) {
   std::shared_ptr<io::InputStream> stream;
