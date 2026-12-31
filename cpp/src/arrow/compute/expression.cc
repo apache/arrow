@@ -478,18 +478,23 @@ TypeHolder SmallestTypeFor(const arrow::Datum& value) {
       return float64();
     }
     case Type::LARGE_STRING: {
-      if (value.scalar_as<LargeStringScalar>().value->size() <=
-          std::numeric_limits<int32_t>::max()) {
+      // A null scalar has no value buffer
+      const auto& scalar = value.scalar_as<LargeStringScalar>();
+      if (!scalar.is_valid ||
+          scalar.value->size() <= std::numeric_limits<int32_t>::max()) {
         return utf8();
       }
       return large_utf8();
     }
-    case Type::LARGE_BINARY:
-      if (value.scalar_as<LargeBinaryScalar>().value->size() <=
-          std::numeric_limits<int32_t>::max()) {
+    case Type::LARGE_BINARY: {
+      // A null scalar has no value buffer
+      const auto& scalar = value.scalar_as<LargeBinaryScalar>();
+      if (!scalar.is_valid ||
+          scalar.value->size() <= std::numeric_limits<int32_t>::max()) {
         return binary();
       }
       return large_binary();
+    }
     case Type::TIMESTAMP: {
       const auto& ts_type = checked_pointer_cast<TimestampType>(value.type());
       uint64_t ts = value.scalar_as<TimestampScalar>().value;
