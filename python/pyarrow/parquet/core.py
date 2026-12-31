@@ -351,7 +351,8 @@ class ParquetFile:
             arrow_extensions_enabled=arrow_extensions_enabled,
         )
         self.common_metadata = common_metadata
-        self._nested_paths_by_prefix = self._build_nested_paths()
+        (self._indices_by_path,
+         self._paths_by_dotted_name) = self._build_nested_paths()
 
     def __enter__(self):
         return self
@@ -362,21 +363,18 @@ class ParquetFile:
     def _build_nested_paths(self):
         paths = self.reader.column_paths
 
-        result = defaultdict(list)
+        indices_by_path = defaultdict(list)
+        paths_by_dotted_name = defaultdict(list)
 
         for i, path in enumerate(paths):
-            key = path[0]
-            rest = path[1:]
-            while True:
-                result[key].append(i)
+            path_tuple = tuple(path)
+            for length in range(1, len(path_tuple) + 1):
+                prefix = path_tuple[:length]
+                if prefix not in indices_by_path:
+                    paths_by_dotted_name['.'.join(prefix)].append(prefix)
+                indices_by_path[prefix].append(i)
 
-                if not rest:
-                    break
-
-                key = '.'.join((key, rest[0]))
-                rest = rest[1:]
-
-        return result
+        return indices_by_path, paths_by_dotted_name
 
     @property
     def metadata(self):
@@ -456,9 +454,8 @@ class ParquetFile:
         i : int
             Index of the individual row group that we want to read.
         columns : list
-            If not None, only these columns will be read from the row group. A
-            column name may be a prefix of a nested field, e.g. 'a' will select
-            'a.b', 'a.c', and 'a.d.e'.
+            If not None, only these columns will be read from the row group.
+            See :meth:`read` for string and tuple selector semantics.
         use_threads : bool, default True
             Perform multi-threaded column reads.
         use_pandas_metadata : bool, default False
@@ -503,9 +500,8 @@ class ParquetFile:
         row_groups : list
             Only these row groups will be read from the file.
         columns : list
-            If not None, only these columns will be read from the row group. A
-            column name may be a prefix of a nested field, e.g. 'a' will select
-            'a.b', 'a.c', and 'a.d.e'.
+            If not None, only these columns will be read from the row group.
+            See :meth:`read` for string and tuple selector semantics.
         use_threads : bool, default True
             Perform multi-threaded column reads.
         use_pandas_metadata : bool, default False
@@ -554,9 +550,8 @@ class ParquetFile:
         row_groups : list
             Only these row groups will be read from the file.
         columns : list
-            If not None, only these columns will be read from the file. A
-            column name may be a prefix of a nested field, e.g. 'a' will select
-            'a.b', 'a.c', and 'a.d.e'.
+            If not None, only these columns will be read from the file.
+            See :meth:`read` for string and tuple selector semantics.
         use_threads : boolean, default True
             Perform multi-threaded column reads.
         use_pandas_metadata : boolean, default False
@@ -613,9 +608,10 @@ class ParquetFile:
         Parameters
         ----------
         columns : list
-            If not None, only these columns will be read from the file. A
-            column name may be a prefix of a nested field, e.g. 'a' will select
-            'a.b', 'a.c', and 'a.d.e'.
+            Select columns by dotted string or by tuple of literal field names.
+            Either may select a prefix, e.g. 'a' selects 'a.b' and 'a.c'.
+            If a string matches multiple paths, a ValueError asks for an
+            explicit tuple, e.g. `('a.b',)` or `('a', 'b')`.
         use_threads : bool, default True
             Perform multi-threaded column reads.
         use_pandas_metadata : bool, default False
@@ -697,8 +693,19 @@ class ParquetFile:
         indices = []
 
         for name in column_names:
-            if name in self._nested_paths_by_prefix:
-                indices.extend(self._nested_paths_by_prefix[name])
+            if isinstance(name, tuple):
+                path = name
+            else:
+                paths = self._paths_by_dotted_name.get(name, ())
+                if not paths:
+                    continue
+                if len(paths) > 1:
+                    raise ValueError(
+                        f"Column selector {name!r} is ambiguous. "
+                        "Use an explicit tuple of field names."
+                    )
+                path = paths[0]
+            indices.extend(self._indices_by_path.get(path, ()))
 
         if use_pandas_metadata:
             file_keyvalues = self.metadata.metadata

@@ -201,6 +201,56 @@ def test_read_column_invalid_index():
             f.reader.read_column(index)
 
 
+@pytest.mark.parametrize('literal_first', [True, False])
+def test_dotted_column_collision(literal_first):
+    table = pa.table({'a.b': [1], 'a': pa.array([{'b': 2}])})
+    if not literal_first:
+        table = table.select(['a', 'a.b'])
+    sink = pa.BufferOutputStream()
+    pq.write_table(table, sink)
+    file_ = pq.ParquetFile(sink.getvalue())
+
+    with pytest.raises(ValueError, match='ambiguous.*explicit tuple'):
+        file_.read(columns=['a.b'])
+    assert file_.read(columns=[('a.b',)]).equals(table.select(['a.b']))
+    assert file_.read(columns=[('a', 'b')]).equals(table.select(['a']))
+
+
+def test_dotted_nested_column_paths():
+    table = pa.table({
+        'a.b': pa.array([{'c': 1}]),
+        'a': pa.array([{'b': {'c': 2}, 'd': {'x': 3, 'y': 4}}]),
+    })
+    sink = pa.BufferOutputStream()
+    pq.write_table(table, sink)
+    file_ = pq.ParquetFile(sink.getvalue())
+
+    with pytest.raises(ValueError, match='ambiguous.*explicit tuple'):
+        file_.read_row_group(0, columns=['a.b.c'])
+
+    result = file_.read(columns=[('a', 'b', 'c'), 'missing', ('a.b', 'c')])
+    assert result.equals(pa.table({
+        'a': pa.array([{'b': {'c': 2}}]),
+        'a.b': table['a.b'],
+    }))
+    assert file_.read(columns=['a.d']).to_pydict() == {
+        'a': [{'d': {'x': 3, 'y': 4}}],
+    }
+
+
+@pytest.mark.pandas
+def test_dotted_column_paths_with_pandas_metadata():
+    df = pd.DataFrame(
+        {'a.b': [10, 20], 'a': [{'b': 1}, {'b': 2}]},
+        index=pd.Index([7, 8], name='row_id'))
+    sink = pa.BufferOutputStream()
+    pq.write_table(pa.Table.from_pandas(df, preserve_index=True), sink)
+    file_ = pq.ParquetFile(sink.getvalue())
+
+    result = file_.read(columns=[('a.b',)], use_pandas_metadata=True)
+    tm.assert_frame_equal(result.to_pandas(), df[['a.b']])
+
+
 @pytest.mark.pandas
 @pytest.mark.parametrize('batch_size', [300, 1000, 1300])
 def test_iter_batches_columns_reader(tempdir, batch_size):
