@@ -2335,6 +2335,29 @@ class TestNestedSortIndices : public ::testing::Test {
 
 TEST_F(TestNestedSortIndices, ArraySort) { TestArraySort(); }
 
+// GH-56293: a struct array with no fields resolves to no sort keys at all,
+// which used to crash the underlying record batch sorters.
+TEST(TestArraySortIndicesEmptyStruct, Basics) {
+  auto type = struct_({});
+  for (auto order : {SortOrder::Ascending, SortOrder::Descending}) {
+    for (auto null_placement : {NullPlacement::AtEnd, NullPlacement::AtStart}) {
+      const bool nulls_at_end = null_placement == NullPlacement::AtEnd;
+      ARROW_SCOPED_TRACE(
+          "order = ", order == SortOrder::Ascending ? "ascending" : "descending",
+          ", null_placement = ", null_placement);
+      // Without sort keys all non-null elements compare equal, so a stable sort
+      // returns them in their original order.
+      AssertSortIndices(type, R"([])", order, null_placement, "[]");
+      AssertSortIndices(type, R"([{}])", order, null_placement, "[0]");
+      AssertSortIndices(type, R"([{}, {}, {}])", order, null_placement, "[0, 1, 2]");
+      // Top-level nulls are still ordered according to `null_placement`.
+      AssertSortIndices(type, R"([null, null])", order, null_placement, "[0, 1]");
+      AssertSortIndices(type, R"([{}, null, {}, null, {}])", order, null_placement,
+                        nulls_at_end ? "[0, 2, 4, 1, 3]" : "[1, 3, 0, 2, 4]");
+    }
+  }
+}
+
 TEST_F(TestNestedSortIndices, SortStructArray) { TestSort(GetArray()); }
 TEST_F(TestNestedSortIndices, SortChunkedArray) { TestSort(GetChunkedArray()); }
 TEST_F(TestNestedSortIndices, SortRecordBatch) { TestSort(GetRecordBatch()); }
