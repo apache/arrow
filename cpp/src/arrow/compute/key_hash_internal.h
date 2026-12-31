@@ -46,6 +46,9 @@ class ARROW_COMPUTE_EXPORT Hashing32 {
   static void HashMultiColumn(const std::vector<KeyColumnArray>& cols, LightContext* ctx,
                               uint32_t* out_hash);
 
+  static void HashSingleDoubleColumn(const std::vector<KeyColumnArray>& cols,
+                                     LightContext* ctx, uint32_t* out_hash);
+
   // Clarify the max temp stack usage for HashBatch, which might be necessary for the
   // caller to be aware of at compile time to reserve enough stack size in advance. The
   // HashBatch implementation uses one uint32 temp vector as a buffer for hash, one uint16
@@ -118,7 +121,10 @@ class ARROW_COMPUTE_EXPORT Hashing32 {
                          uint32_t* hashes);
   static void HashBit(bool combine_hashes, int64_t bit_offset, uint32_t num_keys,
                       const uint8_t* keys, uint32_t* hashes);
-  template <bool T_COMBINE_HASHES, typename T>
+  template <bool SingleDouble>
+  static void HashMultiColumnImpl(const std::vector<KeyColumnArray>& cols,
+                                  LightContext* ctx, uint32_t* hashes);
+  template <bool T_COMBINE_HASHES, typename T, bool IsDouble = false>
   static void HashIntImp(uint32_t num_keys, const T* keys, uint32_t* hashes);
   static void HashInt(bool combine_hashes, uint32_t num_keys, uint64_t key_length,
                       const uint8_t* keys, uint32_t* hashes);

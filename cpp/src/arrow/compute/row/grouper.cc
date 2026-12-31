@@ -768,8 +768,13 @@ struct GrouperFastImpl : public Grouper {
       encoder_.PrepareEncodeSelected(start_row, batch_size_next, cols_);
 
       // Compute hash
-      Hashing32::HashMultiColumn(encoder_.batch_all_cols(), &encode_ctx_,
-                                 minibatch_hashes_.data());
+      if (num_columns == 1 && key_types_[0].id() == Type::DOUBLE) {
+        Hashing32::HashSingleDoubleColumn(encoder_.batch_all_cols(), &encode_ctx_,
+                                          minibatch_hashes_.data());
+      } else {
+        Hashing32::HashMultiColumn(encoder_.batch_all_cols(), &encode_ctx_,
+                                   minibatch_hashes_.data());
+      }
 
       // Map
       auto match_bitvector =
