@@ -600,6 +600,7 @@ struct GrouperFastImpl : public Grouper {
       } else if (is_fixed_width(key.id())) {
         impl->col_metadata_[icol] = KeyColumnMetadata(
             true, checked_cast<const FixedWidthType&>(*key).bit_width() / 8);
+        impl->col_metadata_[icol].is_double = key.id() == Type::DOUBLE;
       } else if (is_binary_like(key.id())) {
         impl->col_metadata_[icol] = KeyColumnMetadata(false, sizeof(uint32_t));
       } else if (key.id() == Type::NA) {

@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstdint>
+#include <type_traits>
 
 #include "arrow/compute/light_array_internal.h"
 #include "arrow/util/bit_util.h"
@@ -301,8 +302,16 @@ template <bool T_COMBINE_HASHES, typename T>
 void Hashing32::HashIntImp(uint32_t num_keys, const T* keys, uint32_t* hashes) {
   constexpr uint64_t multiplier = 11400714785074694791ULL;
   for (uint32_t ikey = 0; ikey < num_keys; ++ikey) {
-    uint64_t x = static_cast<uint64_t>(keys[ikey]);
-    uint32_t hash = static_cast<uint32_t>(BYTESWAP(x * multiplier));
+    uint32_t hash;
+    if constexpr (std::is_same_v<T, double>) {
+      // Integer-valued doubles have many trailing zero bits. Keep the high
+      // bits of the product at the top for SwissTable block selection.
+      uint64_t x = std::bit_cast<uint64_t>(keys[ikey]);
+      hash = static_cast<uint32_t>((x * multiplier) >> 32);
+    } else {
+      uint64_t x = static_cast<uint64_t>(keys[ikey]);
+      hash = static_cast<uint32_t>(BYTESWAP(x * multiplier));
+    }
 
     if (T_COMBINE_HASHES) {
       hashes[ikey] = CombineHashesImp(hashes[ikey], hash);
@@ -430,6 +439,13 @@ void Hashing32::HashMultiColumn(const std::vector<KeyColumnArray>& cols,
         if (key_length == 0) {
           HashBit(icol > 0, cols[icol].bit_offset(1), batch_size_next,
                   cols[icol].data(1) + first_row / 8, hashes + first_row);
+        } else if (cols[icol].metadata().is_double) {
+          const auto* keys = reinterpret_cast<const double*>(cols[icol].data(1));
+          if (icol > 0) {
+            HashIntImp<true>(batch_size_next, keys + first_row, hashes + first_row);
+          } else {
+            HashIntImp<false>(batch_size_next, keys + first_row, hashes + first_row);
+          }
         } else {
           HashFixed(ctx->hardware_flags, icol > 0, batch_size_next, key_length,
                     cols[icol].data(1) + first_row * key_length, hashes + first_row,

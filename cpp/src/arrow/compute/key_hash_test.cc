@@ -17,13 +17,16 @@
 
 #include <gmock/gmock-matchers.h>
 
+#include <bitset>
 #include <chrono>
 #include <map>
+#include <numeric>
 #include <random>
 #include <unordered_set>
 
 #include "arrow/array/builder_binary.h"
 #include "arrow/compute/key_hash_internal.h"
+#include "arrow/testing/builder.h"
 #include "arrow/testing/gtest_util.h"
 #include "arrow/testing/random.h"
 #include "arrow/testing/util.h"
@@ -313,6 +316,29 @@ TEST(VectorHash, FixedLengthTailByteSafety) {
   HashFixedLengthFrom(/*key_length=*/5, /*num_rows=*/883, /*start_row=*/858);
   // Case of key_length > stripe (16-byte).
   HashFixedLengthFrom(/*key_length=*/19, /*num_rows=*/64, /*start_row=*/63);
+}
+
+TEST(VectorHash, IntegerValuedDoubles) {
+  // GH-35334: SwissTable selects the initial block using the high hash bits.
+  constexpr uint32_t kNumKeys = 4096;
+  std::vector<double> keys(kNumKeys);
+  std::iota(keys.begin(), keys.end(), 1);
+  std::shared_ptr<Array> column;
+  ArrayFromVector<DoubleType>(keys, &column);
+  ASSERT_OK(column->ValidateFull());
+  ExecBatch batch({column}, kNumKeys);
+  TempVectorStack stack;
+  ASSERT_OK(stack.Init(default_memory_pool(), Hashing32::kHashBatchTempStackUsage));
+  std::vector<KeyColumnArray> column_arrays;
+  std::vector<uint32_t> hashes(kNumKeys);
+  ASSERT_OK(Hashing32::HashBatch(batch, hashes.data(), column_arrays,
+                                 /*hardware_flags=*/0, &stack, 0, kNumKeys));
+
+  std::bitset<256> blocks;
+  for (uint32_t hash : hashes) {
+    blocks.set(hash >> 24);
+  }
+  ASSERT_GT(blocks.count(), blocks.size() / 2);
 }
 
 // Make sure that Hashing32/64::HashBatch uses no more stack space than declared in
