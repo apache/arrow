@@ -450,7 +450,7 @@ For example, if your library had an import method such as:
 .. code-block:: python
 
    # OLD METHOD
-   def from_arrow(arr: pa.Array)
+   def from_arrow(arr: pa.Array):
        array_import_ptr = make_array_import_ptr()
        schema_import_ptr = make_schema_import_ptr()
        arr._export_to_c(array_import_ptr, schema_import_ptr)
@@ -462,7 +462,7 @@ implement the PyCapsule interface:
 .. code-block:: python
 
    # NEW METHOD
-   def from_arrow(arr)
+   def from_arrow(arr):
        # Newer versions of PyArrow as well as other libraries with Arrow data
        # implement this method, so prefer it over _export_to_c.
        if hasattr(arr, "__arrow_c_array__"):
