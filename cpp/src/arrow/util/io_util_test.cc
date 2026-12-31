@@ -1024,6 +1024,53 @@ TEST(FileUtils, LongPaths) {
 }
 #endif
 
+#ifdef _WIN32
+TEST(FileUtils, ShareDeleteOnWindows) {
+  std::unique_ptr<TemporaryDir> temp_dir;
+  PlatformFilename fn;
+  ASSERT_OK_AND_ASSIGN(temp_dir, TemporaryDir::Make("io-util-test-"));
+  ASSERT_OK_AND_ASSIGN(fn, temp_dir->path().Join("delete-on-close-file"));
+
+  HANDLE handle =
+      CreateFileW(fn.ToNative().c_str(), GENERIC_READ | GENERIC_WRITE | DELETE,
+                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                  CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+  ASSERT_NE(handle, INVALID_HANDLE_VALUE);
+
+  struct HandleGuard {
+    HANDLE h;
+    ~HandleGuard() {
+      if (h != INVALID_HANDLE_VALUE) {
+        CloseHandle(h);
+      }
+    }
+  } guard{handle};
+
+  {
+    ASSERT_OK_AND_ASSIGN(
+        FileDescriptor write_fd,
+        FileOpenWritable(fn, /*write_only=*/true, /*truncate=*/false, /*append=*/false));
+    const std::string data = "hello";
+    ASSERT_OK(FileWrite(write_fd.fd(), reinterpret_cast<const uint8_t*>(data.data()),
+                        static_cast<int64_t>(data.size())));
+    ASSERT_OK(write_fd.Close());
+  }
+
+  {
+    ASSERT_OK_AND_ASSIGN(FileDescriptor read_fd, FileOpenReadable(fn));
+    uint8_t buf[5] = {};
+    ASSERT_OK_AND_ASSIGN(int64_t bytes_read, FileRead(read_fd.fd(), buf, sizeof(buf)));
+    ASSERT_EQ(bytes_read, 5);
+    ASSERT_EQ(std::string(reinterpret_cast<const char*>(buf), 5), "hello");
+    ASSERT_OK(read_fd.Close());
+  }
+
+  ASSERT_TRUE(CloseHandle(guard.h));
+  guard.h = INVALID_HANDLE_VALUE;
+  AssertNotExists(fn);
+}
+#endif
+
 class TestSendSignal : public ::testing::Test {
  protected:
   static std::atomic<int> signal_received_;

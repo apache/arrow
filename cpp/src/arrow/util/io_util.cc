@@ -1055,9 +1055,9 @@ static Result<int64_t> lseek64_compat(int fd, int64_t pos, int whence) {
 Result<FileDescriptor> FileOpenReadable(const PlatformFilename& file_name) {
   FileDescriptor fd;
 #if defined(_WIN32)
-  HANDLE file_handle = CreateFileW(file_name.ToNative().c_str(), GENERIC_READ,
-                                   FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
-                                   OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+DWORD share_mode = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+  HANDLE file_handle = CreateFileW(file_name.ToNative().c_str(), GENERIC_READ, share_mode,
+                                   NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
   if (file_handle == INVALID_HANDLE_VALUE) {
     return IOErrorFromWinError(GetLastError(), "Failed to open local file '",
                                file_name.ToString(), "'");
@@ -1098,7 +1098,7 @@ Result<FileDescriptor> FileOpenWritable(const PlatformFilename& file_name,
 
 #if defined(_WIN32)
   DWORD desired_access = GENERIC_WRITE;
-  DWORD share_mode = FILE_SHARE_READ | FILE_SHARE_WRITE;
+  DWORD share_mode = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
   DWORD creation_disposition = OPEN_ALWAYS;
 
   if (truncate) {
