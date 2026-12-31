@@ -1312,12 +1312,12 @@ struct SliceCodeunitsTransform : StringSliceTransformBase {
     while (i > end_sliced) {
       uint32_t codepoint = 0;
       // write a single codepoint
-      RETURN_IF_UTF8_ERROR(arrow::util::UTF8DecodeReverse(&i, &codepoint));
+      RETURN_IF_UTF8_ERROR(arrow::util::UTF8DecodeReverse(begin, &i, &codepoint));
       dest = arrow::util::UTF8Encode(dest, codepoint);
       // and skip the remainder
       int64_t skips = -opt.step - 1;
       while ((skips--) && (i > end_sliced)) {
-        RETURN_IF_UTF8_ERROR(arrow::util::UTF8DecodeReverse(&i, &codepoint));
+        RETURN_IF_UTF8_ERROR(arrow::util::UTF8DecodeReverse(begin, &i, &codepoint));
       }
     }
     return dest - output;
@@ -1404,13 +1404,14 @@ struct SplitWhitespaceUtf8Finder : public StringSplitFinderBase<SplitOptions> {
     while ((i >= begin)) {
       uint32_t codepoint = 0;
       *separator_end = i + 1;
-      if (ARROW_PREDICT_FALSE(!arrow::util::UTF8DecodeReverse(&i, &codepoint))) {
+      if (ARROW_PREDICT_FALSE(!arrow::util::UTF8DecodeReverse(begin, &i, &codepoint))) {
         return false;
       }
       if (IsSpaceCharacterUnicode(codepoint)) {
         *separator_begin = i + 1;
         while (i >= begin) {
-          if (ARROW_PREDICT_FALSE(!arrow::util::UTF8DecodeReverse(&i, &codepoint))) {
+          if (ARROW_PREDICT_FALSE(
+                  !arrow::util::UTF8DecodeReverse(begin, &i, &codepoint))) {
             return false;
           }
           if (!IsSpaceCharacterUnicode(codepoint)) {
