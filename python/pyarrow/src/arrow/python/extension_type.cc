@@ -77,9 +77,18 @@ std::string PyExtensionType::ToString(bool show_metadata) const {
   PyAcquireGIL lock;
 
   std::stringstream ss;
+  const char* type_name = "<unknown>";
   OwnedRef instance(GetInstance());
-  ss << "extension<" << this->extension_name() << "<" << Py_TYPE(instance.obj())->tp_name
-     << ">>";
+  if (instance) {
+    type_name = Py_TYPE(instance.obj())->tp_name;
+  } else {
+    // Cannot propagate error from ToString
+    PyErr_WriteUnraisable(nullptr);
+    if (type_class_ && PyType_Check(type_class_.obj())) {
+      type_name = reinterpret_cast<PyTypeObject*>(type_class_.obj())->tp_name;
+    }
+  }
+  ss << "extension<" << this->extension_name() << "<" << type_name << ">>";
   return ss.str();
 }
 
