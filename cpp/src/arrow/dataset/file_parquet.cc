@@ -364,6 +364,11 @@ std::optional<compute::Expression> ParquetFileFragment::EvaluateStatisticsAsExpr
     return is_null(std::move(field_expr));
   }
 
+  // Comparison kernels do not support arbitrary extension types.
+  if (field.type()->id() == Type::EXTENSION) {
+    return std::nullopt;
+  }
+
   std::shared_ptr<Scalar> min, max;
   if (!StatisticsAsScalars(statistics, &min, &max).ok()) {
     return std::nullopt;
