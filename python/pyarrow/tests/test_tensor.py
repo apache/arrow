@@ -69,6 +69,10 @@ def test_tensor_attrs():
     assert tensor.dim_names == ['x', 'y']
     assert tensor.dim_name(0) == 'x'
     assert tensor.dim_name(1) == 'y'
+    assert tensor.dim_name(-1) == 'y'
+    for i in (2, -3, 2**31, -2**31 - 1):
+        with pytest.raises(IndexError):
+            tensor.dim_name(i)
 
     wr = weakref.ref(tensor)
     assert wr() is not None
