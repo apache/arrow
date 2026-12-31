@@ -17,27 +17,77 @@
 
 #pragma once
 
-// Useful operations to implement kernels handling run-end encoded arrays
-
 #include <algorithm>
+#include <cassert>
 #include <cstdint>
-#include <limits>
+#include <cstring>
 #include <memory>
+#include <string_view>
+#include <tuple>
 
 #include "arrow/array/data.h"
-#include "arrow/compute/exec.h"
-#include "arrow/compute/kernel.h"
-#include "arrow/compute/visibility.h"
-#include "arrow/result.h"
-#include "arrow/status.h"
 #include "arrow/type_traits.h"
 #include "arrow/util/bit_util.h"
+#include "arrow/util/checked_cast.h"
 #include "arrow/util/logging.h"
+#include "arrow/util/macros.h"
+#include "arrow/util/ree_util.h"
 
 namespace arrow {
-namespace compute {
-namespace internal {
 namespace ree_util {
+
+// Map logical value types to their physical representation for REE kernels.
+#define ARROW_REE_SUPPORTED_TYPES(ACTION)               \
+  ACTION(Boolean, BOOL)                                 \
+  ACTION(UInt8, INT8)                                   \
+  ACTION(UInt16, INT16)                                 \
+  ACTION(UInt32, INT32)                                 \
+  ACTION(UInt64, INT64)                                 \
+  ACTION(UInt8, UINT8)                                  \
+  ACTION(UInt16, UINT16)                                \
+  ACTION(UInt32, UINT32)                                \
+  ACTION(UInt64, UINT64)                                \
+  ACTION(UInt32, FLOAT)                                 \
+  ACTION(UInt64, DOUBLE)                                \
+  ACTION(UInt16, HALF_FLOAT)                            \
+  ACTION(UInt32, DATE32)                                \
+  ACTION(UInt64, DATE64)                                \
+  ACTION(UInt32, TIME32)                                \
+  ACTION(UInt64, TIME64)                                \
+  ACTION(UInt64, TIMESTAMP)                             \
+  ACTION(UInt64, DURATION)                              \
+  ACTION(UInt32, INTERVAL_MONTHS)                       \
+  ACTION(UInt64, INTERVAL_DAY_TIME)                     \
+  ACTION(MonthDayNanoInterval, INTERVAL_MONTH_DAY_NANO) \
+  ACTION(UInt32, DECIMAL32)                             \
+  ACTION(UInt64, DECIMAL64)                             \
+  ACTION(Decimal128, DECIMAL128)                        \
+  ACTION(Decimal256, DECIMAL256)                        \
+  ACTION(FixedSizeBinary, FIXED_SIZE_BINARY)            \
+  ACTION(String, STRING)                                \
+  ACTION(Binary, BINARY)                                \
+  ACTION(LargeString, LARGE_STRING)                     \
+  ACTION(LargeBinary, LARGE_BINARY)
+
+ARROW_EXPORT Result<std::shared_ptr<ArrayData>> RunEndEncodeArray(
+    const ArraySpan& input, const std::shared_ptr<DataType>& run_end_type,
+    MemoryPool* pool);
+
+ARROW_EXPORT Result<std::shared_ptr<ArrayData>> RunEndEncodeArray(
+    const std::shared_ptr<ArrayData>& input,
+    const std::shared_ptr<DataType>& run_end_type, MemoryPool* pool);
+
+namespace internal {
+
+/// Check if a type is supported by the primitive REE kernels.
+inline bool IsValueTypeSupported(Type::type type_id) {
+  return is_primitive(type_id) || is_fixed_size_binary(type_id) ||
+         is_base_binary_like(type_id);
+}
+
+inline bool IsValueTypeSupported(const DataType& type) {
+  return IsValueTypeSupported(type.id());
+}
 
 template <typename ArrowType, bool in_has_validity_buffer,
           bool out_has_validity_buffer = in_has_validity_buffer, typename Enable = void>
@@ -326,63 +376,128 @@ class ReadWriteValue<ArrowType, in_has_validity_buffer, out_has_validity_buffer,
   bool Compare(ValueRepr lhs, ValueRepr rhs) const { return lhs == rhs; }
 };
 
-Result<std::shared_ptr<Buffer>> AllocateValuesBuffer(int64_t length, const DataType& type,
-                                                     MemoryPool* pool,
-                                                     int64_t data_buffer_size);
+template <typename RunEndType, typename ValueType, bool has_validity_buffer>
+class RunEndEncodingLoop {
+ public:
+  using RunEndCType = typename RunEndType::c_type;
 
-Result<std::shared_ptr<ArrayData>> PreallocateRunEndsArray(
+ private:
+  using ReadWriteValueType = ReadWriteValue<ValueType, has_validity_buffer>;
+  using ValueRepr = typename ReadWriteValueType::ValueRepr;
+
+ private:
+  const int64_t input_length_;
+  const int64_t input_offset_;
+  ReadWriteValueType read_write_value_;
+  // Needed only by WriteEncodedRuns()
+  RunEndCType* output_run_ends_;
+
+ public:
+  explicit RunEndEncodingLoop(const ArraySpan& input_array,
+                              ArrayData* output_values_array_data,
+                              RunEndCType* output_run_ends)
+      : input_length_(input_array.length),
+        input_offset_(input_array.offset),
+        read_write_value_(input_array, output_values_array_data),
+        output_run_ends_(output_run_ends) {
+    ARROW_DCHECK_GT(input_array.length, 0);
+  }
+
+  /// \brief Give a pass over the input data and count the number of runs
+  ///
+  /// \return a tuple with the number of non-null run values, the total number of runs,
+  /// and the data buffer size for string and binary types
+  ARROW_NOINLINE std::tuple<int64_t, int64_t, int64_t> CountNumberOfRuns() const {
+    int64_t read_offset = input_offset_;
+    ValueRepr current_run;
+    bool current_run_valid = read_write_value_.ReadValue(&current_run, read_offset);
+    read_offset += 1;
+    int64_t num_valid_runs = current_run_valid ? 1 : 0;
+    int64_t num_output_runs = 1;
+    int64_t data_buffer_size = 0;
+    if constexpr (is_base_binary_like(ValueType::type_id)) {
+      data_buffer_size = current_run_valid ? current_run.size() : 0;
+    }
+    for (; read_offset < input_offset_ + input_length_; read_offset += 1) {
+      ValueRepr value;
+      const bool valid = read_write_value_.ReadValue(&value, read_offset);
+
+      const bool open_new_run =
+          valid != current_run_valid || !read_write_value_.Compare(value, current_run);
+      if (open_new_run) {
+        // Open the new run
+        current_run = value;
+        current_run_valid = valid;
+        // Count the new run
+        num_output_runs += 1;
+        num_valid_runs += valid ? 1 : 0;
+        if constexpr (is_base_binary_like(ValueType::type_id)) {
+          data_buffer_size += valid ? current_run.size() : 0;
+        }
+      }
+    }
+    return std::make_tuple(num_valid_runs, num_output_runs, data_buffer_size);
+  }
+
+  ARROW_NOINLINE int64_t WriteEncodedRuns() {
+    ARROW_DCHECK(output_run_ends_);
+    int64_t read_offset = input_offset_;
+    int64_t write_offset = 0;
+    ValueRepr current_run;
+    bool current_run_valid = read_write_value_.ReadValue(&current_run, read_offset);
+    read_offset += 1;
+    for (; read_offset < input_offset_ + input_length_; read_offset += 1) {
+      ValueRepr value;
+      const bool valid = read_write_value_.ReadValue(&value, read_offset);
+
+      const bool open_new_run =
+          valid != current_run_valid || !read_write_value_.Compare(value, current_run);
+      if (open_new_run) {
+        // Close the current run first by writing it out
+        read_write_value_.WriteValue(write_offset, current_run_valid, current_run);
+        const int64_t run_end = read_offset - input_offset_;
+        output_run_ends_[write_offset] = static_cast<RunEndCType>(run_end);
+        write_offset += 1;
+        // Open the new run
+        current_run_valid = valid;
+        current_run = value;
+      }
+    }
+    read_write_value_.WriteValue(write_offset, current_run_valid, current_run);
+    ARROW_DCHECK_EQ(input_length_, read_offset - input_offset_);
+    output_run_ends_[write_offset] = static_cast<RunEndCType>(input_length_);
+    return write_offset + 1;
+  }
+};
+
+// Allocation and helper functions
+ARROW_EXPORT Result<std::shared_ptr<Buffer>> AllocateValuesBuffer(
+    int64_t length, const DataType& type, MemoryPool* pool, int64_t data_buffer_size);
+
+ARROW_EXPORT Result<std::shared_ptr<ArrayData>> PreallocateRunEndsArray(
     const std::shared_ptr<DataType>& run_end_type, int64_t physical_length,
     MemoryPool* pool);
 
-/// \brief Preallocate the physical values array for a run-end encoded array
-///
-/// data_buffer_size is passed here pre-calculated so this function doesn't have
-/// to be template-specialized for each type.
-///
-/// The null_count is left as kUnknownNullCount (or 0 if length is 0) and, if
-/// after writing the values, the caller knows the null count, it can be set.
-///
-/// \post if has_validity_buffer and length > 0, then data.buffer[0] != NULLPTR
-///
-/// \param has_validity_buffer a validity buffer must be allocated
-/// \param length the length of the values array
-/// \param data_buffer_size the size of the data buffer for string and binary types
-ARROW_COMPUTE_EXPORT Result<std::shared_ptr<ArrayData>> PreallocateValuesArray(
+ARROW_EXPORT Result<std::shared_ptr<ArrayData>> PreallocateValuesArray(
     const std::shared_ptr<DataType>& value_type, bool has_validity_buffer, int64_t length,
     MemoryPool* pool, int64_t data_buffer_size);
 
-/// \brief Preallocate the ArrayData for the run-end encoded version
-/// of the flat input array
-///
-/// The top-level null_count is set to 0 (REEs keep all the data in child
-/// arrays). The null_count of the values array (child_data[1]) is left as
-/// kUnknownNullCount (or 0 if physical_length is 0) and, if after writing
-/// the values, the caller knows the null count, it can be set.
-///
-/// \post if has_validity_buffer and physical_length > 0, then
-/// data.child_data[1].buffer[0] != NULLPTR
-///
-/// \param data_buffer_size the size of the data buffer for string and binary types
-ARROW_COMPUTE_EXPORT Result<std::shared_ptr<ArrayData>> PreallocateREEArray(
+ARROW_EXPORT Result<std::shared_ptr<ArrayData>> PreallocateREEArray(
     std::shared_ptr<RunEndEncodedType> ree_type, bool has_validity_buffer,
     int64_t logical_length, int64_t physical_length, MemoryPool* pool,
     int64_t data_buffer_size);
 
-/// \brief Writes a single run-end to the first slot of the pre-allocated
-/// run-end encoded array in out
-///
-/// Pre-conditions:
-/// - run_ends_data is of a valid run-ends type
-/// - run_ends_data has at least one slot
-/// - run_end > 0
-/// - run_ends fits in the run-end type without overflow
-void WriteSingleRunEnd(ArrayData* run_ends_data, int64_t run_end);
+/// \pre run_ends_data has a valid run-end type and at least one slot.
+/// \pre run_end is positive and fits the run-end type.
+ARROW_EXPORT void WriteSingleRunEnd(ArrayData* run_ends_data, int64_t run_end);
 
-ARROW_COMPUTE_EXPORT Result<std::shared_ptr<ArrayData>> MakeNullREEArray(
+ARROW_EXPORT Result<std::shared_ptr<ArrayData>> MakeNullREEArray(
     const std::shared_ptr<DataType>& run_end_type, int64_t logical_length,
     MemoryPool* pool);
 
-}  // namespace ree_util
+ARROW_EXPORT Status ValidateRunEndType(const std::shared_ptr<DataType>& run_end_type,
+                                       int64_t input_length);
+
 }  // namespace internal
-}  // namespace compute
+}  // namespace ree_util
 }  // namespace arrow
