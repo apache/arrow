@@ -15,6 +15,34 @@
 # specific language governing permissions and limitations
 # under the License.
 
+def _load_pyarrow_flight():
+    # Flight support can be installed separately, as the pyarrow-flight
+    # package. Importing it loads libarrow_flight so that pyarrow._flight can
+    # be imported.
+    from importlib.metadata import PackageNotFoundError, version
+    from pyarrow import __version__
+    try:
+        installed = version("pyarrow-flight")
+    except PackageNotFoundError:
+        return
+    # libarrow_flight only works with the libarrow of the exact same build.
+    # A patch release keeps the library file names, so check the version
+    # before importing: pyarrow._flight would load a mismatched library.
+    if installed != __version__:
+        raise ImportError(
+            f"pyarrow-flight {installed} is installed, but pyarrow is "
+            f"{__version__}. Install the matching version with "
+            f"'pip install \"pyarrow-flight=={__version__}\"'"
+        )
+    try:
+        import pyarrow_flight  # noqa: F401
+    except (ImportError, OSError) as exc:
+        raise ImportError(
+            f"pyarrow-flight could not be loaded: {exc}") from None
+
+
+_load_pyarrow_flight()
+
 try:
     from pyarrow._flight import (  # noqa:F401
         connect,
@@ -64,6 +92,12 @@ try:
         TracingServerMiddlewareFactory,
     )
 except ImportError as exc:
-    raise ImportError(
-        f"The pyarrow installation is not built with support for 'flight' ({str(exc)})"
-    ) from None
+    msg = f"The pyarrow installation is not built with support for 'flight' ({exc})"
+    if not isinstance(exc, ModuleNotFoundError):
+        # pyarrow._flight exists, but libarrow_flight could not be loaded.
+        msg += (
+            ". If pyarrow was installed from PyPI, Flight support is provided "
+            "by the separate 'pyarrow-flight' package: install it with "
+            "'pip install \"pyarrow[flight]\"'"
+        )
+    raise ImportError(msg) from None

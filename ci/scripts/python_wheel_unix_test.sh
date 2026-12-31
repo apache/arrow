@@ -58,8 +58,23 @@ export ARROW_TEST_DATA=${source_dir}/testing/data
 export PARQUET_TEST_DATA=${source_dir}/cpp/submodules/parquet-testing/data
 
 if [ "${INSTALL_PYARROW}" == "ON" ]; then
-  # Install the built wheels
-  python -m pip install "${source_dir}"/python/repaired_wheels/*.whl
+  # Install the core wheel alone first: S3, GCS and Azure ship in the
+  # separate pyarrow-cloudfs wheel, so check that they fail with an
+  # actionable message without it.
+  python -m pip install "${source_dir}"/python/repaired_wheels/pyarrow-*.whl
+  if [ "${PYARROW_TEST_S3}" == "ON" ] || [ "${PYARROW_TEST_GCS}" == "ON" ] || [ "${PYARROW_TEST_AZURE}" == "ON" ]; then
+    python "${source_dir}/ci/scripts/python_wheel_check_cloudfs_split.py" missing
+    python "${source_dir}/ci/scripts/python_wheel_check_cloudfs_split.py" mismatch
+    python -m pip install "${source_dir}"/python/repaired_wheels/pyarrow_cloudfs-*.whl
+    python "${source_dir}/ci/scripts/python_wheel_check_cloudfs_split.py" installed
+  fi
+  # Flight ships in the separate pyarrow-flight wheel.
+  if [ "${PYARROW_TEST_FLIGHT}" == "ON" ]; then
+    python "${source_dir}/ci/scripts/python_wheel_check_flight_split.py" missing
+    python "${source_dir}/ci/scripts/python_wheel_check_flight_split.py" mismatch
+    python -m pip install "${source_dir}"/python/repaired_wheels/pyarrow_flight-*.whl
+    python "${source_dir}/ci/scripts/python_wheel_check_flight_split.py" installed
+  fi
 fi
 
 if [ "${CHECK_IMPORTS}" == "ON" ]; then
@@ -74,11 +89,16 @@ import pyarrow.json
 import pyarrow.orc
 import pyarrow.parquet
 "
+  # S3, GCS and Azure ship in the separate pyarrow-cloudfs wheel, which
+  # pyarrow.fs loads, so import them through pyarrow.fs.
+  if [ "${PYARROW_TEST_AZURE}" == "ON" ]; then
+    python -c "import pyarrow.fs; pyarrow.fs.AzureFileSystem"
+  fi
   if [ "${PYARROW_TEST_GCS}" == "ON" ]; then
-    python -c "import pyarrow._gcsfs"
+    python -c "import pyarrow.fs; pyarrow.fs.GcsFileSystem"
   fi
   if [ "${PYARROW_TEST_S3}" == "ON" ]; then
-    python -c "import pyarrow._s3fs"
+    python -c "import pyarrow.fs; pyarrow.fs.S3FileSystem"
   fi
   if [ "${PYARROW_TEST_FLIGHT}" == "ON" ]; then
     python -c "import pyarrow.flight"
