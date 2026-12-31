@@ -1470,6 +1470,10 @@ services:
     #  - `latest`: latest release
     #  - `master`: git master branch, use `docker compose run --no-cache`
     #  - `<version>`: specific version available on conda-forge
+    # Possible $PYTHON_NUMBA parameters (installs Numba for the
+    # pyarrow.numba tests):
+    #  - empty (default): no Numba
+    #  - `latest`, `master` or `<version>`: see ci/scripts/install_numba.sh
     # Usage:
     #   docker compose build conda
     #   docker compose build conda-cpp
@@ -1489,6 +1493,7 @@ services:
         python: ${PYTHON}
         numpy: ${NUMPY}
         pandas: ${PANDAS}
+        numba: ${PYTHON_NUMBA:-}
     shm_size: *shm-size
     environment:
       <<: [*common, *ccache, *sccache]
