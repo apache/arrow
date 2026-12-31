@@ -2578,7 +2578,7 @@ cdef class RecordBatch(_Tabular):
 
     def __reduce__(self):
         self._assert_cpu()
-        return _reconstruct_record_batch, (self.columns, self.schema)
+        return _reconstruct_record_batch, (self.columns, self.schema, self.num_rows)
 
     def validate(self, *, full=False):
         """
@@ -4024,10 +4024,14 @@ cdef class RecordBatch(_Tabular):
             raise NotImplementedError("Implemented only for data on CPU device")
 
 
-def _reconstruct_record_batch(columns, schema):
+def _reconstruct_record_batch(columns, schema, num_rows=None):
     """
     Internal: reconstruct RecordBatch from pickled components.
     """
+    cdef vector[shared_ptr[CArray]] c_arrays
+    if num_rows is not None and len(columns) == 0:
+        return pyarrow_wrap_batch(CRecordBatch.Make(
+            (<Schema> schema).sp_schema, num_rows, c_arrays))
     return RecordBatch.from_arrays(columns, schema=schema)
 
 
@@ -4213,7 +4217,7 @@ cdef class Table(_Tabular):
         # data twice
         self._assert_cpu()
         columns = [col for col in self.columns]
-        return _reconstruct_table, (columns, self.schema)
+        return _reconstruct_table, (columns, self.schema, self.num_rows)
 
     def slice(self, offset=0, length=None):
         """
@@ -5899,10 +5903,14 @@ cdef class Table(_Tabular):
             raise NotImplementedError("Implemented only for data on CPU device")
 
 
-def _reconstruct_table(arrays, schema):
+def _reconstruct_table(arrays, schema, num_rows=None):
     """
     Internal: reconstruct pa.Table from pickled components.
     """
+    cdef vector[shared_ptr[CChunkedArray]] c_arrays
+    if num_rows is not None and len(arrays) == 0:
+        return pyarrow_wrap_table(CTable.MakeWithRows(
+            (<Schema> schema).sp_schema, c_arrays, num_rows))
     return Table.from_arrays(arrays, schema=schema)
 
 

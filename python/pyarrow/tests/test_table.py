@@ -781,6 +781,18 @@ def test_recordbatch_pickle(pickle_module):
     assert result.schema == schema
 
 
+def test_recordbatch_pickle_no_columns(pickle_module):
+    batch = pa.record_batch({"x": pa.nulls(3)}).select([])
+    assert batch.num_columns == 0
+    assert batch.num_rows == 3
+
+    result = pickle_module.loads(pickle_module.dumps(batch))
+    result.validate()
+    assert result.num_columns == 0
+    assert result.num_rows == 3
+    assert result.equals(batch)
+
+
 def test_recordbatch_get_field():
     data = [
         pa.array(range(5)),
@@ -1671,6 +1683,18 @@ def test_table_pickle(pickle_module):
 
     result = pickle_module.loads(pickle_module.dumps(table))
     result.validate()
+    assert result.equals(table)
+
+
+def test_table_pickle_no_columns(pickle_module):
+    table = pa.table({"x": pa.nulls(3)}).select([])
+    assert table.num_columns == 0
+    assert table.num_rows == 3
+
+    result = pickle_module.loads(pickle_module.dumps(table))
+    result.validate()
+    assert result.num_columns == 0
+    assert result.num_rows == 3
     assert result.equals(table)
 
 
