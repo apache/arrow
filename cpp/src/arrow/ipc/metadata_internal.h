@@ -221,6 +221,13 @@ Status WriteFileFooter(const Schema& schema, const std::vector<FileBlock>& dicti
                        io::OutputStream* out);
 
 ARROW_EXPORT
+Status WriteFileFooter(const Schema& schema, const DictionaryFieldMapper& mapper,
+                       const std::vector<FileBlock>& dictionaries,
+                       const std::vector<FileBlock>& record_batches,
+                       const std::shared_ptr<const KeyValueMetadata>& metadata,
+                       io::OutputStream* out);
+
+ARROW_EXPORT
 Result<std::shared_ptr<Buffer>> WriteDictionaryMessage(
     const int64_t id, const bool is_delta, const int64_t length,
     const int64_t body_length,

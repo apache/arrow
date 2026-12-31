@@ -128,6 +128,11 @@ DictionaryFieldMapper::DictionaryFieldMapper(const Schema& schema) : impl_(new I
   impl_->ImportSchema(schema);
 }
 
+DictionaryFieldMapper::DictionaryFieldMapper(DictionaryFieldMapper&&) noexcept = default;
+
+DictionaryFieldMapper& DictionaryFieldMapper::operator=(
+    DictionaryFieldMapper&&) noexcept = default;
+
 DictionaryFieldMapper::~DictionaryFieldMapper() {}
 
 Status DictionaryFieldMapper::AddSchemaFields(const Schema& schema) {

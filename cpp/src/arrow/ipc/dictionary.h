@@ -71,6 +71,8 @@ class ARROW_EXPORT DictionaryFieldMapper {
  public:
   DictionaryFieldMapper();
   explicit DictionaryFieldMapper(const Schema& schema);
+  DictionaryFieldMapper(DictionaryFieldMapper&&) noexcept;
+  DictionaryFieldMapper& operator=(DictionaryFieldMapper&&) noexcept;
   ~DictionaryFieldMapper();
 
   Status AddSchemaFields(const Schema& schema);

@@ -97,6 +97,7 @@ class IpcWriteOptions(_Weakrefable):
     use_threads: bool
     emit_dictionary_deltas: bool
     unify_dictionaries: bool
+    deduplicate_dictionaries: bool
 
     def __init__(
         self,
@@ -108,6 +109,7 @@ class IpcWriteOptions(_Weakrefable):
         use_threads: bool = True,
         emit_dictionary_deltas: bool = False,
         unify_dictionaries: bool = False,
+        deduplicate_dictionaries: bool = False,
     ) -> None: ...
 
 class Message(_Weakrefable):

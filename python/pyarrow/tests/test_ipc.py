@@ -510,6 +510,23 @@ def test_write_options():
     options.use_threads = False
     assert options.use_threads is False
 
+    assert options.deduplicate_dictionaries is False
+    options.deduplicate_dictionaries = True
+    assert options.deduplicate_dictionaries is True
+    assert "deduplicate_dictionaries=True" in repr(options)
+
+    opt_kw = pa.ipc.IpcWriteOptions(deduplicate_dictionaries=True)
+    assert opt_kw.deduplicate_dictionaries is True
+    check_ipc_options_repr(pa.ipc.IpcWriteOptions, {
+        "allow_64bit": False,
+        "use_legacy_format": False,
+        "metadata_version": pa.ipc.MetadataVersion.V5,
+        "use_threads": True,
+        "emit_dictionary_deltas": False,
+        "unify_dictionaries": False,
+        "deduplicate_dictionaries": True,
+    })
+
     if pa.Codec.is_available('lz4'):
         options = pa.ipc.IpcWriteOptions(
             metadata_version=pa.ipc.MetadataVersion.V4,
@@ -687,6 +704,104 @@ def test_dictionary_delta(format_fixture):
         assert st.num_dictionary_batches == 4
         assert st.num_replaced_dictionaries == 3
         assert st.num_dictionary_deltas == 0
+
+
+def test_deduplicate_dictionaries(format_fixture):
+    shared_dict = pa.array([f"CCY_{i}" for i in range(50)])
+    distinct_copy = pa.array([f"CCY_{i}" for i in range(50)])
+    other_dict = pa.array(["AAPL", "MSFT"])
+    open_fn = pa.ipc.open_file if format_fixture.is_file else pa.ipc.open_stream
+
+    def roundtrip_and_check(obj, expected_dict_batches, *, write_batch=False,
+                            compare_unified=False):
+        sink = pa.BufferOutputStream()
+        with format_fixture._get_writer(sink, obj.schema) as writer:
+            if write_batch:
+                writer.write_batch(obj)
+            else:
+                writer.write_table(obj)
+            assert writer.stats.num_dictionary_batches == expected_dict_batches
+        buf = sink.getvalue()
+        with open_fn(buf) as reader:
+            out = reader.read_all()
+            out.validate(full=True)
+            assert reader.stats.num_dictionary_batches == expected_dict_batches
+            if compare_unified:
+                assert out.combine_chunks().equals(
+                    obj.unify_dictionaries().combine_chunks())
+            elif write_batch:
+                assert out.equals(pa.Table.from_batches([obj]))
+            else:
+                assert out.equals(obj)
+        return buf
+
+    u0 = pa.DictionaryArray.from_arrays(pa.array([0, 1, None], pa.int32()), shared_dict)
+    u1 = pa.DictionaryArray.from_arrays(pa.array([2, 3], pa.int8()), shared_dict)
+    u2 = pa.DictionaryArray.from_arrays(pa.array([0], pa.int32()), other_dict)
+    union_arr = pa.UnionArray.from_dense(
+        pa.array([0, 1, 0, 2, 1, 0], pa.int8()),
+        pa.array([0, 0, 1, 0, 1, 2], pa.int32()),
+        [u0, u1, u2],
+        field_names=["c0", "c1", "other"],
+    )
+    top_col = pa.DictionaryArray.from_arrays(
+        pa.array([0, 1, 2, 3, 4, 5], pa.int16()), shared_dict
+    )
+    table = pa.table({"top": top_col, "trades": union_arr})
+
+    raw_buf = roundtrip_and_check(table, 4)
+
+    format_fixture.options = pa.ipc.IpcWriteOptions(deduplicate_dictionaries=True)
+    dedup_buf = roundtrip_and_check(table, 2)
+    assert dedup_buf.size < raw_buf.size
+
+    alias_dict = pa.Array.from_buffers(
+        pa.utf8(), len(shared_dict), shared_dict.buffers()
+    )
+    t_alias = pa.table({
+        "a": pa.DictionaryArray.from_arrays(
+            pa.array([0, 1], pa.int8()), shared_dict),
+        "b": pa.DictionaryArray.from_arrays(
+            pa.array([1, 0], pa.int8()), alias_dict),
+    })
+    roundtrip_and_check(t_alias, 1)
+
+    t_copy = pa.table({
+        "a": pa.DictionaryArray.from_arrays(
+            pa.array([0, 1], pa.int8()), shared_dict),
+        "b": pa.DictionaryArray.from_arrays(
+            pa.array([1, 0], pa.int8()), distinct_copy),
+    })
+    roundtrip_and_check(t_copy, 2)
+
+    distinct_values = pa.array([f"ALT_{i}" for i in range(50)])
+    t_diff = pa.table({
+        "a": pa.DictionaryArray.from_arrays(
+            pa.array([0, 1], pa.int8()), shared_dict),
+        "b": pa.DictionaryArray.from_arrays(
+            pa.array([1, 0], pa.int8()), distinct_values),
+    })
+    roundtrip_and_check(t_diff, 2)
+
+    if format_fixture.is_file:
+        roundtrip_and_check(table.to_batches()[0], 2, write_batch=True)
+
+        c0_chunks = pa.chunked_array([
+            pa.DictionaryArray.from_arrays(
+                pa.array([0, 1], pa.int8()), pa.array(["x", "y"])),
+            pa.DictionaryArray.from_arrays(
+                pa.array([0, 1], pa.int8()), pa.array(["y", "z"])),
+        ])
+        shared_u = pa.array(["x", "y", "z"])
+        c1_arr = pa.DictionaryArray.from_arrays(
+            pa.array([0, 1, 2, 0], pa.int8()), shared_u)
+        c2_arr = pa.DictionaryArray.from_arrays(
+            pa.array([2, 1, 0, 1], pa.int8()), shared_u)
+        t_unified = pa.table({"c0": c0_chunks, "c1": c1_arr, "c2": c2_arr})
+        format_fixture.options = pa.ipc.IpcWriteOptions(
+            unify_dictionaries=True, deduplicate_dictionaries=True
+        )
+        roundtrip_and_check(t_unified, 2, compare_unified=True)
 
 
 def test_envvar_set_legacy_ipc_format():
@@ -1405,6 +1520,7 @@ def write_options_args(request):
             "use_threads": True,
             "emit_dictionary_deltas": False,
             "unify_dictionaries": False,
+            "deduplicate_dictionaries": False,
         }
     elif request.param == "all":
         return {
@@ -1415,6 +1531,7 @@ def write_options_args(request):
             "use_threads": False,
             "emit_dictionary_deltas": True,
             "unify_dictionaries": True,
+            "deduplicate_dictionaries": True,
         }
     else:
         return {}
