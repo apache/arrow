@@ -18,6 +18,7 @@
 import io
 from collections.abc import Hashable
 from pathlib import Path, PurePath
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
@@ -279,3 +280,42 @@ def test_encryption() -> None:
         class _BytesKmsClient(pe.KmsClient):
             def wrap_key(self, key_bytes: bytes, master_key_identifier: str) -> bytes:
                 return key_bytes
+
+
+def test_dataset_collection_parameters(tmp_path: Path) -> None:
+    schema = pa.schema([("year", pa.dictionary(pa.int32(), pa.string()))])
+    dictionaries = MappingProxyType({"year": pa.array(["2025", "2026"])})
+    for partitioning_cls in (
+        ds.DirectoryPartitioning, ds.FilenamePartitioning, ds.HivePartitioning
+    ):
+        check(partitioning_cls(schema, dictionaries), partitioning_cls)
+    check(ds.partitioning(schema, dictionaries=dictionaries), ds.Partitioning)
+    check(
+        assert_type(
+            ds.DirectoryPartitioning.discover(("year", "month")), ds.PartitioningFactory
+        ),
+        ds.PartitioningFactory,
+    )
+    check(
+        assert_type(
+            ds.FilenamePartitioning.discover(("year", "month")), ds.PartitioningFactory
+        ),
+        ds.PartitioningFactory,
+    )
+
+    path = tmp_path / "data.parquet"
+    pq.write_table(pa.table({"a": [1]}), path)
+    dset = ds.FileSystemDataset.from_paths(
+        (str(path),), pa.schema([("a", pa.int64())]), ds.ParquetFileFormat(),
+        fs.LocalFileSystem(),
+    )
+    check(assert_type(dset, ds.FileSystemDataset), ds.FileSystemDataset)
+
+    if TYPE_CHECKING:
+        ds.DirectoryPartitioning.discover("year")  # type: ignore[arg-type]
+        ds.FilenamePartitioning.discover("year")  # type: ignore[arg-type]
+        paths = (p for p in [str(path)])
+        ds.FileSystemDataset.from_paths(
+            paths,  # type: ignore[arg-type]
+            dset.schema, ds.ParquetFileFormat(), fs.LocalFileSystem(),
+        )

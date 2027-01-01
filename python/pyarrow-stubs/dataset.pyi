@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Literal, TypeAlias, overload
 
 from _typeshed import StrPath
@@ -87,7 +87,7 @@ def partitioning(
     schema: Schema,
     field_names: None = None,
     flavor: Literal["hive", "filename"] | None = None,
-    dictionaries: dict[str, Array] | None = None,
+    dictionaries: Mapping[str, Array] | None = None,
 ) -> Partitioning: ...
 @overload
 def partitioning(
@@ -102,14 +102,14 @@ def partitioning(
     schema: None = None,
     field_names: list[str] | None = None,
     flavor: Literal["hive", "filename"] | None = None,
-    dictionaries: dict[str, Array] | Literal["infer"] | None = None,
+    dictionaries: Mapping[str, Array] | Literal["infer"] | None = None,
 ) -> PartitioningFactory: ...
 @overload
 def partitioning(
     schema: Schema | None = None,
     field_names: list[str] | None = None,
     flavor: Literal["hive", "filename"] | None = None,
-    dictionaries: dict[str, Array] | Literal["infer"] | None = None,
+    dictionaries: Mapping[str, Array] | Literal["infer"] | None = None,
 ) -> Partitioning | PartitioningFactory: ...
 def parquet_dataset(
     metadata_path: StrPath,
