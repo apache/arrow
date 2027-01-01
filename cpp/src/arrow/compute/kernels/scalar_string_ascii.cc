@@ -3343,8 +3343,9 @@ struct BinaryJoinElementWise {
         // Separator is null
         builder.UnsafeAppendNull();
         continue;
-      } else if (batch.num_values() == 1) {
-        // Only given separator
+      } else if (batch.num_values() == 1 ||
+                 (options.null_handling == JoinOptions::SKIP && num_valid == 0)) {
+        // Only the separator remains.
         builder.UnsafeAppendEmptyValue();
         continue;
       } else if (num_valid < batch.num_values() - 1) {
