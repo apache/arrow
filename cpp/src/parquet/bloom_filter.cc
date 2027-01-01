@@ -128,7 +128,7 @@ void BlockSplitBloomFilter::Init(const uint8_t* bitset, uint32_t num_bytes) {
   DCHECK(bitset != nullptr);
 
   if (num_bytes < kMinimumBloomFilterBytes || num_bytes > kMaximumBloomFilterBytes ||
-      (num_bytes & (num_bytes - 1)) != 0) {
+      num_bytes % kBytesPerFilterBlock != 0) {
     throw ParquetException("Given length of bitset is illegal");
   }
 
@@ -399,8 +399,8 @@ uint32_t BlockSplitBloomFilter::NumFoldsForTargetFpp(double target_fpp,
   if (num_blocks < 2) {
     return 0;
   }
-  // Number of blocks is a power of two
-  DCHECK_EQ(num_blocks & (num_blocks - 1), 0);
+  // Each fold needs an even number of blocks so that every block has a partner.
+  const auto max_folds = static_cast<uint32_t>(std::countr_zero(num_blocks));
 
   // Estimate the fill rate after folding from the current average fill rate.
   // Folding ORs block groups together, so each fold changes the estimated fill rate
@@ -409,8 +409,6 @@ uint32_t BlockSplitBloomFilter::NumFoldsForTargetFpp(double target_fpp,
   //
   // See also: Sailhan and Stehr, "Folding and Unfolding Bloom Filters", 2012:
   // https://hal.science/hal-01126174v1
-  const auto max_folds = static_cast<uint32_t>(std::countr_zero(num_blocks));
-
   uint32_t num_folds = 0;
   double unset_probability_after_folds = 1.0 - avg_fill;
   for (uint32_t i = 0; i < max_folds; ++i) {
@@ -430,11 +428,10 @@ void BlockSplitBloomFilter::Fold(uint32_t num_folds) {
 
   const uint32_t num_blocks = NumBlocks();
   // A fold group is a consecutive run of blocks ORed into one output block.
-  // Keeping the group size as (1 << num_folds) preserves a power-of-two bitset
-  // size. Folding by this power-of-two group size keeps the old-to-new bucket
-  // remapping aligned with bucket lookup and avoids false negatives.
+  // Equal-sized groups preserve the mapping from each old bucket to its new bucket.
   const uint32_t group_size = UINT32_C(1) << num_folds;
   DCHECK_LE(group_size, num_blocks);
+  DCHECK_EQ(num_blocks % group_size, 0);
 
   const uint32_t new_num_blocks = num_blocks / group_size;
   auto* bitset32 = reinterpret_cast<uint32_t*>(data_->mutable_data());
