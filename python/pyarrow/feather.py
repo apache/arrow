@@ -142,6 +142,8 @@ def write_feather(df, dest, compression=None, compression_level=None,
            Writing Feather V1 files is deprecated. Use the default
            ``version=2`` to write Arrow IPC files instead.
     """
+    if version not in (1, 2):
+        raise ValueError("Version value should either be 1 or 2")
     if version == 1:
         warnings.warn(
             "Feather V1 files are deprecated as of 25.0.0 and support will "
@@ -156,10 +158,8 @@ def write_feather(df, dest, compression=None, compression_level=None,
 
         if version == 1:
             preserve_index = False
-        elif version == 2:
-            preserve_index = None
         else:
-            raise ValueError("Version value should either be 1 or 2")
+            preserve_index = None
 
         table = Table.from_pandas(df, preserve_index=preserve_index)
 
@@ -190,14 +190,16 @@ def write_feather(df, dest, compression=None, compression_level=None,
             raise ValueError(f'compression="{compression}" not supported, must be '
                              f'one of {_FEATHER_SUPPORTED_CODECS}')
 
+    dest_path = os.fspath(dest) if isinstance(dest, (str, os.PathLike)) else None
+    dest_existed = dest_path is not None and os.path.exists(dest_path)
     try:
         _feather.write_feather(table, dest, compression=compression,
                                compression_level=compression_level,
                                chunksize=chunksize, version=version)
     except Exception:
-        if isinstance(dest, str):
+        if dest_path is not None and not dest_existed:
             try:
-                os.remove(dest)
+                os.remove(dest_path)
             except os.error:
                 pass
         raise
