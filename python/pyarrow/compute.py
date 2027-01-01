@@ -405,6 +405,7 @@ def cast(arr, target_type=None, safe=None, options=None, memory_pool=None):
         raise ValueError("Must either pass values for 'target_type' and 'safe'"
                          " or pass a value for 'options'")
 
+    options = _handle_options("cast", CastOptions, options, (), {})
     if options is None:
         target_type = pa.types.lib.ensure_type(target_type)
         if safe is False:

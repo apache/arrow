@@ -2916,6 +2916,10 @@ cdef class Expression(_Weakrefable):
                 options = CastOptions.unsafe(type)
             else:
                 options = CastOptions.safe(type)
+        elif not isinstance(options, CastOptions):
+            raise TypeError(
+                f"Function 'cast' expected a {CastOptions} parameter, "
+                f"got {options.__class__}")
         return Expression._call("cast", [self], options)
 
     def isin(self, values):
