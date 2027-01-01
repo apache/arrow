@@ -19,6 +19,11 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
 
 #include "arrow/acero/exec_plan.h"
 #include "arrow/acero/options.h"
@@ -819,6 +824,70 @@ TEST(ExecPlanExecution, DeclarationToReaderWithEarlyClose) {
   EXPECT_RAISES_WITH_MESSAGE_THAT(Invalid, HasSubstr("already closed reader"),
                                   reader->Next());
 }
+
+#ifdef ARROW_ENABLE_THREADING
+// GH-46255
+TEST(ExecPlanExecution, DeclarationToAsyncWithoutThreadsReleasesThread) {
+  // Marks `exited` when the thread it belongs to exits.
+  struct ThreadExitSignal {
+    ~ThreadExitSignal() {
+      if (exited.is_valid()) exited.MarkFinished();
+    }
+    Future<> exited;
+  };
+  using RunAsync = std::function<Future<>(Declaration)>;
+  const std::vector<std::pair<std::string, RunAsync>> runs = {
+      {"DeclarationToTableAsync",
+       [](Declaration plan) {
+         return DeclarationToTableAsync(std::move(plan), /*use_threads=*/false)
+             .Then([](const std::shared_ptr<Table>&) {});
+       }},
+      {"DeclarationToBatchesAsync",
+       [](Declaration plan) {
+         return DeclarationToBatchesAsync(std::move(plan), /*use_threads=*/false)
+             .Then([](const std::vector<std::shared_ptr<RecordBatch>>&) {});
+       }},
+      {"DeclarationToExecBatchesAsync",
+       [](Declaration plan) {
+         return DeclarationToExecBatchesAsync(std::move(plan), /*use_threads=*/false)
+             .Then([](const BatchesWithCommonSchema&) {});
+       }},
+      {"DeclarationToStatusAsync",
+       [](Declaration plan) {
+         return DeclarationToStatusAsync(std::move(plan), /*use_threads=*/false);
+       }},
+  };
+  const auto test_thread = std::this_thread::get_id();
+  for (const auto& [name, run] : runs) {
+    ARROW_SCOPED_TRACE(name);
+    auto signal_installed = Future<>::Make();
+    auto thread_exited = Future<>::Make();
+    // The first pull happens on the test thread. Completing it after the
+    // DeclarationTo*Async call has returned makes the rest of the plan, including the
+    // later pulls, run on the plan's thread pool.
+    auto first_batch = Future<std::optional<ExecBatch>>::Make();
+    auto pulled = std::make_shared<bool>(false);
+    AsyncGenerator<std::optional<ExecBatch>> gen = [=]() mutable {
+      if (!*pulled) {
+        *pulled = true;
+        return first_batch;
+      }
+      if (std::this_thread::get_id() != test_thread && !signal_installed.is_finished()) {
+        thread_local ThreadExitSignal signal;
+        signal.exited = thread_exited;
+        signal_installed.MarkFinished();
+      }
+      return AsyncGeneratorEnd<std::optional<ExecBatch>>();
+    };
+    Declaration plan("source", SourceNodeOptions(schema({field("a", int32())}), gen));
+    auto finished = run(std::move(plan));
+    first_batch.MarkFinished(ExecBatchFromJSON({int32()}, "[[1], [2]]"));
+    ASSERT_FINISHES_OK(finished);
+    ASSERT_FINISHES_OK(signal_installed);
+    ASSERT_FINISHES_OK(thread_exited);
+  }
+}
+#endif
 
 TEST(ExecPlanExecution, ConsumingSinkNames) {
   struct SchemaKeepingConsumer : public SinkNodeConsumer {
