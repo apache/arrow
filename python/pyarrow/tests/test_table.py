@@ -1809,6 +1809,13 @@ def test_table_drop_columns(cls):
         table.drop_columns(['d'])
 
 
+@pytest.mark.parametrize('cls', [pa.Table, pa.RecordBatch])
+@pytest.mark.parametrize('name', ['a', 'b', 'c'])
+def test_table_drop_columns_repeated_name(cls, name):
+    table = cls.from_pydict({'a': [1], 'b': [2], 'c': [3]})
+    assert table.drop_columns([name, name]).equals(table.drop_columns(name))
+
+
 def test_table_drop():
     """ verify the alias of drop_columns is working"""
     a = pa.array(range(5))
