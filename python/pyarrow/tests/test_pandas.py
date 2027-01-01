@@ -1451,6 +1451,28 @@ class TestConvertDateTimeLikeTypes:
         expected_type = pa.timestamp('ns', expected_tz).to_pandas_dtype()
         tm.assert_frame_equal(result_df, expected_df.astype(expected_type))
 
+    @pytest.mark.parametrize("arrow_type", [pa.date32(), pa.date64()])
+    @pytest.mark.parametrize("day", [date(1677, 9, 21), date(2262, 4, 12)])
+    def test_date_to_pandas_out_of_bounds(self, arrow_type, day):
+        arr = pa.array([None, day], arrow_type)
+        table = pa.table({"date": arr})
+        options = dict(date_as_object=False, coerce_temporal_nanoseconds=True)
+        msg = "would result in out of bounds timestamp"
+        for value in (arr, table.column("date"), table):
+            with pytest.raises(pa.ArrowInvalid, match=msg):
+                value.to_pandas(**options)
+            value.to_pandas(safe=False, **options)
+
+    @pytest.mark.parametrize("arrow_type", [pa.date32(), pa.date64()])
+    def test_date_to_pandas_nanoseconds_valid_boundaries(self, arrow_type):
+        days = [date(1677, 9, 22), None, date(1970, 1, 1), date(2262, 4, 11)]
+        arr = pa.chunked_array([pa.array(days[:2], arrow_type),
+                                pa.array(days[2:], arrow_type)])
+        result = arr.to_pandas(date_as_object=False,
+                               coerce_temporal_nanoseconds=True)
+        expected = pd.Series(np.array(days, dtype="datetime64[ns]"))
+        tm.assert_series_equal(result, expected)
+
     def test_date_infer(self):
         df = pd.DataFrame({
             'date': [date(2000, 1, 1),

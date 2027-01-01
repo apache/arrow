@@ -20,9 +20,11 @@
 #include "arrow/python/arrow_to_pandas.h"
 #include "arrow/python/numpy_interop.h"  // IWYU pragma: expand
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -38,6 +40,7 @@
 #include "arrow/table.h"
 #include "arrow/type.h"
 #include "arrow/type_traits.h"
+#include "arrow/util/bit_util.h"
 #include "arrow/util/checked_cast.h"
 #include "arrow/util/hashing.h"
 #include "arrow/util/int_util.h"
@@ -1560,6 +1563,68 @@ inline void ConvertDatetime(const ChunkedArray& data, int64_t* out_values) {
   }
 }
 
+template <typename T, int64_t SHIFT>
+inline Status ConvertDateToNanoseconds(const ChunkedArray& data, int64_t* out_values,
+                                       bool safe_cast) {
+  static_assert(SHIFT > 0);
+  // NumPy reserves the least int64 value for NaT.
+  constexpr int64_t min_value = (std::numeric_limits<int64_t>::min() + 1) / SHIFT;
+  constexpr int64_t max_value = std::numeric_limits<int64_t>::max() / SHIFT;
+  const auto in_bounds = [](int64_t value) {
+    return value >= min_value && value <= max_value;
+  };
+  const auto invalid = [&](int64_t value) {
+    return Status::Invalid("Casting from ", data.type()->ToString(),
+                           " to timestamp[ns] would result in out of bounds "
+                           "timestamp: ", value);
+  };
+  const auto convert = [](T value) {
+    // Unsigned multiplication retains the established wrap in unsafe mode.
+    return static_cast<int64_t>(static_cast<uint64_t>(value) * SHIFT);
+  };
+  for (int c = 0; c < data.num_chunks(); ++c) {
+    const auto& arr = *data.chunk(c);
+    const auto length = arr.length();
+    if (length == 0) {
+      continue;
+    }
+    const T* in_values = GetPrimitiveValues<T>(arr);
+    if (arr.null_count() == 0) {
+      if (safe_cast) {
+        for (int64_t i = 0; i < length; ++i) {
+          if (!in_bounds(in_values[i])) {
+            return invalid(in_values[i]);
+          }
+        }
+      }
+      std::transform(in_values, in_values + length, out_values, convert);
+      out_values += length;
+      continue;
+    }
+    const auto* validity = arr.null_bitmap_data();
+    const auto offset = arr.offset();
+    if (safe_cast) {
+      for (int64_t i = 0; i < length; ++i) {
+        if (!bit_util::GetBit(validity, offset + i)) {
+          *out_values++ = kPandasTimestampNull;
+          continue;
+        }
+        const T value = in_values[i];
+        if (ARROW_PREDICT_FALSE(!in_bounds(value))) {
+          return invalid(value);
+        }
+        *out_values++ = convert(value);
+      }
+    } else {
+      for (int64_t i = 0; i < length; ++i) {
+        *out_values++ = bit_util::GetBit(validity, offset + i) ? convert(in_values[i])
+                                                             : kPandasTimestampNull;
+      }
+    }
+  }
+  return Status::OK();
+}
+
 template <typename T, int SHIFT>
 void ConvertDatesShift(const ChunkedArray& data, int64_t* out_values) {
   for (int c = 0; c < data.num_chunks(); c++) {
@@ -1675,11 +1740,13 @@ class DatetimeNanoWriter : public DatetimeWriter<TimeUnit::NANO> {
 
     if (type == Type::DATE32) {
       // Convert from days since epoch to datetime64[ns]
-      ConvertDatetime<int32_t, kNanosecondsInDay>(*data, out_values);
+      return ConvertDateToNanoseconds<int32_t, kNanosecondsInDay>(
+          *data, out_values, options_.safe_cast);
     } else if (type == Type::DATE64) {
       // Date64Type is millisecond timestamp stored as int64_t
       // TODO(wesm): Do we want to make sure to zero out the milliseconds?
-      ConvertDatetime<int64_t, 1000000L>(*data, out_values);
+      return ConvertDateToNanoseconds<int64_t, 1000000L>(*data, out_values,
+                                                         options_.safe_cast);
     } else if (type == Type::TIMESTAMP) {
       const auto& ts_type = checked_cast<const TimestampType&>(*data->type());
 
