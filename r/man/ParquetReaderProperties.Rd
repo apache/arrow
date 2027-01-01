@@ -11,8 +11,17 @@ by \link{ParquetFileReader}.
 \section{Factory}{
 
 
-The \code{ParquetReaderProperties$create()} factory method instantiates the object
-and takes no arguments.
+The \code{ParquetReaderProperties$create()} factory method instantiates the object.
+Its optional \code{footer_key} is a raw vector of 16, 24, or 32 bytes, for files
+whose encrypted columns being read are marked as using the footer key.
+Columns marked as using a column-specific key are outside this interface,
+even if their key bytes are identical to the footer key.
+Use an encryption-enabled Arrow C++ build to read such files.
+Pass the properties as the \code{reader_props} argument to \code{\link[=read_parquet]{read_parquet()}}.
+Create new reader properties for each encrypted file. This interface does not
+accept an additional authenticated data (AAD) prefix from the caller, so it
+cannot open files that require a prefix stored outside the file.
+Leave \code{footer_key} as \code{NULL} for ordinary reads without a key.
 }
 
 \section{Methods}{
