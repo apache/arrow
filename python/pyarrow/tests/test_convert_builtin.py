@@ -1038,6 +1038,33 @@ def test_sequence_time_with_timezone(time_type, unit, int_type):
         return datetime.timezone(offset)
 
 
+@pytest.mark.parametrize("ty, tz", [
+    (None, datetime.timezone(datetime.timedelta(hours=3))),
+    (pa.time32("s"), datetime.timezone.utc),
+])
+def test_sequence_time_aware(ty, tz, monkeypatch):
+    monkeypatch.delenv("PYARROW_IGNORE_TIMEZONE", raising=False)
+    data = [datetime.time(1), datetime.time(2, tzinfo=tz)]
+    with pytest.raises(pa.ArrowInvalid, match=r"timezone-aware datetime\.time"):
+        pa.array(data, type=ty)
+
+
+def test_time_without_offset():
+    class NoOffset(datetime.tzinfo):
+        def utcoffset(self, dt):
+            return None
+
+    value = datetime.time(2, tzinfo=NoOffset())
+    assert pa.array([value]).to_pylist() == [datetime.time(2)]
+
+
+@parametrize_with_sequence_types
+def test_time_ignore_timezone(seq, monkeypatch):
+    monkeypatch.setenv("PYARROW_IGNORE_TIMEZONE", "1")
+    value = datetime.time(2, tzinfo=datetime.timezone.utc)
+    assert pa.array(seq([value])).to_pylist() == [datetime.time(2)]
+
+
 def test_sequence_timestamp():
     data = [
         datetime.datetime(2007, 7, 13, 1, 23, 34, 123456),
