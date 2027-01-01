@@ -1303,6 +1303,28 @@ static void BM_DeltaDecodingDenseFLBA(benchmark::State& state) {
       static_cast<double>(delta_state.total_data_size) / buf->size();
 }
 
+static void BM_DeltaDecodingArrowFLBA(benchmark::State& state) {
+  DeltaFLBAState delta_state(state);
+  const auto* descr = delta_state.descr.get();
+  const auto values = delta_state.MakeRandomFLBA(/*seed=*/42);
+  auto encoder = MakeTypedEncoder<FLBAType>(Encoding::DELTA_BYTE_ARRAY,
+                                            /*use_dictionary=*/false, descr);
+  encoder->Put(values.data(), delta_state.array_length);
+  auto buf = encoder->FlushValues();
+
+  auto decoder = MakeTypedDecoder<FLBAType>(Encoding::DELTA_BYTE_ARRAY, descr);
+  const auto type = ::arrow::fixed_size_binary(delta_state.type_length);
+  for (auto _ : state) {
+    decoder->SetData(delta_state.array_length, buf->data(),
+                     static_cast<int>(buf->size()));
+    ::arrow::FixedSizeBinaryBuilder builder(type);
+    decoder->DecodeArrowNonNull(delta_state.array_length, &builder);
+    ::benchmark::DoNotOptimize(builder);
+  }
+  state.SetItemsProcessed(state.iterations() * delta_state.array_length);
+  state.SetBytesProcessed(state.iterations() * delta_state.total_data_size);
+}
+
 static void FLBADeltaCustomArguments(benchmark::internal::Benchmark* b) {
   // 2 bytes is float16, 16 bytes is decimal128.
   for (int type_length : {2, 16}) {
@@ -1317,6 +1339,7 @@ static void FLBADeltaCustomArguments(benchmark::internal::Benchmark* b) {
 
 BENCHMARK(BM_DeltaDecodingFLBA)->Apply(FLBADeltaCustomArguments);
 BENCHMARK(BM_DeltaDecodingDenseFLBA)->Apply(FLBADeltaCustomArguments);
+BENCHMARK(BM_DeltaDecodingArrowFLBA)->Apply(FLBADeltaCustomArguments);
 
 static void BM_RleEncodingBoolean(benchmark::State& state) {
   std::vector<bool> values(state.range(0), true);

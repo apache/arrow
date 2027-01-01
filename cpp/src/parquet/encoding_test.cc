@@ -2659,10 +2659,13 @@ void TestDeltaByteArrayEncodingDirectPut<FLBAType>::CheckDirectPut(
 
   Accumulator acc(array->type(), default_memory_pool());
 
-  ASSERT_EQ(num_values,
-            decoder->DecodeArrow(static_cast<int>(array->length()),
-                                 static_cast<int>(array->null_count()),
-                                 array->null_bitmap_data(), array->offset(), &acc));
+  const int64_t split = array->length() / 2;
+  for (const auto& slice : {array->Slice(0, split), array->Slice(split)}) {
+    ASSERT_EQ(slice->length() - slice->null_count(),
+              decoder->DecodeArrow(static_cast<int>(slice->length()),
+                                   static_cast<int>(slice->null_count()),
+                                   slice->null_bitmap_data(), slice->offset(), &acc));
+  }
 
   ASSERT_OK_AND_ASSIGN(auto result, acc.Finish());
   ASSERT_EQ(array->length(), result->length());
