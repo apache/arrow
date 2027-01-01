@@ -567,6 +567,10 @@ cdef class Declaration(_Weakrefable):
 
         if inputs is not None:
             for ipt in inputs:
+                if not isinstance(ipt, Declaration):
+                    raise TypeError(
+                        f"inputs must contain Declaration objects, got {type(ipt)!r}"
+                    )
                 c_inputs.push_back(
                     CDeclaration.Input((<Declaration>ipt).unwrap())
                 )
@@ -596,6 +600,10 @@ cdef class Declaration(_Weakrefable):
             CDeclaration c_decl
 
         for decl in decls:
+            if not isinstance(decl, Declaration):
+                raise TypeError(
+                    f"decls must contain Declaration objects, got {type(decl)!r}"
+                )
             c_decls.push_back((<Declaration> decl).unwrap())
 
         c_decl = CDeclaration.Sequence(c_decls)
