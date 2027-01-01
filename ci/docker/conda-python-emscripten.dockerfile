@@ -22,7 +22,7 @@ ARG python="3.14"
 FROM --platform=linux/${arch} ${repo}:${arch_short}-conda-python-${python}
 
 ARG selenium_version="4.41.0"
-ARG pyodide_version="314.0.7"
+ARG pyodide_version="314.0.8"
 # pyodide-build is versioned independently of Pyodide
 ARG pyodide_build_version="0.39.2"
 ARG chrome_version="latest"
@@ -44,8 +44,10 @@ RUN python -m pip install --no-cache-dir selenium==${selenium_version} && \
     python -m pip install --no-cache-dir --upgrade "pyodide-build>=${pyodide_build_version}"
 
 # install pyodide dist directory to /pyodide
+# and the matching cross-build environment
 RUN pyodide_dist_url="https://github.com/pyodide/pyodide/releases/download/${pyodide_version}/pyodide-${pyodide_version}.tar.bz2" && \
-    wget -q "${pyodide_dist_url}" -O- | tar -xj -C /
+    wget -q "${pyodide_dist_url}" -O- | tar -xj -C / && \
+    pyodide xbuildenv install "${pyodide_version}"
 
 # install node 24 (needed for async call support and JSPI)
 # and pthread-stubs for build, and unzip needed for chrome build to work
