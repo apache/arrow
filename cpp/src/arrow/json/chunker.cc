@@ -17,6 +17,7 @@
 
 #include "arrow/json/chunker.h"
 
+#include <algorithm>
 #include <cstring>
 #include <string_view>
 #include <utility>
@@ -114,9 +115,9 @@ class ParsingBoundaryFinder : public BoundaryFinder {
   // can be found.
   Result<size_t> FindDocument(simdjson::padded_string_view input, bool find_last) {
     simdjson::ondemand::document_stream stream;
-    // XXX Should be pass a specific batch_size?
-    // The default value used by simdjson is 1MB, probably enough for most purposes.
-    RETURN_NOT_OK(ToStatus(parser_.iterate_many(input).get(stream)));
+    // A complete document can span the entire input.
+    const size_t batch_size = std::min(input.size(), parser_.max_capacity());
+    RETURN_NOT_OK(ToStatus(parser_.iterate_many(input, batch_size).get(stream)));
     auto it = stream.begin();
     if (it == stream.end()) {
       // Empty input (only whitespace?)
