@@ -86,10 +86,11 @@ def test_scalar_operators() -> None:
     date = pa.scalar(dt.date(2020, 1, 1))
     check(assert_type(date + dt.timedelta(days=1), pa.Scalar), pa.TimestampScalar)
 
+    check(assert_type(1 + s, pa.Scalar), pa.Int64Scalar)
+    check(assert_type(1 - pa.array([2]), pa.Array), pa.Int64Array)
+
     if TYPE_CHECKING:
-        # Scalars don't implement the reflected operators
-        1 + s  # type: ignore[operator]  # ty: ignore[unsupported-operator]
-        # nor floor division and modulo
+        # Scalars don't implement floor division and modulo
         s // 2  # type: ignore[operator]  # ty: ignore[unsupported-operator]
         s % 2  # type: ignore[operator]  # ty: ignore[unsupported-operator]
 

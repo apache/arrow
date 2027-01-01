@@ -4704,6 +4704,14 @@ def test_arithmetic_dunders():
     assert (arr1 ** 2).equals(pc.power_checked(arr1, 2))
     assert (arr1 - arr2).equals(pc.subtract_checked(arr1, arr2))
 
+    # GH-55893: the Python scalar is the left operand.
+    arr = pa.array([3, None])
+    assert (6 + arr).equals(pc.add_checked(6, arr))
+    assert (6 - arr).equals(pc.subtract_checked(6, arr))
+    assert (6 * arr).equals(pc.multiply_checked(6, arr))
+    assert (6 / arr).equals(pc.divide_checked(6, arr))
+    assert (6 ** arr).equals(pc.power_checked(6, arr))
+
 
 def test_bitwise_dunders():
     # GH-32007
@@ -4715,6 +4723,14 @@ def test_bitwise_dunders():
     assert (arr1 ^ arr2).equals(pc.bit_wise_xor(arr1, arr2))
     assert (arr1 << arr2).equals(pc.shift_left_checked(arr1, arr2))
     assert (arr1 >> arr2).equals(pc.shift_right_checked(arr1, arr2))
+
+    # GH-55893: the Python scalar is the left operand.
+    arr = pa.array([3, None])
+    assert (6 & arr).equals(pc.bit_wise_and(6, arr))
+    assert (6 | arr).equals(pc.bit_wise_or(6, arr))
+    assert (6 ^ arr).equals(pc.bit_wise_xor(6, arr))
+    assert (6 << arr).equals(pc.shift_left_checked(6, arr))
+    assert (6 >> arr).equals(pc.shift_right_checked(6, arr))
 
 
 def test_dunders_unmatching_types():
@@ -4827,6 +4843,9 @@ def test_arithmetic_dunders_unknown_types(op):
     # Python will fallback to a TypeError
     with pytest.raises(TypeError, match="unsupported operand type\\(s\\)"):
         op(pa.array([1, 2, 3]), object())
+    # GH-55893: the reflected operation must also reject unknown operands.
+    with pytest.raises(TypeError, match="unsupported operand type\\(s\\)"):
+        op(object(), pa.array([3]))
 
 
 def test_arithmetic_dunder_raises_arrow_invalid():

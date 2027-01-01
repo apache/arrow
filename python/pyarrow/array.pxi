@@ -2444,13 +2444,25 @@ cdef class Array(_PandasConvertible):
         self._assert_cpu()
         return _compute_binary_op('add_checked', self, other)
 
+    def __radd__(self, object other):
+        self._assert_cpu()
+        return _compute_binary_op('add_checked', other, self)
+
     def __truediv__(self, object other):
         self._assert_cpu()
         return _compute_binary_op('divide_checked', self, other)
 
+    def __rtruediv__(self, object other):
+        self._assert_cpu()
+        return _compute_binary_op('divide_checked', other, self)
+
     def __mul__(self, object other):
         self._assert_cpu()
         return _compute_binary_op('multiply_checked', self, other)
+
+    def __rmul__(self, object other):
+        self._assert_cpu()
+        return _compute_binary_op('multiply_checked', other, self)
 
     def __neg__(self):
         self._assert_cpu()
@@ -2460,29 +2472,57 @@ cdef class Array(_PandasConvertible):
         self._assert_cpu()
         return _compute_binary_op('power_checked', self, other)
 
+    def __rpow__(self, object other):
+        self._assert_cpu()
+        return _compute_binary_op('power_checked', other, self)
+
     def __sub__(self, object other):
         self._assert_cpu()
         return _compute_binary_op('subtract_checked', self, other)
+
+    def __rsub__(self, object other):
+        self._assert_cpu()
+        return _compute_binary_op('subtract_checked', other, self)
 
     def __and__(self, object other):
         self._assert_cpu()
         return _compute_binary_op('bit_wise_and', self, other)
 
+    def __rand__(self, object other):
+        self._assert_cpu()
+        return _compute_binary_op('bit_wise_and', other, self)
+
     def __or__(self, object other):
         self._assert_cpu()
         return _compute_binary_op('bit_wise_or', self, other)
+
+    def __ror__(self, object other):
+        self._assert_cpu()
+        return _compute_binary_op('bit_wise_or', other, self)
 
     def __xor__(self, object other):
         self._assert_cpu()
         return _compute_binary_op('bit_wise_xor', self, other)
 
+    def __rxor__(self, object other):
+        self._assert_cpu()
+        return _compute_binary_op('bit_wise_xor', other, self)
+
     def __lshift__(self, object other):
         self._assert_cpu()
         return _compute_binary_op('shift_left_checked', self, other)
 
+    def __rlshift__(self, object other):
+        self._assert_cpu()
+        return _compute_binary_op('shift_left_checked', other, self)
+
     def __rshift__(self, object other):
         self._assert_cpu()
         return _compute_binary_op('shift_right_checked', self, other)
+
+    def __rrshift__(self, object other):
+        self._assert_cpu()
+        return _compute_binary_op('shift_right_checked', other, self)
 
 
 cdef _array_like_to_pandas(obj, options, types_mapper):
