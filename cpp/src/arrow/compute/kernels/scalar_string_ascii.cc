@@ -32,6 +32,7 @@
 #include "arrow/util/logging_internal.h"
 #include "arrow/util/macros.h"
 #include "arrow/util/string.h"
+#include "arrow/util/utf8_internal.h"
 #include "arrow/util/value_parsing.h"
 
 #ifdef ARROW_WITH_RE2
@@ -44,6 +45,17 @@ namespace compute {
 namespace internal {
 
 namespace {
+
+// Number of bytes to step over after a zero-length match at `pos`: one code point
+// for UTF-8 input, one byte otherwise.
+int64_t ZeroLengthMatchStep(std::string_view s, size_t pos, bool is_utf8) {
+  if (!is_utf8) {
+    return 1;
+  }
+  const int64_t size = ::arrow::util::ValidUtf8CodepointByteSize(
+      reinterpret_cast<const uint8_t*>(s.data() + pos));
+  return std::min<int64_t>(size, static_cast<int64_t>(s.size() - pos));
+}
 
 // ----------------------------------------------------------------------
 // re2 utilities
@@ -1840,14 +1852,28 @@ void AddAsciiStringFindSubstring(FunctionRegistry* registry) {
 
 struct CountSubstring {
   const PlainSubstringMatcher matcher_;
+  const bool is_utf8_;
 
-  explicit CountSubstring(PlainSubstringMatcher matcher) : matcher_(std::move(matcher)) {}
+  explicit CountSubstring(PlainSubstringMatcher matcher, bool is_utf8)
+      : matcher_(std::move(matcher)), is_utf8_(is_utf8) {}
 
   template <typename OutValue, typename... Ignored>
   OutValue Call(KernelContext*, std::string_view val, Status*) const {
+    const uint64_t pattern_size = matcher_.options_.pattern.size();
+    if (pattern_size == 0) {
+      // The empty pattern matches before each character and at the end
+      if (!is_utf8_) {
+        return static_cast<OutValue>(val.size() + 1);
+      }
+      OutValue count = 1;
+      for (uint64_t pos = 0; pos < val.size();
+           pos += ZeroLengthMatchStep(val, pos, /*is_utf8=*/true)) {
+        count++;
+      }
+      return count;
+    }
     OutValue count = 0;
     uint64_t start = 0;
-    const auto pattern_size = std::max<uint64_t>(1, matcher_.options_.pattern.size());
     while (start <= val.size()) {
       const int64_t index = matcher_.Find(val.substr(start));
       if (index >= 0) {
@@ -1864,11 +1890,13 @@ struct CountSubstring {
 #ifdef ARROW_WITH_RE2
 struct CountSubstringRegex {
   std::unique_ptr<RE2> regex_match_;
+  bool is_utf8_;
 
   explicit CountSubstringRegex(const MatchSubstringOptions& options, bool is_utf8 = true,
                                bool literal = false)
       : regex_match_(new RE2(options.pattern,
-                             MakeRE2Options(is_utf8, options.ignore_case, literal))) {}
+                             MakeRE2Options(is_utf8, options.ignore_case, literal))),
+        is_utf8_(is_utf8) {}
 
   static Result<CountSubstringRegex> Make(const MatchSubstringOptions& options,
                                           bool is_utf8 = true, bool literal = false) {
@@ -1879,20 +1907,22 @@ struct CountSubstringRegex {
 
   template <typename OutValue, typename... Ignored>
   OutValue Call(KernelContext*, std::string_view val, Status*) const {
+    // Search the whole input from an advancing position (rather than consuming it),
+    // so that anchors such as ^, $ and \b keep referring to the actual string.
     OutValue count = 0;
-    re2::StringPiece input(val.data(), val.size());
-    auto last_size = input.size();
-    while (RE2::FindAndConsume(&input, *regex_match_)) {
+    const re2::StringPiece input(val.data(), val.size());
+    re2::StringPiece match;
+    size_t pos = 0;
+    while (pos <= input.size() &&
+           regex_match_->Match(input, pos, input.size(), RE2::UNANCHORED, &match, 1)) {
       count++;
-      if (last_size == input.size()) {
-        // 0-length match
-        if (input.size() > 0) {
-          input.remove_prefix(1);
-        } else {
+      pos = static_cast<size_t>(match.data() - input.data()) + match.size();
+      if (match.empty()) {
+        if (pos == input.size()) {
           break;
         }
+        pos += ZeroLengthMatchStep(val, pos, is_utf8_);
       }
-      last_size = input.size();
     }
     return count;
   }
@@ -1929,8 +1959,9 @@ struct CountSubstringExec {
       return Status::NotImplemented("ignore_case requires RE2");
 #endif
     }
+    const bool is_utf8 = is_string_or_string_view(batch[0].type()->id());
     applicator::ScalarUnaryNotNullStateful<OffsetType, InputType, CountSubstring> kernel{
-        CountSubstring(PlainSubstringMatcher(options))};
+        CountSubstring(PlainSubstringMatcher(options), is_utf8)};
     return kernel.Exec(ctx, batch, out);
   }
 };
