@@ -6340,3 +6340,116 @@ def test_scanner_from_substrait(dataset):
         filter=ps.BoundExpressions.from_substrait(filtering)
     ).to_table()
     assert result.to_pydict() == {'str': ['4', '4']}
+
+@pytest.mark.parquet
+@pytest.mark.parametrize("string_type", [pa.string(), pa.large_string()])
+def test_inferred_string_partition_type(tmp_path, string_type):
+    for i, city in enumerate(["Kitchener", "Waterloo"]):
+        directory = tmp_path / city
+        directory.mkdir()
+
+        table = pa.table({
+            "city": pa.array([city], type=string_type),
+            "row_id": [i],
+        })
+        pq.write_table(table, directory / "data.parquet")
+
+    dataset = ds.dataset(
+        tmp_path,
+        format="parquet",
+        partitioning=["city"],
+        partition_base_dir=tmp_path.as_posix(),
+    )
+
+    assert dataset.schema.field("city").type == string_type
+
+    result = dataset.to_table().sort_by([("row_id", "ascending")])
+
+    assert result["city"].to_pylist() == ["Kitchener", "Waterloo"]
+    assert result["row_id"].to_pylist() == [0, 1]
+
+
+@pytest.mark.parquet
+@pytest.mark.parametrize("flavor", ["directory", "hive"])
+@pytest.mark.parametrize("physical_type", [pa.string(), pa.large_string(), None])
+def test_partition_inference_compatibility(tmp_path, flavor, physical_type):
+    for i, city in enumerate(["Kitchener", "Waterloo"]):
+        name = f"city={city}" if flavor == "hive" else city
+        folder = tmp_path / name
+        folder.mkdir()
+
+        columns = {"row_id": [i]}
+
+        if physical_type is not None:
+            columns["city"] = pa.array([city], type=physical_type)
+
+        pq.write_table(pa.table(columns), folder / "data.parquet")
+
+    partitioning = "hive" if flavor == "hive" else ["city"]
+
+    dataset = ds.dataset(
+        tmp_path,
+        format="parquet",
+        partitioning=partitioning,
+        partition_base_dir=tmp_path.as_posix(),
+    )
+
+    expected_type = physical_type if physical_type is not None else pa.string()
+    assert dataset.schema.field("city").type == expected_type
+
+    result = dataset.to_table().sort_by([("row_id", "ascending")])
+    assert result["city"].to_pylist() == ["Kitchener", "Waterloo"]
+
+
+@pytest.mark.parquet
+@pytest.mark.parametrize("use_factory", [False, True])
+def test_explicit_partition_schema_remains_strict(tmp_path, use_factory):
+    folder = tmp_path / "city=Kitchener"
+    folder.mkdir()
+
+    pq.write_table(
+        pa.table({"city": pa.array(["Kitchener"], type=pa.large_string())}),
+        folder / "data.parquet",
+    )
+
+    schema = pa.schema([("city", pa.string())])
+
+    if use_factory:
+        partitioning = ds.HivePartitioning.discover(schema=schema)
+    else:
+        partitioning = ds.partitioning(schema, flavor="hive")
+
+    with pytest.raises(pa.ArrowTypeError):
+        ds.dataset(tmp_path, format="parquet", partitioning=partitioning)
+
+
+@pytest.mark.parquet
+@pytest.mark.parametrize("conflict", ["city", "row_id"])
+def test_inferred_partition_unrelated_conflicts(tmp_path, conflict):
+    for i, city in enumerate(["Kitchener", "Waterloo"]):
+        folder = tmp_path / city
+        folder.mkdir()
+
+        city_type = pa.string() if i == 1 and conflict == "city" else pa.large_string()
+        row = str(i) if i == 1 and conflict == "row_id" else i
+
+        pq.write_table(
+            pa.table({
+                "city": pa.array([city], type=city_type),
+                "row_id": [row],
+            }),
+            folder / "data.parquet",
+        )
+
+    factory = ds.FileSystemDatasetFactory(
+        fs.LocalFileSystem(),
+        fs.FileSelector(tmp_path.as_posix(), recursive=True),
+        ds.ParquetFileFormat(),
+        ds.FileSystemFactoryOptions(
+            partitioning=ds.partitioning(field_names=["city"]),
+            partition_base_dir=tmp_path.as_posix(),
+        ),
+    )
+
+    with pytest.raises(pa.ArrowTypeError, match=conflict):
+        factory.inspect(fragments=None)

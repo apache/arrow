@@ -501,6 +501,51 @@ HivePartitioningOptions HivePartitioningFactoryOptions::AsHivePartitioningOption
 
 namespace {
 class KeyValuePartitioningFactory : public PartitioningFactory {
+ public:
+  Result<std::shared_ptr<Schema>> InspectWithFileSchemas(
+      const std::vector<std::string>& paths,
+      const std::vector<std::shared_ptr<Schema>>& file_schemas) override {
+    ARROW_ASSIGN_OR_RAISE(auto inferred, Inspect(paths));
+
+    if (options_.schema || options_.infer_dictionary) {
+      return inferred;
+    }
+
+    auto fields = inferred->fields();
+
+    for (size_t i = 0; i < fields.size(); ++i) {
+      if (fields[i]->type()->id() != Type::STRING) {
+        continue;
+      }
+
+      bool saw_large_string = false;
+      bool compatible = true;
+
+      for (const auto& file_schema : file_schemas) {
+        for (int index : file_schema->GetAllFieldIndices(fields[i]->name())) {
+          auto id = file_schema->field(index)->type()->id();
+
+          if (id == Type::LARGE_STRING) {
+            saw_large_string = true;
+          } else if (id != Type::NA) {
+            compatible = false;
+          }
+        }
+      }
+
+      if (compatible && saw_large_string) {
+        fields[i] = fields[i]->WithType(large_utf8());
+
+        ARROW_ASSIGN_OR_RAISE(
+            auto dict,
+            compute::Cast(dictionaries_[i]->data(), large_utf8()));
+        dictionaries_[i] = dict.make_array();
+      }
+    }
+
+    return ::arrow::schema(std::move(fields), inferred->metadata());
+  }
+
  protected:
   explicit KeyValuePartitioningFactory(PartitioningFactoryOptions options)
       : options_(std::move(options)) {}
