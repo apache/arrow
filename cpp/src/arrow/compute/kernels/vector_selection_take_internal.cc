@@ -15,6 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -41,9 +42,12 @@
 #include "arrow/util/bit_block_counter.h"
 #include "arrow/util/bit_run_reader.h"
 #include "arrow/util/bit_util.h"
+#include "arrow/util/bitmap_reader.h"
 #include "arrow/util/fixed_width_internal.h"
 #include "arrow/util/int_util.h"
+#include "arrow/util/int_util_overflow.h"
 #include "arrow/util/logging_internal.h"
+#include "arrow/util/prefetch.h"
 #include "arrow/util/ree_util.h"
 
 namespace arrow {
@@ -561,20 +565,11 @@ class TakeMetaFunction : public MetaFunction {
     return result.array();
   }
 
-  static Result<std::shared_ptr<ArrayData>> TakeCAA(
-      const std::shared_ptr<ChunkedArray>& values, const Array& indices,
-      const TakeOptions& options, ExecContext* ctx) {
-    ARROW_ASSIGN_OR_RAISE(auto values_array,
-                          ChunkedArrayAsArray(values, ctx->memory_pool()));
-    std::vector<Datum> args = {std::move(values_array), indices};
-    return TakeAAA(args, options, ctx);
-  }
-
   static Result<std::shared_ptr<ChunkedArray>> TakeCAC(
       const std::shared_ptr<ChunkedArray>& values, const Array& indices,
       const TakeOptions& options, ExecContext* ctx) {
-    ARROW_ASSIGN_OR_RAISE(auto new_chunk, TakeCAA(values, indices, options, ctx));
-    return std::make_shared<ChunkedArray>(MakeArray(std::move(new_chunk)));
+    return TakeCCC(values, std::make_shared<ChunkedArray>(MakeArray(indices.data())),
+                   options, ctx);
   }
 
   static Result<std::shared_ptr<ChunkedArray>> TakeCCC(
@@ -587,33 +582,40 @@ class TakeMetaFunction : public MetaFunction {
     // implemented.
     ARROW_ASSIGN_OR_RAISE(auto values_array,
                           ChunkedArrayAsArray(values, ctx->memory_pool()));
-    std::vector<Datum> args = {std::move(values_array), {}};
+    // The take of each indices chunk is cut into output chunks that fit the 32-bit
+    // offsets of their type (for example, at most 2 GiB of data in a `string` array)
+    TakeOutputSplitter splitter(ArraySpan(*values_array->data()), indices->length(),
+                                ctx->memory_pool());
+    // Integer indices are in bounds: checked by the splitter, or by the caller.  Indices
+    // of another type are taken whole, with the options, for the take to reject them
+    const bool integer_indices = is_integer(indices->type()->id());
+    const auto chunk_options = integer_indices ? TakeOptions::NoBoundsCheck() : options;
     std::vector<std::shared_ptr<Array>> new_chunks;
-    new_chunks.resize(indices->num_chunks());
+    std::vector<int64_t> ends;
     for (int i = 0; i < indices->num_chunks(); i++) {
-      args[1] = indices->chunk(i);
-      // XXX: this loop can use TakeCAA once it can handle ChunkedArray
-      // without concatenating first
-      ARROW_ASSIGN_OR_RAISE(auto chunk, TakeAAA(args, options, ctx));
-      new_chunks[i] = MakeArray(chunk);
+      const auto& indices_chunk = indices->chunk(i);
+      if (integer_indices) {
+        RETURN_NOT_OK(splitter.Split(ArraySpan(*indices_chunk->data()),
+                                     options.boundscheck, &ends));
+      } else {
+        ends = {indices_chunk->length()};
+      }
+      int64_t begin = 0;
+      for (int64_t end : ends) {
+        ARROW_ASSIGN_OR_RAISE(
+            auto chunk, TakeAAA({values_array, indices_chunk->Slice(begin, end - begin)},
+                                chunk_options, ctx));
+        new_chunks.push_back(MakeArray(std::move(chunk)));
+        begin = end;
+      }
     }
     return std::make_shared<ChunkedArray>(std::move(new_chunks), values->type());
   }
 
-  static Result<std::shared_ptr<ChunkedArray>> TakeACC(const Array& values,
-                                                       const ChunkedArray& indices,
-                                                       const TakeOptions& options,
-                                                       ExecContext* ctx) {
-    auto num_chunks = indices.num_chunks();
-    std::vector<std::shared_ptr<Array>> new_chunks(num_chunks);
-    std::vector<Datum> args = {values, {}};
-    for (int i = 0; i < num_chunks; i++) {
-      // Take with that indices chunk
-      args[1] = indices.chunk(i);
-      ARROW_ASSIGN_OR_RAISE(auto chunk, TakeAAA(args, options, ctx));
-      new_chunks[i] = MakeArray(chunk);
-    }
-    return std::make_shared<ChunkedArray>(std::move(new_chunks), values.type());
+  static Result<std::shared_ptr<ChunkedArray>> TakeACC(
+      const std::shared_ptr<Array>& values, const std::shared_ptr<ChunkedArray>& indices,
+      const TakeOptions& options, ExecContext* ctx) {
+    return TakeCCC(std::make_shared<ChunkedArray>(values), indices, options, ctx);
   }
 
   static Result<std::shared_ptr<RecordBatch>> TakeRAR(const RecordBatch& batch,
@@ -667,7 +669,7 @@ class TakeMetaFunction : public MetaFunction {
         if (index_kind == Datum::ARRAY) {
           return TakeAAA(args, take_opts, ctx);
         } else if (index_kind == Datum::CHUNKED_ARRAY) {
-          return TakeACC(*args[0].make_array(), *args[1].chunked_array(), take_opts, ctx);
+          return TakeACC(args[0].make_array(), args[1].chunked_array(), take_opts, ctx);
         }
         break;
       case Datum::CHUNKED_ARRAY:
@@ -704,6 +706,466 @@ class TakeMetaFunction : public MetaFunction {
 // ----------------------------------------------------------------------
 
 }  // namespace
+
+// ----------------------------------------------------------------------
+// Splitting the output of a take into chunks
+
+namespace {
+
+// How many indices ahead the pass over the indices prefetches the values' offsets,
+// which it reads at random
+constexpr int64_t kPrefetchDistance = 256;
+
+// Bounding the size of one slot reads every slot of the values once: it is done only
+// when the values are at most this many times longer than all the indices to split,
+// since otherwise the pass over the indices costs less
+constexpr int64_t kMaxValuesPerIndex = 8;
+
+// The steps with each run of consecutive affine steps composed into one, which is
+// dropped when it is the identity
+std::vector<TakeOutputLimit::Step> FoldAffineSteps(
+    const std::vector<TakeOutputLimit::Step>& steps) {
+  using Step = TakeOutputLimit::Step;
+  const Step identity = {Step::kAffine, nullptr, 1, 0};
+  std::vector<Step> folded;
+  Step affine = identity;
+  auto flush = [&]() {
+    if (affine.scale != 1 || affine.shift != 0) folded.push_back(affine);
+    affine = identity;
+  };
+  for (const auto& step : steps) {
+    if (step.kind == Step::kAffine) {
+      affine.shift = affine.shift * step.scale + step.shift;
+      affine.scale *= step.scale;
+    } else {
+      flush();
+      folded.push_back(step);
+    }
+  }
+  flush();
+  return folded;
+}
+
+// The largest offsets[i + 1] - offsets[i] for i in [0, length): a plain loop, which
+// the compiler vectorizes
+template <typename OffsetType>
+int64_t MaxOffsetsDifference(const OffsetType* offsets, int64_t length) {
+  OffsetType max_difference = 0;
+  for (int64_t i = 0; i < length; ++i) {
+    max_difference = std::max(max_difference, offsets[i + 1] - offsets[i]);
+  }
+  return max_difference;
+}
+
+// The error for one binary slot whose size alone exceeds the limit: the binary take
+// kernel's own error
+Status SlotTooLarge() {
+  return Status::Invalid("Take operation overflowed binary array capacity");
+}
+
+// Collects the TakeOutputLimits of a take from `values` of type `type`, which
+// follow the kernels: list-like and binary-like arrays are rebuilt from their
+// offsets; struct and sparse union fields are taken at the same indices, fixed
+// size list children at their fixed-size ranges, dense union children at their own
+// value offsets.  `steps` maps the top-level slots to the slots of `values` (the
+// path walked so far); it is restored on return.
+void CollectTakeOutputLimits(const DataType& type, const ArraySpan& values,
+                             std::vector<TakeOutputLimit::Step>* steps,
+                             std::vector<TakeOutputLimit>* out) {
+  using Step = TakeOutputLimit::Step;
+  switch (type.id()) {
+    case Type::STRING:
+    case Type::BINARY:
+      steps->push_back(
+          {Step::kOffsets32, values.GetValues<int32_t>(1), 0, 0, values.length});
+      out->push_back({&type, FoldAffineSteps(*steps)});
+      steps->pop_back();
+      return;
+    case Type::LIST:
+    case Type::MAP:
+    case Type::LARGE_LIST: {
+      // A list or map limits its own elements too; a large list does not
+      const bool is_large = type.id() == Type::LARGE_LIST;
+      if (is_large) {
+        steps->push_back(
+            {Step::kOffsets64, values.GetValues<int64_t>(1), 0, 0, values.length});
+      } else {
+        steps->push_back(
+            {Step::kOffsets32, values.GetValues<int32_t>(1), 0, 0, values.length});
+        out->push_back({&type, FoldAffineSteps(*steps)});
+      }
+      const auto& value_type = *checked_cast<const BaseListType&>(type).value_type();
+      CollectTakeOutputLimits(value_type, values.child_data[0], steps, out);
+      steps->pop_back();
+      return;
+    }
+    case Type::FIXED_SIZE_LIST: {
+      const auto& list_type = checked_cast<const FixedSizeListType&>(type);
+      steps->push_back({Step::kAffine, nullptr, list_type.list_size(),
+                        values.offset * list_type.list_size()});
+      CollectTakeOutputLimits(*list_type.value_type(), values.child_data[0], steps, out);
+      steps->pop_back();
+      return;
+    }
+    case Type::STRUCT:
+    case Type::SPARSE_UNION: {
+      steps->push_back({Step::kAffine, nullptr, 1, values.offset});
+      for (int i = 0; i < type.num_fields(); ++i) {
+        CollectTakeOutputLimits(*type.field(i)->type(), values.child_data[i], steps, out);
+      }
+      steps->pop_back();
+      return;
+    }
+    case Type::DENSE_UNION: {
+      // Each slot of a dense union points to one slot of one of its children, which
+      // a step follows, one step for each child: the sizes are exact.  A range of
+      // union slots, such as the slots of one list, points to scattered child slots,
+      // which are added up one at a time.  So the total size of all the slots, which
+      // is otherwise read from two offsets, would read every slot: FitsWithoutPass
+      // skips that bound for these limits.
+      const auto& union_type = checked_cast<const DenseUnionType&>(type);
+      for (int i = 0; i < type.num_fields(); ++i) {
+        steps->push_back({Step::kDenseUnion, values.GetValues<int32_t>(2), 1, 0,
+                          values.length, values.GetValues<int8_t>(1),
+                          union_type.type_codes()[i]});
+        CollectTakeOutputLimits(*type.field(i)->type(), values.child_data[i], steps, out);
+        steps->pop_back();
+      }
+      return;
+    }
+    case Type::EXTENSION:
+      CollectTakeOutputLimits(*checked_cast<const ExtensionType&>(type).storage_type(),
+                              values, steps, out);
+      return;
+    default:
+      // Fixed-width, large binary-like and dictionary arrays, and list views (which
+      // keep their child), have no output limited by 32-bit offsets
+      return;
+  }
+}
+
+// The size of the slots [begin, end) of the array that `steps[first]` reads
+int64_t SizeOfRange(const std::vector<TakeOutputLimit::Step>& steps, size_t first,
+                    int64_t begin, int64_t end) {
+  using Step = TakeOutputLimit::Step;
+  for (size_t s = first; s < steps.size(); ++s) {
+    const Step& step = steps[s];
+    // An empty range stays empty, and an empty array may have no offsets buffer
+    if (begin == end) return 0;
+    switch (step.kind) {
+      case Step::kOffsets32: {
+        const auto* offsets = static_cast<const int32_t*>(step.offsets);
+        begin = offsets[begin];
+        end = offsets[end];
+      } break;
+      case Step::kOffsets64: {
+        const auto* offsets = static_cast<const int64_t*>(step.offsets);
+        begin = offsets[begin];
+        end = offsets[end];
+      } break;
+      case Step::kAffine:
+        begin = begin * step.scale + step.shift;
+        end = end * step.scale + step.shift;
+        break;
+      case Step::kDenseUnion: {
+        if (end - begin > 1) {
+          // The slots of a range lead to scattered child slots: one at a time
+          int64_t size = 0;
+          for (int64_t i = begin; i < end; ++i) {
+            size += SizeOfRange(steps, s, i, i + 1);
+          }
+          return size;
+        }
+        if (step.type_ids[begin] != step.type_code) return 0;
+        begin = static_cast<const int32_t*>(step.offsets)[begin];
+        end = begin + 1;
+      } break;
+    }
+  }
+  return end - begin;
+}
+
+bool HasDenseUnionStep(const TakeOutputLimit& limit) {
+  return std::any_of(limit.steps.begin(), limit.steps.end(), [](const auto& step) {
+    return step.kind == TakeOutputLimit::Step::kDenseUnion;
+  });
+}
+
+}  // namespace
+
+int64_t TakeOutputLimit::Size(int64_t begin, int64_t end) const {
+  return SizeOfRange(steps, 0, begin, end);
+}
+
+int64_t TakeOutputLimit::MaxSlotSize(int64_t length) const {
+  if (steps.size() == 1 && steps[0].kind == Step::kOffsets32) {
+    // A shortcut for speed when the only step is the values' own 32-bit offsets: a
+    // plain loop over the offsets, which the compiler vectorizes, is about 10x faster
+    // than calling Size() for each slot.  This matters because it runs on ordinary
+    // takes that do not overflow, to rule out an overflow without reading the
+    // indices; without the shortcut such a take of strings is up to 18% slower.
+    const auto* offsets = static_cast<const int32_t*>(steps[0].offsets);
+    int32_t max_size = 0;
+    for (int64_t i = 0; i < length; ++i) {
+      max_size = std::max(max_size, offsets[i + 1] - offsets[i]);
+    }
+    return max_size;
+  }
+  int64_t max_size = 0;
+  for (int64_t i = 0; i < length; ++i) {
+    max_size = std::max(max_size, Size(i, i + 1));
+  }
+  return max_size;
+}
+
+int64_t TakeOutputLimit::MaxSlotSizeBound() const {
+  int64_t bound = 1;
+  for (const auto& step : steps) {
+    int64_t factor = step.scale;
+    if (step.kind == Step::kOffsets32) {
+      factor =
+          MaxOffsetsDifference(static_cast<const int32_t*>(step.offsets), step.length);
+    } else if (step.kind == Step::kOffsets64) {
+      factor =
+          MaxOffsetsDifference(static_cast<const int64_t*>(step.offsets), step.length);
+    }
+    if (::arrow::internal::MultiplyWithOverflow(bound, factor, &bound)) {
+      return std::numeric_limits<int64_t>::max();
+    }
+  }
+  return bound;
+}
+
+TakeOutputSplitter::TakeOutputSplitter(const ArraySpan& values, int64_t num_indices,
+                                       MemoryPool* pool, int64_t limit)
+    : values_(values),
+      num_indices_(num_indices),
+      limit_(limit),
+      slot_sizes_buffer_(pool) {
+  DCHECK_LE(limit, kTakeOffsetLimit);
+  std::vector<TakeOutputLimit::Step> steps;
+  CollectTakeOutputLimits(*values.type, values, &steps, &limits_);
+  const Type::type id = values.type->storage_id();
+  skip_null_slots_ = (is_binary_like(id) || is_list_like(id)) && values.MayHaveNulls();
+}
+
+Status TakeOutputSplitter::Split(const ArraySpan& indices, bool boundscheck,
+                                 std::vector<int64_t>* ends) {
+  DCHECK(is_integer(indices.type->id()));
+  ends->clear();
+  if (boundscheck) {
+    RETURN_NOT_OK(CheckIndexBounds(indices, values_.length));
+  }
+  if (FitsWithoutPass(indices.length)) {
+    ends->push_back(indices.length);
+    return Status::OK();
+  }
+  // As in the kernels, the indices are in bounds, hence not negative
+  switch (indices.type->byte_width()) {
+    case 1:
+      return SplitIndices<uint8_t>(indices, ends);
+    case 2:
+      return SplitIndices<uint16_t>(indices, ends);
+    case 4:
+      return SplitIndices<uint32_t>(indices, ends);
+    default:
+      DCHECK_EQ(indices.type->byte_width(), 8);
+      return SplitIndices<uint64_t>(indices, ends);
+  }
+}
+
+template <typename IndexCType>
+Status TakeOutputSplitter::SplitIndices(const ArraySpan& indices,
+                                        std::vector<int64_t>* ends) {
+  return HasOnlyTopLevelOffsets() ? SplitByTopLevelOffsets<IndexCType>(indices, ends)
+                                  : SplitByLimits<IndexCType>(indices, ends);
+}
+
+bool TakeOutputSplitter::HasOnlyTopLevelOffsets() const {
+  return limits_.size() == 1 && limits_[0].steps.size() == 1 &&
+         limits_[0].steps[0].kind == TakeOutputLimit::Step::kOffsets32;
+}
+
+bool TakeOutputSplitter::FitsWithoutPass(int64_t chunk_length) {
+  if (chunk_length == 0 || limits_.empty()) return true;
+  const int64_t max_size = limit_ / chunk_length;
+  bool fits = true;
+  for (const auto& limit : limits_) {
+    // Not for a limit below a dense union, where the total reads every slot
+    fits &= !HasDenseUnionStep(limit) && limit.Size(0, values_.length) <= max_size;
+  }
+  if (fits || values_.length > kMaxValuesPerIndex * num_indices_) return fits;
+  // A cheap upper bound of each limit's largest slot first, then the exact sizes
+  // only if a bound does not settle it
+  if (max_slot_size_bounds_.empty()) {
+    for (const auto& limit : limits_) {
+      max_slot_size_bounds_.push_back(limit.MaxSlotSizeBound());
+    }
+  }
+  fits = true;
+  for (int64_t bound : max_slot_size_bounds_) {
+    fits &= bound <= max_size;
+  }
+  if (fits) return true;
+  if (max_slot_sizes_.empty()) {
+    for (size_t k = 0; k < limits_.size(); ++k) {
+      // The bound of a single offsets step is exact when that step reads one offset
+      // per top-level slot, not those of a longer child (an unsliced struct's field)
+      const auto& steps = limits_[k].steps;
+      max_slot_sizes_.push_back(steps.size() == 1 && steps[0].length == values_.length
+                                    ? max_slot_size_bounds_[k]
+                                    : limits_[k].MaxSlotSize(values_.length));
+    }
+  }
+  for (int64_t max_slot_size : max_slot_sizes_) {
+    if (max_slot_size > max_size) return false;
+  }
+  return true;
+}
+
+// Values whose only limit is one 32-bit offsets buffer indexed by the top-level slot
+// (string, binary, list or map of children without limits, or an unsliced struct
+// whose only limited field is one of these): the common case, so it reads the offsets
+// directly, prefetched and without branches on the nulls.  Through SplitByLimits
+// instead, a take of strings that needs this pass is up to 27% slower, and where that
+// builds its slot-size table it also holds 4 bytes per value of extra memory.
+template <typename IndexCType>
+Status TakeOutputSplitter::SplitByTopLevelOffsets(const ArraySpan& indices,
+                                                  std::vector<int64_t>* ends) {
+  const IndexCType* index_values = indices.GetValues<IndexCType>(1);
+  const bool indices_have_nulls = indices.MayHaveNulls();
+  const bool values_have_nulls = skip_null_slots_;
+  ::arrow::internal::OptionalBitIndexer index_is_valid(indices.buffers[0].data,
+                                                       indices.offset);
+  ::arrow::internal::OptionalBitIndexer value_is_valid(values_.buffers[0].data,
+                                                       values_.offset);
+  const auto* top_level_offsets =
+      static_cast<const int32_t*>(limits_[0].steps[0].offsets);
+  int64_t size = 0;
+  for (int64_t i = 0; i < indices.length; ++i) {
+    // Reading the offsets at random indices waits on memory once the offsets do not
+    // fit in the cache, so the offsets for the index kPrefetchDistance ahead are
+    // requested early.  Without this, the pass is about 3x slower and a take of
+    // strings that needs the pass is up to 13% slower.
+    if (i + kPrefetchDistance < indices.length) {
+      // Address computed as an integer: a null index holds an arbitrary value, and
+      // pointer arithmetic must not go out of bounds
+      ARROW_PREFETCH(reinterpret_cast<const void*>(
+          reinterpret_cast<uintptr_t>(top_level_offsets) +
+          index_values[i + kPrefetchDistance] * sizeof(int32_t)));
+    }
+    // Without branches on the nulls, which can be at random: a null index reads
+    // the first slot, and a null slot counts nothing
+    const bool index_is_null = indices_have_nulls & !index_is_valid[i];
+    const int64_t index = index_is_null ? 0 : static_cast<int64_t>(index_values[i]);
+    const bool slot_is_null =
+        index_is_null | (values_have_nulls & !value_is_valid[index]);
+    int64_t slot_size = (top_level_offsets[index + 1] - top_level_offsets[index]) &
+                        -static_cast<int64_t>(!slot_is_null);
+    if (ARROW_PREDICT_FALSE(size + slot_size > limit_)) {
+      if (slot_size > limit_) {
+        if (is_binary_like(limits_[0].type->id())) return SlotTooLarge();
+        // A list slot over the limit: here the difference of two of its own 32-bit
+        // offsets, which 32-bit offsets hold, and the list take builds it: a chunk of
+        // its own
+        slot_size = limit_;
+      }
+      if (size + slot_size > limit_) {
+        ends->push_back(i);
+        size = 0;
+      }
+    }
+    size += slot_size;
+  }
+  ends->push_back(indices.length);
+  return Status::OK();
+}
+
+// Values with any number of limits, each reached through its steps (nested offsets,
+// fixed-size lists, struct and union fields): the sizes of the selected slots are
+// added up per limit, and a chunk ends where any limit would be exceeded.  When the
+// values are not much longer than all the indices to split, the size of every slot
+// in every limit is computed once, on the first pass, and then only looked up;
+// otherwise each selected slot's size is computed through its steps
+template <typename IndexCType>
+Status TakeOutputSplitter::SplitByLimits(const ArraySpan& indices,
+                                         std::vector<int64_t>* ends) {
+  const IndexCType* index_values = indices.GetValues<IndexCType>(1);
+  const bool indices_have_nulls = indices.MayHaveNulls();
+  const bool values_have_nulls = skip_null_slots_;
+  ::arrow::internal::OptionalBitIndexer index_is_valid(indices.buffers[0].data,
+                                                       indices.offset);
+  ::arrow::internal::OptionalBitIndexer value_is_valid(values_.buffers[0].data,
+                                                       values_.offset);
+  const size_t num_limits = limits_.size();
+  const bool use_table = values_.length <= kMaxValuesPerIndex * num_indices_;
+  if (use_table && slot_sizes_.empty()) {
+    // Work memory of the take, so it comes from the take's pool and is counted and
+    // limited like its other allocations; not zero-filled, as every entry is written
+    // below before any is read
+    RETURN_NOT_OK(slot_sizes_buffer_.Resize(
+        static_cast<int64_t>(num_limits) * values_.length * sizeof(int32_t),
+        /*shrink_to_fit=*/false));
+    auto* table = reinterpret_cast<int32_t*>(slot_sizes_buffer_.mutable_data());
+    for (size_t k = 0; k < num_limits; ++k) {
+      int32_t* per_slot = table + k * values_.length;
+      slot_sizes_.push_back(per_slot);
+      for (int64_t i = 0; i < values_.length; ++i) {
+        // Clamped to limit + 1, so that a slot over the limit stays over it, and -1
+        // for a slot that no 32-bit offsets can hold
+        const int64_t size = limits_[k].Size(i, i + 1);
+        per_slot[i] = size > std::numeric_limits<int32_t>::max()
+                          ? -1
+                          : static_cast<int32_t>(std::min(size, limit_ + 1));
+      }
+    }
+  }
+  std::vector<const int32_t*> per_slot(num_limits, nullptr);
+  for (size_t k = 0; use_table && k < num_limits; ++k) {
+    per_slot[k] = slot_sizes_[k];
+  }
+  std::vector<int64_t> sizes(num_limits, 0);
+  std::vector<int64_t> slot_sizes(num_limits);
+  for (int64_t i = 0; i < indices.length; ++i) {
+    // The sizes are read at random indices too: requested early, as in
+    // SplitByTopLevelOffsets, with the address computed as an integer
+    if (use_table && i + kPrefetchDistance < indices.length) {
+      const uintptr_t ahead = index_values[i + kPrefetchDistance] * sizeof(int32_t);
+      for (size_t k = 0; k < num_limits; ++k) {
+        ARROW_PREFETCH(reinterpret_cast<const void*>(
+            reinterpret_cast<uintptr_t>(per_slot[k]) + ahead));
+      }
+    }
+    if (indices_have_nulls && !index_is_valid[i]) continue;
+    const int64_t index = index_values[i];
+    if (values_have_nulls && !value_is_valid[index]) continue;
+    bool full = false;
+    for (size_t k = 0; k < num_limits; ++k) {
+      slot_sizes[k] = use_table ? per_slot[k][index] : limits_[k].Size(index, index + 1);
+      if (ARROW_PREDICT_FALSE(slot_sizes[k] > limit_ || slot_sizes[k] < 0)) {
+        if (is_binary_like(limits_[k].type->id())) return SlotTooLarge();
+        // A list slot over the limit, as in SplitByTopLevelOffsets: a chunk of its own.
+        // Below a list, dense union slots can point to the same child slot, and then
+        // one slot can hold more than 32-bit offsets can: an error
+        if (slot_sizes[k] < 0 || slot_sizes[k] > std::numeric_limits<int32_t>::max()) {
+          return Status::Invalid("Take operation overflowed ",
+                                 limits_[k].type->ToString(), " array capacity");
+        }
+        slot_sizes[k] = limit_;
+      }
+      full |= sizes[k] + slot_sizes[k] > limit_;
+    }
+    if (full) {
+      ends->push_back(i);
+      std::fill(sizes.begin(), sizes.end(), 0);
+    }
+    for (size_t k = 0; k < limits_.size(); ++k) {
+      sizes[k] += slot_sizes[k];
+    }
+  }
+  ends->push_back(indices.length);
+  return Status::OK();
+}
 
 const TakeOptions* GetDefaultTakeOptions() {
   static const auto kDefaultTakeOptions = TakeOptions::Defaults();
