@@ -444,15 +444,24 @@ void AlignedBitmapOp(const uint8_t* left, int64_t left_offset, const uint8_t* ri
                      int64_t right_offset, uint8_t* out, int64_t out_offset,
                      int64_t length) {
   constexpr auto op = Op{};
-  DCHECK_EQ(left_offset % 8, right_offset % 8);
-  DCHECK_EQ(left_offset % 8, out_offset % 8);
+  DCHECK_EQ(left_offset % 8, 0);
+  DCHECK_EQ(right_offset % 8, 0);
+  DCHECK_EQ(out_offset % 8, 0);
 
-  const int64_t nbytes = bit_util::BytesForBits(length + left_offset % 8);
+  const int64_t nbytes = length / 8;
+  const int64_t trailing_bits = length % 8;
   left += left_offset / 8;
   right += right_offset / 8;
   out += out_offset / 8;
   for (int64_t i = 0; i < nbytes; ++i) {
     out[i] = op(left[i], right[i]);
+  }
+
+  if (trailing_bits > 0) {
+    // Keep the bits of the last byte that are after the output range
+    const uint8_t mask = bit_util::kPrecedingBitmask[trailing_bits];
+    const uint8_t last = op(left[nbytes], right[nbytes]);
+    out[nbytes] = static_cast<uint8_t>((out[nbytes] & ~mask) | (last & mask));
   }
 }
 
@@ -465,15 +474,13 @@ void UnalignedBitmapOp(const uint8_t* left, int64_t left_offset, const uint8_t* 
                            BitmapConstPtr{.data = right, .offset = right_offset});
 }
 
-// XXX: The bits before left/right/out_offset, if unaligned, are untouched. But not for
-// the bits after length. Caller should ensure proper alignment for the tail bits if
-// necessary, or correct the tail bits by subsequent calls.
+// The bits of dest before out_offset and from out_offset + length on are untouched.
 template <typename Op>
 void BitmapOp(const uint8_t* left, int64_t left_offset, const uint8_t* right,
               int64_t right_offset, int64_t length, int64_t out_offset, uint8_t* dest) {
   if (out_offset % 8 == left_offset % 8 && out_offset % 8 == right_offset % 8) {
     // Fast case: can use byte-wise BitOp after handling leading unaligned bits.
-    int64_t leading_unaligned_bits = (8 - left_offset % 8) % 8;
+    const int64_t leading_unaligned_bits = std::min((8 - left_offset % 8) % 8, length);
     if (leading_unaligned_bits > 0) {
       UnalignedBitmapOp<Op>(left, left_offset, right, right_offset, dest, out_offset,
                             leading_unaligned_bits);

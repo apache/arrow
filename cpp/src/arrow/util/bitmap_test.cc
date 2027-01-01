@@ -1192,6 +1192,22 @@ struct BitmapAndNotOp : public BitmapOperation {
   }
 };
 
+struct BitmapOrNotOp : public BitmapOperation {
+  Result<std::shared_ptr<Buffer>> Call(MemoryPool* pool, const uint8_t* left,
+                                       int64_t left_offset, const uint8_t* right,
+                                       int64_t right_offset, int64_t length,
+                                       int64_t out_offset) const override {
+    return BitmapOrNot(pool, left, left_offset, right, right_offset, length, out_offset);
+  }
+
+  Status Call(const uint8_t* left, int64_t left_offset, const uint8_t* right,
+              int64_t right_offset, int64_t length, int64_t out_offset,
+              uint8_t* out_buffer) const override {
+    BitmapOrNot(left, left_offset, right, right_offset, length, out_offset, out_buffer);
+    return Status::OK();
+  }
+};
+
 class BitmapOp : public ::testing::Test {
  public:
   void TestAligned(const BitmapOperation& op, const std::vector<int>& left_bits,
@@ -1253,6 +1269,44 @@ class BitmapOp : public ::testing::Test {
     }
   }
 };
+
+TEST_F(BitmapOp, OutputOutsideOfRangeUnchanged) {
+  // GH-56433
+  constexpr int64_t kNumBytes = 8;
+  constexpr int64_t kNumBits = kNumBytes * 8;
+  uint8_t left[kNumBytes], right[kNumBytes];
+  random_bytes(kNumBytes, /*seed=*/0, left);
+  random_bytes(kNumBytes, /*seed=*/1, right);
+
+  auto check = [&](const BitmapOperation& op, auto&& expected_op) {
+    for (const uint8_t fill : {0x00, 0xFF}) {
+      for (int64_t offset = 0; offset <= 8; ++offset) {
+        for (int64_t right_offset : {offset, offset + 8, offset + 3}) {
+          for (int64_t length = 0; length <= kNumBits - right_offset; ++length) {
+            ARROW_SCOPED_TRACE("fill = ", static_cast<int>(fill), ", offset = ", offset,
+                               ", right offset = ", right_offset, ", length = ", length);
+            std::vector<uint8_t> out(kNumBytes, fill);
+            std::vector<uint8_t> expected = out;
+            for (int64_t i = 0; i < length; ++i) {
+              bit_util::SetBitTo(expected.data(), offset + i,
+                                 expected_op(bit_util::GetBit(left, offset + i),
+                                             bit_util::GetBit(right, right_offset + i)));
+            }
+            ASSERT_OK(
+                op.Call(left, offset, right, right_offset, length, offset, out.data()));
+            ASSERT_EQ(out, expected);
+          }
+        }
+      }
+    }
+  };
+
+  check(BitmapAndOp{}, [](bool l, bool r) { return l && r; });
+  check(BitmapOrOp{}, [](bool l, bool r) { return l || r; });
+  check(BitmapXorOp{}, [](bool l, bool r) { return l != r; });
+  check(BitmapAndNotOp{}, [](bool l, bool r) { return l && !r; });
+  check(BitmapOrNotOp{}, [](bool l, bool r) { return l || !r; });
+}
 
 TEST_F(BitmapOp, And) {
   BitmapAndOp op;
