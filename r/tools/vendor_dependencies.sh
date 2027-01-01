@@ -186,9 +186,15 @@ trim_dependency() {
       trim_generic
       ;;
     zlib)
-      rmd contrib
+      # zlib 1.4's CMakeLists.txt always calls add_subdirectory(contrib).
+      # contrib/CMakeLists.txt only adds its subdirectories when their options
+      # are ON, and they are all OFF by default.
+      (cd contrib && keep_only CMakeLists.txt)
+      # zlib 1.4's install step copies the files in doc/, so they have to
+      # exist. doc/crc-doc.1.0.pdf is 776 kB, so keep it as an empty file.
+      : > doc/crc-doc.1.0.pdf
       # zlib's CMakeLists.txt builds test/example.c unless ZLIB_BUILD_EXAMPLES=OFF
-      trim_generic test
+      trim_generic test doc
       ;;
     *)
       trim_generic
