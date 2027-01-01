@@ -640,12 +640,19 @@ instead of a filename.
 The above example will create a single file named part-0.parquet in our sample_dataset
 directory.
 
-.. warning::
+Running the example again raises an error because the destination already
+contains data. To append rows, set ``existing_data_behavior="overwrite_or_ignore"``
+and use a ``basename_template`` that generates new filenames for each write.
+With this setting, a filename collision replaces the existing file.
 
-    If you run the example again it will replace the existing part-0.parquet file.
-    Appending files to an existing dataset requires specifying a new
-    ``basename_template`` for each call to ``ds.write_dataset``
-    to avoid overwrite.
+.. code-block:: python
+
+    >>> more_rows = pa.table({"a": [10, 11], "b": [0.0, 0.5], "c": [1, 2]})
+    >>> ds.write_dataset(more_rows, "sample_dataset", format="parquet",
+    ...                  existing_data_behavior="overwrite_or_ignore",
+    ...                  basename_template="batch2-{i}.parquet")
+    >>> ds.dataset("sample_dataset", format="parquet").count_rows()
+    12
 
 Writing partitioned data
 ~~~~~~~~~~~~~~~~~~~~~~~~
