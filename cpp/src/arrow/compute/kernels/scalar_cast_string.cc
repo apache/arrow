@@ -64,7 +64,9 @@ struct NumericToStringCastFunctor {
     RETURN_NOT_OK(VisitArraySpanInline<I>(
         input,
         [&](value_type v) {
-          return formatter(v, [&](std::string_view v) { return builder.Append(v); });
+          return formatter(v, [&](std::string_view v) {
+            return builder.Append(v.data(), static_cast<int32_t>(v.size()));
+          });
         },
         [&]() { return builder.AppendNull(); }));
 
@@ -89,7 +91,9 @@ struct DecimalToStringCastFunctor {
         input,
         [&](std::string_view bytes) {
           value_type value(reinterpret_cast<const uint8_t*>(bytes.data()));
-          return formatter(value, [&](std::string_view v) { return builder.Append(v); });
+          return formatter(value, [&](std::string_view v) {
+            return builder.Append(v.data(), static_cast<int32_t>(v.size()));
+          });
         },
         [&]() { return builder.AppendNull(); }));
 
@@ -116,7 +120,9 @@ struct TemporalToStringCastFunctor {
     RETURN_NOT_OK(VisitArraySpanInline<I>(
         input,
         [&](value_type v) {
-          return formatter(v, [&](std::string_view v) { return builder.Append(v); });
+          return formatter(v, [&](std::string_view v) {
+            return builder.Append(v.data(), static_cast<int32_t>(v.size()));
+          });
         },
         [&]() { return builder.AppendNull(); }));
 
@@ -158,7 +164,9 @@ struct TemporalToStringCastFunctor<O, TimestampType> {
       RETURN_NOT_OK(VisitArraySpanInline<TimestampType>(
           input,
           [&](value_type v) {
-            return formatter(v, [&](std::string_view v) { return builder.Append(v); });
+            return formatter(v, [&](std::string_view v) {
+              return builder.Append(v.data(), static_cast<int32_t>(v.size()));
+            });
           },
           [&]() {
             builder.UnsafeAppendNull();
