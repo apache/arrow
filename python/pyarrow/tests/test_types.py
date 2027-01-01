@@ -510,6 +510,16 @@ def test_string_to_tzinfo():
     assert result == expected
 
 
+def test_string_to_tzinfo_fixed_offset_refcount():
+    # GH-56539
+    # utcoffset(None) returns the timedelta object held by the timezone
+    result = pa.lib.string_to_tzinfo("+01:00").utcoffset(None)
+    expected = datetime.timezone(datetime.timedelta(hours=1)).utcoffset(None)
+    result_refcount = sys.getrefcount(result)
+    expected_refcount = sys.getrefcount(expected)
+    assert result_refcount == expected_refcount
+
+
 def test_string_to_tzinfo_prefer_zoneinfo_false():
     pytz = pytest.importorskip("pytz")
     result = pa.lib.string_to_tzinfo("Europe/Brussels", prefer_zoneinfo=False)
