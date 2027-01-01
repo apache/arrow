@@ -1111,6 +1111,7 @@ Examples
                 use_deprecated_int96_timestamps = False
 
         self.flavor = flavor
+        self._original_schema = schema
         if flavor is not None:
             schema, self.schema_changed = _sanitize_schema(schema, flavor)
         else:
@@ -1224,7 +1225,10 @@ Examples
             64 * 1024 * 1024 will be used instead.
 
         """
-        if self.schema_changed:
+        # _sanitize_table maps columns by position, so it is only safe when
+        # the table has the schema that was sanitized at construction.
+        if self.schema_changed and table.schema.equals(
+                self._original_schema, check_metadata=False):
             table = _sanitize_table(table, self.schema, self.flavor)
         assert self.is_open
 
