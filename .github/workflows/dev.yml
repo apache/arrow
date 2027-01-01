@@ -40,7 +40,7 @@ env:
 jobs:
 
   lint:
-    name: Lint C++, Python, R, Docker, RAT
+    name: Lint C++, Python, R, RAT
     # Use Ubuntu 24.04 to ensure working pre-commit on Ubuntu 24.04.
     runs-on: ubuntu-24.04
     if: ${{ !contains(github.event.pull_request.title, 'WIP') }}
