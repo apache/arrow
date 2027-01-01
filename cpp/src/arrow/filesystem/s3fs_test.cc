@@ -1192,6 +1192,9 @@ TEST_F(TestS3FS, CreateDir) {
   ASSERT_RAISES(IOError,
                 fs_->CreateDir("bucket/newdir/newsub/newsubsub", /*recursive=*/false));
 
+  // GH-56528: Non-recursive, but parent is a file
+  ASSERT_RAISES(IOError, fs_->CreateDir("bucket/somefile/newdir", /*recursive=*/false));
+
   // New "directory", recursive
   ASSERT_OK(fs_->CreateDir("bucket/newdir/newsub/newsubsub", /*recursive=*/true));
   AssertFileInfo(fs_.get(), "bucket/newdir/newsub", FileType::Directory);
