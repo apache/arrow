@@ -91,6 +91,7 @@ class OffsetIndex;
 class BloomFilter;
 struct BloomFilterOptions;
 struct ColumnChunkId;
+struct EncodingOptions;
 struct IndexLocation;
 
 namespace arrow {

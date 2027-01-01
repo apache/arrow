@@ -18,6 +18,7 @@
 #include "arrow/util/alp/alp_compression_internal.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -33,22 +34,11 @@
 #include "arrow/util/logging.h"
 #include "arrow/util/ubsan.h"
 
-#if defined(__GNUC__) && !defined(__clang__)
-#  define ARROW_ALP_UNROLL_AND_ASSUME_INDEPENDENT \
-    _Pragma("GCC unroll kLoopUnrollCount") _Pragma("GCC ivdep")
-#else
-#  define ARROW_ALP_UNROLL_AND_ASSUME_INDEPENDENT
-#endif
-
 namespace arrow::util::alp {
 
 // Internal helper classes
 
 namespace {
-
-#if defined(__GNUC__) && !defined(__clang__)
-constexpr int64_t kLoopUnrollCount = 4;
-#endif
 
 // Helper for encoding and decoding individual values.
 template <AlpFloatingType T>
@@ -57,6 +47,21 @@ class AlpInlines {
   using Constants = AlpTypedConstants<T>;
   using EncodedUnsigned = typename Constants::EncodedUnsigned;
   using EncodedSigned = typename Constants::EncodedSigned;
+
+  struct Multipliers {
+    T power_of_ten;
+    T inverse_power_of_ten;
+
+    static Multipliers ForEncoding(AlpExponentAndFactor exponent_and_factor) {
+      return {Constants::GetPowerOfTen(exponent_and_factor.exponent),
+              Constants::GetInversePowerOfTen(exponent_and_factor.factor)};
+    }
+
+    static Multipliers ForDecoding(AlpExponentAndFactor exponent_and_factor) {
+      return {Constants::GetPowerOfTen(exponent_and_factor.factor),
+              Constants::GetInversePowerOfTen(exponent_and_factor.exponent)};
+    }
+  };
 
   // Returns true when the scaled value cannot be encoded.
   static bool IsImpossibleToEncode(const T n) {
@@ -89,22 +94,16 @@ class AlpInlines {
     return FastRound(n);
   }
 
-  // Encodes one value using the exponent/factor pair.
-  static EncodedSigned EncodeValue(const T value,
-                                   const AlpExponentAndFactor exponent_and_factor) {
-    const T tmp_encoded_value = value *
-                                Constants::GetExponent(exponent_and_factor.exponent) *
-                                Constants::GetFactor(exponent_and_factor.factor);
-    return NumberToInt(tmp_encoded_value);
+  static EncodedSigned EncodeValue(const T value, const Multipliers& multipliers) {
+    return NumberToInt(value * multipliers.power_of_ten *
+                       multipliers.inverse_power_of_ten);
   }
 
-  // Decodes one encoded integer using the exponent/factor pair.
   static T DecodeValue(const EncodedSigned encoded_value,
-                       const AlpExponentAndFactor exponent_and_factor) {
+                       const Multipliers& multipliers) {
     // The cast to T is needed to prevent a signed integer overflow.
-    return static_cast<T>(encoded_value) *
-           Constants::GetExponent(exponent_and_factor.factor) *
-           Constants::GetFactor(exponent_and_factor.exponent);
+    return static_cast<T>(encoded_value) * multipliers.power_of_ten *
+           multipliers.inverse_power_of_ten;
   }
 };
 
@@ -135,6 +134,7 @@ std::optional<int64_t> EstimateCompressedSizeBits(
     std::span<const T> inputs, const AlpExponentAndFactor exponent_and_factor,
     bool penalize_exceptions) {
   using Constants = AlpTypedConstants<T>;
+  using Multipliers = typename AlpInlines<T>::Multipliers;
   using EncodedSigned = typename Constants::EncodedSigned;
   using EncodedUnsigned = typename Constants::EncodedUnsigned;
   constexpr uint8_t kEncodedBitSize = sizeof(EncodedUnsigned) * 8;
@@ -146,6 +146,7 @@ std::optional<int64_t> EstimateCompressedSizeBits(
 
   // Split encode/decode/compare into separate passes over small batches so the
   // compiler can vectorize the encode and decode passes independently.
+  // Leave multiplier hoisting to the compiler for these short sampling loops.
   static constexpr int kBatchSize = 8;
   const size_t n = inputs.size();
   int64_t num_exceptions = 0;
@@ -157,12 +158,13 @@ std::optional<int64_t> EstimateCompressedSizeBits(
 
     // Pass 1: Encode (vectorizable: multiply + magic-number round)
     for (int j = 0; j < kBatchSize; j++) {
-      encoded_values[j] = AlpInlines<T>::EncodeValue(inputs[i + j], exponent_and_factor);
+      encoded_values[j] = AlpInlines<T>::EncodeValue(
+          inputs[i + j], Multipliers::ForEncoding(exponent_and_factor));
     }
     // Pass 2: Decode (vectorizable: int->float cast + multiply)
     for (int j = 0; j < kBatchSize; j++) {
-      decoded_values[j] =
-          AlpInlines<T>::DecodeValue(encoded_values[j], exponent_and_factor);
+      decoded_values[j] = AlpInlines<T>::DecodeValue(
+          encoded_values[j], Multipliers::ForDecoding(exponent_and_factor));
     }
     // Pass 3: Compare and accumulate min/max/exceptions
     for (int j = 0; j < kBatchSize; j++) {
@@ -176,10 +178,10 @@ std::optional<int64_t> EstimateCompressedSizeBits(
   }
   // Scalar tail for remaining elements
   for (; i < n; i++) {
-    const EncodedSigned encoded_value =
-        AlpInlines<T>::EncodeValue(inputs[i], exponent_and_factor);
-    const T decoded_value =
-        AlpInlines<T>::DecodeValue(encoded_value, exponent_and_factor);
+    const EncodedSigned encoded_value = AlpInlines<T>::EncodeValue(
+        inputs[i], Multipliers::ForEncoding(exponent_and_factor));
+    const T decoded_value = AlpInlines<T>::DecodeValue(
+        encoded_value, Multipliers::ForDecoding(exponent_and_factor));
     if (decoded_value == inputs[i]) {
       max_encoded_value = std::max(encoded_value, max_encoded_value);
       min_encoded_value = std::min(encoded_value, min_encoded_value);
@@ -291,7 +293,7 @@ AlpEncodingPreset AlpCompression<T>::MakePreset(
             CompareAlpCombinations);
 
   const uint8_t num_combinations_to_keep =
-      std::min(AlpSamplingOptions::kMaxCombinations,
+      std::min(AlpSamplingConstants::kMaxCombinations,
                static_cast<uint8_t>(best_k_combinations.size()));
   std::vector<AlpExponentAndFactor> combinations;
   combinations.reserve(num_combinations_to_keep);
@@ -302,21 +304,6 @@ AlpEncodingPreset AlpCompression<T>::MakePreset(
   const int64_t estimated_compressed_size_bytes =
       bit_util::BytesForBits(estimated_compressed_size_bits);
   return AlpEncodingPreset{std::move(combinations), estimated_compressed_size_bytes};
-}
-
-template <AlpFloatingType T>
-std::vector<T> AlpCompression<T>::CreateSample(std::span<const T> inputs) {
-  // Pick an equidistant stride so the sample count is capped at kSamplesPerChunk.
-  const int32_t idx_increments = std::max<int32_t>(
-      1, static_cast<int32_t>(std::ceil(static_cast<double>(inputs.size()) /
-                                        AlpSamplingOptions::kSamplesPerChunk)));
-  const size_t increment = static_cast<size_t>(idx_increments);
-  std::vector<T> sample;
-  sample.reserve((inputs.size() + increment - 1) / increment);
-  for (size_t i = 0; i < inputs.size(); i += idx_increments) {
-    sample.push_back(inputs[i]);
-  }
-  return sample;
 }
 
 template <AlpFloatingType T>
@@ -331,7 +318,18 @@ AlpExponentAndFactor AlpCompression<T>::FindBestExponentAndFactor(
     return combinations.front();
   }
 
-  const std::vector<T> sample = CreateSample(inputs);
+  // The sample is capped at 256 values. Keep it on the stack to avoid a heap
+  // allocation for every vector parameter search.
+  std::array<T, AlpSamplingConstants::kSamplesPerChunk> sample_storage;
+  const int32_t idx_increments = std::max<int32_t>(
+      1, static_cast<int32_t>(std::ceil(static_cast<double>(inputs.size()) /
+                                        AlpSamplingConstants::kSamplesPerChunk)));
+  size_t sample_count = 0;
+  for (size_t i = 0; i < inputs.size(); i += idx_increments) {
+    sample_storage[sample_count] = inputs[i];
+    ++sample_count;
+  }
+  const std::span<const T> sample(sample_storage.data(), sample_count);
 
   AlpExponentAndFactor best_exponent_and_factor;
   int64_t best_total_bits = std::numeric_limits<int64_t>::max();
@@ -351,7 +349,7 @@ AlpExponentAndFactor AlpCompression<T>::FindBestExponentAndFactor(
     if (estimated_compression_size >= best_total_bits) {
       worse_total_bits_counter += 1;
       // Early exit strategy.
-      if (worse_total_bits_counter == AlpSamplingOptions::kEarlyExitThreshold) {
+      if (worse_total_bits_counter == AlpSamplingConstants::kEarlyExitThreshold) {
         break;
       }
       continue;
@@ -367,6 +365,7 @@ AlpExponentAndFactor AlpCompression<T>::FindBestExponentAndFactor(
 template <AlpFloatingType T>
 typename AlpCompression<T>::EncodingResult AlpCompression<T>::EncodeVector(
     std::span<const T> inputs, AlpExponentAndFactor exponent_and_factor) {
+  using Multipliers = typename AlpInlines<T>::Multipliers;
   if (inputs.empty()) {
     return EncodingResult{};
   }
@@ -375,6 +374,8 @@ typename AlpCompression<T>::EncodingResult AlpCompression<T>::EncodeVector(
   for_deltas.reserve(inputs.size());
   std::vector<T> exceptions;
   std::vector<AlpFormatConstants::PositionType> exception_positions;
+  const auto encode_multipliers = Multipliers::ForEncoding(exponent_and_factor);
+  const auto decode_multipliers = Multipliers::ForDecoding(exponent_and_factor);
 
   EncodedSigned min_encoded_value = std::numeric_limits<EncodedSigned>::max();
   EncodedSigned max_encoded_value = std::numeric_limits<EncodedSigned>::min();
@@ -384,9 +385,8 @@ typename AlpCompression<T>::EncodingResult AlpCompression<T>::EncodeVector(
   int64_t input_offset = 0;
   for (const T input : inputs) {
     const EncodedSigned encoded_value =
-        AlpInlines<T>::EncodeValue(input, exponent_and_factor);
-    const T decoded_value =
-        AlpInlines<T>::DecodeValue(encoded_value, exponent_and_factor);
+        AlpInlines<T>::EncodeValue(input, encode_multipliers);
+    const T decoded_value = AlpInlines<T>::DecodeValue(encoded_value, decode_multipliers);
     for_deltas.push_back(static_cast<EncodedUnsigned>(encoded_value));
 
     if (decoded_value != input) {
@@ -520,25 +520,6 @@ void AlpCompression<T>::BitUnpackIntegers(std::span<const uint8_t> packed_intege
 
 template <AlpFloatingType T>
 template <typename TargetType>
-  requires AlpDecodeTarget<T, TargetType>
-void AlpCompression<T>::PatchExceptions(
-    std::span<const T> exceptions,
-    std::span<const AlpFormatConstants::PositionType> exception_positions,
-    std::span<TargetType> outputs) {
-  ARROW_DCHECK_EQ(exceptions.size(), exception_positions.size());
-  // `ivdep` assumes the positions are distinct. The encoder writes them in
-  // order, and loading a page rejects positions that do not increase.
-  int64_t exception_idx = 0;
-  ARROW_ALP_UNROLL_AND_ASSUME_INDEPENDENT
-  for (const AlpFormatConstants::PositionType exception_position : exception_positions) {
-    ARROW_DCHECK_LT(exception_position, outputs.size());
-    outputs[exception_position] = static_cast<T>(exceptions[exception_idx]);
-    exception_idx++;
-  }
-}
-
-template <AlpFloatingType T>
-template <typename TargetType>
 void AlpCompression<T>::Decompress(const AlpEncodedVectorView<T>& encoded_view,
                                    std::span<TargetType> outputs,
                                    std::span<EncodedUnsigned> integer_scratch) {
@@ -560,20 +541,22 @@ void AlpCompression<T>::Decompress(const AlpEncodedVectorView<T>& encoded_view,
   // Fused unFOR + decode loop: undo FOR in unsigned arithmetic, reinterpret the
   // result as signed encoded integers, then apply the normative decimal decode.
   const EncodedUnsigned frame_of_ref = for_info.frame_of_reference();
-  // Read the exponent/factor once. AlpInfo stores them as uint8_t, which may
-  // alias the output stores, so reading them inside the loop blocks vectorization.
-  const AlpExponentAndFactor exponent_and_factor = alp_info.GetExponentAndFactor();
+  // Keep the multiplier lookups outside the loop so it can be vectorized.
+  const auto multipliers =
+      AlpInlines<T>::Multipliers::ForDecoding(alp_info.GetExponentAndFactor());
   for (size_t i = 0; i < output.size(); ++i) {
     const EncodedUnsigned unfored_value = scratch[i] + frame_of_ref;
     const EncodedSigned signed_value = util::SafeCopy<EncodedSigned>(unfored_value);
-    output[i] = AlpInlines<T>::DecodeValue(signed_value, exponent_and_factor);
+    output[i] = AlpInlines<T>::DecodeValue(signed_value, multipliers);
   }
 
-  PatchExceptions<TargetType>(
-      {encoded_view.exceptions().data(), encoded_view.exceptions().size()},
-      {encoded_view.exception_positions().data(),
-       encoded_view.exception_positions().size()},
-      output);
+  const auto& positions = encoded_view.exception_positions();
+  const auto& exceptions = encoded_view.exceptions();
+  ARROW_DCHECK_EQ(positions.size(), exceptions.size());
+  for (size_t i = 0; i < positions.size(); ++i) {
+    ARROW_DCHECK_LT(positions[i], output.size());
+    output[positions[i]] = exceptions[i];
+  }
 }
 
 // Template instantiations
@@ -592,5 +575,3 @@ template class AlpCompression<float>;
 template class AlpCompression<double>;
 
 }  // namespace arrow::util::alp
-
-#undef ARROW_ALP_UNROLL_AND_ASSUME_INDEPENDENT

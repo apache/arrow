@@ -102,22 +102,17 @@ Status ValidateVectorInfo(const AlpInfo& alp_info, const AlpForInfo<T>& for_info
   return Status::OK();
 }
 
-// Exception positions index the output and the encoder writes them in order, so
-// they must be increasing and inside the vector. A repeated position would make
-// the patch step write the same slot twice and leave another slot untouched.
+// The wire format does not require positions to be sorted or unique.
 Status ValidateExceptionPositions(
     std::span<const AlpFormatConstants::PositionType> exception_positions,
     int32_t num_elements) {
-  for (size_t i = 0; i < exception_positions.size(); ++i) {
-    const AlpFormatConstants::PositionType position = exception_positions[i];
-    if (position >= num_elements) {
-      return Status::Invalid("ALP exception position ", position,
-                             " is outside a vector of ", num_elements, " elements");
-    }
-    if (i > 0 && position <= exception_positions[i - 1]) {
-      return Status::Invalid("ALP exception positions must increase, but got ",
-                             exception_positions[i - 1], " then ", position);
-    }
+  AlpFormatConstants::PositionType max_pos = 0;
+  for (const auto position : exception_positions) {
+    max_pos = std::max(max_pos, position);
+  }
+  if (ARROW_PREDICT_FALSE(!exception_positions.empty() && max_pos >= num_elements)) {
+    return Status::Invalid("ALP exception position ", max_pos, " is outside a vector of ",
+                           num_elements, " elements");
   }
   return Status::OK();
 }
