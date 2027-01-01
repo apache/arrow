@@ -1676,6 +1676,56 @@ TEST_F(ScalarTemporalTest, TestTemporalSubtractDuration) {
   }
 }
 
+TEST_F(ScalarTemporalTest, TestTemporalArithmeticIgnoresValuesBehindNulls) {
+  // The value behind a null must not be reported as an overflow or out of range
+  auto make_null_min = [](const std::shared_ptr<DataType>& type) {
+    std::string min =
+        std::to_string(bit_width(type->id()) == 32 ? std::numeric_limits<int32_t>::min()
+                                                   : std::numeric_limits<int64_t>::min());
+    auto storage = bit_width(type->id()) == 32 ? int32() : int64();
+    auto array = ArrayFromJSON(storage, "[1, " + min + "]");
+    return TweakValidityBit(array->View(type).ValueOrDie(), 1, false);
+  };
+  auto check = [&](const std::string& op, const std::shared_ptr<DataType>& left_type,
+                   const std::shared_ptr<DataType>& right_type) {
+    ARROW_SCOPED_TRACE(op, "(", *left_type, ", ", *right_type, ")");
+    auto left = ArrayFromJSON(left_type, "[1, 1]");
+    auto right = ArrayFromJSON(right_type, "[1, 1]");
+    auto left_null = make_null_min(left_type);
+    auto right_null = make_null_min(right_type);
+    for (const auto& args : std::vector<std::vector<Datum>>{
+             {left_null, right}, {left, right_null}, {left_null, right_null}}) {
+      ASSERT_OK_AND_ASSIGN(auto actual, CallFunction(op, args));
+      ValidateOutput(actual);
+      ASSERT_EQ(actual.make_array()->null_count(), 1);
+      ASSERT_TRUE(actual.make_array()->IsNull(1));
+    }
+  };
+
+  for (auto unit : TimeUnit::values()) {
+    auto dur = duration(unit);
+    auto ts = timestamp(unit);
+    auto time =
+        unit == TimeUnit::SECOND || unit == TimeUnit::MILLI ? time32(unit) : time64(unit);
+    check("add_checked", ts, dur);
+    check("add_checked", dur, ts);
+    check("add_checked", dur, dur);
+    check("subtract_checked", ts, ts);
+    check("subtract_checked", ts, dur);
+    check("subtract_checked", dur, dur);
+    check("subtract_checked", time, time);
+    check("multiply_checked", dur, int64());
+    check("multiply_checked", int64(), dur);
+    for (const std::string suffix : {"", "_checked"}) {
+      check("add" + suffix, time, dur);
+      check("add" + suffix, dur, time);
+      check("subtract" + suffix, time, dur);
+    }
+  }
+  check("subtract_checked", date32(), date32());
+  check("subtract_checked", date64(), date64());
+}
+
 TEST_F(ScalarTemporalTest, TestTemporalMultiplyDuration) {
   std::shared_ptr<Array> max_array;
   auto max = std::numeric_limits<int64_t>::max();
