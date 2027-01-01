@@ -341,15 +341,39 @@ struct CastFunctor<HalfFloatType, StringType, enable_if_t<true>> {
 struct DecimalToIntegerMixin {
   template <typename OutValue, typename Arg0Value>
   OutValue ToInteger(KernelContext* ctx, const Arg0Value& val, Status* st) const {
-    constexpr auto min_value = std::numeric_limits<OutValue>::min();
-    constexpr auto max_value = std::numeric_limits<OutValue>::max();
+    if (!allow_int_overflow_) {
+      bool out_of_bounds = false;
+      if constexpr (std::is_base_of_v<BasicDecimal32, Arg0Value> ||
+                    std::is_base_of_v<BasicDecimal64, Arg0Value>) {
+        // Avoid narrowing std::numeric_limits<OutValue> into SmallBasicDecimal.
+        using RawType = std::decay_t<decltype(val.value())>;
+        const RawType raw = val.value();
+        if constexpr (std::is_signed_v<OutValue>) {
+          if constexpr (sizeof(OutValue) < sizeof(RawType)) {
+            out_of_bounds = raw < std::numeric_limits<OutValue>::min() ||
+                            raw > std::numeric_limits<OutValue>::max();
+          }
+        } else {
+          out_of_bounds = raw < 0;
+          if constexpr (sizeof(OutValue) < sizeof(RawType)) {
+            out_of_bounds = out_of_bounds ||
+                            static_cast<std::make_unsigned_t<RawType>>(raw) >
+                                std::numeric_limits<OutValue>::max();
+          }
+        }
+      } else {
+        constexpr auto min_value = std::numeric_limits<OutValue>::min();
+        constexpr auto max_value = std::numeric_limits<OutValue>::max();
+        out_of_bounds = val < min_value || val > max_value;
+      }
 
-    if (!allow_int_overflow_ && ARROW_PREDICT_FALSE(val < min_value || val > max_value)) {
-      *st = Status::Invalid("Integer value out of bounds");
-      return OutValue{};  // Zero
-    } else {
-      return static_cast<OutValue>(val.low_bits());
+      if (ARROW_PREDICT_FALSE(out_of_bounds)) {
+        *st = Status::Invalid("Integer value out of bounds");
+        return OutValue{};  // Zero
+      }
     }
+
+    return static_cast<OutValue>(val.low_bits());
   }
 
   DecimalToIntegerMixin(int32_t in_scale, bool allow_int_overflow)

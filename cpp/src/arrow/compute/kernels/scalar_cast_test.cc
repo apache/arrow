@@ -494,6 +494,24 @@ TEST(Cast, Decimal32ToInt) {
   options.allow_int_overflow = true;
   options.allow_decimal_truncate = true;
   CheckCast(negative_scale, ArrayFromJSON(int32(), "[12345000, -12000000]"), options);
+
+  // GH-56491: safe cast to wider/unsigned integer types must not narrow bounds
+  // into BasicDecimal32.
+  auto in_range_vals = ArrayFromJSON(decimal32(9, 0), R"(["0", "1", "42", null])");
+  auto signed_vals = ArrayFromJSON(decimal32(9, 0), R"(["-1", "0", "42", null])");
+  CheckCast(signed_vals, ArrayFromJSON(int64(), "[-1, 0, 42, null]"),
+            CastOptions::Safe(int64()));
+  CheckCast(in_range_vals, ArrayFromJSON(uint32(), "[0, 1, 42, null]"),
+            CastOptions::Safe(uint32()));
+  CheckCastFails(signed_vals, CastOptions::Safe(uint32()));
+  CheckCast(in_range_vals, ArrayFromJSON(uint64(), "[0, 1, 42, null]"),
+            CastOptions::Safe(uint64()));
+  CheckCastFails(signed_vals, CastOptions::Safe(uint64()));
+  auto narrow_overflow = ArrayFromJSON(decimal32(9, 0), R"(["128"])");
+  CheckCastFails(narrow_overflow, CastOptions::Safe(int8()));
+  CheckCast(narrow_overflow, ArrayFromJSON(uint8(), "[128]"), CastOptions::Safe(uint8()));
+  CheckCastFails(ArrayFromJSON(decimal32(9, 0), R"(["256"])"),
+                 CastOptions::Safe(uint8()));
 }
 
 TEST(Cast, Decimal64ToInt) {
@@ -581,6 +599,16 @@ TEST(Cast, Decimal64ToInt) {
   options.allow_int_overflow = true;
   options.allow_decimal_truncate = true;
   CheckCast(negative_scale, ArrayFromJSON(int64(), "[1234567890000, -120000]"), options);
+
+  // GH-56491: safe cast to uint64 must not narrow UINT64_MAX into BasicDecimal64.
+  auto u64_opts = CastOptions::Safe(uint64());
+  CheckCast(ArrayFromJSON(decimal64(18, 0), R"(["0", "1", "42", null])"),
+            ArrayFromJSON(uint64(), "[0, 1, 42, null]"), u64_opts);
+  CheckCastFails(ArrayFromJSON(decimal64(18, 0), R"(["-1"])"), u64_opts);
+  CheckCastFails(ArrayFromJSON(decimal64(18, 0), R"(["4294967296"])"),
+                 CastOptions::Safe(uint32()));
+  CheckCast(ArrayFromJSON(decimal64(18, 0), R"(["4294967295"])"),
+            ArrayFromJSON(uint32(), "[4294967295]"), CastOptions::Safe(uint32()));
 }
 
 TEST(Cast, Decimal128ToInt) {
