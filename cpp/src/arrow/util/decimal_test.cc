@@ -867,6 +867,10 @@ class TestDecimalFromReal : public ::testing::Test {
         {123.0f, 19, 0, "123"},
         {123.4f, 19, 0, "123"},
         {123.6f, 19, 0, "124"},
+        // Values much smaller than one unit of the scale
+        {1e-5f, 5, 2, "0.00"},
+        {1e-20f, 5, 2, "0.00"},
+        {1e-20f, 5, 4, "0.0000"},
         // 2**62
         {4.6116860184273879e+18, 19, 0, "4611686018427387904"},
         // 2**63
