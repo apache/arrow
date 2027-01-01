@@ -43,6 +43,15 @@ _numpy_logical_type_map = {}
 _pandas_logical_type_map = {}
 
 
+def _ensure_numpy():
+    """Import numpy lazily if it was unavailable when this module loaded."""
+    global np
+    if np is None:
+        import numpy
+        np = numpy
+    return np
+
+
 def get_logical_type_map():
     global _logical_type_map
 
@@ -92,6 +101,7 @@ def get_logical_type(arrow_type):
 def get_numpy_logical_type_map():
     global _numpy_logical_type_map
     if not _numpy_logical_type_map:
+        _ensure_numpy()
         _numpy_logical_type_map.update({
             np.bool: 'bool',
             np.int8: 'int8',
@@ -708,6 +718,7 @@ def dataframe_to_arrays(df, schema, preserve_index, nthreads=1, columns=None,
 
 
 def get_datetimetz_type(values, dtype, type_):
+    _ensure_numpy()
     if values.dtype.type != np.datetime64:
         return values, type_
 
@@ -795,6 +806,7 @@ def make_datetimetz(unit, tz):
 def table_to_dataframe(
     options, table, categories=None, ignore_metadata=False, types_mapper=None
 ):
+    _ensure_numpy()
     all_columns = []
     column_indexes = []
     attributes = {}
@@ -1089,6 +1101,7 @@ def get_pandas_logical_type_map():
     global _pandas_logical_type_map
 
     if not _pandas_logical_type_map:
+        _ensure_numpy()
         _pandas_logical_type_map.update({
             'date': 'datetime64[D]',
             'datetime': 'datetime64[ns]',
@@ -1118,6 +1131,7 @@ def _pandas_type_to_numpy_type(pandas_type):
         The dtype that corresponds to `pandas_type`.
     """
     pandas_logical_type_map = get_pandas_logical_type_map()
+    _ensure_numpy()
     try:
         return pandas_logical_type_map[pandas_type]
     except KeyError:
@@ -1150,6 +1164,7 @@ def _reconstruct_columns_from_metadata(columns, column_indexes):
     * Part of :func:`~pyarrow.pandas_compat.table_to_blockmanager`
     """
     pd = _pandas_api.pd
+    _ensure_numpy()
     # Get levels and labels, and provide sane defaults if the index has a
     # single level to avoid if/else spaghetti.
     levels = getattr(columns, 'levels', None) or [columns]

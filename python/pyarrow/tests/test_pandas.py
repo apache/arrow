@@ -5432,3 +5432,37 @@ def test_multiindex_integer_level_names():
     expected.index.names = ["1", "2"]
     with pytest.warns(UserWarning):
         _check_pandas_roundtrip(df, expected=expected, preserve_index=True)
+
+
+def test_to_pandas_reloads_numpy_after_unavailable_import(monkeypatch):
+    # GH-56540: if pandas_compat was imported before numpy was available,
+    # its module-level `np` stayed None on later to_pandas() retries.
+    from pyarrow import pandas_compat
+
+    df = pd.DataFrame({"x": [1, 2]})
+    df.columns.name = "fields"
+    table = pa.Table.from_pandas(df).select([])
+
+    monkeypatch.setattr(pandas_compat, "np", None)
+    result = table.to_pandas()
+    assert result.shape == (2, 0)
+    assert result.columns.name == "fields"
+    assert pandas_compat.np is np
+
+
+def test_reconstruct_columns_from_metadata_reloads_numpy(monkeypatch):
+    # GH-56540: direct call when pandas_compat.np is still None.
+    from pyarrow import pandas_compat
+
+    columns = pd.Index([], name="fields")
+    column_indexes = [
+        {"name": "fields", "field_name": None,
+         "pandas_type": "unicode", "numpy_type": "str", "metadata": None}
+    ]
+
+    monkeypatch.setattr(pandas_compat, "np", None)
+    result = pandas_compat._reconstruct_columns_from_metadata(
+        columns, column_indexes
+    )
+    assert result.name == "fields"
+    assert pandas_compat.np is np
