@@ -18,9 +18,12 @@
 \alias{boolean}
 \alias{bool}
 \alias{utf8}
+\alias{utf8_view}
+\alias{string_view}
 \alias{large_utf8}
 \alias{binary}
 \alias{large_binary}
+\alias{binary_view}
 \alias{fixed_size_binary}
 \alias{string}
 \alias{date32}
@@ -76,11 +79,17 @@ bool()
 
 utf8()
 
+utf8_view()
+
+string_view()
+
 large_utf8()
 
 binary()
 
 large_binary()
+
+binary_view()
 
 fixed_size_binary(byte_width)
 
@@ -167,6 +176,11 @@ A few functions have aliases:
 \item When called inside an \code{arrow} function, such as \code{schema()} or \code{cast()},
 \code{double()} also is supported as a way of creating a \code{float64()}
 }
+
+\code{utf8_view()} and \code{binary_view()} data can be converted to and from R, but
+most compute functions do not support these types, so many \code{dplyr} verbs and
+string functions fail on columns that have them. Cast those columns to
+\code{utf8()} or \code{binary()} before querying the data.
 
 \code{date32()} creates a datetime type with a "day" unit, like the R \code{Date}
 class. \code{date64()} has a "ms" unit.

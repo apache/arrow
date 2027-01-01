@@ -1075,3 +1075,13 @@ test_that("cast to float16 roundtrips values correctly", {
     collect()
   expect_identical(result$x, df$x)
 })
+
+test_that("is.character() is TRUE for utf8_view columns", {
+  tab <- arrow_table(x = Array$create(c("a", "b"), type = utf8_view()))
+  expect_identical(
+    tab |>
+      transmute(x_is_chr = is.character(x)) |>
+      collect(),
+    tibble::tibble(x_is_chr = c(TRUE, TRUE))
+  )
+})

@@ -203,6 +203,13 @@ test_that("Array supports character vectors (ARROW-3339)", {
   # with NA
   expect_array_roundtrip(c("itsy", NA, "spider"), utf8())
   expect_array_roundtrip(c("itsy", NA, "spider"), large_utf8(), as = large_utf8())
+
+  expect_array_roundtrip(c("itsy", NA, "", "spider"), string_view(), as = string_view())
+  expect_array_roundtrip(
+    c("itsy", NA, "", "a long non-inlined string", "another long string"),
+    string_view(),
+    as = string_view()
+  )
 })
 
 test_that("Character vectors > 2GB become large_utf8", {
@@ -1686,4 +1693,22 @@ test_that("list of struct with an extension type column converts (GH-50514)", {
   expect_identical(result[[1]]$x, vctr)
   expect_identical(result[[2]]$x, vctr[1])
   expect_identical(attr(result, "ptype")$x, vctr[0])
+})
+
+test_that("binary_view Array roundtrips", {
+  bin <- list(as.raw(1:10), as.raw(1:10))
+  expect_array_roundtrip(bin, binary_view(), as = binary_view())
+
+  # with long values (>12 bytes, out-of-line storage)
+  bin_long <- list(as.raw(1:20), as.raw(1:5))
+  expect_array_roundtrip(bin_long, binary_view(), as = binary_view())
+})
+
+test_that("as_arrow_array() works for blob::blob() with binary_view()", {
+  skip_if_not_installed("blob")
+
+  expect_equal(
+    as_arrow_array(blob::blob(as.raw(1:5), NULL), type = binary_view()),
+    as_arrow_array(list(as.raw(1:5), NULL), type = binary_view())
+  )
 })
