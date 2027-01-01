@@ -381,6 +381,31 @@ TEST_F(TestParquetFileFormat, CountRowsPredicatePushdown) {
   }
 }
 
+// GH-55886
+TEST_F(TestParquetFileFormat, PredicatePushdownWithNarrowingFloatCast) {
+  auto test_schema = schema({field("x", float64())});
+  auto cast_x = call("cast", {field_ref("x")}, compute::CastOptions::Safe(float32()));
+  auto Check = [&](const char* input, compute::Expression filter, const char* expected) {
+    SCOPED_TRACE(filter.ToString());
+    auto batch = RecordBatchFromJSON(test_schema, input);
+    ASSERT_OK(batch->ValidateFull());
+    ASSERT_OK_AND_ASSIGN(auto reader, RecordBatchReader::Make({batch}, test_schema));
+    auto source = GetFileSource(reader.get());
+    auto fragment = MakeFragment(*source);
+    ScannerBuilder builder(test_schema, fragment, std::make_shared<ScanOptions>());
+    ASSERT_OK(builder.Filter(filter));
+    ASSERT_OK_AND_ASSIGN(auto scanner, builder.Finish());
+    ASSERT_OK_AND_ASSIGN(auto actual, scanner->ToTable());
+    AssertTablesEqual(*TableFromJSON(test_schema, {expected}), *actual,
+                      /*same_chunk_layout=*/false);
+  };
+
+  Check("[[17.799999999999997], [23.0]]",
+        less_equal(cast_x, literal(17.799999237060547f)), "[[17.799999999999997]]");
+  Check("[[1.0], [17.8000008]]", greater_equal(cast_x, literal(17.80000114440918f)),
+        "[[17.8000008]]");
+}
+
 TEST_F(TestParquetFileFormat, ScanBatchesAsyncReleasesPreBufferedRowGroups) {
   class CopyingBufferReader : public io::BufferReader {
    public:

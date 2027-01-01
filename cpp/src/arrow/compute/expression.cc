@@ -1390,9 +1390,17 @@ struct Inequality {
 
     if (call->function_name == "is_valid" || call->function_name == "is_null") {
       if (guarantee.nullable) return expr;
-      const auto& lhs = Comparison::StripOrderPreservingCasts(call->arguments[0]);
-      if (!lhs.field_ref()) return expr;
-      if (*lhs.field_ref() != guarantee.target) return expr;
+      const auto* lhs = &Comparison::StripOrderPreservingCasts(call->arguments[0]);
+      // Floating-point casts preserve validity. A cast from another type can fail.
+      while (const auto* cast_call = lhs->call()) {
+        if (cast_call->function_name != "cast" || !is_floating(lhs->type()->id()) ||
+            !is_floating(cast_call->arguments[0].type()->id())) {
+          break;
+        }
+        lhs = &cast_call->arguments[0];
+      }
+      const auto* field = lhs->field_ref();
+      if (!field || *field != guarantee.target) return expr;
 
       return call->function_name == "is_valid" ? literal(true) : literal(false);
     }

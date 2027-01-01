@@ -178,9 +178,11 @@ TEST(ExpressionUtils, StripOrderPreservingCasts) {
   //   int(a) == 3, int(b) == 3, assert(!(int(a) > int(b)))
   Expect(cast(field_ref("f32"), int32()), no_change);
 
-  // casting any float type to another preserves ordering
+  // Widening preserves ordering, but narrowing can round distinct values together.
   Expect(cast(field_ref("f32"), float64()), field_ref("f32"));
-  Expect(cast(field_ref("f64"), float32()), field_ref("f64"));
+  auto narrowing_cast = cast(field_ref("f64"), float32());
+  Expect(narrowing_cast, no_change);
+  Expect(cast(narrowing_cast, float64()), narrowing_cast);
 
   // casting signed integer to unsigned can alter ordering
   Expect(cast(field_ref("i32"), uint32()), no_change);
@@ -2032,6 +2034,20 @@ TEST(Expression, SimplifyWithGuarantee) {
       .WithGuarantee(
           and_(greater_equal(field_ref("i32"), literal(1)), is_valid(field_ref("i32"))))
       .Expect(true);
+}
+
+TEST(Expression, SimplifyNullChecksThroughNarrowingFloatCast) {
+  auto f64 = field_ref("f64");
+  auto guarantee = greater_equal(f64, literal(1.0));
+  auto narrowed = cast(f64, float32());
+
+  Simplify{is_valid(narrowed)}.WithGuarantee(guarantee).Expect(true);
+  Simplify{is_null(cast(narrowed, float64()))}.WithGuarantee(guarantee).Expect(false);
+
+  auto i64 = field_ref("i64");
+  Simplify{is_valid(cast(cast(i64, float64()), float32()))}
+      .WithGuarantee(greater(i64, literal(int64_t{1} << 53)))
+      .ExpectUnchanged();
 }
 
 TEST(Expression, SimplifyWithValidityGuarantee) {
