@@ -798,6 +798,17 @@ def test_read_column_duplicated_in_file(tempdir):
         read_table(path, columns=['a', 'b'])
 
 
+def test_read_column_indices_non_prefix_and_tuple(tempdir):
+    table = pa.table([[1, 2, 3], [4, 5, 6], [7, 8, 9]], names=['a', 'b', 'c'])
+    path = str(tempdir / "data.feather")
+    write_feather(table, path, version=2)
+
+    for cols in ([2, 0], [2, 1], [1, 1], [2, 0, 2], (0, 2)):
+        expected = table.select(list(cols))
+        result = read_table(path, columns=cols)
+        assert result.equals(expected), f"columns={cols}"
+
+
 def test_read_column_with_generator(tempdir, version):
     table = pa.table([[1, 2, 3], [4, 5, 6], [7, 8, 9]], names=['a', 'b', 'c'])
     path = str(tempdir / "data.feather")

@@ -270,15 +270,17 @@ def _read_table_internal(source, columns=None, memory_map=False,
         raise TypeError("Columns must be indices or names. "
                         f"Got columns {columns} of types {column_type_names}")
 
-    # Feather v1 already respects the column selection
-    if reader.version < 3:
+    # Feather v1 already respects the column selection;
+    # Feather v2 reads with sorted / deduplicated selection.
+    sorted_unique = sorted(set(columns))
+    if reader.version < 3 or sorted_unique == list(columns):
         return table
-    # Feather v2 reads with sorted / deduplicated selection
-    elif sorted(set(columns)) == columns:
-        return table
-    else:
-        # follow exact order / selection of names
-        return table.select(columns)
+    if all(type(column) is int for column in columns):
+        # Remap original file indices to the positions returned by read_indices
+        index_map = {idx: pos for pos, idx in enumerate(sorted_unique)}
+        return table.select([index_map[idx] for idx in columns])
+    # follow exact order / selection of names
+    return table.select(columns)
 
 
 def read_table(source, columns=None, memory_map=False, use_threads=True):
