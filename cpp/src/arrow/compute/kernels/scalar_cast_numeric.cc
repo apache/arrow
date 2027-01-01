@@ -344,7 +344,16 @@ struct DecimalToIntegerMixin {
     constexpr auto min_value = std::numeric_limits<OutValue>::min();
     constexpr auto max_value = std::numeric_limits<OutValue>::max();
 
-    if (!allow_int_overflow_ && ARROW_PREDICT_FALSE(val < min_value || val > max_value)) {
+    // Small decimals cannot represent every integer bound. Widen before comparing.
+    const auto& comparison_value = [&]() {
+      if constexpr (Arg0Value::kBitWidth <= 64) {
+        return Decimal128(val.value());
+      } else {
+        return val;
+      }
+    }();
+    if (!allow_int_overflow_ && ARROW_PREDICT_FALSE(comparison_value < min_value ||
+                                                    comparison_value > max_value)) {
       *st = Status::Invalid("Integer value out of bounds");
       return OutValue{};  // Zero
     } else {

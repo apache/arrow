@@ -583,6 +583,31 @@ TEST(Cast, Decimal64ToInt) {
   CheckCast(negative_scale, ArrayFromJSON(int64(), "[1234567890000, -120000]"), options);
 }
 
+TEST(Cast, SmallDecimalToWiderInt) {
+  CheckCast(ArrayFromJSON(decimal32(9, 0), R"(["-999999999", "-1", "0", "12",
+                                             "999999999", null])"),
+            ArrayFromJSON(int64(), "[-999999999, -1, 0, 12, 999999999, null]"));
+
+  for (auto to : {uint32(), uint64()}) {
+    CheckCast(ArrayFromJSON(decimal32(9, 0), R"(["0", "12", "999999999", null])"),
+              ArrayFromJSON(to, "[0, 12, 999999999, null]"));
+    CheckCastFails(ArrayFromJSON(decimal32(9, 0), R"(["-1"])"), CastOptions::Safe(to));
+  }
+
+  CheckCast(ArrayFromJSON(decimal64(18, 0), R"(["0", "12", "999999999999999999"])"),
+            ArrayFromJSON(uint64(), "[0, 12, 999999999999999999]"));
+  CheckCastFails(ArrayFromJSON(decimal64(18, 0), R"(["-1"])"),
+                 CastOptions::Safe(uint64()));
+
+  CheckCast(ArrayFromJSON(decimal64(18, 0), R"(["4294967295"])"),
+            ArrayFromJSON(uint32(), "[4294967295]"));
+  CheckCastFails(ArrayFromJSON(decimal64(18, 0), R"(["4294967296"])"),
+                 CastOptions::Safe(uint32()));
+  CheckCastFails(ArrayFromJSON(decimal32(9, 0), R"(["128"])"), CastOptions::Safe(int8()));
+  CheckCastFails(ArrayFromJSON(decimal32(9, 0), R"(["-129"])"),
+                 CastOptions::Safe(int8()));
+}
+
 TEST(Cast, Decimal128ToInt) {
   auto options = CastOptions::Safe(int64());
 
