@@ -735,16 +735,12 @@ std::string CreateModuleAad(const std::string& file_aad, int8_t module_type,
   std::string row_group_ordinal_bytes = ShortToBytesLe(row_group_ordinal);
   std::string column_ordinal_bytes = ShortToBytesLe(column_ordinal);
   if (kDataPage != module_type && kDataPageHeader != module_type) {
-    std::ostringstream out;
-    out << file_aad << type_ordinal_bytes_str << row_group_ordinal_bytes
-        << column_ordinal_bytes;
-    return out.str();
+    return file_aad + type_ordinal_bytes_str + row_group_ordinal_bytes +
+           column_ordinal_bytes;
   }
   std::string page_ordinal_bytes = ShortToBytesLe(page_ordinal_short);
-  std::ostringstream out;
-  out << file_aad << type_ordinal_bytes_str << row_group_ordinal_bytes
-      << column_ordinal_bytes << page_ordinal_bytes;
-  return out.str();
+  return file_aad + type_ordinal_bytes_str + row_group_ordinal_bytes +
+         column_ordinal_bytes + page_ordinal_bytes;
 }
 
 std::string CreateFooterAad(const std::string& aad_prefix_bytes) {

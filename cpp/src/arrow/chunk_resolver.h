@@ -76,9 +76,9 @@ class ARROW_EXPORT ChunkResolver {
   mutable std::atomic<int32_t> cached_chunk_;
 
  public:
-  explicit ChunkResolver(const ArrayVector& chunks) noexcept;
-  explicit ChunkResolver(std::span<const Array* const> chunks) noexcept;
-  explicit ChunkResolver(const RecordBatchVector& batches) noexcept;
+  explicit ChunkResolver(const ArrayVector& chunks);
+  explicit ChunkResolver(std::span<const Array* const> chunks);
+  explicit ChunkResolver(const RecordBatchVector& batches);
 
   /// \brief Construct a ChunkResolver from a vector of chunks.size() + 1 offsets.
   ///
@@ -101,8 +101,8 @@ class ARROW_EXPORT ChunkResolver {
   ChunkResolver(ChunkResolver&& other) noexcept;
   ChunkResolver& operator=(ChunkResolver&& other) noexcept;
 
-  ChunkResolver(const ChunkResolver& other) noexcept;
-  ChunkResolver& operator=(const ChunkResolver& other) noexcept;
+  ChunkResolver(const ChunkResolver& other);
+  ChunkResolver& operator=(const ChunkResolver& other);
 
   int64_t logical_array_length() const { return offsets_.back(); }
   int32_t num_chunks() const { return static_cast<int32_t>(offsets_.size() - 1); }

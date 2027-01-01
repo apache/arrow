@@ -150,7 +150,8 @@ StreamWriter& StreamWriter::WriteVariableLength(const char* data_ptr,
                                                 ConvertedType::type type) {
   CheckColumn(Type::BYTE_ARRAY, type);
 
-  auto writer = static_cast<ByteArrayWriter*>(row_group_writer_->column(column_index_++));
+  auto writer =
+      static_cast<ByteArrayWriter*>(row_group_writer()->column(column_index_++));
 
   if (data_ptr != nullptr) {
     ByteArray ba_value;
@@ -173,7 +174,7 @@ StreamWriter& StreamWriter::WriteFixedLength(const char* data_ptr, std::size_t d
               static_cast<int>(data_len));
 
   auto writer =
-      static_cast<FixedLenByteArrayWriter*>(row_group_writer_->column(column_index_++));
+      static_cast<FixedLenByteArrayWriter*>(row_group_writer()->column(column_index_++));
 
   if (data_ptr != nullptr) {
     FixedLenByteArray flba_value;
@@ -232,7 +233,7 @@ int64_t StreamWriter::SkipColumns(int num_columns_to_skip) {
       throw ParquetException("Cannot skip column '" + node->name() +
                              "' as it is required.");
     }
-    auto writer = row_group_writer_->column(column_index_++);
+    auto writer = row_group_writer()->column(column_index_++);
 
     WriteNullValue(writer);
   }
@@ -284,9 +285,9 @@ void StreamWriter::SkipOptionalColumn() {
 }
 
 void StreamWriter::EndRow() {
-  if (!file_writer_) {
-    throw ParquetException("StreamWriter not initialized");
-  }
+  // Throws if the StreamWriter is not initialized or a failed EndRowGroup() left it
+  // without a row group
+  row_group_writer();
   if (static_cast<std::size_t>(column_index_) < nodes_.size()) {
     throw ParquetException("Cannot end row with " + std::to_string(column_index_) +
                            " of " + std::to_string(nodes_.size()) + " columns written");
@@ -300,20 +301,29 @@ void StreamWriter::EndRow() {
     }
     // Initialize for each row with size already written
     // (compressed + uncompressed).
-    row_group_size_ = row_group_writer_->total_bytes_written() +
-                      row_group_writer_->total_compressed_bytes();
+    RowGroupWriter* writer = row_group_writer();
+    row_group_size_ = writer->total_bytes_written() + writer->total_compressed_bytes();
   }
 }
 
 void StreamWriter::EndRowGroup() {
-  if (!file_writer_) {
-    throw ParquetException("StreamWriter not initialized");
-  }
   // Avoid creating empty row groups.
-  if (row_group_writer_->num_rows() > 0) {
-    row_group_writer_->Close();
+  if (row_group_writer()->num_rows() > 0) {
+    // The row group can't be written to once closing it starts, and
+    // AppendBufferedRowGroup() invalidates its writer even if it throws
+    row_group_writer_.release()->Close();
     row_group_writer_.reset(file_writer_->AppendBufferedRowGroup());
   }
+}
+
+RowGroupWriter* StreamWriter::row_group_writer() {
+  if (!row_group_writer_) {
+    if (!file_writer_) {
+      throw ParquetException("StreamWriter not initialized");
+    }
+    throw ParquetException("Cannot write to a StreamWriter after EndRowGroup() failed");
+  }
+  return row_group_writer_.get();
 }
 
 StreamWriter& operator<<(StreamWriter& os, EndRowType) {

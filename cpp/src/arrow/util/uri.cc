@@ -19,7 +19,6 @@
 
 #include <algorithm>
 #include <cstring>
-#include <sstream>
 #include <string_view>
 #include <vector>
 
@@ -198,19 +197,19 @@ std::string Uri::path() const {
   }
 #endif
 
-  std::stringstream ss;
+  std::string path;
   if (must_prepend_slash) {
-    ss << "/";
+    path += '/';
   }
   bool first = true;
   for (const auto& seg : segments) {
     if (!first) {
-      ss << "/";
+      path += '/';
     }
     first = false;
-    ss << UriUnescape(seg);
+    path += UriUnescape(seg);
   }
-  return std::move(ss).str();
+  return path;
 }
 
 std::string Uri::query_string() const { return TextRangeToString(impl_->uri_.query); }

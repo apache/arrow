@@ -24,6 +24,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <ostream>
 #include <sstream>  // IWYU pragma: keep
 #include <string>
@@ -2689,6 +2690,23 @@ const std::string& Fingerprintable::LoadMetadataFingerprintSlow() const {
 
 }  // namespace detail
 
+namespace {
+
+// A string stream that cannot grow sets badbit and drops the rest of its output.
+// Fingerprints are cached and compared, so throw std::bad_alloc instead of returning a
+// truncated one.
+class FingerprintStream : public std::stringstream {
+ public:
+  std::string str() const {
+    if (bad()) {
+      throw std::bad_alloc();
+    }
+    return std::stringstream::str();
+  }
+};
+
+}  // namespace
+
 static inline std::string TypeIdFingerprint(const DataType& type) {
   auto c = static_cast<int>(type.id()) + 'A';
   DCHECK_GE(c, 0);
@@ -2753,7 +2771,7 @@ std::string Field::ComputeFingerprint() const {
     // Underlying DataType doesn't support fingerprinting.
     return "";
   }
-  std::stringstream ss;
+  FingerprintStream ss;
   ss << 'F';
   if (nullable_) {
     ss << 'n';
@@ -2766,7 +2784,7 @@ std::string Field::ComputeFingerprint() const {
 }
 
 std::string Field::ComputeMetadataFingerprint() const {
-  std::stringstream ss;
+  FingerprintStream ss;
   if (metadata_) {
     AppendMetadataFingerprint(*metadata_, &ss);
   }
@@ -2778,7 +2796,7 @@ std::string Field::ComputeMetadataFingerprint() const {
 }
 
 std::string Schema::ComputeFingerprint() const {
-  std::stringstream ss;
+  FingerprintStream ss;
   ss << "S{";
   for (const auto& field : fields()) {
     const auto& field_fingerprint = field->fingerprint();
@@ -2793,7 +2811,7 @@ std::string Schema::ComputeFingerprint() const {
 }
 
 std::string Schema::ComputeMetadataFingerprint() const {
-  std::stringstream ss;
+  FingerprintStream ss;
   if (HasMetadata()) {
     AppendMetadataFingerprint(*metadata(), &ss);
   }
@@ -2872,7 +2890,7 @@ std::string DictionaryType::ComputeFingerprint() const {
 std::string ListType::ComputeFingerprint() const {
   const auto& child_fingerprint = value_type()->fingerprint();
   if (!child_fingerprint.empty()) {
-    std::stringstream ss;
+    FingerprintStream ss;
     ss << TypeIdFingerprint(*this);
     if (value_field()->nullable()) {
       ss << 'n';
@@ -2888,7 +2906,7 @@ std::string ListType::ComputeFingerprint() const {
 std::string LargeListType::ComputeFingerprint() const {
   const auto& child_fingerprint = value_type()->fingerprint();
   if (!child_fingerprint.empty()) {
-    std::stringstream ss;
+    FingerprintStream ss;
     ss << TypeIdFingerprint(*this);
     if (value_field()->nullable()) {
       ss << 'n';
@@ -2904,7 +2922,7 @@ std::string LargeListType::ComputeFingerprint() const {
 std::string ListViewType::ComputeFingerprint() const {
   const auto& child_fingerprint = value_type()->fingerprint();
   if (!child_fingerprint.empty()) {
-    std::stringstream ss;
+    FingerprintStream ss;
     ss << TypeIdFingerprint(*this);
     if (value_field()->nullable()) {
       ss << 'n';
@@ -2920,7 +2938,7 @@ std::string ListViewType::ComputeFingerprint() const {
 std::string LargeListViewType::ComputeFingerprint() const {
   const auto& child_fingerprint = value_type()->fingerprint();
   if (!child_fingerprint.empty()) {
-    std::stringstream ss;
+    FingerprintStream ss;
     ss << TypeIdFingerprint(*this);
     if (value_field()->nullable()) {
       ss << 'n';
@@ -2937,7 +2955,7 @@ std::string MapType::ComputeFingerprint() const {
   const auto& key_fingerprint = key_type()->fingerprint();
   const auto& item_fingerprint = item_type()->fingerprint();
   if (!key_fingerprint.empty() && !item_fingerprint.empty()) {
-    std::stringstream ss;
+    FingerprintStream ss;
     ss << TypeIdFingerprint(*this);
     if (keys_sorted_) {
       ss << 's';
@@ -2956,7 +2974,7 @@ std::string MapType::ComputeFingerprint() const {
 std::string FixedSizeListType::ComputeFingerprint() const {
   const auto& child_fingerprint = value_type()->fingerprint();
   if (!child_fingerprint.empty()) {
-    std::stringstream ss;
+    FingerprintStream ss;
     ss << TypeIdFingerprint(*this);
     if (value_field()->nullable()) {
       ss << 'n';
@@ -2970,20 +2988,20 @@ std::string FixedSizeListType::ComputeFingerprint() const {
 }
 
 std::string FixedSizeBinaryType::ComputeFingerprint() const {
-  std::stringstream ss;
+  FingerprintStream ss;
   ss << TypeIdFingerprint(*this) << "[" << byte_width_ << "]";
   return ss.str();
 }
 
 std::string DecimalType::ComputeFingerprint() const {
-  std::stringstream ss;
+  FingerprintStream ss;
   ss << TypeIdFingerprint(*this) << "[" << byte_width_ << "," << precision_ << ","
      << scale_ << "]";
   return ss.str();
 }
 
 std::string RunEndEncodedType::ComputeFingerprint() const {
-  std::stringstream ss;
+  FingerprintStream ss;
   ss << TypeIdFingerprint(*this) << "{";
   ss << run_end_type()->fingerprint() << ";";
   ss << value_type()->fingerprint() << ";";
@@ -2992,7 +3010,7 @@ std::string RunEndEncodedType::ComputeFingerprint() const {
 }
 
 std::string StructType::ComputeFingerprint() const {
-  std::stringstream ss;
+  FingerprintStream ss;
   ss << TypeIdFingerprint(*this) << "{";
   for (const auto& child : children_) {
     const auto& child_fingerprint = child->fingerprint();
@@ -3006,7 +3024,7 @@ std::string StructType::ComputeFingerprint() const {
 }
 
 std::string UnionType::ComputeFingerprint() const {
-  std::stringstream ss;
+  FingerprintStream ss;
   ss << TypeIdFingerprint(*this);
   switch (mode()) {
     case UnionMode::SPARSE:
@@ -3035,26 +3053,26 @@ std::string UnionType::ComputeFingerprint() const {
 }
 
 std::string TimeType::ComputeFingerprint() const {
-  std::stringstream ss;
+  FingerprintStream ss;
   ss << TypeIdFingerprint(*this) << TimeUnitFingerprint(unit_);
   return ss.str();
 }
 
 std::string TimestampType::ComputeFingerprint() const {
-  std::stringstream ss;
+  FingerprintStream ss;
   ss << TypeIdFingerprint(*this) << TimeUnitFingerprint(unit_) << timezone_.length()
      << ':' << timezone_;
   return ss.str();
 }
 
 std::string IntervalType::ComputeFingerprint() const {
-  std::stringstream ss;
+  FingerprintStream ss;
   ss << TypeIdFingerprint(*this) << IntervalTypeFingerprint(interval_type());
   return ss.str();
 }
 
 std::string DurationType::ComputeFingerprint() const {
-  std::stringstream ss;
+  FingerprintStream ss;
   ss << TypeIdFingerprint(*this) << TimeUnitFingerprint(unit_);
   return ss.str();
 }

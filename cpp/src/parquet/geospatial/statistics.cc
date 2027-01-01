@@ -91,19 +91,16 @@ class GeoStatisticsImpl {
       throw ParquetException("Wraparound X is not suppored by GeoStatistics::Update()");
     }
 
-    ::arrow::Status status = ::arrow::internal::VisitSetBitRuns(
-        valid_bits, valid_bits_offset, num_spaced_values,
-        [&](int64_t position, int64_t length) {
-          for (int64_t i = 0; i < length; i++) {
-            ByteArray item = SafeLoad(values + i + position);
-            PARQUET_CATCH_NOT_OK(bounder_.MergeGeometry(
-                {reinterpret_cast<const char*>(item.ptr), item.len}));
-          }
-
-          return ::arrow::Status::OK();
-        });
-
-    if (!status.ok()) {
+    try {
+      ::arrow::internal::VisitSetBitRunsVoid(
+          valid_bits, valid_bits_offset, num_spaced_values,
+          [&](int64_t position, int64_t length) {
+            for (int64_t i = 0; i < length; i++) {
+              ByteArray item = SafeLoad(values + i + position);
+              bounder_.MergeGeometry({reinterpret_cast<const char*>(item.ptr), item.len});
+            }
+          });
+    } catch (ParquetException&) {
       is_valid_ = false;
     }
   }

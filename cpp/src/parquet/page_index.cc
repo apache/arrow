@@ -768,10 +768,13 @@ class PageIndexBuilderImpl final : public PageIndexBuilder {
 
     // Append new builders of next row group.
     const auto num_columns = static_cast<size_t>(schema_->num_columns());
-    column_index_builders_.emplace_back();
-    offset_index_builders_.emplace_back();
-    column_index_builders_.back().resize(num_columns);
-    offset_index_builders_.back().resize(num_columns);
+    column_index_builders_.emplace_back(num_columns);
+    try {
+      offset_index_builders_.emplace_back(num_columns);
+    } catch (...) {
+      column_index_builders_.pop_back();
+      throw;
+    }
 
     DCHECK_EQ(column_index_builders_.size(), offset_index_builders_.size());
     DCHECK_EQ(column_index_builders_.back().size(), num_columns);

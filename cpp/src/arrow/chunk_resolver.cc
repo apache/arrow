@@ -112,13 +112,13 @@ void ResolveManyInline(uint32_t num_offsets, const int64_t* signed_offsets,
 
 }  // namespace
 
-ChunkResolver::ChunkResolver(const ArrayVector& chunks) noexcept
+ChunkResolver::ChunkResolver(const ArrayVector& chunks)
     : offsets_(MakeChunksOffsets(std::span(chunks))), cached_chunk_(0) {}
 
-ChunkResolver::ChunkResolver(std::span<const Array* const> chunks) noexcept
+ChunkResolver::ChunkResolver(std::span<const Array* const> chunks)
     : offsets_(MakeChunksOffsets(chunks)), cached_chunk_(0) {}
 
-ChunkResolver::ChunkResolver(const RecordBatchVector& batches) noexcept
+ChunkResolver::ChunkResolver(const RecordBatchVector& batches)
     : offsets_(MakeChunksOffsets(std::span(batches))), cached_chunk_(0) {}
 
 ChunkResolver::ChunkResolver(ChunkResolver&& other) noexcept
@@ -131,13 +131,12 @@ ChunkResolver& ChunkResolver::operator=(ChunkResolver&& other) noexcept {
   return *this;
 }
 
-ChunkResolver::ChunkResolver(const ChunkResolver& other) noexcept
+ChunkResolver::ChunkResolver(const ChunkResolver& other)
     : offsets_(other.offsets_), cached_chunk_(0) {}
 
-ChunkResolver& ChunkResolver::operator=(const ChunkResolver& other) noexcept {
-  offsets_ = other.offsets_;
-  cached_chunk_.store(0, std::memory_order_relaxed);
-  return *this;
+ChunkResolver& ChunkResolver::operator=(const ChunkResolver& other) {
+  // Copy first, so that a failed allocation leaves this resolver unchanged
+  return *this = ChunkResolver(other);
 }
 
 void ChunkResolver::ResolveManyImpl(int64_t n_indices, const uint8_t* logical_index_vec,

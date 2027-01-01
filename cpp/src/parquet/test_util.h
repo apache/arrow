@@ -32,6 +32,7 @@
 
 #include "arrow/extension_type.h"
 #include "arrow/io/memory.h"
+#include "arrow/memory_pool.h"
 #include "arrow/testing/util.h"
 #include "arrow/util/endian.h"
 #include "arrow/util/float16.h"
@@ -68,6 +69,46 @@ typedef ::testing::Types<BooleanType, Int32Type, Int64Type, Int96Type, FloatType
 
 class ParquetTestException : public parquet::ParquetException {
   using ParquetException::ParquetException;
+};
+
+// A memory pool that fails a chosen allocation, to test error handling
+class FailingMemoryPool : public ::arrow::ProxyMemoryPool {
+ public:
+  FailingMemoryPool() : ::arrow::ProxyMemoryPool(::arrow::default_memory_pool()) {}
+
+  // Fail the allocation or reallocation that follows the next `allocations`
+  // ones; -1 disables the failure. Not thread-safe.
+  void FailAfter(int64_t allocations) {
+    remaining_ = allocations;
+    failed_ = false;
+  }
+
+  // Whether the failure that FailAfter() set up has happened
+  bool failed() const { return failed_; }
+
+  using ::arrow::ProxyMemoryPool::Allocate;
+  using ::arrow::ProxyMemoryPool::Reallocate;
+
+  ::arrow::Status Allocate(int64_t size, int64_t alignment, uint8_t** out) override {
+    if (ShouldFail()) return ::arrow::Status::OutOfMemory("injected allocation failure");
+    return ::arrow::ProxyMemoryPool::Allocate(size, alignment, out);
+  }
+
+  ::arrow::Status Reallocate(int64_t old_size, int64_t new_size, int64_t alignment,
+                             uint8_t** ptr) override {
+    if (ShouldFail()) return ::arrow::Status::OutOfMemory("injected allocation failure");
+    return ::arrow::ProxyMemoryPool::Reallocate(old_size, new_size, alignment, ptr);
+  }
+
+ private:
+  bool ShouldFail() {
+    if (remaining_ < 0 || remaining_-- > 0) return false;
+    failed_ = true;
+    return true;
+  }
+
+  int64_t remaining_ = -1;
+  bool failed_ = false;
 };
 
 const char* get_data_dir();
