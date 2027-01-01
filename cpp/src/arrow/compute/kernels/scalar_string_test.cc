@@ -2211,6 +2211,34 @@ TYPED_TEST(TestBaseBinaryKernels, ReplaceSubstringRegex) {
   this->CheckUnary("replace_substring_regex", R"(["foo ", "this foo   that foo", null])",
                    this->type(), R"(["foo-bazz", "this foo-bazzthat foo", null])",
                    &options);
+
+  // GH-56397: with max_replacements, empty matches advance like in the unbounded case
+  options = ReplaceSubstringOptions{"a*", "@"};
+  this->CheckUnary("replace_substring_regex", R"(["", "ab", "1x", "aab"])", this->type(),
+                   R"(["@", "@b@", "@1@x@", "@b@"])", &options);
+  options = ReplaceSubstringOptions{"a*", "@", 0};
+  this->CheckUnary("replace_substring_regex", R"(["", "ab", "1x"])", this->type(),
+                   R"(["", "ab", "1x"])", &options);
+  options = ReplaceSubstringOptions{"a*", "@", 1};
+  this->CheckUnary("replace_substring_regex", R"(["", "ab", "1x"])", this->type(),
+                   R"(["@", "@b", "@1x"])", &options);
+  options = ReplaceSubstringOptions{"a*", "@", 2};
+  this->CheckUnary("replace_substring_regex", R"(["", "ab", "1x", "aab"])", this->type(),
+                   R"(["@", "@b@", "@1@x", "@b@"])", &options);
+  options = ReplaceSubstringOptions{"b*", "@", 5};
+  this->CheckUnary("replace_substring_regex", R"(["ab", "abc"])", this->type(),
+                   R"(["@a@", "@a@c@"])", &options);
+  options = ReplaceSubstringOptions{"$", "@", 3};
+  this->CheckUnary("replace_substring_regex", R"(["", "ab"])", this->type(),
+                   R"(["@", "ab@"])", &options);
+  options = ReplaceSubstringOptions{"(a)?", "<\\1>", 2};
+  this->CheckUnary("replace_substring_regex", R"(["xa"])", this->type(), R"(["<>x<a>"])",
+                   &options);
+  if (is_string_or_string_view(this->type()->id())) {
+    options = ReplaceSubstringOptions{"", "-", 2};
+    this->CheckUnary("replace_substring_regex", R"(["日本語"])", this->type(),
+                     R"(["-日-本語"])", &options);
+  }
 }
 
 TYPED_TEST(TestBaseBinaryKernels, ReplaceSubstringRegexInvalid) {
