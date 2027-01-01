@@ -65,6 +65,7 @@ _LogicTypeName: TypeAlias = Literal[
     "UUID",
     "GEOMETRY",
     "GEOGRAPHY",
+    "FINITE_VECTOR",
     "NONE",
     "UNKNOWN",
 ]
@@ -493,6 +494,7 @@ class ParquetWriter(_Weakrefable):
         write_time_adjusted_to_utc: bool = False,
         bloom_filter_options: _BloomFilterOptions | None = None,
         min_compression_savings: float = 0.01,
+        use_finite_vector_logical_type: bool = False,
     ) -> None: ...
     def close(self) -> None: ...
     def write_table(self, table: Table, row_group_size: int | None = None) -> None: ...

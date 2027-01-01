@@ -509,6 +509,10 @@ physical type.
 | FILE              | Group \(9)                  | Extension                    | \(6) \(8) |
 |                   |                             | (``arrow.parquet.file``)     |           |
 +-------------------+-----------------------------+------------------------------+-----------+
+| FINITE_VECTOR     | BOOLEAN / INT32 / INT64 /   | FixedSizeList                | \(10)     |
+|                   | FLOAT / DOUBLE /            |                              |           |
+|                   | FIXED_LENGTH_BYTE_ARRAY     |                              |           |
++-------------------+-----------------------------+------------------------------+-----------+
 
 * \(1) On the write side, the Parquet physical type INT32 is generated.
 
@@ -518,7 +522,8 @@ physical type.
 * \(3) On the write side, an Arrow Date64 is also mapped to a Parquet DATE INT32.
 
 * \(4) On the write side, an Arrow FixedSizeList, ListView or LargeListView is
-  also mapped to a Parquet LIST.
+  also mapped to a Parquet LIST. A FixedSizeList may instead be written as a
+  Parquet FINITE_VECTOR, see \(10).
 
 * \(5) On the read side, a key with multiple values does not get deduplicated,
   in contradiction with the
@@ -533,6 +538,18 @@ physical type.
   Reading only a subset of the fields returns a Struct.
 
 * \(9) See the `Parquet FILE specification <https://github.com/apache/parquet-format/blob/master/LogicalTypes.md#file>`__.
+
+* \(10) EXPERIMENTAL. On the write side, a FixedSizeList is only mapped to a
+  Parquet FINITE_VECTOR if ``enable_finite_vector_logical_type`` is set in
+  ``ArrowWriterProperties``, its list size is greater than zero, its values
+  are not dictionary-encoded, and its element type maps to a Parquet BOOLEAN,
+  INT32, INT64, FLOAT, DOUBLE, FLOAT16 or DECIMAL primitive. Writing fails if
+  a non-null list contains a null or non-finite element. FINITE_VECTOR columns
+  always use the canonical ``list`` and ``element`` field names even when
+  ``disable_compliant_nested_types`` is set, so per-column
+  ``WriterProperties`` paths must target ``<col>.list.element``. On the read
+  side, vector lengths are validated, while element finiteness is not
+  re-checked.
 
 *Unsupported logical types:* BSON.  If such a type is encountered
 when reading a Parquet file, the default physical type mapping is used (for

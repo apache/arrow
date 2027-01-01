@@ -2661,4 +2661,162 @@ TEST_F(TestLevels, ListErrors) {
   }
 }
 
+namespace {
+
+NodePtr MakeFiniteVectorNode(const std::string& name, Repetition::type repetition,
+                             NodePtr element, int32_t num_elements) {
+  auto list = GroupNode::Make("list", Repetition::REPEATED, {std::move(element)});
+  return GroupNode::Make(name, repetition, {list},
+                         LogicalType::FiniteVector(num_elements));
+}
+
+}  // namespace
+
+TEST_F(TestConvertParquetSchema, ParquetFiniteVector) {
+  std::vector<NodePtr> parquet_fields;
+  std::vector<std::shared_ptr<Field>> arrow_fields;
+
+  parquet_fields.push_back(MakeFiniteVectorNode(
+      "v1", Repetition::OPTIONAL,
+      PrimitiveNode::Make("element", Repetition::REQUIRED, ParquetType::FLOAT), 3));
+  arrow_fields.push_back(::arrow::field(
+      "v1", ::arrow::fixed_size_list(::arrow::field("element", FLOAT, false), 3), true));
+
+  parquet_fields.push_back(MakeFiniteVectorNode(
+      "v2", Repetition::REQUIRED,
+      PrimitiveNode::Make("element", Repetition::REQUIRED, LogicalType::Float16(),
+                          ParquetType::FIXED_LEN_BYTE_ARRAY, 2),
+      2));
+  arrow_fields.push_back(::arrow::field(
+      "v2",
+      ::arrow::fixed_size_list(::arrow::field("element", ::arrow::float16(), false), 2),
+      false));
+
+  auto vector = MakeFiniteVectorNode(
+      "element", Repetition::OPTIONAL,
+      PrimitiveNode::Make("element", Repetition::REQUIRED, ParquetType::DOUBLE), 4);
+  auto list = GroupNode::Make("list", Repetition::REPEATED, {vector});
+  parquet_fields.push_back(
+      GroupNode::Make("outer", Repetition::OPTIONAL, {list}, LogicalType::List()));
+  auto arrow_vector = ::arrow::field(
+      "element", ::arrow::fixed_size_list(::arrow::field("element", DOUBLE, false), 4),
+      true);
+  arrow_fields.push_back(::arrow::field("outer", ::arrow::list(arrow_vector), true));
+
+  ASSERT_OK(ConvertSchema(parquet_fields));
+  ASSERT_NO_FATAL_FAILURE(CheckFlatSchema(::arrow::schema(arrow_fields)));
+  ASSERT_EQ(descr_.Column(0)->max_definition_level(), 2);
+  ASSERT_EQ(descr_.Column(0)->max_repetition_level(), 1);
+}
+
+TEST_F(TestConvertArrowSchema, ParquetFiniteVector) {
+  auto vector_props = [] {
+    return ArrowWriterProperties::Builder().enable_finite_vector_logical_type()->build();
+  };
+  auto req_elem = [](std::shared_ptr<const LogicalType> lt, ParquetType::type pt,
+                     int length = -1) {
+    return PrimitiveNode::Make("element", Repetition::REQUIRED, std::move(lt), pt,
+                               length);
+  };
+
+  const std::vector<std::pair<std::shared_ptr<::arrow::DataType>, NodePtr>> cases = {
+      {BOOL, req_elem(LogicalType::None(), ParquetType::BOOLEAN)},
+      {FLOAT, req_elem(LogicalType::None(), ParquetType::FLOAT)},
+      {INT32, req_elem(LogicalType::None(), ParquetType::INT32)},
+      {::arrow::int8(), req_elem(LogicalType::Int(8, true), ParquetType::INT32)},
+      {::arrow::uint64(), req_elem(LogicalType::Int(64, false), ParquetType::INT64)},
+      {::arrow::float16(),
+       req_elem(LogicalType::Float16(), ParquetType::FIXED_LEN_BYTE_ARRAY, 2)},
+      {::arrow::decimal128(10, 2),
+       req_elem(LogicalType::Decimal(10, 2), ParquetType::FIXED_LEN_BYTE_ARRAY, 5)},
+  };
+  for (const auto& [value_type, element] : cases) {
+    SCOPED_TRACE(value_type->ToString());
+    for (bool element_nullable : {false, true}) {
+      // The element is always required, whatever the Arrow element nullability
+      auto type = ::arrow::fixed_size_list(
+          ::arrow::field("item", value_type, element_nullable), 3);
+      for (bool outer_nullable : {true, false}) {
+        ASSERT_OK(
+            ConvertSchema({::arrow::field("v", type, outer_nullable)}, vector_props()));
+        ASSERT_NO_FATAL_FAILURE(CheckFlatSchema({MakeFiniteVectorNode(
+            "v", outer_nullable ? Repetition::OPTIONAL : Repetition::REQUIRED, element,
+            3)}));
+      }
+    }
+  }
+
+  // Decimals stored as INT32 / INT64 are also eligible FINITE_VECTOR elements
+  auto int_decimal_props =
+      WriterProperties::Builder().enable_store_decimal_as_integer()->build();
+  const std::vector<std::pair<std::shared_ptr<::arrow::DataType>, NodePtr>>
+      int_decimal_cases = {
+          {::arrow::decimal32(9, 2),
+           req_elem(LogicalType::Decimal(9, 2), ParquetType::INT32)},
+          {::arrow::decimal64(18, 2),
+           req_elem(LogicalType::Decimal(18, 2), ParquetType::INT64)},
+      };
+  for (const auto& [value_type, element] : int_decimal_cases) {
+    SCOPED_TRACE(value_type->ToString());
+    auto arrow_schema =
+        ::arrow::schema({::arrow::field("v", ::arrow::fixed_size_list(value_type, 2))});
+    ASSERT_OK(ToParquetSchema(arrow_schema.get(), *int_decimal_props, *vector_props(),
+                              &result_schema_));
+    ASSERT_NO_FATAL_FAILURE(
+        CheckFlatSchema({MakeFiniteVectorNode("v", Repetition::OPTIONAL, element, 2)}));
+  }
+
+  // FINITE_VECTOR always uses "element" even when compliant_nested_types is disabled
+  auto non_compliant_props = ArrowWriterProperties::Builder()
+                                 .enable_finite_vector_logical_type()
+                                 ->disable_compliant_nested_types()
+                                 ->build();
+  auto custom_name_type = ::arrow::fixed_size_list(
+      ::arrow::field("coordinate", FLOAT, /*nullable=*/false), 3);
+  ASSERT_OK(
+      ConvertSchema({::arrow::field("v", custom_name_type, true)}, non_compliant_props));
+  ASSERT_NO_FATAL_FAILURE(CheckFlatSchema({MakeFiniteVectorNode(
+      "v", Repetition::OPTIONAL, req_elem(LogicalType::None(), ParquetType::FLOAT), 3)}));
+}
+
+TEST_F(TestConvertArrowSchema, ParquetFiniteVectorFallbackToList) {
+  // Disabled by default
+  ASSERT_OK(ConvertSchema({::arrow::field(
+      "v", ::arrow::fixed_size_list(::arrow::field("item", FLOAT, false), 3), true)}));
+  ASSERT_TRUE(result_schema_->group_node()->field(0)->logical_type()->is_list());
+
+  auto vector_props =
+      ArrowWriterProperties::Builder().enable_finite_vector_logical_type()->build();
+  // FixedSizeLists with ineligible element types (including null()) are written as LISTs
+  for (const auto& value_type :
+       {::arrow::utf8(), ::arrow::binary(), ::arrow::date32(),
+        ::arrow::timestamp(TimeUnit::MICRO), ::arrow::fixed_size_binary(4),
+        ::arrow::dictionary(::arrow::int32(), FLOAT),
+        std::static_pointer_cast<::arrow::DataType>(
+            std::make_shared<::arrow::UnionExtensionType>(
+                ::arrow::dictionary(::arrow::int32(), FLOAT), "test.dict_float")),
+        ::arrow::struct_({::arrow::field("a", FLOAT)}), ::arrow::list(FLOAT),
+        ::arrow::null()}) {
+    SCOPED_TRACE(value_type->ToString());
+    auto type = ::arrow::fixed_size_list(value_type, 2);
+    ASSERT_OK(ConvertSchema({::arrow::field("v", type, true)}, vector_props));
+    const auto& node = *result_schema_->group_node()->field(0);
+    ASSERT_TRUE(node.logical_type()->is_list()) << node.logical_type()->ToString();
+  }
+
+  // Zero-sized FixedSizeLists are written as LISTs
+  auto zero_sized = ::arrow::fixed_size_list(::arrow::field("item", FLOAT, false), 0);
+  ASSERT_OK(ConvertSchema({::arrow::field("v", zero_sized, true)}, vector_props));
+  ASSERT_TRUE(result_schema_->group_node()->field(0)->logical_type()->is_list());
+
+  // Only the innermost of nested FixedSizeLists is a FINITE_VECTOR
+  auto nested = ::arrow::fixed_size_list(::arrow::fixed_size_list(FLOAT, 2), 3);
+  ASSERT_OK(ConvertSchema({::arrow::field("v", nested, true)}, vector_props));
+  const auto& outer =
+      static_cast<const GroupNode&>(*result_schema_->group_node()->field(0));
+  ASSERT_TRUE(outer.logical_type()->is_list());
+  const auto& inner = *static_cast<const GroupNode&>(*outer.field(0)).field(0);
+  ASSERT_TRUE(inner.logical_type()->Equals(*LogicalType::FiniteVector(2)));
+}
+
 }  // namespace parquet::arrow

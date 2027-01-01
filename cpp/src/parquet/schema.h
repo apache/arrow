@@ -349,6 +349,13 @@ PRIMITIVE_FACTORY(ByteArray, BYTE_ARRAY)
 void PARQUET_EXPORT PrintSchema(const schema::Node* schema, std::ostream& stream,
                                 int indent_width = 2);
 
+/// \brief Return true if the node may be the element of a FINITE_VECTOR-annotated group.
+///
+/// Elements must be required primitives of type BOOLEAN, FLOAT or DOUBLE
+/// (unannotated), INT32 or INT64 (unannotated, INT or DECIMAL), or
+/// FIXED_LEN_BYTE_ARRAY (FLOAT16 or DECIMAL).
+PARQUET_EXPORT bool IsValidFiniteVectorElement(const Node& node);
+
 }  // namespace schema
 
 // The ColumnDescriptor encapsulates information necessary to interpret
@@ -415,11 +422,18 @@ class PARQUET_EXPORT ColumnDescriptor {
   int type_scale() const;
 
  private:
+  friend class SchemaDescriptor;
+
+  ColumnDescriptor(schema::NodePtr node, int16_t max_definition_level,
+                   int16_t max_repetition_level, const SchemaDescriptor* schema_descr,
+                   int32_t enclosing_finite_vector_size);
+
   schema::NodePtr node_;
   const schema::PrimitiveNode* primitive_node_;
 
   int16_t max_definition_level_;
   int16_t max_repetition_level_;
+  int32_t enclosing_finite_vector_size_ = 0;
 };
 
 // Container for the converted Parquet schema with a computed information from
@@ -487,7 +501,8 @@ class PARQUET_EXPORT SchemaDescriptor {
   const schema::GroupNode* group_node_;
 
   void BuildTree(const schema::NodePtr& node, int16_t max_def_level,
-                 int16_t max_rep_level, const schema::NodePtr& base);
+                 int16_t max_rep_level, const schema::NodePtr& base,
+                 int32_t enclosing_finite_vector_size = 0);
 
   // Result of leaf node / tree analysis
   std::vector<ColumnDescriptor> leaves_;
