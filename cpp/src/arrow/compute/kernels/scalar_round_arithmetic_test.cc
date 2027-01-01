@@ -683,6 +683,27 @@ TEST_F(TestUnaryRoundArithmeticDecimal, Round) {
   RunUnaryRoundDecimalTestVariants("round", GetRoundDecimalTestCases());
 }
 
+TEST_F(TestUnaryRoundArithmeticDecimal, RoundExtremeNdigits) {
+  for (const auto& ty : {decimal128(4, 2), decimal256(4, 2)}) {
+    auto values = ArrayFromJSON(ty, R"(["1.55", "-42.15", null])");
+    // 2^32 must not wrap around to 0
+    for (int64_t ndigits : {int64_t{1} << 32, std::numeric_limits<int64_t>::max()}) {
+      RoundOptions options(ndigits);
+      CheckScalar("round", {values}, values, &options);
+    }
+    for (int64_t ndigits : {-(int64_t{1} << 32), std::numeric_limits<int64_t>::min()}) {
+      RoundOptions options(ndigits);
+      CheckRaises("round", {values}, "digits will not fit in precision", &options);
+    }
+  }
+
+  // The smallest scale must not hide a smaller ndigits
+  auto ty = decimal128(4, std::numeric_limits<int32_t>::min());
+  RoundOptions options(-(int64_t{1} << 40));
+  CheckRaises("round", {std::make_shared<Decimal128Scalar>(Decimal128(1), ty)},
+              "digits will not fit in precision", &options);
+}
+
 TEST_F(TestUnaryRoundArithmeticDecimal, RoundTowardsInfinity) {
   RunUnaryRoundDecimalTestVariants("round", GetRoundTowardsInfinityDecimalTestCases());
 }
@@ -1022,6 +1043,17 @@ TEST_F(TestBinaryRoundArithmeticDecimal, Round) {
   RunBinaryRoundDecimalTestVariants("round_binary", GetRoundDecimalTestCases());
 }
 
+TEST_F(TestBinaryRoundArithmeticDecimal, RoundExtremeNdigits) {
+  RoundBinaryOptions options;
+  for (const auto& ty : {decimal128(4, 2), decimal256(4, 2)}) {
+    auto values = ArrayFromJSON(ty, R"(["1.55"])");
+    CheckScalar("round_binary", {values, ArrayFromJSON(int32(), "[2147483647]")}, values,
+                &options);
+    CheckRaises("round_binary", {values, ArrayFromJSON(int32(), "[-2147483648]")},
+                "digits will not fit in precision", &options);
+  }
+}
+
 TEST_F(TestBinaryRoundArithmeticDecimal, RoundTowardsInfinity) {
   RunBinaryRoundDecimalTestVariants("round_binary",
                                     GetRoundTowardsInfinityDecimalTestCases());
@@ -1191,6 +1223,14 @@ TYPED_TEST(TestUnaryRoundSigned, Round) {
   this->SetRoundNdigits(-100);
   this->SetRoundMode(RoundMode::UP);
   this->AssertUnaryOpRaises(Round, "[1]", "out of range");
+  this->SetRoundNdigits(std::numeric_limits<int64_t>::min());
+  this->AssertUnaryOpRaises(Round, "[1]", "out of range");
+
+  // while an overly large positive ndigits is a no-op
+  for (int64_t ndigits : {int64_t{100}, int64_t{1} << 40}) {
+    this->SetRoundNdigits(ndigits);
+    this->AssertUnaryOp(Round, values, ArrayFromJSON(this->type_singleton(), values));
+  }
 
   // Overflow is also treated as error
   if constexpr (std::is_same_v<TypeParam, Int8Type>) {
@@ -1261,6 +1301,14 @@ TYPED_TEST(TestUnaryRoundUnsigned, Round) {
   this->SetRoundNdigits(-100);
   this->SetRoundMode(RoundMode::UP);
   this->AssertUnaryOpRaises(Round, "[1]", "out of range");
+  this->SetRoundNdigits(std::numeric_limits<int64_t>::min());
+  this->AssertUnaryOpRaises(Round, "[1]", "out of range");
+
+  // while an overly large positive ndigits is a no-op
+  for (int64_t ndigits : {int64_t{100}, int64_t{1} << 40}) {
+    this->SetRoundNdigits(ndigits);
+    this->AssertUnaryOp(Round, values, ArrayFromJSON(this->type_singleton(), values));
+  }
 
   // Overflow is also treated as error
   if constexpr (std::is_same_v<TypeParam, UInt8Type>) {
@@ -1321,6 +1369,13 @@ TYPED_TEST(TestUnaryRoundFloating, Round) {
   }
 }
 
+TYPED_TEST(TestUnaryRoundFloating, RoundExtremeNdigits) {
+  this->SetRoundNdigits(std::numeric_limits<int64_t>::max());
+  this->AssertUnaryOpRaises(Round, "[1234.5]", "overflow");
+  this->SetRoundNdigits(std::numeric_limits<int64_t>::min());
+  this->AssertUnaryOp(Round, "[0]", "[0]");
+}
+
 TYPED_TEST_SUITE(TestBinaryRoundIntegral, IntegralTypes);
 TYPED_TEST_SUITE(TestBinaryRoundSigned, SignedIntegerTypes);
 TYPED_TEST_SUITE(TestBinaryRoundUnsigned, UnsignedIntegerTypes);
@@ -1377,6 +1432,7 @@ TYPED_TEST(TestBinaryRoundSigned, Round) {
     this->SetRoundMode(RoundMode::UP);
     this->AssertBinaryOpRaises(RoundBinary, "[1]", "[-100]", "out of range");
   }
+  this->AssertBinaryOpRaises(RoundBinary, "[1]", "[-2147483648]", "out of range");
 
   // Overflow is also treated as error
   if constexpr (std::is_same_v<TypeParam, Int8Type>) {
@@ -1436,6 +1492,7 @@ TYPED_TEST(TestBinaryRoundUnsigned, Round) {
     this->SetRoundMode(RoundMode::UP);
     this->AssertBinaryOpRaises(RoundBinary, "[1]", "[-100]", "out of range");
   }
+  this->AssertBinaryOpRaises(RoundBinary, "[1]", "[-2147483648]", "out of range");
 
   // Overflow is also treated as error
   if constexpr (std::is_same_v<TypeParam, UInt8Type>) {
@@ -1485,6 +1542,11 @@ TYPED_TEST(TestBinaryRoundFloating, Round) {
   for (const auto& pair : ndigits_and_expected) {
     this->AssertBinaryOp(RoundBinary, values, pair.first, pair.second);
   }
+}
+
+TYPED_TEST(TestBinaryRoundFloating, RoundExtremeNdigits) {
+  this->AssertBinaryOpRaises(RoundBinary, "[1234.5]", "[2147483647]", "overflow");
+  this->AssertBinaryOp(RoundBinary, "[0]", "[-2147483648]", "[0]");
 }
 
 TYPED_TEST_SUITE(TestUnaryRoundToMultipleIntegral, IntegralTypes);

@@ -87,18 +87,20 @@ bool IsPositive(const Scalar& scalar) {
 }
 
 struct RoundUtil {
-  // Calculate powers of ten with arbitrary integer exponent
+  // Calculate 10^|power|, which is infinity if T can't represent it
   template <typename T>
   static enable_if_floating_value<T> Pow10(int64_t power) {
     static constexpr T lut[] = {1e0F, 1e1F, 1e2F,  1e3F,  1e4F,  1e5F,  1e6F,  1e7F,
                                 1e8F, 1e9F, 1e10F, 1e11F, 1e12F, 1e13F, 1e14F, 1e15F};
     int64_t lut_size = (sizeof(lut) / sizeof(*lut));
-    int64_t abs_power = std::abs(power);
+    // Clamping avoids overflow in std::abs() and keeps the loop below short
+    constexpr int64_t kMaxPower = std::numeric_limits<T>::max_exponent10 + 1;
+    int64_t abs_power = std::abs(std::clamp(power, -kMaxPower, kMaxPower));
     auto pow10 = lut[std::min(abs_power, lut_size - 1)];
     while (abs_power-- >= lut_size) {
       pow10 *= 1e1F;
     }
-    return (power >= 0) ? pow10 : (1 / pow10);
+    return pow10;
   }
 
   // Calculate powers of ten with arbitrary integer exponent
@@ -425,14 +427,19 @@ struct RoundOptionsWrapper<RoundOptions, CType> : public OptionsWrapper<RoundOpt
     // multiply and division operations produced more stable rounding than
     // using multiply-only.  Refer to NumPy's round implementation:
     // https://github.com/numpy/numpy/blob/7b2f20b406d27364c812f7a81a9c901afbd3600c/numpy/core/src/multiarray/calculation.c#L589
-    pow10 = RoundUtil::Pow10<CType>(std::abs(options.ndigits));
+    if constexpr (is_integer_value<CType>::value) {
+      // Init() checked the lower bound, and rounding is a no-op if ndigits is positive
+      pow10 = RoundUtil::Pow10<CType>(std::max<int64_t>(-options.ndigits, 0));
+    } else {
+      pow10 = RoundUtil::Pow10<CType>(options.ndigits);
+    }
   }
 
   static Result<std::unique_ptr<KernelState>> Init(KernelContext* ctx,
                                                    const KernelInitArgs& args) {
     if (auto options = static_cast<const OptionsType*>(args.options)) {
       if constexpr (is_integer_value<CType>::value) {
-        if (-options->ndigits > std::numeric_limits<CType>::digits10) {
+        if (options->ndigits < -std::numeric_limits<CType>::digits10) {
           return Status::Invalid("Rounding to ", options->ndigits,
                                  " digits is out of range for type ",
                                  args.inputs[0].ToString());
@@ -764,6 +771,14 @@ struct Round {
   }
 };
 
+// Number of trailing decimal digits to round off. Limited to [-1, precision] because
+// the kernels treat all values below 0, and all values from precision up, the same.
+int32_t DecimalRoundPow(const DecimalType& ty, int64_t ndigits) {
+  const int64_t scale = ty.scale();
+  return static_cast<int32_t>(scale -
+                              std::clamp(ndigits, scale - ty.precision(), scale + 1));
+}
+
 template <typename ArrowType, RoundMode kRoundMode>
 struct Round<ArrowType, kRoundMode, enable_if_decimal<ArrowType>> {
   using CType = typename TypeTraits<ArrowType>::CType;
@@ -780,7 +795,7 @@ struct Round<ArrowType, kRoundMode, enable_if_decimal<ArrowType>> {
   explicit Round(int64_t ndigits, const DataType& out_ty)
       : ty(checked_cast<const ArrowType&>(out_ty)),
         ndigits(ndigits),
-        pow(static_cast<int32_t>(ty.scale() - ndigits)) {
+        pow(DecimalRoundPow(ty, ndigits)) {
     if (pow >= ty.precision() || pow < 0) {
       pow10 = half_pow10 = neg_half_pow10 = 0;
     } else {
@@ -884,7 +899,7 @@ struct RoundBinary {
     // multiply and division operations produced more stable rounding than
     // using multiply-only.  Refer to NumPy's round implementation:
     // https://github.com/numpy/numpy/blob/7b2f20b406d27364c812f7a81a9c901afbd3600c/numpy/core/src/multiarray/calculation.c#L589
-    double pow10 = RoundUtil::Pow10<double>(std::abs(arg1));
+    double pow10 = RoundUtil::Pow10<double>(arg1);
 
     auto round_val = arg1 >= 0 ? (arg0 * pow10) : (arg0 / pow10);
     auto frac = round_val - std::floor(round_val);
@@ -926,7 +941,7 @@ struct RoundBinary<ArrowType, kRoundMode, enable_if_decimal<ArrowType>> {
             typename CType1 = typename TypeTraits<T>::CType1>
   enable_if_decimal_value<CType> Call(KernelContext* ctx, CType0 arg0, CType1 arg1,
                                       Status* st) const {
-    int32_t pow = static_cast<int32_t>(ty.scale() - arg1);
+    int32_t pow = DecimalRoundPow(ty, arg1);
 
     if (pow >= ty.precision()) {
       *st = Status::Invalid("Rounding to ", arg1, " digits will not fit in precision of ",
@@ -994,7 +1009,7 @@ struct RoundBinary<ArrowType, kRoundMode, enable_if_integer<ArrowType>> {
       return arg0;
     }
 
-    if (-arg1 > std::numeric_limits<CType>::digits10) {
+    if (arg1 < -std::numeric_limits<CType>::digits10) {
       // ndigits is larger than the number of digits CType can hold
       *st = Status::Invalid("Rounding to ", arg1, " digits is out of range for type ",
                             out_ty.ToString());
