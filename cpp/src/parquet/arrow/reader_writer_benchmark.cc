@@ -361,6 +361,138 @@ static void BenchmarkReadTable(::benchmark::State& state, const Table& table,
   BenchmarkReadTable(state, table, default_writer_properties(), num_values, total_bytes);
 }
 
+enum class DictionaryFallbackInput : int64_t {
+  DistinctInt32,
+  RepeatedInt32,
+  DistinctThenRepeatedInt32,
+  RandomUtf8,
+  RepeatedUtf8,
+};
+
+enum class DictionaryFallbackPolicy : int64_t {
+  SizeLimit,
+  Plain,
+  CollectOnly,
+  PageClose
+};
+
+constexpr int32_t kDictionaryFallbackRows = 500000;
+constexpr int32_t kDictionaryFallbackPageRows = 20000;
+
+static std::shared_ptr<Table> DictionaryFallbackTable(DictionaryFallbackInput input) {
+  if (input == DictionaryFallbackInput::RandomUtf8 ||
+      input == DictionaryFallbackInput::RepeatedUtf8) {
+    const int64_t unique_values =
+        input == DictionaryFallbackInput::RepeatedUtf8 ? 32 : kInfiniteUniqueValues;
+    return RandomStringTable(::arrow::utf8(), kDictionaryFallbackRows, unique_values, 0);
+  }
+
+  std::vector<int32_t> values(kDictionaryFallbackRows);
+  std::mt19937 random(500);
+  for (int32_t i = 0; i < kDictionaryFallbackRows; ++i) {
+    const bool repeated = input == DictionaryFallbackInput::RepeatedInt32 ||
+                          (input == DictionaryFallbackInput::DistinctThenRepeatedInt32 &&
+                           i >= kDictionaryFallbackPageRows);
+    uint32_t id = repeated ? random() % 32 : i;
+    // Multiplication by an odd number permutes the 32-bit IDs.
+    values[i] = static_cast<int32_t>(id * 2654435761U);
+  }
+  return TableFromVector<Int32Type>(values, /*nullable=*/false);
+}
+
+static std::shared_ptr<WriterProperties> DictionaryFallbackProperties(
+    DictionaryFallbackPolicy policy, Compression::type codec) {
+  WriterProperties::Builder builder;
+  builder.compression(codec)
+      ->data_page_version(ParquetDataPageVersion::V2)
+      ->data_pagesize(1 << 20)
+      ->max_rows_per_page(kDictionaryFallbackPageRows)
+      ->dictionary_pagesize_limit(1 << 20)
+      ->write_batch_size(1024);
+  if (policy == DictionaryFallbackPolicy::Plain) {
+    builder.disable_dictionary();
+  } else if (policy == DictionaryFallbackPolicy::CollectOnly) {
+    builder.dictionary_fallback_criteria(
+        [](const DictionaryFallbackInputs&) noexcept { return false; });
+  } else if (policy == DictionaryFallbackPolicy::PageClose) {
+    builder.dictionary_fallback_criteria(
+        [](const DictionaryFallbackInputs& inputs) noexcept {
+          return inputs.current_open_page_index_bytes_upper_bound == 0 &&
+                 inputs.current_plain_value_bytes >= 64 * 1024 &&
+                 inputs.dictionary_encoded_bytes_upper_bound() >=
+                     inputs.current_plain_value_bytes;
+        });
+  }
+  return builder.build();
+}
+
+static std::shared_ptr<::arrow::Buffer> WriteDictionaryFallbackTable(
+    const Table& table, const std::shared_ptr<WriterProperties>& properties) {
+  auto output = CreateOutputStream();
+  EXIT_NOT_OK(WriteTable(table, ::arrow::default_memory_pool(), output, table.num_rows(),
+                         properties));
+  PARQUET_ASSIGN_OR_THROW(auto buffer, output->Finish());
+  return buffer;
+}
+
+static void BM_WriteDictionaryFallback(::benchmark::State& state) {
+  auto input =
+      DictionaryFallbackTable(static_cast<DictionaryFallbackInput>(state.range(0)));
+  auto properties =
+      DictionaryFallbackProperties(static_cast<DictionaryFallbackPolicy>(state.range(1)),
+                                   static_cast<Compression::type>(state.range(2)));
+  // Inspect the output once, outside the timed writes.
+  auto sample = WriteDictionaryFallbackTable(*input, properties);
+  auto reader =
+      ParquetFileReader::Open(std::make_shared<::arrow::io::BufferReader>(sample));
+  auto column = reader->metadata()->RowGroup(0)->ColumnChunk(0);
+  int64_t dictionary_data_pages = 0;
+  for (const auto& stats : column->encoding_stats()) {
+    if (stats.page_type != PageType::DICTIONARY_PAGE &&
+        IsDictionaryIndexEncoding(stats.encoding)) {
+      dictionary_data_pages += stats.count;
+    }
+  }
+  state.counters["file_bytes"] = sample->size();
+  state.counters["dictionary_data_pages"] = dictionary_data_pages;
+  for (auto _ : state) {
+    auto buffer = WriteDictionaryFallbackTable(*input, properties);
+    ::benchmark::DoNotOptimize(buffer->data());
+  }
+  state.SetItemsProcessed(state.iterations() * input->num_rows());
+}
+
+static void BM_ReadDictionaryFallback(::benchmark::State& state) {
+  auto input =
+      DictionaryFallbackTable(static_cast<DictionaryFallbackInput>(state.range(0)));
+  auto properties =
+      DictionaryFallbackProperties(static_cast<DictionaryFallbackPolicy>(state.range(1)),
+                                   static_cast<Compression::type>(state.range(2)));
+  BenchmarkReadTable(state, *input, std::move(properties));
+}
+
+static void DictionaryFallbackArguments(::benchmark::internal::Benchmark* benchmark) {
+  benchmark->ArgNames({"input", "policy", "codec"});
+  for (auto input :
+       {DictionaryFallbackInput::DistinctInt32, DictionaryFallbackInput::RepeatedInt32,
+        DictionaryFallbackInput::DistinctThenRepeatedInt32,
+        DictionaryFallbackInput::RandomUtf8, DictionaryFallbackInput::RepeatedUtf8}) {
+    for (auto policy :
+         {DictionaryFallbackPolicy::SizeLimit, DictionaryFallbackPolicy::Plain,
+          DictionaryFallbackPolicy::CollectOnly, DictionaryFallbackPolicy::PageClose}) {
+      benchmark->Args({static_cast<int64_t>(input), static_cast<int64_t>(policy),
+                       static_cast<int64_t>(Compression::UNCOMPRESSED)});
+#ifdef ARROW_WITH_ZSTD
+      benchmark->Args({static_cast<int64_t>(input), static_cast<int64_t>(policy),
+                       static_cast<int64_t>(Compression::ZSTD)});
+#endif
+    }
+  }
+}
+
+BENCHMARK(BM_WriteDictionaryFallback)->Apply(DictionaryFallbackArguments);
+BENCHMARK(BM_ReadDictionaryFallback)->Apply(DictionaryFallbackArguments);
+
 static void BenchmarkReadArray(::benchmark::State& state,
                                const std::shared_ptr<Array>& array, bool nullable,
                                std::shared_ptr<WriterProperties> properties,

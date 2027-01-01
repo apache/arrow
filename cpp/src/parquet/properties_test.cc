@@ -71,6 +71,28 @@ TEST(TestWriterProperties, Basics) {
   ASSERT_FALSE(props->page_checksum_enabled());
 }
 
+TEST(TestWriterProperties, DictionaryFallbackCriteria) {
+  const auto criteria = [](const DictionaryFallbackInputs&) noexcept { return false; };
+  WriterProperties::Builder builder;
+  EXPECT_EQ(builder.build()->dictionary_fallback_criteria(), nullptr);
+  auto properties = builder.dictionary_fallback_criteria(criteria)->build();
+  WriterProperties::Builder copy(*properties);
+  EXPECT_EQ(copy.build()->dictionary_fallback_criteria(), +criteria);
+  EXPECT_EQ(
+      copy.dictionary_fallback_criteria(nullptr)->build()->dictionary_fallback_criteria(),
+      nullptr);
+}
+
+TEST(TestDictionaryFallbackInputs, EncodedBytesUpperBound) {
+  constexpr auto max_bytes = std::numeric_limits<int64_t>::max();
+  const DictionaryFallbackInputs metrics{10, 20, 30, 40};
+  EXPECT_EQ(metrics.dictionary_encoded_bytes_upper_bound(), 60);
+  const DictionaryFallbackInputs closed_page_overflow{max_bytes, 1, 0, 0};
+  EXPECT_EQ(closed_page_overflow.dictionary_encoded_bytes_upper_bound(), max_bytes);
+  const DictionaryFallbackInputs open_page_overflow{max_bytes - 1, 1, 1, 0};
+  EXPECT_EQ(open_page_overflow.dictionary_encoded_bytes_upper_bound(), max_bytes);
+}
+
 TEST(TestWriterProperties, DefaultCompression) {
   std::shared_ptr<WriterProperties> props = WriterProperties::Builder().build();
 

@@ -310,6 +310,47 @@ be changed with ``encoding()``.
      ->disable_dictionary("colB")             // Never dictionary-encode column "colB"
      ->build();
 
+Use ``dictionary_fallback_criteria`` to decide when to stop using dictionary
+encoding. When the callback returns ``true``, the writer switches away from
+dictionary encoding as soon as it can end a page. It finishes any open page
+with the dictionary, and earlier pages keep their encoding. The dictionary page
+size limit can also trigger a switch.
+
+The callback receives four byte counts. All sizes are measured before compression.
+
+* Bytes needed to write the dictionary.
+* Encoded index bytes in closed pages.
+* An upper bound on encoded index bytes in the open page.
+* PLAIN bytes for the same non-null values.
+
+These counts exclude page headers, definition levels, and repetition levels.
+
+The callback is off by default. When set, it runs after an internal batch adds
+levels or closes a data page while the writer builds its own dictionary. A
+record boundary can close the previous page before the writer adds any levels
+for the next record. Content-defined chunking disables the callback. Writing an
+Arrow dictionary directly disables it for the rest of that column chunk.
+
+The following function waits for a page to close so it can use the exact index
+size. It requests a switch once the PLAIN size reaches 64 KiB and the
+dictionary and its indices take at least as many bytes as PLAIN.
+
+.. code-block:: cpp
+
+   #include "parquet/properties.h"
+
+   static bool EvaluateFallbackCriteria(
+       const parquet::DictionaryFallbackInputs& metrics) noexcept {
+     return metrics.current_open_page_index_bytes_upper_bound == 0 &&
+            metrics.current_plain_value_bytes >= 64 * 1024 &&
+            metrics.dictionary_encoded_bytes_upper_bound() >=
+                metrics.current_plain_value_bytes;
+   }
+
+   auto props = parquet::WriterProperties::Builder()
+       .dictionary_fallback_criteria(&EvaluateFallbackCriteria)
+       ->build();
+
 Statistics are enabled by default for all columns. You can disable statistics for
 all columns or specific columns using ``disable_statistics`` on the builder.
 There is a ``max_statistics_size`` which limits the maximum number of bytes that

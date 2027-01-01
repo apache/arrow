@@ -15,6 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+#include <limits>
 #include <sstream>
 #include <utility>
 
@@ -22,6 +23,7 @@
 
 #include "arrow/io/buffered.h"
 #include "arrow/io/memory.h"
+#include "arrow/util/int_util_overflow.h"
 #include "arrow/util/logging.h"
 #include "arrow/util/thread_pool.h"
 
@@ -59,6 +61,17 @@ std::shared_ptr<ArrowWriterProperties> default_arrow_writer_properties() {
   static std::shared_ptr<ArrowWriterProperties> default_writer_properties =
       ArrowWriterProperties::Builder().build();
   return default_writer_properties;
+}
+
+int64_t DictionaryFallbackInputs::dictionary_encoded_bytes_upper_bound() const noexcept {
+  int64_t total;
+  if (::arrow::internal::AddWithOverflow(current_dictionary_payload_bytes,
+                                         current_closed_page_index_bytes, &total) ||
+      ::arrow::internal::AddWithOverflow(total, current_open_page_index_bytes_upper_bound,
+                                         &total)) {
+    return std::numeric_limits<int64_t>::max();
+  }
+  return total;
 }
 
 void WriterProperties::Builder::CopyColumnSpecificProperties(

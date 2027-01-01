@@ -375,6 +375,26 @@ struct PARQUET_EXPORT CdcOptions {
   int norm_level = 0;
 };
 
+/// Inputs in terms of byte counts for a column chunk, before compression
+/// to determine switching away from dictionary encoding.
+/// The counts exclude page headers, definition levels, and repetition levels.
+struct PARQUET_EXPORT DictionaryFallbackInputs {
+  /// Bytes needed to write the current dictionary entries.
+  int64_t current_dictionary_payload_bytes;
+  /// Total encoded index bytes in closed data pages.
+  int64_t current_closed_page_index_bytes;
+  /// Upper bound on encoded index bytes for the open page. Zero if no page is open.
+  int64_t current_open_page_index_bytes_upper_bound;
+  /// PLAIN bytes for the same non-null values, including BYTE_ARRAY length prefixes.
+  int64_t current_plain_value_bytes;
+
+  /// Sum of the dictionary payload and index byte counts, capped at INT64_MAX.
+  int64_t dictionary_encoded_bytes_upper_bound() const noexcept;
+};
+
+/// Callback type to determine switching away from dictionary encoding.
+using DictionaryFallbackCriteria = bool (*)(const DictionaryFallbackInputs&) noexcept;
+
 class PARQUET_EXPORT WriterProperties {
  public:
   class PARQUET_EXPORT Builder {
@@ -398,6 +418,7 @@ class PARQUET_EXPORT WriterProperties {
     explicit Builder(const WriterProperties& properties)
         : pool_(properties.memory_pool()),
           dictionary_pagesize_limit_(properties.dictionary_pagesize_limit()),
+          dictionary_fallback_criteria_(properties.dictionary_fallback_criteria()),
           write_batch_size_(properties.write_batch_size()),
           max_row_group_length_(properties.max_row_group_length()),
           pagesize_(properties.data_pagesize()),
@@ -493,6 +514,23 @@ class PARQUET_EXPORT WriterProperties {
     /// Specify the dictionary page size limit per row group. Default 1MB.
     Builder* dictionary_pagesize_limit(int64_t dictionary_psize_limit) {
       dictionary_pagesize_limit_ = dictionary_psize_limit;
+      return this;
+    }
+
+    /// Set a callback that can request a switch away from dictionary encoding.
+    ///
+    /// The writer calls it after an internal batch adds levels or closes a data page.
+    /// Return true to stop using dictionary encoding for subsequent values.
+    /// The writer applies the request when it can end a page.
+    /// The dictionary page size limit can trigger fallback on its own.
+    ///
+    /// The writer skips the callback when content-defined chunking is enabled.
+    /// Writing an input Arrow dictionary directly disables the callback for the
+    /// rest of that column chunk. The callback must support concurrent calls.
+    /// Copy the inputs if you need to keep them after the callback returns.
+    /// Pass nullptr (the default) to disable the callback.
+    Builder* dictionary_fallback_criteria(DictionaryFallbackCriteria criteria) {
+      dictionary_fallback_criteria_ = criteria;
       return this;
     }
 
@@ -930,13 +968,13 @@ class PARQUET_EXPORT WriterProperties {
       }
 
       return std::shared_ptr<WriterProperties>(new WriterProperties(
-          pool_, dictionary_pagesize_limit_, write_batch_size_, max_row_group_length_,
-          pagesize_, max_rows_per_page_, version_, created_by_, page_checksum_enabled_,
-          size_statistics_level_, std::move(file_encryption_properties_),
-          default_column_properties_, column_properties, data_page_version_,
-          min_compression_savings_, store_decimal_as_integer_,
-          std::move(sorting_columns_), content_defined_chunking_enabled_,
-          content_defined_chunking_options_));
+          pool_, dictionary_pagesize_limit_, dictionary_fallback_criteria_,
+          write_batch_size_, max_row_group_length_, pagesize_, max_rows_per_page_,
+          version_, created_by_, page_checksum_enabled_, size_statistics_level_,
+          std::move(file_encryption_properties_), default_column_properties_,
+          column_properties, data_page_version_, min_compression_savings_,
+          store_decimal_as_integer_, std::move(sorting_columns_),
+          content_defined_chunking_enabled_, content_defined_chunking_options_));
     }
 
    private:
@@ -944,6 +982,7 @@ class PARQUET_EXPORT WriterProperties {
 
     MemoryPool* pool_;
     int64_t dictionary_pagesize_limit_;
+    DictionaryFallbackCriteria dictionary_fallback_criteria_ = nullptr;
     int64_t write_batch_size_;
     int64_t max_row_group_length_;
     int64_t pagesize_;
@@ -978,6 +1017,10 @@ class PARQUET_EXPORT WriterProperties {
   inline MemoryPool* memory_pool() const { return pool_; }
 
   inline int64_t dictionary_pagesize_limit() const { return dictionary_pagesize_limit_; }
+
+  DictionaryFallbackCriteria dictionary_fallback_criteria() const {
+    return dictionary_fallback_criteria_;
+  }
 
   inline int64_t write_batch_size() const { return write_batch_size_; }
 
@@ -1113,7 +1156,8 @@ class PARQUET_EXPORT WriterProperties {
 
  private:
   explicit WriterProperties(
-      MemoryPool* pool, int64_t dictionary_pagesize_limit, int64_t write_batch_size,
+      MemoryPool* pool, int64_t dictionary_pagesize_limit,
+      DictionaryFallbackCriteria dictionary_fallback_criteria, int64_t write_batch_size,
       int64_t max_row_group_length, int64_t pagesize, int64_t max_rows_per_page,
       ParquetVersion::type version, const std::string& created_by,
       bool page_write_checksum_enabled, SizeStatisticsLevel size_statistics_level,
@@ -1125,6 +1169,7 @@ class PARQUET_EXPORT WriterProperties {
       bool content_defined_chunking_enabled, CdcOptions content_defined_chunking_options)
       : pool_(pool),
         dictionary_pagesize_limit_(dictionary_pagesize_limit),
+        dictionary_fallback_criteria_(dictionary_fallback_criteria),
         write_batch_size_(write_batch_size),
         max_row_group_length_(max_row_group_length),
         pagesize_(pagesize),
@@ -1145,6 +1190,7 @@ class PARQUET_EXPORT WriterProperties {
 
   MemoryPool* pool_;
   int64_t dictionary_pagesize_limit_;
+  DictionaryFallbackCriteria dictionary_fallback_criteria_;
   int64_t write_batch_size_;
   int64_t max_row_group_length_;
   int64_t pagesize_;
