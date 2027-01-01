@@ -375,7 +375,9 @@ std::optional<compute::Expression> ParquetFileFragment::EvaluateStatisticsAsExpr
     min = maybe_min.MoveValueUnsafe().scalar();
     max = maybe_max.MoveValueUnsafe().scalar();
 
-    if (min->Equals(*max)) {
+    // -0.0 and 0.0 must stay a range: collapsing them to one value would make
+    // value-based filters such as is_in miss the other zero
+    if (min->Equals(*max, EqualOptions::Defaults().signed_zeros_equal(false))) {
       auto single_value = compute::equal(field_expr, compute::literal(std::move(min)));
 
       if (!may_have_null) {
