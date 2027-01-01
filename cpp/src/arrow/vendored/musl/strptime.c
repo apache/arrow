@@ -44,6 +44,17 @@ static const char *arrow_c_langinfo[] = {
 #define HAVE_LANGINFO 1
 #endif
 
+#ifdef __EMSCRIPTEN__
+// Parse the offset separately so the system parser cannot normalize the date.
+static const char *parse_zone(const char *s, struct tm *tm)
+{
+	struct tm zone = {0};
+	const char *end = strptime(s, "%z", &zone);
+	if (end) tm->tm_gmtoff = zone.tm_gmtoff;
+	return end;
+}
+#endif
+
 #define strptime arrow_strptime
 
 char *strptime(const char *__restrict s, const char *__restrict f, struct tm *__restrict tm)
@@ -103,6 +114,16 @@ char *strptime(const char *__restrict s, const char *__restrict f, struct tm *__
 			s = strptime(s, "%m/%d/%y", tm);
 			if (!s) return 0;
 			break;
+#ifdef __EMSCRIPTEN__
+		case 'F':
+			s = strptime(s, "%Y-%m-%d", tm);
+			if (!s) return 0;
+			break;
+		case 'z':
+			s = parse_zone(s, tm);
+			if (!s) return 0;
+			break;
+#endif
 		case 'H':
 			dest = &tm->tm_hour;
 			min = 0;

@@ -829,6 +829,20 @@ static inline bool ParseTimestampStrptime(const char* buf, size_t length,
   if (!allow_trailing_chars && static_cast<size_t>(ret - clean_copy.c_str()) != length) {
     return false;
   }
+#ifdef __EMSCRIPTEN__
+  // Emscripten constructs a JavaScript Date, rolling days 29-31 into days 1-3
+  // of the next month and second 60 into second 0. Check the original fields
+  // with musl while keeping the system parser's handling of week and ordinal dates.
+  if (result.tm_mday <= 3 || result.tm_sec == 0) {
+    struct tm raw = {};
+    if (arrow_strptime(clean_copy.c_str(), format, &raw) == ret) {
+      if ((raw.tm_mday > 28 && result.tm_mday <= 3) ||
+          (!ignore_time_in_day && raw.tm_sec >= 60)) {
+        return false;
+      }
+    }
+  }
+#endif
   // tm_year + 1900 can overflow int (e.g. with %s), and date::year only
   // holds 16 bits
   const int64_t year = static_cast<int64_t>(result.tm_year) + 1900;

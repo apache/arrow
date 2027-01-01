@@ -884,11 +884,8 @@ TEST(TimestampParser, StrptimeParser) {
       // Leap seconds are rejected, as by the
       // ISO-8601 parser
       "5/31/2000 12:30:60", "5/31/2000 23:59:60", "5/31/2000 23:59:61"};
-#ifdef __EMSCRIPTEN__
-  // Emscripten's strptime() normalizes invalid dates/times. See GH-55397
-  unparseables = {"foo", "5/1/2000", "5/1/2000 12:34:56:6"};
-#endif
   for (auto& value : unparseables) {
+    SCOPED_TRACE(value);
     int64_t dummy;
     ASSERT_FALSE((*parser)(value.c_str(), value.size(), TimeUnit::SECOND, &dummy));
   }
@@ -925,6 +922,22 @@ TEST(TimestampParser, StrptimeLocaleDirectives) {
     ASSERT_EQ(expected, converted);
   }
 }
+
+#ifdef __EMSCRIPTEN__
+TEST(TimestampParser, StrptimeCalendarWithOffset) {
+  auto parser = TimestampParser::MakeStrptime("%F %T%z");
+  int64_t converted, expected;
+  const std::string valid = "2000-02-29 12:34:56+0130";
+  ASSERT_TRUE((*parser)(valid.data(), valid.size(), TimeUnit::SECOND, &converted));
+  ASSERT_TRUE(
+      ParseTimestampISO8601(valid.data(), valid.size(), TimeUnit::SECOND, &expected));
+  ASSERT_EQ(expected, converted);
+  for (const std::string value :
+       {"2000-02-30 12:34:56+0130", "2000-02-29 12:34:60+0130"}) {
+    ASSERT_FALSE((*parser)(value.data(), value.size(), TimeUnit::SECOND, &converted));
+  }
+}
+#endif
 
 TEST(TimestampParser, StrptimeWithoutDay) {
   // A format without a day directive gives the first of the month
