@@ -19,16 +19,12 @@
 # when you update this file.
 
 ARG base
-# https://github.com/hadolint/hadolint/wiki/DL3006
-# (Hadolint does not expand variables and thinks '${base}' is an untagged image)
-# hadolint ignore=DL3006
 FROM ${base}
 
 ARG python=3.14
 
 # PYTHON_RELEASE is the python.org ftp directory, which for a pre-release is the
 # final release it leads to, e.g. 3.15.0/python-3.15.0rc2-amd64.exe
-# hadolint ignore=SC1072
 RUN (if "%python%"=="3.14" setx PYTHON_VERSION "3.14.8" && setx PYTHON_RELEASE "3.14.8") & \
     (if "%python%"=="3.15" setx PYTHON_VERSION "3.15.0" && setx PYTHON_RELEASE "3.15.0")
 

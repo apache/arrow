@@ -19,12 +19,7 @@
 # when you update this file.
 
 ARG base
-# https://github.com/hadolint/hadolint/wiki/DL3006
-# (Hadolint does not expand variables and thinks '${base}' is an untagged image)
-# hadolint ignore=DL3006
 FROM ${base}
-
-# hadolint shell=cmd.exe
 
 # Define the full version number otherwise choco falls back to patch number 0 (3.11 => 3.11.0)
 ARG python=3.11
@@ -34,10 +29,7 @@ RUN (if "%python%"=="3.11" setx PYTHON_VERSION "3.11.9" && setx PYTHON_CMD "py -
     (if "%python%"=="3.14" setx PYTHON_VERSION "3.14.8" && setx PYTHON_CMD "py -3.14") & \
     (if "%python%"=="3.15" setx PYTHON_VERSION "3.15.0" && setx PYTHON_CMD "py -3.15")
 
-
-# hadolint ignore=DL3059
 RUN choco install -r -y --pre --no-progress --force python --version=%PYTHON_VERSION%
-# hadolint ignore=DL3059
 RUN %PYTHON_CMD% -m pip install -U pip setuptools
 
 COPY python/requirements-wheel-test.txt C:/arrow/python/
