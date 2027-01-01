@@ -959,6 +959,70 @@ TEST(TestBinaryBuilder, LARGE_MEMORY_TEST(AppendOverflow)) {
   ASSERT_EQ(1, array->length());
 }
 
+TEST(TestBinaryBuilder, FailedAppendAddsNothing) {
+  FailingMemoryPool pool;
+  BinaryBuilder builder(&pool);
+  ASSERT_OK(builder.Append("ab"));
+  // Fail the growth of the value data
+  pool.FailAfter(0);
+  ASSERT_RAISES(OutOfMemory, builder.Append(std::string(1000, 'x')));
+  pool.FailAfter(-1);
+  ASSERT_EQ(builder.length(), 1);
+  ASSERT_EQ(builder.value_data_length(), 2);
+
+  ASSERT_OK(builder.Append("cde"));
+  ASSERT_OK(builder.AppendNull());
+  ASSERT_OK(builder.Append(""));
+  ASSERT_OK_AND_ASSIGN(auto actual, builder.Finish());
+  ASSERT_OK(actual->ValidateFull());
+  AssertArraysEqual(*ArrayFromJSON(binary(), R"(["ab", "cde", null, ""])"), *actual);
+}
+
+TEST(TestBinaryViewBuilder, FailedAppendAddsNothing) {
+  // Values longer than 12 bytes are stored out of line, in data blocks
+  const std::string long1(20, 'a');
+  const std::string long2(30, 'b');
+  const std::string long3(200, 'c');
+  FailingMemoryPool pool;
+  BinaryViewBuilder builder(&pool);
+  builder.SetBlockSize(128);
+  ASSERT_OK(builder.Append("short"));
+  // Fail the allocation of the first data block
+  pool.FailAfter(0);
+  ASSERT_RAISES(OutOfMemory, builder.Append(long1));
+  ASSERT_EQ(builder.length(), 1);
+  ASSERT_EQ(builder.current_block_bytes_remaining(), 0);
+  ASSERT_OK(builder.Append(long1));
+  ASSERT_EQ(builder.current_block_bytes_remaining(), 108);
+
+  // Moving to a second block trims the first one to the bytes it holds, then
+  // allocates the second. If trimming fails, the first block keeps its room.
+  const int64_t bytes_allocated = pool.bytes_allocated();
+  pool.FailAfter(0);
+  ASSERT_RAISES(OutOfMemory, builder.Append(long3));
+  ASSERT_EQ(builder.length(), 2);
+  ASSERT_EQ(builder.current_block_bytes_remaining(), 108);
+  ASSERT_EQ(pool.bytes_allocated(), bytes_allocated);
+  pool.FailAfter(0);
+  ASSERT_OK(builder.Append(long2));
+  ASSERT_EQ(builder.current_block_bytes_remaining(), 78);
+  // If allocating the second block fails, the trimmed first block has no room
+  pool.FailAfter(1);
+  ASSERT_RAISES(OutOfMemory, builder.Append(long3));
+  pool.FailAfter(-1);
+  ASSERT_EQ(builder.length(), 3);
+  ASSERT_EQ(builder.current_block_bytes_remaining(), 0);
+
+  ASSERT_OK(builder.AppendNull());
+  ASSERT_OK(builder.Append(long2));
+  ASSERT_OK(builder.Append(long3));
+  ASSERT_OK_AND_ASSIGN(auto actual, builder.Finish());
+  ASSERT_OK(actual->ValidateFull());
+  const std::string expected = R"(["short", ")" + long1 + R"(", ")" + long2 +
+                               R"(", null, ")" + long2 + R"(", ")" + long3 + R"("])";
+  AssertArraysEqual(*ArrayFromJSON(binary_view(), expected), *actual);
+}
+
 TEST_F(TestChunkedBinaryBuilder, LARGE_MEMORY_TEST(AppendOverflow)) {
   Init(100);
   const std::string value(static_cast<size_t>(1) << 31, 'x');

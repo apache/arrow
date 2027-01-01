@@ -18,9 +18,13 @@
 #include <gtest/gtest.h>
 
 #include "arrow/array/array_nested.h"
+#include "arrow/array/builder_nested.h"
+#include "arrow/array/builder_primitive.h"
 #include "arrow/array/util.h"
+#include "arrow/memory_pool.h"
 #include "arrow/pretty_print.h"
 #include "arrow/testing/gtest_util.h"
+#include "arrow/testing/util.h"
 #include "arrow/type_fwd.h"
 #include "arrow/util/checked_cast.h"
 
@@ -79,6 +83,38 @@ TEST_F(TestListViewArray, FromOffsetsAndSizes) {
   ASSERT_EQ(list_view_array->offset(), 0);
   ASSERT_EQ(list_view_array->data()->GetNullCount(), 1);
   ASSERT_EQ(list_view_array->data()->buffers.size(), 3);
+}
+
+TEST(TestListViewBuilder, ResizeAboveMaximumFailsWithoutAllocating) {
+  FailingMemoryPool pool;
+  pool.FailAfter(0);
+  ListViewBuilder builder(&pool, std::make_shared<Int8Builder>(&pool));
+  ASSERT_RAISES(CapacityError, builder.Resize(builder.maximum_elements() + 1));
+}
+
+TEST(TestListViewBuilder, ResizeAllocatesFromBuilderPool) {
+  // Records the alignment of each allocation
+  class AlignmentRecordingPool : public ProxyMemoryPool {
+   public:
+    AlignmentRecordingPool() : ProxyMemoryPool(default_memory_pool()) {}
+
+    using ProxyMemoryPool::Allocate;
+
+    Status Allocate(int64_t size, int64_t alignment, uint8_t** out) override {
+      alignments.push_back(alignment);
+      return ProxyMemoryPool::Allocate(size, alignment, out);
+    }
+
+    std::vector<int64_t> alignments;
+  };
+  AlignmentRecordingPool pool;
+  constexpr int64_t kAlignment = 2 * kDefaultBufferAlignment;
+  ListViewBuilder builder(&pool, std::make_shared<Int8Builder>(), kAlignment);
+  ASSERT_OK(builder.Resize(1024));
+  // The offsets and sizes take 4 bytes per element and the validity bitmap 1 bit,
+  // each with the builder's alignment
+  ASSERT_EQ(pool.bytes_allocated(), 2 * 4 * 1024 + 1024 / 8);
+  ASSERT_EQ(pool.alignments, std::vector<int64_t>(3, kAlignment));
 }
 
 }  // namespace arrow

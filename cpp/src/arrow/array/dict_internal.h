@@ -131,8 +131,8 @@ struct DictionaryTraits<T, enable_if_base_binary<T>> {
     auto raw_offsets = reinterpret_cast<offset_type*>(dict_offsets->mutable_data());
     memo_table.CopyOffsets(static_cast<int32_t>(start_offset), raw_offsets);
 
-    // Create the data buffer
-    auto values_size = memo_table.values_size();
+    // Create the data buffer, for the values from `start_offset` on
+    const int64_t values_size = raw_offsets[dict_length];
     ARROW_ASSIGN_OR_RAISE(auto dict_data, AllocateBuffer(values_size, pool));
     if (values_size > 0) {
       memo_table.CopyValues(static_cast<int32_t>(start_offset), dict_data->size(),

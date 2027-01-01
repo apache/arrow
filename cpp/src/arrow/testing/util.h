@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "arrow/buffer.h"
+#include "arrow/memory_pool.h"
 #include "arrow/record_batch.h"
 #include "arrow/result.h"
 #include "arrow/status.h"
@@ -102,6 +103,48 @@ class BatchIterator : public RecordBatchReader {
   std::shared_ptr<Schema> schema_;
   std::vector<std::shared_ptr<RecordBatch>> batches_;
   size_t position_;
+};
+
+// ----------------------------------------------------------------------
+// A memory pool that fails a chosen allocation, to test error handling
+
+class FailingMemoryPool : public ProxyMemoryPool {
+ public:
+  FailingMemoryPool() : ProxyMemoryPool(default_memory_pool()) {}
+
+  // Fail the allocation or reallocation that follows the next `allocations`
+  // ones; -1 disables the failure. Not thread-safe.
+  void FailAfter(int64_t allocations) {
+    remaining_ = allocations;
+    failed_ = false;
+  }
+
+  // Whether the failure that FailAfter() set up has happened
+  bool failed() const { return failed_; }
+
+  using ProxyMemoryPool::Allocate;
+  using ProxyMemoryPool::Reallocate;
+
+  Status Allocate(int64_t size, int64_t alignment, uint8_t** out) override {
+    if (ShouldFail()) return Status::OutOfMemory("injected allocation failure");
+    return ProxyMemoryPool::Allocate(size, alignment, out);
+  }
+
+  Status Reallocate(int64_t old_size, int64_t new_size, int64_t alignment,
+                    uint8_t** ptr) override {
+    if (ShouldFail()) return Status::OutOfMemory("injected allocation failure");
+    return ProxyMemoryPool::Reallocate(old_size, new_size, alignment, ptr);
+  }
+
+ private:
+  bool ShouldFail() {
+    if (remaining_ < 0 || remaining_-- > 0) return false;
+    failed_ = true;
+    return true;
+  }
+
+  int64_t remaining_ = -1;
+  bool failed_ = false;
 };
 
 static inline std::vector<std::shared_ptr<DataType> (*)(FieldVector, std::vector<int8_t>)>

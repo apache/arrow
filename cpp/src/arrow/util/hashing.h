@@ -241,7 +241,7 @@ class HashTable {
     operator bool() const { return h != kSentinel; }
   };
 
-  HashTable(MemoryPool* pool, uint64_t capacity) : entries_builder_(pool) {
+  HashTable(MemoryPool* pool, uint64_t capacity) : pool_(pool), entries_builder_(pool) {
     ARROW_DCHECK_NE(pool, nullptr);
     // Minimum of 32 elements
     capacity = std::max<uint64_t>(capacity, 32UL);
@@ -249,7 +249,15 @@ class HashTable {
     capacity_mask_ = capacity_ - 1;
     size_ = 0;
 
-    ARROW_DCHECK_OK(UpsizeBuffer(capacity_));
+    if (ARROW_PREDICT_FALSE(!UpsizeBuffer(capacity_).ok())) {
+      // A constructor cannot report the failure, so start with a single empty
+      // slot instead. Insert() grows the table before writing to it, so the
+      // first insertion allocates and reports any failure.
+      static Entry empty_entries[1] = {};
+      entries_ = empty_entries;
+      capacity_ = 1;
+      capacity_mask_ = 0;
+    }
   }
 
   // Lookup with non-linear probing
@@ -269,17 +277,23 @@ class HashTable {
     return {&entries_[p.first], p.second};
   }
 
-  Status Insert(Entry* entry, hash_t h, const Payload& payload) {
+  // `payload` is taken by value because growing the table releases the entries
+  // that it may refer to
+  Status Insert(Entry* entry, hash_t h, Payload payload) {
     // Ensure entry is empty before inserting
     assert(!*entry);
-    entry->h = FixHash(h);
-    entry->payload = payload;
-    ++size_;
-
-    if (ARROW_PREDICT_FALSE(NeedUpsizing())) {
-      // Resize less frequently since it is expensive
-      return Upsize(capacity_ * kLoadFactor * 2);
+    if (ARROW_PREDICT_FALSE(NeedUpsizing(size_ + 1))) {
+      // Grow before inserting, so that a failed allocation leaves the table
+      // unchanged. Resize less frequently since it is expensive.
+      RETURN_NOT_OK(Upsize(capacity_ * kLoadFactor * 2));
+      // Dummy compare function will not be called
+      auto p = Lookup<NoCompare>(h, entries_, capacity_mask_,
+                                 [](const Payload*) { return false; });
+      entry = &entries_[p.first];
     }
+    entry->h = FixHash(h);
+    entry->payload = std::move(payload);
+    ++size_;
     return Status::OK();
   }
 
@@ -343,9 +357,9 @@ class HashTable {
     }
   }
 
-  bool NeedUpsizing() const {
+  bool NeedUpsizing(uint64_t size) const {
     // Keep the load factor <= 1/2
-    return size_ * kLoadFactor >= capacity_;
+    return size * kLoadFactor >= capacity_;
   }
 
   Status UpsizeBuffer(uint64_t capacity) {
@@ -361,24 +375,27 @@ class HashTable {
     uint64_t new_mask = new_capacity - 1;
     assert((new_capacity & new_mask) == 0);  // it's a power of two
 
-    // Stash old entries and seal builder, effectively resetting the Buffer
-    const Entry* old_entries = entries_;
-    ARROW_ASSIGN_OR_RAISE(auto previous, entries_builder_.FinishWithLength(capacity_));
-    // Allocate new buffer
-    RETURN_NOT_OK(UpsizeBuffer(new_capacity));
+    // Allocate the new buffer before releasing the current one, so that a failed
+    // allocation leaves the table unchanged
+    TypedBufferBuilder<Entry> new_entries_builder(pool_);
+    RETURN_NOT_OK(new_entries_builder.Resize(new_capacity));
+    Entry* new_entries = new_entries_builder.mutable_data();
+    memset(static_cast<void*>(new_entries), 0, new_capacity * sizeof(Entry));
 
     for (uint64_t i = 0; i < capacity_; i++) {
-      const auto& entry = old_entries[i];
+      const auto& entry = entries_[i];
       if (entry) {
         // Dummy compare function will not be called
-        auto p = Lookup<NoCompare>(entry.h, entries_, new_mask,
+        auto p = Lookup<NoCompare>(entry.h, new_entries, new_mask,
                                    [](const Payload*) { return false; });
         // Lookup<NoCompare> (and CompareEntry<NoCompare>) ensure that an
         // empty slots is always returned
         assert(!p.second);
-        entries_[p.first] = entry;
+        new_entries[p.first] = entry;
       }
     }
+    entries_builder_ = std::move(new_entries_builder);
+    entries_ = new_entries;
     capacity_ = new_capacity;
     capacity_mask_ = new_mask;
 
@@ -394,6 +411,7 @@ class HashTable {
   uint64_t size_;
 
   Entry* entries_;
+  MemoryPool* pool_;
   TypedBufferBuilder<Entry> entries_builder_;
 };
 
@@ -468,7 +486,8 @@ class ScalarMemoTable : public MemoTable {
   int32_t GetNull() const { return null_index_; }
 
   template <typename Func1, typename Func2>
-  int32_t GetOrInsertNull(Func1&& on_found, Func2&& on_not_found) {
+  Status GetOrInsertNull(Func1&& on_found, Func2&& on_not_found,
+                         int32_t* out_memo_index) {
     int32_t memo_index = GetNull();
     if (memo_index != kKeyNotFound) {
       on_found(memo_index);
@@ -476,11 +495,12 @@ class ScalarMemoTable : public MemoTable {
       null_index_ = memo_index = size();
       on_not_found(memo_index);
     }
-    return memo_index;
+    *out_memo_index = memo_index;
+    return Status::OK();
   }
 
-  int32_t GetOrInsertNull() {
-    return GetOrInsertNull([](int32_t i) {}, [](int32_t i) {});
+  Status GetOrInsertNull(int32_t* out_memo_index) {
+    return GetOrInsertNull([](int32_t i) {}, [](int32_t i) {}, out_memo_index);
   }
 
   // The number of entries in the memo table +1 if null was added.
@@ -603,7 +623,8 @@ class SmallScalarMemoTable : public MemoTable {
   int32_t GetNull() const { return value_to_index_[cardinality]; }
 
   template <typename Func1, typename Func2>
-  int32_t GetOrInsertNull(Func1&& on_found, Func2&& on_not_found) {
+  Status GetOrInsertNull(Func1&& on_found, Func2&& on_not_found,
+                         int32_t* out_memo_index) {
     auto memo_index = GetNull();
     if (memo_index == kKeyNotFound) {
       memo_index = value_to_index_[cardinality] = size();
@@ -612,11 +633,12 @@ class SmallScalarMemoTable : public MemoTable {
     } else {
       on_found(memo_index);
     }
-    return memo_index;
+    *out_memo_index = memo_index;
+    return Status::OK();
   }
 
-  int32_t GetOrInsertNull() {
-    return GetOrInsertNull([](int32_t i) {}, [](int32_t i) {});
+  Status GetOrInsertNull(int32_t* out_memo_index) {
+    return GetOrInsertNull([](int32_t i) {}, [](int32_t i) {}, out_memo_index);
   }
 
   // The number of entries in the memo table
@@ -668,8 +690,13 @@ class BinaryMemoTable : public MemoTable {
                            int64_t values_size = -1)
       : hash_table_(pool, static_cast<uint64_t>(entries)), binary_builder_(pool) {
     const int64_t data_size = (values_size < 0) ? entries * 4 : values_size;
-    ARROW_DCHECK_OK(binary_builder_.Resize(entries));
-    ARROW_DCHECK_OK(binary_builder_.ReserveData(data_size));
+    // The preallocation only saves reallocations. If it fails, release any
+    // partial allocation and start empty: the first insertion allocates and
+    // reports any failure.
+    if (!binary_builder_.Resize(entries).ok() ||
+        !binary_builder_.ReserveData(data_size).ok()) {
+      binary_builder_.Reset();
+    }
   }
 
   int32_t Get(const void* data, builder_offset_type length) const {
@@ -697,11 +724,20 @@ class BinaryMemoTable : public MemoTable {
       on_found(memo_index);
     } else {
       memo_index = size();
-      // Insert string value
-      RETURN_NOT_OK(binary_builder_.Append(static_cast<const char*>(data), length));
+      // Reserve space for the value before inserting the hash entry, so that a
+      // failed allocation leaves the table unchanged
+      RETURN_NOT_OK(binary_builder_.Reserve(1));
+      RETURN_NOT_OK(binary_builder_.ReserveData(length));
       // Insert hash entry
       RETURN_NOT_OK(
           hash_table_.Insert(const_cast<HashTableEntry*>(p.first), h, {memo_index}));
+      // Insert string value
+      if (length > 0) {
+        binary_builder_.UnsafeAppend(static_cast<const char*>(data), length);
+      } else {
+        // `data` may be null when `length` is 0
+        binary_builder_.UnsafeAppendEmptyValue();
+      }
 
       on_not_found(memo_index);
     }
@@ -730,20 +766,23 @@ class BinaryMemoTable : public MemoTable {
   int32_t GetNull() const { return null_index_; }
 
   template <typename Func1, typename Func2>
-  int32_t GetOrInsertNull(Func1&& on_found, Func2&& on_not_found) {
+  Status GetOrInsertNull(Func1&& on_found, Func2&& on_not_found,
+                         int32_t* out_memo_index) {
     int32_t memo_index = GetNull();
     if (memo_index == kKeyNotFound) {
-      memo_index = null_index_ = size();
-      ARROW_DCHECK_OK(binary_builder_.AppendNull());
+      memo_index = size();
+      RETURN_NOT_OK(binary_builder_.AppendNull());
+      null_index_ = memo_index;
       on_not_found(memo_index);
     } else {
       on_found(memo_index);
     }
-    return memo_index;
+    *out_memo_index = memo_index;
+    return Status::OK();
   }
 
-  int32_t GetOrInsertNull() {
-    return GetOrInsertNull([](int32_t i) {}, [](int32_t i) {});
+  Status GetOrInsertNull(int32_t* out_memo_index) {
+    return GetOrInsertNull([](int32_t i) {}, [](int32_t i) {}, out_memo_index);
   }
 
   // The number of entries in the memo table
@@ -760,8 +799,11 @@ class BinaryMemoTable : public MemoTable {
     ARROW_DCHECK_LE(start, size());
 
     const builder_offset_type* offsets = binary_builder_.offsets_data();
+    // The offset of value `start`, or the end of the data past the last value
     const builder_offset_type delta =
-        start < binary_builder_.length() ? offsets[start] : 0;
+        start < binary_builder_.length()
+            ? offsets[start]
+            : static_cast<builder_offset_type>(binary_builder_.value_data_length());
     for (int32_t i = start; i < size(); ++i) {
       const builder_offset_type adjusted_offset = offsets[i] - delta;
       Offset cast_offset = static_cast<Offset>(adjusted_offset);
@@ -787,6 +829,10 @@ class BinaryMemoTable : public MemoTable {
   // Same as above, but check output size in debug mode
   void CopyValues(int32_t start, int64_t out_size, uint8_t* out_data) const {
     ARROW_DCHECK_LE(start, size());
+    if (start >= size()) {
+      // Nothing to copy, and an empty builder may have no offsets buffer
+      return;
+    }
 
     // The absolute byte offset of `start` value in the binary buffer.
     const builder_offset_type offset = binary_builder_.offset(start);

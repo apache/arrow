@@ -18,6 +18,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <numeric>
 #include <ostream>
 #include <string>
 #include <vector>
@@ -406,6 +407,111 @@ TEST(TestDictionaryBuilderAdHoc, AppendIndicesUpdateCapacity) {
   ASSERT_LT(0, builder32.capacity());
 }
 
+namespace {
+
+// The indices keep appended values pending and commit them 1024 at a time. After
+// `fill` leaves 1023 pending indices, fails each allocation of `append`, which commits
+// them, in turn, then appends with `retry` once allocations succeed.
+template <typename BuilderType, typename Fill, typename Append, typename Retry>
+void CheckFailedPendingCommit(Fill&& fill, Append&& append, Retry&& retry) {
+  BuilderType expected_builder;
+  ASSERT_OK(fill(&expected_builder));
+  ASSERT_OK(retry(&expected_builder));
+  ASSERT_OK_AND_ASSIGN(auto expected, expected_builder.Finish());
+  ASSERT_OK(expected->ValidateFull());
+  int64_t fail_after = 0;
+  for (;; ++fail_after) {
+    ARROW_SCOPED_TRACE("fail_after = ", fail_after);
+    FailingMemoryPool pool;
+    BuilderType builder(&pool);
+    ASSERT_OK(fill(&builder));
+    const int64_t length = builder.length();
+    const int64_t null_count = builder.null_count();
+    pool.FailAfter(fail_after);
+    const Status status = append(&builder);
+    const bool failed = pool.failed();
+    pool.FailAfter(-1);
+    if (!failed) {
+      ASSERT_OK(status);
+      break;
+    }
+    ASSERT_RAISES(OutOfMemory, status);
+    ASSERT_EQ(builder.length(), length);
+    ASSERT_EQ(builder.null_count(), null_count);
+
+    ASSERT_OK(retry(&builder));
+    ASSERT_OK_AND_ASSIGN(auto actual, builder.Finish());
+    ASSERT_OK(actual->ValidateFull());
+    AssertArraysEqual(*expected, *actual);
+  }
+  ASSERT_GT(fail_after, 0);
+}
+
+}  // namespace
+
+// A parent builder relies on the length and null count of a dictionary builder, which
+// must match the indices that a failed append leaves
+TEST(TestDictionaryBuilderAdHoc, FailedNullOrEmptyAppendKeepsLength) {
+  // The first index refers to a value, so that an empty value is a valid index
+  auto fill = [](DictionaryBuilder<Int64Type>* builder) -> Status {
+    ARROW_RETURN_NOT_OK(builder->Append(7));
+    for (int i = 1; i < 1023; ++i) {
+      ARROW_RETURN_NOT_OK(builder->AppendNull());
+    }
+    return Status::OK();
+  };
+  auto fill_nulls = [](DictionaryBuilder<NullType>* builder) -> Status {
+    for (int i = 0; i < 1023; ++i) {
+      ARROW_RETURN_NOT_OK(builder->AppendNull());
+    }
+    return Status::OK();
+  };
+  using Append = Status (*)(ArrayBuilder*);
+  const Append appends[] = {
+      [](ArrayBuilder* builder) { return builder->AppendNull(); },
+      [](ArrayBuilder* builder) { return builder->AppendNulls(2); },
+      [](ArrayBuilder* builder) { return builder->AppendEmptyValue(); },
+      [](ArrayBuilder* builder) { return builder->AppendEmptyValues(2); }};
+  for (int i = 0; i < 4; ++i) {
+    ARROW_SCOPED_TRACE("append ", i);
+    CheckFailedPendingCommit<DictionaryBuilder<Int64Type>>(fill, appends[i], appends[i]);
+    // An empty value of a null dictionary is an index into an empty dictionary, so
+    // the retry appends as many nulls instead
+    CheckFailedPendingCommit<DictionaryBuilder<NullType>>(fill_nulls, appends[i],
+                                                          appends[i % 2]);
+  }
+}
+
+// A failed AppendIndices() can keep some of the indices, which the length and null
+// count of the builder must then include
+TEST(TestDictionaryBuilderAdHoc, FailedIndexAppendKeepsLength) {
+  // Indices are widened 8192 at a time; fail the widening for the index 128, after
+  // the indices have kept the first 8192, one of which is null
+  std::vector<int64_t> dictionary(129);
+  std::iota(dictionary.begin(), dictionary.end(), 0);
+  std::shared_ptr<Array> dictionary_array;
+  ArrayFromVector<Int64Type>(dictionary, &dictionary_array);
+  ASSERT_OK(dictionary_array->ValidateFull());
+  FailingMemoryPool pool;
+  DictionaryBuilder<Int64Type> builder(dictionary_array, &pool);
+  std::vector<int64_t> indices(8192, 0);
+  indices.push_back(128);
+  std::vector<uint8_t> valid_bytes(indices.size(), 1);
+  valid_bytes[1] = 0;
+  pool.FailAfter(2);
+  ASSERT_RAISES(OutOfMemory, builder.AppendIndices(indices.data(),
+                                                   static_cast<int64_t>(indices.size()),
+                                                   valid_bytes.data()));
+  pool.FailAfter(-1);
+  ASSERT_EQ(builder.length(), 8192);
+  ASSERT_EQ(builder.null_count(), 1);
+  ASSERT_OK(builder.Append(5));
+  ASSERT_OK_AND_ASSIGN(auto actual, builder.Finish());
+  ASSERT_OK(actual->ValidateFull());
+  ASSERT_EQ(actual->length(), 8193);
+  ASSERT_EQ(actual->null_count(), 1);
+}
+
 TEST(TestStringDictionaryBuilder, Basic) {
   // Build the dictionary Array
   StringDictionaryBuilder builder;
@@ -599,6 +705,52 @@ TEST(TestStringDictionaryBuilder, DeltaDictionary) {
   // Build expected data
   AssertArraysEqual(*ArrayFromJSON(int8(), "[1, 2, 1]"), *result_indices);
   AssertArraysEqual(*ArrayFromJSON(utf8(), "[\"test3\"]"), *result_delta);
+}
+
+TEST(TestStringDictionaryBuilder, DeltaDictionaryHoldsOnlyItsValues) {
+  StringDictionaryBuilder builder;
+  ASSERT_OK(builder.Append("abc"));
+  std::shared_ptr<Array> result;
+  ASSERT_OK(builder.Finish(&result));
+  ASSERT_OK(result->ValidateFull());
+
+  // No new value: the delta is empty
+  ASSERT_OK(builder.Append("abc"));
+  std::shared_ptr<Array> indices, delta;
+  ASSERT_OK(builder.FinishDelta(&indices, &delta));
+  ASSERT_OK(indices->ValidateFull());
+  ASSERT_OK(delta->ValidateFull());
+  AssertArraysEqual(*ArrayFromJSON(int8(), "[0]"), *indices);
+  AssertArraysEqual(*ArrayFromJSON(utf8(), "[]"), *delta);
+  ASSERT_EQ(checked_cast<const StringArray&>(*delta).value_offset(0), 0);
+  ASSERT_EQ(checked_cast<const StringArray&>(*delta).value_data()->size(), 0);
+
+  ASSERT_OK(builder.Append("de"));
+  ASSERT_OK(builder.FinishDelta(&indices, &delta));
+  ASSERT_OK(indices->ValidateFull());
+  ASSERT_OK(delta->ValidateFull());
+  AssertArraysEqual(*ArrayFromJSON(int8(), "[1]"), *indices);
+  AssertArraysEqual(*ArrayFromJSON(utf8(), R"(["de"])"), *delta);
+  ASSERT_EQ(checked_cast<const StringArray&>(*delta).value_data()->size(), 2);
+}
+
+// After ResetFull(), a delta holds the values appended since
+TEST(TestStringDictionaryBuilder, FinishDeltaAfterResetFull) {
+  StringDictionaryBuilder builder;
+  ASSERT_OK(builder.Append("a"));
+  ASSERT_OK(builder.Append("b"));
+  std::shared_ptr<Array> result;
+  ASSERT_OK(builder.Finish(&result));
+  ASSERT_OK(result->ValidateFull());
+
+  builder.ResetFull();
+  ASSERT_OK(builder.Append("c"));
+  std::shared_ptr<Array> indices, delta;
+  ASSERT_OK(builder.FinishDelta(&indices, &delta));
+  ASSERT_OK(indices->ValidateFull());
+  ASSERT_OK(delta->ValidateFull());
+  AssertArraysEqual(*ArrayFromJSON(int8(), "[0]"), *indices);
+  AssertArraysEqual(*ArrayFromJSON(utf8(), R"(["c"])"), *delta);
 }
 
 TEST(TestStringDictionaryBuilder, BigDeltaDictionary) {

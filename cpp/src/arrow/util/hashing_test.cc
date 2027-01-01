@@ -32,6 +32,7 @@
 #include "arrow/array/concatenate.h"
 #include "arrow/memory_pool.h"
 #include "arrow/testing/gtest_util.h"
+#include "arrow/testing/util.h"
 #include "arrow/util/bit_util.h"
 #include "arrow/util/hashing.h"
 #include "arrow/util/logging_internal.h"
@@ -149,6 +150,25 @@ TEST(HashingBounds, Strings) {
   }
 }
 
+TEST(HashTable, InsertPayloadOfExistingEntry) {
+  // The system allocator lets memory checkers see the entries that growing the
+  // table releases
+  HashTable<int64_t> table(system_memory_pool(), 32);
+  auto no_match = [](const int64_t*) { return false; };
+  // The table starts with 32 slots and grows when it becomes half full, so the
+  // 16th insertion grows it
+  for (hash_t h = 1; h < 16; ++h) {
+    ASSERT_OK(table.Insert(table.Lookup(h, no_match).first, h, static_cast<int64_t>(h)));
+  }
+  auto has_payload_1 = [](const int64_t* payload) { return *payload == 1; };
+  auto existing = table.Lookup(hash_t{1}, has_payload_1);
+  ASSERT_TRUE(existing.second);
+  ASSERT_OK(table.Insert(table.Lookup(hash_t{16}, no_match).first, hash_t{16},
+                         existing.first->payload));
+  ASSERT_EQ(table.size(), 16);
+  ASSERT_TRUE(table.Lookup(hash_t{16}, has_payload_1).second);
+}
+
 template <typename MemoTable, typename Value>
 void AssertGet(MemoTable& table, const Value& v, int32_t expected) {
   ASSERT_EQ(table.Get(v), expected);
@@ -168,7 +188,9 @@ void AssertGetNull(MemoTable& table, int32_t expected) {
 
 template <typename MemoTable>
 void AssertGetOrInsertNull(MemoTable& table, int32_t expected) {
-  ASSERT_EQ(table.GetOrInsertNull(), expected);
+  int32_t memo_index;
+  ASSERT_OK(table.GetOrInsertNull(&memo_index));
+  ASSERT_EQ(memo_index, expected);
 }
 
 TEST(ScalarMemoTable, Int64) {
@@ -403,6 +425,60 @@ TEST(ScalarMemoTable, MergeTablePropagatesInsertError) {
   ASSERT_RAISES(OutOfMemory, target.MergeTable(source));
 }
 
+TEST(ScalarMemoTable, FailedGrowthLeavesTableUnchanged) {
+  FailingMemoryPool pool;
+  ScalarMemoTable<int64_t> table(&pool, 0);
+  // The hash table starts with 32 slots and grows when it becomes half full,
+  // so inserting the 16th value allocates
+  constexpr int32_t kNumValues = 15;
+  for (int32_t i = 0; i < kNumValues; ++i) {
+    AssertGetOrInsert(table, int64_t{i} * 1000, i);
+  }
+  int32_t memo_index;
+  pool.FailAfter(0);
+  ASSERT_RAISES(OutOfMemory, table.GetOrInsert(int64_t{-1}, &memo_index));
+  pool.FailAfter(-1);
+
+  ASSERT_EQ(table.size(), kNumValues);
+  AssertGet(table, int64_t{-1}, kKeyNotFound);
+  std::vector<int64_t> values(kNumValues);
+  table.CopyValues(values.data());
+  for (int32_t i = 0; i < kNumValues; ++i) {
+    AssertGet(table, int64_t{i} * 1000, i);
+    ASSERT_EQ(values[i], int64_t{i} * 1000);
+  }
+  AssertGetOrInsert(table, int64_t{-1}, kNumValues);
+}
+
+TEST(ScalarMemoTable, ConstructorAllocationFailure) {
+  FailingMemoryPool pool;
+  pool.FailAfter(0);
+  ScalarMemoTable<int64_t> table(&pool, 0);
+  ASSERT_EQ(table.size(), 0);
+  AssertGet(table, int64_t{1}, kKeyNotFound);
+
+  // The first insertion allocates the hash table and reports its failure
+  int32_t memo_index;
+  pool.FailAfter(0);
+  ASSERT_RAISES(OutOfMemory, table.GetOrInsert(int64_t{1}, &memo_index));
+  pool.FailAfter(-1);
+  ASSERT_EQ(table.size(), 0);
+  AssertGet(table, int64_t{1}, kKeyNotFound);
+
+  constexpr int32_t kNumValues = 100;
+  for (int32_t i = 0; i < kNumValues; ++i) {
+    AssertGetOrInsert(table, int64_t{i} * 1000, i);
+  }
+  AssertGetOrInsertNull(table, kNumValues);
+  ASSERT_EQ(table.size(), kNumValues + 1);
+  std::vector<int64_t> values(kNumValues + 1);
+  table.CopyValues(values.data());
+  for (int32_t i = 0; i < kNumValues; ++i) {
+    AssertGet(table, int64_t{i} * 1000, i);
+    ASSERT_EQ(values[i], int64_t{i} * 1000);
+  }
+}
+
 TEST(BinaryMemoTable, Basics) {
   std::string A = "", B = "a", C = "foo", D = "bar", E, F;
   E += '\0';
@@ -534,6 +610,124 @@ TEST(BinaryMemoTable, MergeTablePropagatesInsertError) {
   ASSERT_EQ(proxy.bytes_allocated(), bytes_allocated_limit);
 
   ASSERT_RAISES(OutOfMemory, target.MergeTable(source));
+}
+
+TEST(BinaryMemoTable, FailedGrowthLeavesTableUnchanged) {
+  FailingMemoryPool pool;
+  BinaryMemoTable<BinaryBuilder> table(&pool, /*entries=*/32, /*values_size=*/64);
+  // The hash table starts with 32 slots and grows when it becomes half full,
+  // so inserting the 16th value grows it
+  constexpr int32_t kNumValues = 15;
+  std::vector<std::string> values;
+  for (int32_t i = 0; i < kNumValues; ++i) {
+    values.push_back("v" + std::to_string(i));
+    AssertGetOrInsert(table, values.back(), i);
+  }
+  const int64_t values_size = table.values_size();
+  // Inserting a value that does not fit in the value data grows the value data,
+  // then the hash table. Fail each allocation in turn.
+  const std::string new_value(100, 'x');
+  for (int64_t fail_after : {0, 1}) {
+    ARROW_SCOPED_TRACE("fail_after = ", fail_after);
+    int32_t memo_index;
+    pool.FailAfter(fail_after);
+    ASSERT_RAISES(OutOfMemory,
+                  table.GetOrInsert(std::string_view(new_value), &memo_index));
+    pool.FailAfter(-1);
+
+    ASSERT_EQ(table.size(), kNumValues);
+    ASSERT_EQ(table.values_size(), values_size);
+    AssertGet(table, std::string_view(new_value), kKeyNotFound);
+    std::vector<std::string> actual;
+    table.VisitValues(0, [&](std::string_view v) { actual.emplace_back(v); });
+    ASSERT_EQ(actual, values);
+    for (int32_t i = 0; i < kNumValues; ++i) {
+      AssertGet(table, values[i], i);
+    }
+  }
+  AssertGetOrInsert(table, std::string_view(new_value), kNumValues);
+}
+
+// The constructor allocates the hash table, then the offsets, validity bitmap
+// and data of the value builder. Fail each of these allocations in turn.
+class BinaryMemoTableConstructorFailure : public ::testing::TestWithParam<int> {};
+
+TEST_P(BinaryMemoTableConstructorFailure, TableIsEmptyAndUsable) {
+  FailingMemoryPool pool;
+  pool.FailAfter(GetParam());
+  BinaryMemoTable<BinaryBuilder> table(&pool, /*entries=*/32, /*values_size=*/256);
+  pool.FailAfter(-1);
+  if (GetParam() > 0) {
+    // The value builder releases what it allocated, so the hash table alone
+    // stays allocated, as when the first allocation of the builder fails
+    FailingMemoryPool baseline_pool;
+    baseline_pool.FailAfter(1);
+    BinaryMemoTable<BinaryBuilder> baseline(&baseline_pool, /*entries=*/32,
+                                            /*values_size=*/256);
+    ASSERT_EQ(pool.bytes_allocated(), baseline_pool.bytes_allocated());
+  }
+
+  auto check_empty = [&] {
+    ASSERT_EQ(table.size(), 0);
+    ASSERT_EQ(table.values_size(), 0);
+    AssertGet(table, std::string_view("a"), kKeyNotFound);
+    int32_t offset = -1;
+    table.CopyOffsets(&offset);
+    ASSERT_EQ(offset, 0);
+    uint8_t value = 0xff;
+    table.CopyValues(&value);
+    ASSERT_EQ(value, 0xff);
+    table.VisitValues(0, [](std::string_view) { ADD_FAILURE() << "unexpected value"; });
+  };
+  ASSERT_NO_FATAL_FAILURE(check_empty());
+
+  // The first insertion allocates what the constructor could not, and reports a
+  // failure
+  int32_t memo_index;
+  pool.FailAfter(0);
+  ASSERT_RAISES(OutOfMemory, table.GetOrInsert(std::string_view("a"), &memo_index));
+  pool.FailAfter(-1);
+  ASSERT_NO_FATAL_FAILURE(check_empty());
+
+  const std::vector<std::string> expected = {"a", "", "bc"};
+  AssertGetOrInsert(table, std::string_view("a"), 0);
+  // An empty value may come with a null data pointer
+  ASSERT_OK(table.GetOrInsert(nullptr, 0, &memo_index));
+  ASSERT_EQ(memo_index, 1);
+  AssertGetOrInsert(table, std::string_view("bc"), 2);
+  std::vector<std::string> actual;
+  table.VisitValues(0, [&](std::string_view v) { actual.emplace_back(v); });
+  ASSERT_EQ(actual, expected);
+  std::vector<int32_t> offsets(expected.size() + 1);
+  table.CopyOffsets(offsets.data());
+  ASSERT_EQ(offsets, std::vector<int32_t>({0, 1, 1, 3}));
+  std::string values(3, '\0');
+  table.CopyValues(reinterpret_cast<uint8_t*>(values.data()));
+  ASSERT_EQ(values, "abc");
+}
+
+INSTANTIATE_TEST_SUITE_P(BinaryMemoTable, BinaryMemoTableConstructorFailure,
+                         ::testing::Values(0, 1, 2, 3));
+
+TEST(BinaryMemoTable, FailedNullInsertionLeavesTableUnchanged) {
+  FailingMemoryPool pool;
+  // A failed preallocation leaves the table without value storage, so inserting
+  // the null must allocate
+  pool.FailAfter(1);
+  BinaryMemoTable<BinaryBuilder> table(&pool, /*entries=*/32);
+  int32_t memo_index;
+  pool.FailAfter(0);
+  ASSERT_RAISES(OutOfMemory, table.GetOrInsertNull(&memo_index));
+  pool.FailAfter(-1);
+  AssertGetNull(table, kKeyNotFound);
+  ASSERT_EQ(table.size(), 0);
+
+  AssertGetOrInsertNull(table, 0);
+  AssertGetOrInsert(table, std::string_view("a"), 1);
+  AssertGetOrInsertNull(table, 0);
+  std::vector<int32_t> offsets(3);
+  table.CopyOffsets(offsets.data());
+  ASSERT_EQ(offsets, std::vector<int32_t>({0, 0, 1}));
 }
 
 TEST(BinaryMemoTable, Empty) {

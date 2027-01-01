@@ -323,7 +323,9 @@ class RegularHashKernel : public HashKernel {
             auto on_not_found = [this](int32_t memo_index) {
               action_.ObserveNullNotFound(memo_index);
             };
-            memo_table_->GetOrInsertNull(std::move(on_found), std::move(on_not_found));
+            int32_t unused_memo_index;
+            return memo_table_->GetOrInsertNull(
+                std::move(on_found), std::move(on_not_found), &unused_memo_index);
           } else {
             action_.ObserveNullNotFound(-1);
           }
@@ -359,7 +361,9 @@ class RegularHashKernel : public HashKernel {
             action_.ObserveNullNotFound(memo_index, &s);
           };
           if (action_.ShouldEncodeNulls()) {
-            memo_table_->GetOrInsertNull(std::move(on_found), std::move(on_not_found));
+            int32_t unused_memo_index;
+            RETURN_NOT_OK(memo_table_->GetOrInsertNull(
+                std::move(on_found), std::move(on_not_found), &unused_memo_index));
           }
           return s;
         });

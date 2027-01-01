@@ -53,7 +53,8 @@ Status AdaptiveIntBuilderBase::Resize(int64_t capacity) {
   capacity = std::max(capacity, kMinBuilderCapacity);
 
   int64_t nbytes = capacity * int_size_;
-  if (capacity_ == 0) {
+  // capacity_ stays 0 if the validity bitmap failed to allocate, so test data_
+  if (!data_) {
     ARROW_ASSIGN_OR_RAISE(data_, AllocateResizableBuffer(nbytes, pool_));
   } else {
     RETURN_NOT_OK(data_->Resize(nbytes));
@@ -73,7 +74,13 @@ template <typename new_type, typename old_type>
 typename std::enable_if<(sizeof(old_type) < sizeof(new_type)), Status>::type
 AdaptiveIntBuilderBase::ExpandIntSizeInternal() {
   int_size_ = sizeof(new_type);
-  RETURN_NOT_OK(Resize(data_->size() / sizeof(old_type)));
+  // Resize to the current capacity, since the data may be larger after a failed
+  // Resize(). If this fails, the values keep their old width.
+  Status status = Resize(capacity_);
+  if (ARROW_PREDICT_FALSE(!status.ok())) {
+    int_size_ = sizeof(old_type);
+    return status;
+  }
 
   const old_type* src = reinterpret_cast<old_type*>(raw_data_);
   new_type* dst = reinterpret_cast<new_type*>(raw_data_);
@@ -187,7 +194,12 @@ Status AdaptiveIntBuilder::AppendValuesInternal(const int64_t* values, int64_t l
     DCHECK_GE(new_int_size, int_size_);
     if (new_int_size > int_size_) {
       // This updates int_size_
-      RETURN_NOT_OK(ExpandIntSize(new_int_size));
+      Status status = ExpandIntSize(new_int_size);
+      if (ARROW_PREDICT_FALSE(!status.ok())) {
+        // Pending values stay pending, so count them again
+        length_ += pending_pos_;
+        return status;
+      }
     }
 
     switch (int_size_) {
@@ -311,7 +323,12 @@ Status AdaptiveUIntBuilder::AppendValuesInternal(const uint64_t* values, int64_t
     DCHECK_GE(new_int_size, int_size_);
     if (new_int_size > int_size_) {
       // This updates int_size_
-      RETURN_NOT_OK(ExpandIntSize(new_int_size));
+      Status status = ExpandIntSize(new_int_size);
+      if (ARROW_PREDICT_FALSE(!status.ok())) {
+        // Pending values stay pending, so count them again
+        length_ += pending_pos_;
+        return status;
+      }
     }
 
     switch (int_size_) {

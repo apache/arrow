@@ -321,7 +321,9 @@ struct SetLookupState : public SetLookupStateBase {
         DCHECK_EQ(memo_index, memo_size);
         memo_index_to_value_index.push_back(index);
       };
-      lookup_table->GetOrInsertNull(std::move(on_found), std::move(on_not_found));
+      int32_t unused_memo_index;
+      RETURN_NOT_OK(lookup_table->GetOrInsertNull(
+          std::move(on_found), std::move(on_not_found), &unused_memo_index));
       ++index;
       return Status::OK();
     };

@@ -33,7 +33,9 @@
 #include "arrow/array/builder_primitive.h"
 #include "arrow/chunked_array.h"
 #include "arrow/compute/api.h"
+#include "arrow/compute/expression.h"
 #include "arrow/compute/kernels/test_util_internal.h"
+#include "arrow/memory_pool.h"
 #include "arrow/result.h"
 #include "arrow/status.h"
 #include "arrow/testing/gtest_compat.h"
@@ -1950,6 +1952,19 @@ TEST(TestSetLookup, IsInWithImplicitCasts) {
   CheckScalarUnary("is_in",
                    ArrayFromJSON(dictionary(int32(), utf8()), R"(["a", "b", "c", null])"),
                    ArrayFromJSON(boolean(), "[0, 1, 0, 1]"), &opts);
+}
+
+TEST(TestSetLookup, FailedNullInsertion) {
+  // Without memory, the lookup table starts empty and inserting the null of the value
+  // set fails. Binding initializes the kernel without computing a result, so that
+  // failure is what Bind() reports.
+  ProxyMemoryPool proxy(default_memory_pool());
+  CappedMemoryPool pool(&proxy, /*bytes_allocated_limit=*/0);
+  ExecContext ctx(&pool);
+  const auto value_set = ArrayFromJSON(utf8(), "[null]");
+  ASSERT_OK(value_set->ValidateFull());
+  const Expression is_in = call("is_in", {field_ref("x")}, SetLookupOptions(value_set));
+  ASSERT_RAISES(OutOfMemory, is_in.Bind(*schema({field("x", utf8())}), &ctx));
 }
 
 }  // namespace compute

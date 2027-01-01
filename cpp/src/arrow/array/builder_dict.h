@@ -328,29 +328,29 @@ class DictionaryBuilderBase : public ArrayBuilder {
 
   /// \brief Append a scalar null value
   Status AppendNull() final {
+    ARROW_RETURN_NOT_OK(indices_builder_.AppendNull());
     length_ += 1;
     null_count_ += 1;
-
-    return indices_builder_.AppendNull();
+    return Status::OK();
   }
 
   Status AppendNulls(int64_t length) final {
+    ARROW_RETURN_NOT_OK(indices_builder_.AppendNulls(length));
     length_ += length;
     null_count_ += length;
-
-    return indices_builder_.AppendNulls(length);
+    return Status::OK();
   }
 
   Status AppendEmptyValue() final {
+    ARROW_RETURN_NOT_OK(indices_builder_.AppendEmptyValue());
     length_ += 1;
-
-    return indices_builder_.AppendEmptyValue();
+    return Status::OK();
   }
 
   Status AppendEmptyValues(int64_t length) final {
+    ARROW_RETURN_NOT_OK(indices_builder_.AppendEmptyValues(length));
     length_ += length;
-
-    return indices_builder_.AppendEmptyValues(length);
+    return Status::OK();
   }
 
   Status AppendScalar(const Scalar& scalar, int64_t n_repeats) override {
@@ -478,9 +478,13 @@ class DictionaryBuilderBase : public ArrayBuilder {
   }
 
   /// \brief Reset and also clear accumulated dictionary values in memo table
+  ///
+  /// If FinishDelta() is the first finishing call after ResetFull(), it returns a
+  /// complete new dictionary, which replaces the dictionaries returned before.
   void ResetFull() {
     Reset();
     memo_table_.reset(new internal::DictionaryMemoTable(pool_, value_type_));
+    delta_offset_ = 0;
   }
 
   Status Resize(int64_t capacity) override {
@@ -492,7 +496,7 @@ class DictionaryBuilderBase : public ArrayBuilder {
   }
 
   /// \brief Return dictionary indices and a delta dictionary since the last
-  /// time that Finish or FinishDelta were called, and reset state of builder
+  /// call to Finish, FinishDelta or ResetFull, and reset state of builder
   /// (except the memo table)
   Status FinishDelta(std::shared_ptr<Array>* out_indices,
                      std::shared_ptr<Array>* out_delta) {
@@ -576,8 +580,8 @@ class DictionaryBuilderBase : public ArrayBuilder {
 
   std::unique_ptr<DictionaryMemoTable> memo_table_;
 
-  // The size of the dictionary memo at last invocation of Finish, to use in
-  // FinishDelta for computing dictionary deltas
+  // The size of the dictionary memo at the last call to Finish, FinishDelta or
+  // ResetFull, to use in FinishDelta for computing dictionary deltas
   int32_t delta_offset_;
 
   // Only used for FixedSizeBinaryType
@@ -650,29 +654,29 @@ class DictionaryBuilderBase<BuilderType, NullType> : public ArrayBuilder {
 
   /// \brief Append a scalar null value
   Status AppendNull() final {
+    ARROW_RETURN_NOT_OK(indices_builder_.AppendNull());
     length_ += 1;
     null_count_ += 1;
-
-    return indices_builder_.AppendNull();
+    return Status::OK();
   }
 
   Status AppendNulls(int64_t length) final {
+    ARROW_RETURN_NOT_OK(indices_builder_.AppendNulls(length));
     length_ += length;
     null_count_ += length;
-
-    return indices_builder_.AppendNulls(length);
+    return Status::OK();
   }
 
   Status AppendEmptyValue() final {
+    ARROW_RETURN_NOT_OK(indices_builder_.AppendEmptyValue());
     length_ += 1;
-
-    return indices_builder_.AppendEmptyValue();
+    return Status::OK();
   }
 
   Status AppendEmptyValues(int64_t length) final {
+    ARROW_RETURN_NOT_OK(indices_builder_.AppendEmptyValues(length));
     length_ += length;
-
-    return indices_builder_.AppendEmptyValues(length);
+    return Status::OK();
   }
 
   /// \brief Append a whole dense array to the builder
@@ -737,12 +741,14 @@ class DictionaryBuilder : public internal::DictionaryBuilderBase<AdaptiveIntBuil
   /// NOTE: Experimental API
   Status AppendIndices(const int64_t* values, int64_t length,
                        const uint8_t* valid_bytes = NULLPTR) {
-    int64_t null_count_before = this->indices_builder_.null_count();
-    ARROW_RETURN_NOT_OK(this->indices_builder_.AppendValues(values, length, valid_bytes));
+    const int64_t length_before = this->indices_builder_.length();
+    const int64_t null_count_before = this->indices_builder_.null_count();
+    // A failed append can keep some of the indices, so count them either way
+    Status status = this->indices_builder_.AppendValues(values, length, valid_bytes);
     this->capacity_ = this->indices_builder_.capacity();
-    this->length_ += length;
+    this->length_ += this->indices_builder_.length() - length_before;
     this->null_count_ += this->indices_builder_.null_count() - null_count_before;
-    return Status::OK();
+    return status;
   }
 };
 

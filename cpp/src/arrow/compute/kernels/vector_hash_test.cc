@@ -538,6 +538,66 @@ TYPED_TEST(TestHashKernelBinaryTypes, BinaryResizeTable) {
   this->CheckDictEncodeP(values, {}, uniques, {}, indices);
 }
 
+// Fail each allocation of the hash kernels in turn, including the one that
+// inserts the first null into the memo table. A kernel recovers from some failures,
+// such as those of a memo table's constructor; the others must fail the kernel.
+TEST_F(TestHashKernel, BinaryAllocationFailure) {
+  const auto input = ArrayFromJSON(utf8(), R"([null, "a", null, "b"])");
+  const auto values = ArrayFromJSON(utf8(), R"([null, "a", "b"])");
+  ASSERT_OK(input->ValidateFull());
+  ASSERT_OK(values->ValidateFull());
+  using Kernel = std::function<Result<std::shared_ptr<Array>>(ExecContext*)>;
+  auto check = [](const Kernel& kernel, const Array& expected) {
+    for (int64_t fail_after = 0;; ++fail_after) {
+      ARROW_SCOPED_TRACE("fail_after = ", fail_after);
+      FailingMemoryPool pool;
+      ExecContext ctx(&pool);
+      pool.FailAfter(fail_after);
+      auto result = kernel(&ctx);
+      const bool failed = pool.failed();
+      pool.FailAfter(-1);
+      if (!result.ok()) {
+        ASSERT_TRUE(failed) << result.status().ToString();
+        ASSERT_RAISES(OutOfMemory, result);
+        continue;
+      }
+      ValidateOutput(**result);
+      AssertArraysEqual(expected, **result, /*verbose=*/true);
+      if (!failed) {
+        // The kernel made fewer allocations than `fail_after`
+        return;
+      }
+    }
+  };
+
+  check([&](ExecContext* ctx) { return Unique(input, ctx); }, *values);
+
+  ASSERT_OK_AND_ASSIGN(
+      auto counts,
+      StructArray::Make({values, ArrayFromJSON(int64(), "[2, 1, 1]")},
+                        std::vector<std::string>{kValuesFieldName, kCountsFieldName}));
+  ASSERT_OK(counts->ValidateFull());
+  check(
+      [&](ExecContext* ctx) -> Result<std::shared_ptr<Array>> {
+        return ValueCounts(input, ctx);
+      },
+      *counts);
+
+  ASSERT_OK_AND_ASSIGN(auto encoded, DictionaryArray::FromArrays(
+                                         dictionary(int32(), utf8()),
+                                         ArrayFromJSON(int32(), "[0, 1, 0, 2]"), values));
+  ASSERT_OK(encoded->ValidateFull());
+  check(
+      [&](ExecContext* ctx) -> Result<std::shared_ptr<Array>> {
+        ARROW_ASSIGN_OR_RAISE(
+            Datum out,
+            DictionaryEncode(
+                input, DictionaryEncodeOptions(DictionaryEncodeOptions::ENCODE), ctx));
+        return out.make_array();
+      },
+      *encoded);
+}
+
 TEST_F(TestHashKernel, UniqueFixedSizeBinary) {
   auto type = fixed_size_binary(3);
 
