@@ -94,6 +94,20 @@ def test_read_partitioned_columns_selection(tempdir):
     assert result.column_names == ["values"]
 
 
+@pytest.mark.parametrize("filters", [
+    [(("record", "id"), "==", 1)],
+    [[(("record", "id"), "==", 1)]],
+])
+def test_filters_nested_field(tmp_path, filters):
+    # GH-56512
+    table = pa.table({"record": [{"id": 1}, {"id": 2}, {"id": None}]})
+    path = tmp_path / "nested.parquet"
+    pq.write_table(table, path)
+
+    result = pq.read_table(path, filters=filters)
+    assert result.equals(table.slice(0, 1))
+
+
 @pytest.mark.pandas
 def test_filters_equivalency(tempdir):
     local = LocalFileSystem()

@@ -70,7 +70,7 @@ def _check_filters(filters, check_null_strings=True):
     if filters is not None:
         if len(filters) == 0 or any(len(f) == 0 for f in filters):
             raise ValueError("Malformed filters")
-        if isinstance(filters[0][0], str):
+        if len(filters[0]) == 3 and isinstance(filters[0][1], str):
             # We have encountered the situation where we have one nesting level
             # too few:
             #   We have [(,,), ..] instead of [[(,,), ..]]
