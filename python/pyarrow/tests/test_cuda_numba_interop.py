@@ -16,6 +16,7 @@
 # under the License.
 
 import ctypes
+from typing import Any
 
 import pytest
 import pyarrow as pa
@@ -31,7 +32,7 @@ nb_cuda = pytest.importorskip("numba.cuda")
 from numba.cuda.cudadrv.devicearray import DeviceNDArray  # noqa: E402
 
 
-context_choices = None
+context_choices: Any = None
 context_choice_ids = ['pyarrow.cuda', 'numba.cuda']
 
 
@@ -76,12 +77,12 @@ def make_random_buffer(size, target='host', dtype='uint8', ctx=None):
     if target == 'host':
         assert size >= 0
         buf = pa.allocate_buffer(size*dtype.itemsize)
-        arr = np.frombuffer(buf, dtype=dtype)
+        arr = np.frombuffer(buf, dtype=dtype)  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
         arr[:] = np.random.randint(low=0, high=255, size=size,
                                    dtype=np.uint8)
         return arr, buf
     elif target == 'device':
-        arr, buf = make_random_buffer(size, target='host', dtype=dtype)
+        arr, buf = make_random_buffer(size, target='host', dtype=dtype)  # pyright: ignore[reportArgumentType]  # noqa: E501
         dbuf = ctx.new_buffer(size * dtype.itemsize)
         dbuf.copy_from_host(buf, position=0, nbytes=buf.size)
         return arr, dbuf
@@ -199,7 +200,7 @@ def test_pyarrow_memalloc(c, dtype):
     arr, cbuf = make_random_buffer(size, target='device', dtype=dtype, ctx=ctx)
 
     # wrap CudaBuffer with numba device array
-    mem = cbuf.to_numba()
+    mem = cbuf.to_numba()  # pyright: ignore[reportAttributeAccessIssue]
     darr = DeviceNDArray(arr.shape, arr.strides, arr.dtype, gpu_data=mem)
     np.testing.assert_equal(darr.copy_to_host(), arr)
 
@@ -213,13 +214,13 @@ def test_numba_context(c, dtype):
     with nb_cuda.gpus[0]:
         arr, cbuf = make_random_buffer(size, target='device',
                                        dtype=dtype, ctx=ctx)
-        assert cbuf.context.handle == cuda.Context.from_numba(nb_ctx).handle
-        mem = cbuf.to_numba()
+        assert cbuf.context.handle == cuda.Context.from_numba(nb_ctx).handle  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
+        mem = cbuf.to_numba()  # pyright: ignore[reportAttributeAccessIssue]
         darr = DeviceNDArray(arr.shape, arr.strides, arr.dtype, gpu_data=mem)
         np.testing.assert_equal(darr.copy_to_host(), arr)
         darr[0] = 99
-        cbuf.context.synchronize()
-        arr2 = np.frombuffer(cbuf.copy_to_host(), dtype=dtype)
+        cbuf.context.synchronize()  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
+        arr2 = np.frombuffer(cbuf.copy_to_host(), dtype=dtype)  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
         assert arr2[0] == 99
 
 
@@ -240,9 +241,9 @@ def test_pyarrow_jit(c, dtype):
     arr, cbuf = make_random_buffer(size, target='device', dtype=dtype, ctx=ctx)
     threadsperblock = 32
     blockspergrid = (arr.size + (threadsperblock - 1)) // threadsperblock
-    mem = cbuf.to_numba()
+    mem = cbuf.to_numba()  # pyright: ignore[reportAttributeAccessIssue]
     darr = DeviceNDArray(arr.shape, arr.strides, arr.dtype, gpu_data=mem)
     increment_by_one[blockspergrid, threadsperblock](darr)
-    cbuf.context.synchronize()
-    arr1 = np.frombuffer(cbuf.copy_to_host(), dtype=arr.dtype)
+    cbuf.context.synchronize()  # pyright: ignore[reportAttributeAccessIssue]
+    arr1 = np.frombuffer(cbuf.copy_to_host(), dtype=arr.dtype)  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     np.testing.assert_equal(arr1, arr + 1)

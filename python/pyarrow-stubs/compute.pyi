@@ -1637,7 +1637,7 @@ def search_sorted(
 def top_k_unstable(
     values: ArrayOrChunkedArray | RecordBatch | Table,
     k: int,
-    sort_keys: Sequence[str] | None = None,
+    sort_keys: Sequence[str | Expression] | None = None,
     null_placements: Sequence[NullPlacement] | None = None,
     *,
     memory_pool: MemoryPool | None = None,
@@ -1645,7 +1645,7 @@ def top_k_unstable(
 def bottom_k_unstable(
     values: ArrayOrChunkedArray | RecordBatch | Table,
     k: int,
-    sort_keys: Sequence[str] | None = None,
+    sort_keys: Sequence[str | Expression] | None = None,
     null_placements: Sequence[NullPlacement] | None = None,
     *,
     memory_pool: MemoryPool | None = None,

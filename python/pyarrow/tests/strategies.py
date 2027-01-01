@@ -24,15 +24,15 @@ import hypothesis.strategies as st
 try:
     import hypothesis.extra.numpy as npst
 except ImportError:
-    npst = None
+    npst = None  # type: ignore[assignment]
 try:
     import hypothesis.extra.pytz as tzst
 except ImportError:
-    tzst = None
+    tzst = None  # type: ignore[assignment]
 try:
     import zoneinfo
 except ImportError:
-    zoneinfo = None
+    zoneinfo = None  # type: ignore[assignment]
 if sys.platform == 'win32':
     try:
         import tzdata  # noqa:F401
@@ -41,7 +41,7 @@ if sys.platform == 'win32':
 try:
     import numpy as np
 except ImportError:
-    np = None
+    np = None  # type: ignore[assignment]
 
 import pyarrow as pa
 
@@ -277,16 +277,16 @@ all_types = st.deferred(
         struct_types() |
         dictionary_types() |
         map_types() |
-        list_types(all_types) |
-        struct_types(all_types)
+        list_types(all_types) |  # pyright: ignore[reportArgumentType]
+        struct_types(all_types)  # pyright: ignore[reportArgumentType]
     )
 )
 all_fields = st.one_of(
-    fields(all_types),  # custom_text
-    fields(all_types, name_strategy=alphanum_text),
-    fields(all_types, name_strategy=surrogate_text)
+    fields(all_types),  # pyright: ignore[reportArgumentType]  # custom_text
+    fields(all_types, name_strategy=alphanum_text),  # pyright: ignore[reportArgumentType]  # noqa: E501
+    fields(all_types, name_strategy=surrogate_text)  # pyright: ignore[reportArgumentType]  # noqa: E501
 )
-all_schemas = schemas(all_types)
+all_schemas = schemas(all_types)  # pyright: ignore[reportArgumentType]
 
 
 _default_array_sizes = st.integers(min_value=0, max_value=20)
@@ -328,10 +328,10 @@ def arrays(draw, type, size=None, nullable=True):
     elif pa.types.is_boolean(ty):
         value = st.booleans()
     elif pa.types.is_integer(ty):
-        values = draw(npst.arrays(ty.to_pandas_dtype(), shape=(size,)))
+        values = draw(npst.arrays(ty.to_pandas_dtype(), shape=(size,)))  # pyright: ignore[reportArgumentType, reportCallIssue]  # noqa: E501
         return pa.array(values, type=ty)
     elif pa.types.is_floating(ty):
-        values = draw(npst.arrays(ty.to_pandas_dtype(), shape=(size,)))
+        values = draw(npst.arrays(ty.to_pandas_dtype(), shape=(size,)))  # pyright: ignore[reportArgumentType, reportCallIssue]  # noqa: E501
         # Workaround ARROW-4952: no easy way to assert array equality
         # in a NaN-tolerant way.
         values[np.isnan(values)] = -42.0

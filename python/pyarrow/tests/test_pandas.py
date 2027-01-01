@@ -34,15 +34,15 @@ try:
     import numpy as np
     import numpy.testing as npt
     try:
-        _np_VisibleDeprecationWarning = np.VisibleDeprecationWarning
+        _np_VisibleDeprecationWarning = np.VisibleDeprecationWarning  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
     except AttributeError:
         from numpy.exceptions import (
             VisibleDeprecationWarning as _np_VisibleDeprecationWarning
         )
 except ImportError:
-    np = None
+    np = None  # type: ignore[assignment]
 
-from pyarrow.pandas_compat import get_logical_type, _pandas_api
+from pyarrow.pandas_compat import get_logical_type, _pandas_api  # type: ignore[attr-defined]  # ty: ignore[missing-module-member]  # noqa: E501
 from pyarrow.tests.util import invoke_script, random_ascii, rands
 import pyarrow.tests.strategies as past
 import pyarrow.tests.util as test_util
@@ -161,7 +161,7 @@ def _check_array_roundtrip(values, expected=None, mask=None,
             expected[mask.copy()] = None
 
         if expected.dtype == 'object':
-            expected = expected.replace({np.nan: None})
+            expected = expected.replace({np.nan: None})  # ty: ignore[no-matching-overload]  # noqa: E501
 
     tm.assert_series_equal(pd.Series(result), expected, check_names=False)
 
@@ -240,11 +240,11 @@ class TestConvertMetadata:
     def test_column_index_pyarrow_extension_dtype(self):
         df = pd.DataFrame(
             np.random.randn(5, 3),
-            columns=pd.array(["a", "b", "c"], dtype=pd.ArrowDtype(pa.large_string()))
+            columns=pd.array(["a", "b", "c"], dtype=pd.ArrowDtype(pa.large_string()))  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
         )
         _check_pandas_roundtrip(df, preserve_index=True)
 
-        df.columns = pd.array([1, 2, 3], pd.ArrowDtype(pa.int64()))
+        df.columns = pd.array([1, 2, 3], pd.ArrowDtype(pa.int64()))  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
         _check_pandas_roundtrip(df, preserve_index=True)
 
     def test_range_index_shortcut(self):
@@ -365,7 +365,7 @@ class TestConvertMetadata:
             [pd.RangeIndex(0, 2), pd.Index([1, 2])]
         )
         df = pd.DataFrame(pd.Series([1, 2], name="a"), index=multiindex)
-        _check_pandas_roundtrip(df, preserve_index=None)
+        _check_pandas_roundtrip(df, preserve_index=None)  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     def test_integer_index_column(self):
         df = pd.DataFrame([(1, 'a'), (2, 'b'), (3, 'c')])
@@ -398,6 +398,7 @@ class TestConvertMetadata:
             with pytest.warns(UserWarning):
                 t = pa.Table.from_pandas(df, preserve_index=True)
         js = t.schema.pandas_metadata
+        assert js is not None
 
         col1, col2, col3, idx0, foo = js['columns']
 
@@ -466,6 +467,7 @@ class TestConvertMetadata:
         )
         t = pa.Table.from_pandas(df, preserve_index=True)
         js = t.schema.pandas_metadata
+        assert js is not None
 
         column_indexes, = js['column_indexes']
         assert column_indexes['name'] is None
@@ -483,6 +485,7 @@ class TestConvertMetadata:
         )
         t = pa.Table.from_pandas(df, preserve_index=True)
         js = t.schema.pandas_metadata
+        assert js is not None
 
         column_indexes, = js['column_indexes']
         assert column_indexes['name'] == 'stringz'
@@ -507,6 +510,7 @@ class TestConvertMetadata:
         )
         t = pa.Table.from_pandas(df, preserve_index=True)
         js = t.schema.pandas_metadata
+        assert js is not None
 
         column_indexes, = js['column_indexes']
         assert column_indexes['name'] is None
@@ -562,7 +566,7 @@ class TestConvertMetadata:
         # mixed type column names are not reconstructed exactly
         df = pd.DataFrame({'a': [1, 2], 'b': [3, 4]})
 
-        for cols in [['あ', b'a'], [1, '2'], [1, 1.5]]:
+        for cols in (['あ', b'a'], [1, '2'], [1, 1.5]):
             df.columns = pd.Index(cols, dtype=object)
 
             # assert that the from_pandas raises the warning
@@ -605,6 +609,7 @@ class TestConvertMetadata:
         df = pd.DataFrame({'data': [b'some_bytes', 'some_unicode']})
         table = pa.Table.from_pandas(df)
         js = table.schema.pandas_metadata
+        assert js is not None
         assert 'mixed' not in js
         data_column = js['columns'][0]
         assert data_column['pandas_type'] == 'bytes'
@@ -626,6 +631,7 @@ class TestConvertMetadata:
         schema = pa.schema([pa.field('data', type=pa.list_(pa.int64()))])
         table = pa.Table.from_pandas(df, schema=schema)
         js = table.schema.pandas_metadata
+        assert js is not None
         assert 'mixed' not in js
         data_column = js['columns'][0]
         assert data_column['pandas_type'] == 'list[int64]'
@@ -635,6 +641,7 @@ class TestConvertMetadata:
         df = pd.DataFrame({'dicts': [{'a': 1, 'b': 2}, {'a': 3, 'b': 4}]})
         table = pa.Table.from_pandas(df)
         pandas_metadata = table.schema.pandas_metadata
+        assert pandas_metadata is not None
         assert pandas_metadata['columns'][0]['pandas_type'] == 'object'
 
     def test_decimal_metadata(self):
@@ -646,6 +653,7 @@ class TestConvertMetadata:
         })
         table = pa.Table.from_pandas(expected)
         js = table.schema.pandas_metadata
+        assert js is not None
         assert 'mixed' not in js
         data_column = js['columns'][0]
         assert data_column['pandas_type'] == 'decimal'
@@ -662,6 +670,7 @@ class TestConvertMetadata:
         df = pd.DataFrame({'a': [decimal.Decimal('3.14')]})
         schema = pa.schema([pa.field('a', type=typ(4, 2))])
         table = pa.Table.from_pandas(df, schema=schema)
+        assert table.schema.pandas_metadata is not None
         col_meta = table.schema.pandas_metadata['columns'][0]
         assert col_meta['pandas_type'] == 'decimal'
         assert col_meta['metadata'] == {'precision': 4, 'scale': 2}
@@ -669,9 +678,9 @@ class TestConvertMetadata:
     def test_table_column_subset_metadata(self):
         # ARROW-1883
         # non-default index
-        for index in [
+        for index in (
                 pd.Index(['a', 'b', 'c'], name='index'),
-                pd.date_range("2017-01-01", periods=3, tz='Europe/Brussels')]:
+                pd.date_range("2017-01-01", periods=3, tz='Europe/Brussels')):
             df = pd.DataFrame({'a': [1, 2, 3],
                                'b': [.1, .2, .3]}, index=index)
             table = pa.Table.from_pandas(df)
@@ -680,7 +689,7 @@ class TestConvertMetadata:
             result = table_subset.to_pandas()
             expected = df[['a']]
             if isinstance(expected.index, pd.DatetimeIndex):
-                expected.index.freq = None
+                expected.index.freq = None  # type: ignore[misc]  # ty: ignore[invalid-assignment]  # noqa: E501
             tm.assert_frame_equal(result, expected)
 
             table_subset2 = table_subset.remove_column(1)
@@ -721,6 +730,7 @@ class TestConvertMetadata:
         df = tbl.to_pandas()
         tbl2 = pa.Table.from_pandas(df)
         md2 = tbl2.schema.pandas_metadata
+        assert md2 is not None
 
         # Second roundtrip
         df2 = tbl2.to_pandas()
@@ -748,6 +758,7 @@ class TestConvertMetadata:
     def test_metadata_pandas_version(self):
         df = pd.DataFrame({'a': [1, 2, 3], 'b': [1, 2, 3]})
         table = pa.Table.from_pandas(df)
+        assert table.schema.pandas_metadata is not None
         assert table.schema.pandas_metadata['pandas_version'] is not None
 
     def test_mismatch_metadata_schema(self):
@@ -900,7 +911,7 @@ class TestConvertPrimitiveTypes:
 
         for dtype, arrow_dtype in numpy_dtypes:
             info = np.iinfo(dtype)
-            values = np.random.randint(max(info.min, np.iinfo(np.int_).min),
+            values = np.random.randint(max(info.min, np.iinfo(np.int_).min),  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
                                        min(info.max, np.iinfo(np.int_).max),
                                        size=num_values, dtype=dtype)
             data[dtype] = values.astype(dtype)
@@ -1628,7 +1639,7 @@ class TestConvertDateTimeLikeTypes:
                                      (a3, expected_ms),
                                      (a4, expected_s)]:
             result_pandas = arr.to_pandas()
-            assert (result_pandas.values == expected_values).all()
+            assert (result_pandas.values == expected_values).all()  # type: ignore[union-attr]  # noqa: E501
 
         df = batch.to_pandas()
         expected_df = pd.DataFrame({'time64[us]': expected,
@@ -2301,7 +2312,7 @@ class TestConvertListTypes:
         df = pd.concat([df] * 6, ignore_index=True)
 
         arr = df['int64'].values[::3]
-        assert arr.strides[0] != 8
+        assert arr.strides[0] != 8  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
         _check_array_roundtrip(arr)
 
@@ -2836,7 +2847,7 @@ class TestConvertStructTypes:
                                    {'x': 43, 'y': False}]
 
         # With mask
-        arr = pa.array(data, mask=np.bool([False, True]), type=ty)
+        arr = pa.array(data, mask=np.bool([False, True]), type=ty)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
         assert arr.to_pylist() == [{'x': 42, 'y': True}, None]
 
         # Trivial struct type
@@ -2887,15 +2898,16 @@ class TestConvertStructTypes:
         block = b'.' * bs
         n = target_size // (bs + dt.itemsize)
         data = np.zeros(n, dtype=dt)
-        data['x'] = np.random.random_sample(n)
-        data['y'] = block
+        data['x'] = np.random.random_sample(n)  # ty: ignore[invalid-assignment]
+        data['y'] = block  # ty: ignore[invalid-assignment]
         # Add implicit nulls
-        data['x'][data['x'] < 0.2] = np.nan
+        data['x'][data['x'] < 0.2] = np.nan  # ty: ignore[invalid-argument-type]
 
         ty = pa.struct([pa.field('x', pa.float64()),
                         pa.field('y', pa.binary())])
         arr = pa.array(data, type=ty, from_pandas=True)
         arr.validate(full=True)
+        assert isinstance(arr, pa.ChunkedArray)
         assert arr.num_chunks == 2
 
         def iter_chunked_array(arr):
@@ -2929,6 +2941,7 @@ class TestConvertStructTypes:
         mask = np.random.random_sample(n) < 0.2
         arr = pa.array(data, type=ty, mask=mask, from_pandas=True)
         arr.validate(full=True)
+        assert isinstance(arr, pa.ChunkedArray)
         assert arr.num_chunks == 2
 
         check(arr, data, mask)
@@ -2944,7 +2957,7 @@ class TestConvertStructTypes:
         with pytest.raises(ValueError,
                            match="Missing field 'y'"):
             pa.array(data, type=ty)
-        data = np.int32([])
+        data = np.array([], dtype=np.int32)
         with pytest.raises(TypeError,
                            match="Expected struct array"):
             pa.array(data, type=ty)
@@ -3100,6 +3113,8 @@ class TestConvertMisc:
 
         arr = pa.array(cat, from_pandas=True)
 
+        assert isinstance(arr.type, pa.DictionaryType)
+        assert isinstance(arr.type.value_type, pa.TimestampType)
         assert arr.type.value_type.tz == "US/Eastern"
 
     def test_empty_arrays(self):
@@ -3284,8 +3299,8 @@ class TestConvertMisc:
 
     def test_table_batch_empty_dataframe(self):
         df = pd.DataFrame({})
-        _check_pandas_roundtrip(df, preserve_index=None)
-        _check_pandas_roundtrip(df, preserve_index=None, as_batch=True)
+        _check_pandas_roundtrip(df, preserve_index=None)  # pyright: ignore[reportArgumentType]  # noqa: E501
+        _check_pandas_roundtrip(df, preserve_index=None, as_batch=True)  # pyright: ignore[reportArgumentType]  # noqa: E501
 
         expected = pd.DataFrame(columns=pd.Index([]))
         _check_pandas_roundtrip(df, expected, preserve_index=False)
@@ -3321,9 +3336,9 @@ class TestConvertMisc:
         dtype = np.dtype([('x', np.int32), ('y', np.int16)])
         data = np.array([(42, -1), (-43, 2)], dtype=dtype)
         assert data.strides == (6,)
-        arr = pa.array(data['x'], type=pa.int32())
+        arr = pa.array(data['x'], type=pa.int32())  # ty: ignore[invalid-argument-type]
         assert arr.to_pylist() == [42, -43]
-        arr = pa.array(data['y'], type=pa.int16())
+        arr = pa.array(data['y'], type=pa.int16())  # ty: ignore[invalid-argument-type]
         assert arr.to_pylist() == [-1, 2]
 
     def test_array_from_strided_numpy_array(self):
@@ -3357,7 +3372,7 @@ class TestConvertMisc:
             df = pd.DataFrame({'a': pd.arrays.SparseArray([1, np.nan, 3])})
         except AttributeError:
             # pandas.arrays module introduced in pandas 0.24
-            df = pd.DataFrame({'a': pd.SparseArray([1, np.nan, 3])})
+            df = pd.DataFrame({'a': pd.SparseArray([1, np.nan, 3])})  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
         with pytest.raises(TypeError, match="Sparse pandas data"):
             pa.Table.from_pandas(df)
 
@@ -3396,9 +3411,9 @@ def test_roundtrip_fully_loaded_dataframe_example():
     df = _fully_loaded_dataframe_example()
     expected = df.copy()
     expected["col3"] = df["col3"].cat.rename_categories(
-        df["col3"].cat.categories.tz_convert(None))
-    _check_pandas_roundtrip(df, preserve_index=None, expected=expected)
-    _check_pandas_roundtrip(df, preserve_index=None,
+        df["col3"].cat.categories.tz_convert(None))  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
+    _check_pandas_roundtrip(df, preserve_index=None, expected=expected)  # pyright: ignore[reportArgumentType]  # noqa: E501
+    _check_pandas_roundtrip(df, preserve_index=None,  # pyright: ignore[reportArgumentType]  # noqa: E501
                             expected=expected, use_threads=True)
 
 
@@ -3476,9 +3491,9 @@ def test_to_pandas_deduplicate_strings_array_types():
     repeats = 10
     values = _generate_dedup_example(nunique, repeats)
 
-    for arr in [pa.array(values, type=pa.binary()),
+    for arr in (pa.array(values, type=pa.binary()),
                 pa.array(values, type=pa.utf8()),
-                pa.chunked_array([values, values])]:
+                pa.chunked_array([values, values])):
         _assert_nunique(arr.to_pandas(), nunique)
         _assert_nunique(arr.to_pandas(deduplicate_objects=False), len(arr))
 
@@ -3496,7 +3511,7 @@ def test_to_pandas_deduplicate_strings_table_types():
     rb = pa.RecordBatch.from_arrays([arr], ['foo'])
     tbl = pa.Table.from_batches([rb])
 
-    for obj in [rb, tbl]:
+    for obj in (rb, tbl):
         _assert_nunique(obj.to_pandas()['foo'], nunique)
         _assert_nunique(obj.to_pandas(deduplicate_objects=False)['foo'],
                         len(obj))
@@ -3537,10 +3552,10 @@ def test_to_pandas_deduplicate_date_time():
         raw_arr = pa.array(unique_values * repeats, type=raw_type)
         casted_arr = raw_arr.cast(array_type)
 
-        _assert_nunique(casted_arr.to_pandas(**pandas_options),
+        _assert_nunique(casted_arr.to_pandas(**pandas_options),  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
                         nunique)
         _assert_nunique(casted_arr.to_pandas(deduplicate_objects=False,
-                                             **pandas_options),
+                                             **pandas_options),  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
                         len(casted_arr))
 
 
@@ -3698,7 +3713,7 @@ def test_table_from_pandas_schema_index_columns():
     df.index = pd.Index([0, 1, 2], name='index')
 
     # for non-RangeIndex, both preserve_index=None and True work
-    _check_pandas_roundtrip(df, schema=schema, preserve_index=None,
+    _check_pandas_roundtrip(df, schema=schema, preserve_index=None,  # pyright: ignore[reportArgumentType]  # noqa: E501
                             expected_schema=schema)
     _check_pandas_roundtrip(df, schema=schema, preserve_index=True,
                             expected_schema=schema)
@@ -3709,7 +3724,7 @@ def test_table_from_pandas_schema_index_columns():
         ('a', pa.int64()),
         ('b', pa.float64()),
     ])
-    _check_pandas_roundtrip(df, schema=schema, preserve_index=None,
+    _check_pandas_roundtrip(df, schema=schema, preserve_index=None,  # pyright: ignore[reportArgumentType]  # noqa: E501
                             expected_schema=schema)
     _check_pandas_roundtrip(df, schema=schema, preserve_index=True,
                             expected_schema=schema)
@@ -3722,7 +3737,7 @@ def test_table_from_pandas_schema_index_columns():
     ])
     expected = df.copy()
     expected = expected.reset_index(drop=True)
-    _check_pandas_roundtrip(df, schema=schema, preserve_index=None,
+    _check_pandas_roundtrip(df, schema=schema, preserve_index=None,  # pyright: ignore[reportArgumentType]  # noqa: E501
                             expected_schema=schema, expected=expected)
     _check_pandas_roundtrip(df, schema=schema, preserve_index=True,
                             expected_schema=schema, expected=expected)
@@ -3738,7 +3753,7 @@ def test_table_from_pandas_schema_index_columns():
     ])
     _check_pandas_roundtrip(df, schema=schema, preserve_index=True,
                             expected_schema=schema)
-    _check_pandas_roundtrip(df, schema=schema, preserve_index=None,
+    _check_pandas_roundtrip(df, schema=schema, preserve_index=None,  # pyright: ignore[reportArgumentType]  # noqa: E501
                             expected_schema=schema)
 
     # only one of the levels of the MultiIndex is included
@@ -3751,7 +3766,7 @@ def test_table_from_pandas_schema_index_columns():
     expected = expected.reset_index('level1', drop=True)
     _check_pandas_roundtrip(df, schema=schema, preserve_index=True,
                             expected_schema=schema, expected=expected)
-    _check_pandas_roundtrip(df, schema=schema, preserve_index=None,
+    _check_pandas_roundtrip(df, schema=schema, preserve_index=None,  # pyright: ignore[reportArgumentType]  # noqa: E501
                             expected_schema=schema, expected=expected)
 
 
@@ -3781,6 +3796,7 @@ def test_table_from_pandas_schema_with_custom_metadata():
     df = pd.DataFrame()
     schema = pa.Schema.from_pandas(df).with_metadata({'meta': 'True'})
     table = pa.Table.from_pandas(df, schema=schema)
+    assert table.schema.metadata is not None
     assert table.schema.metadata.get(b'meta') == b'True'
 
 
@@ -3800,6 +3816,7 @@ def test_table_from_pandas_schema_field_order_metadata():
 
     table = pa.Table.from_pandas(df, schema=schema)
     assert table.schema.equals(schema)
+    assert table.schema.pandas_metadata is not None
     metadata_float = table.schema.pandas_metadata["columns"][0]
     assert metadata_float["name"] == "float"
     assert metadata_float["metadata"] is None
@@ -4209,7 +4226,7 @@ def test_dictionary_with_pandas():
             compare_indices = indices.astype('int64')
         else:
             compare_indices = indices
-        ex_pandas1 = pd.Categorical.from_codes(compare_indices, categories=dictionary)
+        ex_pandas1 = pd.Categorical.from_codes(compare_indices, categories=dictionary)  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
 
         tm.assert_series_equal(pd.Series(pandas1), pd.Series(ex_pandas1))
 
@@ -4225,9 +4242,9 @@ def test_dictionary_with_pandas():
             signed_indices = indices.astype('int64')
         else:
             signed_indices = indices
-        ex_pandas2 = pd.Categorical.from_codes(np.where(mask, -1,
+        ex_pandas2 = pd.Categorical.from_codes(np.where(mask, -1,  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
                                                         signed_indices),
-                                               categories=dictionary)
+                                               categories=dictionary)  # pyright: ignore[reportArgumentType]  # noqa: E501
 
         tm.assert_series_equal(pd.Series(pandas2), pd.Series(ex_pandas2))
 
@@ -4330,8 +4347,8 @@ def test_dictionary_from_pandas_specified_type():
     # ARROW-7168 - ensure specified type is always respected
 
     # the same as cat = pd.Categorical(['a', 'b']) but explicit about dtypes
-    cat = pd.Categorical.from_codes(
-        np.array([0, 1], dtype='int8'), np.array(['a', 'b'], dtype=object))
+    cat = pd.Categorical.from_codes(  # type: ignore[call-overload]  # ty: ignore[no-matching-overload]  # noqa: E501
+        np.array([0, 1], dtype='int8'), np.array(['a', 'b'], dtype=object))  # pyright: ignore[reportArgumentType]  # noqa: E501
 
     # different index type -> allow this
     # (the type of the 'codes' in pandas is not part of the data type)
@@ -4490,7 +4507,8 @@ def _Int64Dtype__from_arrow__(self, array):
         # ChunkedArray - here only deal with a single chunk for the test
         arr = array.chunk(0)
     buflist = arr.buffers()
-    data = np.frombuffer(buflist[-1], dtype='int64')[
+    assert buflist[-1] is not None
+    data = np.frombuffer(buflist[-1], dtype='int64')[  # pyright: ignore[reportArgumentType, reportCallIssue]  # noqa: E501
         arr.offset:arr.offset + len(arr)]
     bitmask = buflist[0]
     if bitmask is not None:
@@ -4527,7 +4545,7 @@ def test_convert_to_extension_array(monkeypatch):
 
     # monkeypatch pandas Int64Dtype to *not* have the protocol method
     monkeypatch.delattr(
-        pd.core.arrays.integer.NumericDtype, "__from_arrow__")
+        pd.core.arrays.integer.NumericDtype, "__from_arrow__")  # type: ignore[attr-defined]  # ty: ignore[possibly-missing-submodule]  # noqa: E501
     # Int64Dtype has no __from_arrow__ -> use normal conversion
     result = table.to_pandas()
     assert len(_get_mgr(result).blocks) == 1
@@ -4568,7 +4586,7 @@ def test_conversion_extensiontype_to_extensionarray(monkeypatch):
     # monkeypatch pandas Int64Dtype to *not* have the protocol method
     # (remove the version added above and the actual version for recent pandas)
     monkeypatch.delattr(
-        pd.core.arrays.integer.NumericDtype, "__from_arrow__")
+        pd.core.arrays.integer.NumericDtype, "__from_arrow__")  # type: ignore[attr-defined]  # ty: ignore[possibly-missing-submodule]  # noqa: E501
 
     result = arr.to_pandas()
     assert _get_mgr(result).blocks[0].values.dtype == np.dtype("int64")
@@ -4960,6 +4978,7 @@ def test_metadata_index_name_not_json_serializable():
     name = np.int64(6)  # not json serializable by default
     table = pa.table(pd.DataFrame(index=pd.RangeIndex(0, 4, name=name)))
     metadata = table.schema.pandas_metadata
+    assert metadata is not None
     assert metadata['index_columns'][0]['name'] == '6'
 
 
@@ -4967,6 +4986,7 @@ def test_metadata_index_name_is_json_serializable():
     name = 6  # json serializable by default
     table = pa.table(pd.DataFrame(index=pd.RangeIndex(0, 4, name=name)))
     metadata = table.schema.pandas_metadata
+    assert metadata is not None
     assert metadata['index_columns'][0]['name'] == 6
 
 
@@ -5384,6 +5404,7 @@ def test_json_unserializable_pd_df_attrs():
     ):
         df_table = pa.table(df)
 
+    assert df_table.schema.metadata is not None
     pd_metadata = json.loads(df_table.schema.metadata[b"pandas"])
 
     assert not pd_metadata["attributes"]
@@ -5410,7 +5431,7 @@ def test_pandas_array_likes_with_extension_arrays():
 
     for arr in arrays:
         for box in [pd.array, pd.Index, pd.Series]:
-            _check_array_roundtrip(box(arr[0]), expected=pd.Series(
+            _check_array_roundtrip(box(arr[0]), expected=pd.Series(  # type: ignore[operator]  # noqa: E501
                 arr[1]) if arr[1] is not None else None)
 
 

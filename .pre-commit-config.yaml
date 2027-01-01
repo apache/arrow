@@ -182,7 +182,7 @@ repos:
         entry: bash -c "cd python && exec uvx --with-requirements requirements-stubs.txt mypy"
         pass_filenames: false
         files: >-
-          ^python/(pyarrow-stubs(-tests)?/|(pyproject\.toml|requirements-stubs\.txt)$)
+          ^python/(pyarrow-stubs(-tests)?/|pyarrow/tests/|(pyproject\.toml|requirements-stubs\.txt)$)
         additional_dependencies: &uv
           - uv==0.13.7
       - id: pyright
@@ -194,7 +194,7 @@ repos:
         entry: uvx --with-requirements python/requirements-stubs.txt pyright -p python/pyproject.toml
         pass_filenames: false
         files: >-
-          ^python/(pyarrow-stubs(-tests)?/|(pyproject\.toml|requirements-stubs\.txt)$)
+          ^python/(pyarrow-stubs(-tests)?/|pyarrow/tests/|(pyproject\.toml|requirements-stubs\.txt)$)
         additional_dependencies: *uv
       - id: ty
         alias: python-stubs
@@ -207,7 +207,7 @@ repos:
         entry: env -u VIRTUAL_ENV -u CONDA_PREFIX uvx --with-requirements python/requirements-stubs.txt ty check --project python
         pass_filenames: false
         files: >-
-          ^python/(pyarrow-stubs(-tests)?/|(pyproject\.toml|requirements-stubs\.txt)$)
+          ^python/(pyarrow-stubs(-tests)?/|pyarrow/tests/|(pyproject\.toml|requirements-stubs\.txt)$)
         additional_dependencies: *uv
   - repo: https://github.com/MarcoGorelli/cython-lint
     rev: v0.21.1

@@ -353,9 +353,9 @@ def test_convert_options(pickle_module):
     assert opts.column_types == {'x': pa.binary()}
 
     with pytest.raises(TypeError, match='DataType expected'):
-        opts.column_types = {'a': None}
+        opts.column_types = {'a': None}  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
     with pytest.raises(TypeError):
-        opts.column_types = 0
+        opts.column_types = 0  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
 
     assert opts.default_column_type is None
     opts.default_column_type = pa.string()
@@ -366,7 +366,7 @@ def test_convert_options(pickle_module):
     assert opts.default_column_type is None
 
     with pytest.raises(TypeError, match='DataType expected'):
-        opts.default_column_type = 123
+        opts.default_column_type = 123  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
 
     assert isinstance(opts.null_values, list)
     assert '' in opts.null_values
@@ -590,7 +590,7 @@ class BaseTestCSV(abc.ABC):
         # Can skip rows that are beyond the first block without lexer
         rows, expected = make_random_csv(num_cols=5, num_rows=1000)
         opts.skip_rows_after_names = 900
-        opts.block_size = len(rows) / 11
+        opts.block_size = len(rows) // 11
         table = self.read_bytes(rows, read_options=opts)
         assert table.schema == expected.schema
         assert table.num_rows == 100
@@ -638,7 +638,7 @@ class BaseTestCSV(abc.ABC):
         csv, _ = make_random_csv(4, 100, write_names=True)
 
         read_options = ReadOptions()
-        read_options.block_size = len(csv) / 3
+        read_options.block_size = len(csv) // 3
         convert_options = ConvertOptions()
         convert_options.column_types = {"a": pa.int32()}
 
@@ -739,7 +739,7 @@ class BaseTestCSV(abc.ABC):
             self.read_bytes(rows, parse_options=parse_opts)
 
         # Skip requested
-        parse_opts.invalid_row_handler = InvalidRowHandler('skip')
+        parse_opts.invalid_row_handler = InvalidRowHandler('skip')  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
         table = self.read_bytes(rows, parse_options=parse_opts)
         assert table.to_pydict() == {
             'a': ["d", "i"],
@@ -755,7 +755,7 @@ class BaseTestCSV(abc.ABC):
         assert parse_opts.invalid_row_handler.rows == expected_rows
 
         # Error requested
-        parse_opts.invalid_row_handler = InvalidRowHandler('error')
+        parse_opts.invalid_row_handler = InvalidRowHandler('error')  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
         with pytest.raises(
                 ValueError,
                 match="Expected 2 columns, got 1: c"):
@@ -764,7 +764,7 @@ class BaseTestCSV(abc.ABC):
         assert parse_opts.invalid_row_handler.rows == expected_rows
 
         # Test ser/de
-        parse_opts.invalid_row_handler = InvalidRowHandler('skip')
+        parse_opts.invalid_row_handler = InvalidRowHandler('skip')  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
         parse_opts = pickle_module.loads(pickle_module.dumps(parse_opts))
 
         table = self.read_bytes(rows, parse_options=parse_opts)
@@ -1245,7 +1245,7 @@ class BaseCSVTableRead(BaseTestCSV):
         table = self.read_bytes(rows, convert_options=opts,
                                 validate_full=False)
         assert table.schema == schema
-        dict_values = table['a'].chunk(0).dictionary
+        dict_values = table['a'].chunk(0).dictionary  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
         assert len(dict_values) == 2
         assert dict_values[0].as_py() == "ab"
         assert dict_values[1].as_buffer() == b"cd\xff"
@@ -1331,7 +1331,7 @@ class BaseCSVTableRead(BaseTestCSV):
 
     def test_column_types(self):
         # Ask for specific column types in ConvertOptions
-        opts = ConvertOptions(column_types={'b': 'float32',
+        opts = ConvertOptions(column_types={'b': 'float32',  # type: ignore[arg-type]
                                             'c': 'string',
                                             'd': 'boolean',
                                             'e': pa.decimal128(11, 2),
@@ -2023,8 +2023,8 @@ class BaseTestCompressedCSVRead:
 
     def test_random_csv(self):
         csv, expected = make_random_csv(num_cols=2, num_rows=100)
-        csv_path = os.path.join(self.tmpdir, self.csv_filename)
-        self.write_file(csv_path, csv)
+        csv_path = os.path.join(self.tmpdir, self.csv_filename)  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
+        self.write_file(csv_path, csv)  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]  # noqa: E501
         table = self.read_csv(csv_path)
         table.validate(full=True)
         assert table.schema == expected.schema
@@ -2079,7 +2079,7 @@ def test_csv_readers_native_file():
 def test_write_read_round_trip():
     t = pa.Table.from_arrays([[1, 2, 3], ["a", "b", "c"]], ["c1", "c2"])
     record_batch = t.to_batches(max_chunksize=4)[0]
-    for data in [t, record_batch]:
+    for data in (t, record_batch):
         # Test with header
         buf = io.BytesIO()
         write_csv(data, buf, WriteOptions(include_header=True))
@@ -2147,7 +2147,7 @@ def test_write_quoting_style():
             except Exception as e:
                 # This will trigger when we try to write a comma (,)
                 # without quotes, which is invalid
-                assert isinstance(e, res)
+                assert isinstance(e, res)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
                 break
         assert buf.getvalue() == res
         buf.seek(0)

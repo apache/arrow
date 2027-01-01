@@ -26,6 +26,7 @@ import pytest
 
 import pyarrow as pa
 import pyarrow.fs as fs
+from pyarrow.tests.util import _filesystem_uri, ProxyHandler
 
 from _check import assert_type, check
 
@@ -242,6 +243,29 @@ def test_fsspec_handler() -> None:
 
     if TYPE_CHECKING:
         _: Hashable = handler  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
+
+
+def test_proxy_handler(tmp_path: Path) -> None:
+    handler = ProxyHandler(fs.LocalFileSystem())
+    path = str(tmp_path / "test.bin")
+    with handler.open_output_stream(path, None) as out:
+        check(assert_type(out, pa.NativeFile), pa.NativeFile)
+        out.write(b"data")
+    with handler.open_append_stream(path, None) as app:
+        check(assert_type(app, pa.NativeFile), pa.NativeFile)
+        app.write(b"!")
+    with handler.open_input_stream(path) as stream:
+        check(assert_type(stream, pa.NativeFile), pa.NativeFile)
+    with handler.open_input_file(path) as file:
+        check(assert_type(file, pa.NativeFile), pa.NativeFile)
+    infos = handler.get_file_info([path])
+    check(assert_type(infos, list[fs.FileInfo]), list)
+    check(infos[0], fs.FileInfo)
+
+
+def test_filesystem_uri(tmp_path: Path) -> None:
+    check(assert_type(_filesystem_uri(str(tmp_path)), str), str)
+    check(assert_type(_filesystem_uri(tmp_path), str), str)
 
 
 def test_s3_filesystem() -> None:

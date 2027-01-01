@@ -22,7 +22,7 @@ import random
 try:
     import numpy as np
 except ImportError:
-    np = None
+    np = None  # type: ignore[assignment]
 import pytest
 
 import pyarrow as pa
@@ -33,7 +33,7 @@ try:
     import pyarrow.parquet as pq
     from pyarrow.tests.parquet.common import _read_table, _write_table
 except ImportError:
-    pq = None
+    pq = None  # type: ignore[assignment]
 
 
 try:
@@ -44,7 +44,7 @@ try:
                                                dataframe_with_lists)
     from pyarrow.tests.parquet.common import alltypes_sample
 except ImportError:
-    pd = tm = None
+    pd = tm = None  # type: ignore[assignment]
 
 
 # Marks all of the tests in this module
@@ -163,6 +163,7 @@ def test_direct_read_dictionary_subfield():
                            read_dictionary=['f0.list.element'])
 
     arr = pa.array(data[0])
+    assert isinstance(arr, pa.ListArray)
     values_as_dict = arr.values.dictionary_encode()
 
     inner_indices = values_as_dict.indices.cast('int32')
@@ -351,10 +352,10 @@ def test_large_list_records():
     _check_roundtrip(table)
 
 
-list_types = [
+list_types = (
     (pa.ListType, pa.list_),
     (pa.LargeListType, pa.large_list),
-]
+)
 
 
 def test_list_types():
@@ -622,7 +623,7 @@ def test_uuid_roundtrip(tempdir):
     assert isinstance(result_df.loc[2, "id"], uuid.UUID)
     assert result_df.loc[0, "id"] == u1
     assert result_df.loc[2, "id"] == u2
-    assert pd.isna(result_df.loc[1, "id"])
+    assert pd.isna(result_df.loc[1, "id"])  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
 
 
 def test_undefined_logical_type(parquet_test_datadir):

@@ -27,3 +27,4 @@ from pyarrow._acero import (
     HashJoinNodeOptions as HashJoinNodeOptions,
     AsofJoinNodeOptions as AsofJoinNodeOptions,
 )
+from pyarrow._dataset import ScanNodeOptions as ScanNodeOptions

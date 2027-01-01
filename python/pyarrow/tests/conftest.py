@@ -54,7 +54,7 @@ if sys.platform == 'win32':
     if os.environ.get('TZDIR', None) is None:
         from importlib import resources
         try:
-            os.environ['TZDIR'] = os.path.join(resources.files('tzdata'), 'zoneinfo')
+            os.environ['TZDIR'] = os.path.join(resources.files('tzdata'), 'zoneinfo')  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
         except ModuleNotFoundError:
             print(
                 'Package "tzdata" not found. Not setting TZDIR environment variable.'
@@ -191,7 +191,7 @@ def retry(attempts=3, delay=1.0, max_delay=None, backoff=1):
                     if max_delay:
                         curr_delay = min(curr_delay, max_delay)
                     time.sleep(curr_delay)
-            raise last_exception
+            raise last_exception  # pyright: ignore[reportGeneralTypeIssues]
         return wrapper
     return decorate
 

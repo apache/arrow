@@ -47,6 +47,8 @@ def test_array() -> None:
 
     # Methods returning the same kind of array keep the subclass.
     check(assert_type(arr.slice(1), pa.Int64Array), pa.Int64Array)
+    check(assert_type(arr.slice(pa.scalar(1), pa.scalar(1)), pa.Int64Array),
+          pa.Int64Array)
     check(assert_type(arr.fill_null(0), pa.Int64Array), pa.Int64Array)
     check(assert_type(arr.drop_null(), pa.Int64Array), pa.Int64Array)
     indices: pa.Array = pa.array([1, 0])
@@ -94,6 +96,9 @@ def test_array_constructors() -> None:
     check(assert_type(asarray(pa.chunked_array([[1, 2]])), pa.ChunkedArray),
           pa.ChunkedArray)
     check(assert_type(asarray(_PyArrowArrayProvider()), pa.Array), pa.Int64Array)
+    check(assert_type(pa.arange(0, 3), pa.Int64Array), pa.Int64Array)
+    check(assert_type(pa.arange(0, 6, step=2, memory_pool=pa.default_memory_pool()),
+                      pa.Int64Array), pa.Int64Array)
     check(assert_type(pa.nulls(2, pa.int8()), pa.Array), pa.Int8Array)
     check(assert_type(pa.repeat("a", 2), pa.Array), pa.StringArray)
 
@@ -127,6 +132,8 @@ def test_array_numpy() -> None:
 
     arr = cast(pa.Int64Array, pa.array([1, 2]))
     check(assert_type(arr[np.int64(0)], pa.Scalar), pa.Int64Scalar)
+    check(assert_type(arr.slice(np.int64(1), np.int64(1)), pa.Int64Array),
+          pa.Int64Array)
     check(assert_type(pa.infer_type(np.array([1])), pa.DataType), pa.DataType)
     offsets = np.array([0, 1, 2], dtype="int32")
     check(assert_type(pa.ListArray.from_arrays(offsets, [1, 2]), pa.ListArray),
@@ -291,6 +298,8 @@ def test_chunked_array() -> None:
     check(assert_type(chunked.combine_chunks(), pa.Array), pa.Int64Array)
     check(assert_type(chunked.unique(), pa.Array), pa.Int64Array)
     check(assert_type(chunked.slice(1), pa.ChunkedArray), pa.ChunkedArray)
+    check(assert_type(chunked.slice(pa.scalar(1), pa.scalar(1)), pa.ChunkedArray),
+          pa.ChunkedArray)
     check(assert_type(chunked.cast(pa.float64()), pa.ChunkedArray),
           pa.ChunkedArray)
     check(assert_type(chunked.is_null(), pa.ChunkedArray), pa.ChunkedArray)

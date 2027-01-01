@@ -21,8 +21,8 @@ try:
     import pyarrow.parquet as pq
     import pyarrow.parquet.encryption as pe
 except ImportError:
-    pq = None
-    pe = None
+    pq = None  # type: ignore[assignment]
+    pe = None  # type: ignore[assignment]
 else:
     from pyarrow.tests.parquet.encryption import (InMemoryKmsClient,
                                                   MockVersioningKmsClient,
@@ -422,7 +422,7 @@ def test_encrypted_parquet_write_kms_factory_type_error(
     def kms_factory(kms_connection_configuration):
         return WrongTypeKmsClient(kms_connection_configuration)
 
-    crypto_factory = pe.CryptoFactory(kms_factory)
+    crypto_factory = pe.CryptoFactory(kms_factory)  # pyright: ignore[reportArgumentType]  # noqa: E501
     with pytest.raises(TypeError):
         # Write with encryption properties
         write_encrypted_parquet(path, data_table, encryption_config,
@@ -1071,17 +1071,17 @@ class TestDirectKeyEncryption:
 
     def test_footer_key_rejects_non_bytes(self):
         with pytest.raises(TypeError, match="footer_key must be bytes"):
-            pe.create_encryption_properties(footer_key="0123456789abcdef")
+            pe.create_encryption_properties(footer_key="0123456789abcdef")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
         with pytest.raises(TypeError, match="footer_key must be bytes"):
-            pe.create_decryption_properties(footer_key="0123456789abcdef")
+            pe.create_decryption_properties(footer_key="0123456789abcdef")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
         with pytest.raises(TypeError, match="footer_key must be bytes"):
-            pe.create_encryption_properties(footer_key=None)
+            pe.create_encryption_properties(footer_key=None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
 
     def test_aad_prefix_rejects_str(self, tempdir, data_table):
         with pytest.raises(TypeError, match="aad_prefix must be bytes"):
             pe.create_encryption_properties(
                 footer_key=DIRECT_KEY_128,
-                aad_prefix="not_bytes",
+                aad_prefix="not_bytes",  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]  # noqa: E501
             )

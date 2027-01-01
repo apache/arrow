@@ -86,6 +86,7 @@ def test_table() -> None:
     check(assert_type(table.append_column("c", ([3], [4])), pa.Table), pa.Table)
 
     check(assert_type(table.slice(0, 1), pa.Table), pa.Table)
+    check(assert_type(table.slice(pa.scalar(0), pa.scalar(1)), pa.Table), pa.Table)
     check(assert_type(table.select(["a"]), pa.Table), pa.Table)
     check(assert_type(table.select(["a", 1]), pa.Table), pa.Table)
     check(assert_type(table.equals(None), bool), bool)

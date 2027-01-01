@@ -22,6 +22,7 @@ read_message
 
 import sys
 import sysconfig
+from typing import Any
 
 import pytest
 
@@ -32,7 +33,10 @@ except ImportError:
     pytestmark = pytest.mark.numpy
 
 
-cuda = pytest.importorskip("pyarrow.cuda", exc_type=ImportError)
+try:
+    import pyarrow.cuda as cuda
+except ImportError:
+    pytest.skip("pyarrow.cuda is not available", allow_module_level=True)
 
 platform = sysconfig.get_platform()
 # TODO: enable ppc64 when Arrow C++ supports IPC in ppc64 systems:
@@ -42,8 +46,8 @@ cuda_ipc = pytest.mark.skipif(
     not has_ipc_support,
     reason='CUDA IPC not supported in platform `%s`' % (platform))
 
-global_context = None  # for flake8
-global_context1 = None  # for flake8
+global_context: Any = None  # for flake8
+global_context1: Any = None  # for flake8
 
 
 def setup_module(module):
@@ -80,10 +84,10 @@ def test_Context():
 @pytest.mark.parametrize("size", [0, 1, 1000])
 def test_manage_allocate_free_host(size):
     buf = cuda.new_host_buffer(size)
-    arr = np.frombuffer(buf, dtype=np.uint8)
+    arr = np.frombuffer(buf, dtype=np.uint8)  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
     arr[size//4:3*size//4] = 1
     arr_cp = arr.copy()
-    arr2 = np.frombuffer(buf, dtype=np.uint8)
+    arr2 = np.frombuffer(buf, dtype=np.uint8)  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
     np.testing.assert_equal(arr2, arr_cp)
     assert buf.size == size
 
@@ -103,11 +107,11 @@ def make_random_buffer(size, target='host'):
         assert size >= 0
         buf = pa.allocate_buffer(size)
         assert buf.size == size
-        arr = np.frombuffer(buf, dtype=np.uint8)
+        arr = np.frombuffer(buf, dtype=np.uint8)  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
         assert arr.size == size
         arr[:] = np.random.randint(low=1, high=255, size=size, dtype=np.uint8)
         assert arr.sum() > 0 or size == 0
-        arr_ = np.frombuffer(buf, dtype=np.uint8)
+        arr_ = np.frombuffer(buf, dtype=np.uint8)  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
         np.testing.assert_equal(arr, arr_)
         return arr, buf
     elif target == 'device':
@@ -226,7 +230,7 @@ def test_context_device_buffer(size):
     # Creating device buffer from HostBuffer
 
     buf = cuda.new_host_buffer(size)
-    arr_ = np.frombuffer(buf, dtype=np.uint8)
+    arr_ = np.frombuffer(buf, dtype=np.uint8)  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
     arr_[:] = arr
     cudabuf = global_context.buffer_from_data(buf)
     assert cudabuf.size == size
@@ -255,7 +259,7 @@ def test_context_from_object(size):
 
     # Creating device buffer from a CUDA host buffer
     hbuf = cuda.new_host_buffer(size * arr.dtype.itemsize)
-    np.frombuffer(hbuf, dtype=dtype)[:] = arr
+    np.frombuffer(hbuf, dtype=dtype)[:] = arr  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
     cbuf2 = ctx.buffer_from_object(hbuf)
     assert cbuf2.size == cbuf.size
     arr2 = np.frombuffer(cbuf2.copy_to_host(), dtype=dtype)
@@ -331,7 +335,7 @@ def test_HostBuffer(size):
     arr, buf = make_random_buffer(size)
     assert arr.tobytes() == buf.to_pybytes()
     hbuf = cuda.new_host_buffer(size)
-    np.frombuffer(hbuf, dtype=np.uint8)[:] = arr
+    np.frombuffer(hbuf, dtype=np.uint8)[:] = arr  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
     assert hbuf.size == size
     assert hbuf.is_cpu
     assert arr.tobytes() == hbuf.to_pybytes()
@@ -361,10 +365,10 @@ def test_copy_from_to_host(size):
     buf = pa.allocate_buffer(nbytes, resizable=True)  # in host
     assert isinstance(buf, pa.Buffer)
     assert not isinstance(buf, cuda.CudaBuffer)
-    arr = np.frombuffer(buf, dtype=dt)
+    arr = np.frombuffer(buf, dtype=dt)  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
     assert arr.size == size
     arr[:] = range(size)
-    arr_ = np.frombuffer(buf, dtype=dt)
+    arr_ = np.frombuffer(buf, dtype=dt)  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
     np.testing.assert_equal(arr, arr_)
 
     # Create a device buffer of the same size and copy from host
@@ -377,7 +381,7 @@ def test_copy_from_to_host(size):
 
     # Copy back to host and compare contents
     buf2 = device_buffer.copy_to_host(position=0, nbytes=nbytes)
-    arr2 = np.frombuffer(buf2, dtype=dt)
+    arr2 = np.frombuffer(buf2, dtype=dt)  # pyright: ignore[reportArgumentType, reportCallIssue]  # noqa: E501
     np.testing.assert_equal(arr, arr2)
 
 
@@ -385,20 +389,20 @@ def test_copy_from_to_host(size):
 def test_copy_to_host(size):
     arr, dbuf = make_random_buffer(size, target='device')
 
-    buf = dbuf.copy_to_host()
+    buf = dbuf.copy_to_host()  # pyright: ignore[reportAttributeAccessIssue]
     assert buf.is_cpu
     np.testing.assert_equal(arr, np.frombuffer(buf, dtype=np.uint8))
 
-    buf = dbuf.copy_to_host(position=size//4)
+    buf = dbuf.copy_to_host(position=size//4)  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     assert buf.is_cpu
     np.testing.assert_equal(arr[size//4:], np.frombuffer(buf, dtype=np.uint8))
 
-    buf = dbuf.copy_to_host(position=size//4, nbytes=size//8)
+    buf = dbuf.copy_to_host(position=size//4, nbytes=size//8)  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     assert buf.is_cpu
     np.testing.assert_equal(arr[size//4:size//4+size//8],
                             np.frombuffer(buf, dtype=np.uint8))
 
-    buf = dbuf.copy_to_host(position=size//4, nbytes=0)
+    buf = dbuf.copy_to_host(position=size//4, nbytes=0)  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     assert buf.is_cpu
     assert buf.size == 0
 
@@ -407,7 +411,7 @@ def test_copy_to_host(size):
     ]:
         with pytest.raises(ValueError,
                            match='position argument is out-of-range'):
-            dbuf.copy_to_host(position=position, nbytes=nbytes)
+            dbuf.copy_to_host(position=position, nbytes=nbytes)  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
     for (position, nbytes) in [
         (0, size+1), (size//2, (size+1)//2+1), (size, 1)
@@ -415,25 +419,25 @@ def test_copy_to_host(size):
         with pytest.raises(ValueError,
                            match=('requested more to copy than'
                                   ' available from device buffer')):
-            dbuf.copy_to_host(position=position, nbytes=nbytes)
+            dbuf.copy_to_host(position=position, nbytes=nbytes)  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
     buf = pa.allocate_buffer(size//4)
-    dbuf.copy_to_host(buf=buf)
-    np.testing.assert_equal(arr[:size//4], np.frombuffer(buf, dtype=np.uint8))
+    dbuf.copy_to_host(buf=buf)  # pyright: ignore[reportAttributeAccessIssue]
+    np.testing.assert_equal(arr[:size//4], np.frombuffer(buf, dtype=np.uint8))  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
 
     if size < 12:
         return
 
-    dbuf.copy_to_host(buf=buf, position=12)
+    dbuf.copy_to_host(buf=buf, position=12)  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     np.testing.assert_equal(arr[12:12+size//4],
-                            np.frombuffer(buf, dtype=np.uint8))
+                            np.frombuffer(buf, dtype=np.uint8))  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
 
-    dbuf.copy_to_host(buf=buf, nbytes=12)
-    np.testing.assert_equal(arr[:12], np.frombuffer(buf, dtype=np.uint8)[:12])
+    dbuf.copy_to_host(buf=buf, nbytes=12)  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
+    np.testing.assert_equal(arr[:12], np.frombuffer(buf, dtype=np.uint8)[:12])  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
 
-    dbuf.copy_to_host(buf=buf, nbytes=12, position=6)
+    dbuf.copy_to_host(buf=buf, nbytes=12, position=6)  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     np.testing.assert_equal(arr[6:6+12],
-                            np.frombuffer(buf, dtype=np.uint8)[:12])
+                            np.frombuffer(buf, dtype=np.uint8)[:12])  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
 
     for (position, nbytes) in [
             (0, size+10), (10, size-5),
@@ -442,7 +446,7 @@ def test_copy_to_host(size):
         with pytest.raises(ValueError,
                            match=('requested copy does not '
                                   'fit into host buffer')):
-            dbuf.copy_to_host(buf=buf, position=position, nbytes=nbytes)
+            dbuf.copy_to_host(buf=buf, position=position, nbytes=nbytes)  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
 
 
 @pytest.mark.parametrize("dest_ctx", ['same', 'another'])
@@ -452,10 +456,10 @@ def test_copy_from_device(dest_ctx, size):
     lst = arr.tolist()
     if dest_ctx == 'another':
         dest_ctx = global_context1
-        if buf.context.device_number == dest_ctx.device_number:
+        if buf.context.device_number == dest_ctx.device_number:  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
             pytest.skip("not a multi-GPU system")
     else:
-        dest_ctx = buf.context
+        dest_ctx = buf.context  # pyright: ignore[reportAttributeAccessIssue]
     dbuf = dest_ctx.new_buffer(size)
 
     def put(*args, **kwargs):
@@ -602,9 +606,9 @@ def test_BufferWriter():
     test_writes(total_size, chunk_size, total_size // 16)
 
     cbuf, writer = allocate(100)
-    writer.write(np.arange(100, dtype=np.uint8))
-    writer.writeat(50, np.arange(25, dtype=np.uint8))
-    writer.write(np.arange(25, dtype=np.uint8))
+    writer.write(np.arange(100, dtype=np.uint8))  # pyright: ignore[reportArgumentType]  # noqa: E501
+    writer.writeat(50, np.arange(25, dtype=np.uint8))  # pyright: ignore[reportArgumentType]  # noqa: E501
+    writer.write(np.arange(25, dtype=np.uint8))  # pyright: ignore[reportArgumentType]  # noqa: E501
     writer.flush()
 
     arr = np.frombuffer(cbuf.copy_to_host(), np.uint8)
@@ -653,7 +657,7 @@ def test_BufferReader():
     size = 1000
     arr, cbuf = make_random_buffer(size=size, target='device')
 
-    reader = cuda.BufferReader(cbuf)
+    reader = cuda.BufferReader(cbuf)  # pyright: ignore[reportArgumentType]
     reader.seek(950)
     assert reader.tell() == 950
 
@@ -663,7 +667,7 @@ def test_BufferReader():
 
     reader.seek(925)
     arr2 = np.zeros(100, dtype=np.uint8)
-    n = reader.readinto(arr2)
+    n = reader.readinto(arr2)  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]  # noqa: E501
     assert n == 75
     assert reader.tell() == 1000
     np.testing.assert_equal(arr[925:], arr2[:75])
@@ -671,19 +675,19 @@ def test_BufferReader():
     reader.seek(0)
     assert reader.tell() == 0
     buf2 = reader.read_buffer()
-    arr2 = np.frombuffer(buf2.copy_to_host(), dtype=np.uint8)
+    arr2 = np.frombuffer(buf2.copy_to_host(), dtype=np.uint8)  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
     np.testing.assert_equal(arr, arr2)
 
 
 def test_BufferReader_zero_size():
     arr, cbuf = make_random_buffer(size=0, target='device')
-    reader = cuda.BufferReader(cbuf)
+    reader = cuda.BufferReader(cbuf)  # pyright: ignore[reportArgumentType]
     reader.seek(0)
     data = reader.read()
     assert len(data) == 0
     assert reader.tell() == 0
     buf2 = reader.read_buffer()
-    arr2 = np.frombuffer(buf2.copy_to_host(), dtype=np.uint8)
+    arr2 = np.frombuffer(buf2.copy_to_host(), dtype=np.uint8)  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
     np.testing.assert_equal(arr, arr2)
 
 
@@ -805,7 +809,7 @@ def other_process_for_test_IPC(handle_buffer, expected_arr):
     ipc_buf.context.synchronize()
     buf = ipc_buf.copy_to_host()
     assert buf.size == expected_arr.size, repr((buf.size, expected_arr.size))
-    arr = np.frombuffer(buf, dtype=expected_arr.dtype)
+    arr = np.frombuffer(buf, dtype=expected_arr.dtype)  # ty: ignore[no-matching-overload]  # noqa: E501
     np.testing.assert_equal(arr, expected_arr)
 
 
@@ -815,7 +819,7 @@ def test_IPC(size):
     import multiprocessing
     ctx = multiprocessing.get_context('spawn')
     arr, cbuf = make_random_buffer(size=size, target='device')
-    ipc_handle = cbuf.export_for_ipc()
+    ipc_handle = cbuf.export_for_ipc()  # pyright: ignore[reportAttributeAccessIssue]  # noqa: E501
     handle_buffer = ipc_handle.serialize()
     p = ctx.Process(target=other_process_for_test_IPC,
                     args=(handle_buffer, arr))
@@ -831,9 +835,11 @@ def test_copy_to():
     for dest in [mm_cuda, mm_cuda.device]:
         arr = pa.array([0, 1, 2])
         arr_cuda = arr.copy_to(dest)
-        assert not arr_cuda.buffers()[1].is_cpu
-        assert arr_cuda.buffers()[1].device_type == pa.DeviceAllocationType.CUDA
-        assert arr_cuda.buffers()[1].device == mm_cuda.device
+        arr_cuda_buf = arr_cuda.buffers()[1]
+        assert arr_cuda_buf is not None
+        assert not arr_cuda_buf.is_cpu
+        assert arr_cuda_buf.device_type == pa.DeviceAllocationType.CUDA
+        assert arr_cuda_buf.device == mm_cuda.device
 
         arr_roundtrip = arr_cuda.copy_to(pa.default_cpu_memory_manager())
         assert arr_roundtrip.equals(arr)
@@ -841,6 +847,7 @@ def test_copy_to():
         batch = pa.record_batch({"col": arr})
         batch_cuda = batch.copy_to(dest)
         buf_cuda = batch_cuda["col"].buffers()[1]
+        assert buf_cuda is not None
         assert not buf_cuda.is_cpu
         assert buf_cuda.device_type == pa.DeviceAllocationType.CUDA
         assert buf_cuda.device == mm_cuda.device
@@ -977,7 +984,7 @@ def test_print_array():
 @pytest.mark.parametrize("size", [10, 100])
 def test_print_array_host(size):
     buf = cuda.new_host_buffer(size*8)
-    np_arr = np.frombuffer(buf, dtype=np.int64)
+    np_arr = np.frombuffer(buf, dtype=np.int64)  # pyright: ignore[reportArgumentType, reportCallIssue]  # ty: ignore[no-matching-overload]  # noqa: E501
     np_arr[:] = range(size)
 
     arr = pa.array(range(size), pa.int64())

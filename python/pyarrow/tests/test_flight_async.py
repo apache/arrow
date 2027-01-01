@@ -21,7 +21,10 @@ import pytest
 
 import pyarrow
 
-flight = pytest.importorskip("pyarrow.flight", exc_type=ImportError)
+try:
+    import pyarrow.flight as flight
+except ImportError:
+    pytest.skip("pyarrow.flight is not available", allow_module_level=True)
 pytestmark = pytest.mark.flight
 
 

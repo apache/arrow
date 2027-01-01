@@ -16,7 +16,7 @@
 # under the License.
 
 import io
-from collections.abc import Hashable
+from collections.abc import Generator, Hashable
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
 
@@ -29,11 +29,14 @@ import pyarrow.feather as feather
 import pyarrow.fs as fs
 import pyarrow.ipc as ipc
 import pyarrow.json as pa_json
+from pyarrow.lib import DEFAULT_BUFFER_SIZE
 
 from _check import assert_type, check
 
 
 def test_io_buffers_and_streams() -> None:
+    check(assert_type(DEFAULT_BUFFER_SIZE, int), int)
+
     buf = pa.allocate_buffer(8)
     check(assert_type(buf, pa.Buffer), pa.Buffer)
     check(assert_type(buf.size, int), int)
@@ -130,6 +133,14 @@ class _BytesStream:
         return len(data)
 
 
+class _ClosableBytesStream(_BytesStream):
+    closed = False
+
+    def close(self) -> bool:
+        self.closed = True
+        return True
+
+
 def test_download_upload() -> None:
     # File objects
     dest = io.BytesIO()
@@ -141,6 +152,10 @@ def test_download_upload() -> None:
     assert_type(pa.BufferReader(b"abc").download(stream), None)
     sink = pa.BufferOutputStream()
     assert_type(sink.upload(_BytesStream(b"abc")), None)
+
+    closable = _ClosableBytesStream(b"abc")
+    check(assert_type(pa.input_stream(closable), pa.NativeFile), pa.NativeFile)
+    check(assert_type(pa.output_stream(closable), pa.NativeFile), pa.NativeFile)
 
 
 def test_binary_io() -> None:
@@ -318,6 +333,9 @@ def test_orc(tmp_path: Path) -> None:
     # Unknown writers are reported by their numeric ID
     check(assert_type(orc_file.writer, str | int), str)
     check(assert_type(orc_file.metadata, pa.KeyValueMetadata), pa.KeyValueMetadata)
+    batches = orc_file.iter_batches()
+    check(assert_type(batches, Generator[pa.RecordBatch, None, None]), Generator)
+    batches.close()
     check(assert_type(orc_file.read(), pa.Table), pa.Table)
 
     path = tmp_path / "data.orc"
@@ -328,6 +346,9 @@ def test_orc(tmp_path: Path) -> None:
 
 def test_invalid_usage() -> None:
     if TYPE_CHECKING:
+        # Unlike upload/download, stream factories also require close and closed.
+        pa.input_stream(_BytesStream())  # type: ignore[arg-type]
+        pa.output_stream(_BytesStream())  # type: ignore[arg-type]
         # Buffer defines __eq__ without __hash__
         _: Hashable = pa.py_buffer(b"abc")  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # noqa: E501
         # str doesn't support the buffer protocol
