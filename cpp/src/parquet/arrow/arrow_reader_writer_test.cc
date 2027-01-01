@@ -6750,6 +6750,50 @@ TEST(TestArrowReadWrite, WriteRecordBatchNotProduceEmptyRowGroup) {
   }
 }
 
+TEST(TestArrowReadWrite, InProgressRowGroupSize) {
+  auto schema = ::arrow::schema({::arrow::field("a", ::arrow::int32())});
+  auto batch = ::arrow::RecordBatchFromJSON(schema, "[[1]]");
+  ASSERT_OK(batch->ValidateFull());
+  auto props =
+      WriterProperties::Builder().disable_dictionary()->max_rows_per_page(2)->build();
+  ASSERT_OK_AND_ASSIGN(auto writer, FileWriter::Open(*schema, default_memory_pool(),
+                                                     CreateOutputStream(), props));
+  ASSERT_OK_AND_EQ(0, writer->in_progress_row_group_size());
+
+  // The first row is buffered in the encoder.
+  ASSERT_OK(writer->WriteRecordBatch(*batch));
+  ASSERT_OK_AND_ASSIGN(auto size, writer->in_progress_row_group_size());
+  EXPECT_GT(size, 0);
+
+  // The second row completes the data page, but the row group is still buffered.
+  ASSERT_OK(writer->WriteRecordBatch(*batch));
+  ASSERT_OK_AND_ASSIGN(size, writer->in_progress_row_group_size());
+  EXPECT_GT(size, 0);
+
+  ASSERT_OK(writer->NewBufferedRowGroup());
+  ASSERT_OK(writer->WriteRecordBatch(*batch));
+  ASSERT_OK(writer->Close());
+  ASSERT_OK_AND_EQ(0, writer->in_progress_row_group_size());
+}
+
+TEST(TestArrowReadWrite, InProgressRowGroupSizeUnbuffered) {
+  auto schema = ::arrow::schema(
+      {::arrow::field("a", ::arrow::int32()), ::arrow::field("b", ::arrow::int32())});
+  auto table = ::arrow::TableFromJSON(schema, {"[[1, 2], [3, 4]]"});
+  ASSERT_OK(table->ValidateFull());
+  ASSERT_OK_AND_ASSIGN(auto writer, FileWriter::Open(*schema, default_memory_pool(),
+                                                     CreateOutputStream()));
+
+  ASSERT_OK(writer->WriteTable(*table, table->num_rows()));
+  ASSERT_OK_AND_EQ(0, writer->in_progress_row_group_size());
+
+  ASSERT_OK(writer->NewRowGroup());
+  ASSERT_OK(writer->WriteColumnChunk(table->column(0)));
+  ASSERT_RAISES(NotImplemented, writer->in_progress_row_group_size());
+  ASSERT_OK(writer->WriteColumnChunk(table->column(1)));
+  ASSERT_OK(writer->Close());
+}
+
 TEST(TestArrowReadWrite, MultithreadedWrite) {
   const int num_columns = 20;
   const int num_rows = 1000;

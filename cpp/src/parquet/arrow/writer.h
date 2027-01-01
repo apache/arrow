@@ -141,6 +141,15 @@ class PARQUET_EXPORT FileWriter {
       const std::shared_ptr<const ::arrow::KeyValueMetadata>& key_value_metadata) = 0;
   /// \brief Return the file metadata, only available after calling Close().
   virtual const std::shared_ptr<FileMetaData> metadata() const = 0;
+
+  /// \brief Estimate the encoded size in bytes of the in-progress row group.
+  ///
+  /// Add this estimate to the output stream position to estimate the file size.
+  /// Accuracy depends on the encoding and compression codec.
+  /// Returns zero if no row group is in progress, including after WriteTable()
+  /// or Close(). Returns NotImplemented if only some columns have been written
+  /// with WriteColumnChunk().
+  virtual ::arrow::Result<int64_t> in_progress_row_group_size() const;
 };
 
 /// \brief Write Parquet file metadata only to indicated Arrow OutputStream
