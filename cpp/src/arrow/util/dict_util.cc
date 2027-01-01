@@ -23,6 +23,7 @@
 #include "arrow/util/bitmap_ops.h"
 #include "arrow/util/checked_cast.h"
 #include "arrow/util/logging_internal.h"
+#include "arrow/visit_type_inline.h"
 
 namespace arrow {
 namespace dict_util {
@@ -99,24 +100,9 @@ int64_t LogicalNullCount(const ArraySpan& span) {
   }
 
   const auto& dict_array_type = internal::checked_cast<const DictionaryType&>(*span.type);
-  switch (dict_array_type.index_type()->id()) {
-    case Type::UINT8:
-      return LogicalNullCount<UInt8Type>(span);
-    case Type::INT8:
-      return LogicalNullCount<Int8Type>(span);
-    case Type::UINT16:
-      return LogicalNullCount<UInt16Type>(span);
-    case Type::INT16:
-      return LogicalNullCount<Int16Type>(span);
-    case Type::UINT32:
-      return LogicalNullCount<UInt32Type>(span);
-    case Type::INT32:
-      return LogicalNullCount<Int32Type>(span);
-    case Type::UINT64:
-      return LogicalNullCount<UInt64Type>(span);
-    default:
-      return LogicalNullCount<Int64Type>(span);
-  }
+  return VisitIntegerType(
+      *dict_array_type.index_type(),
+      [&]<typename IndexType>(IndexType*) { return LogicalNullCount<IndexType>(span); });
 }
 
 void SetLogicalNullBits(const ArraySpan& span, uint8_t* out_bitmap, int64_t out_offset,
@@ -139,32 +125,9 @@ void SetLogicalNullBits(const ArraySpan& span, uint8_t* out_bitmap, int64_t out_
   }
 
   const auto& dict_array_type = internal::checked_cast<const DictionaryType&>(*span.type);
-  switch (dict_array_type.index_type()->id()) {
-    case Type::UINT8:
-      SetLogicalNullBits<UInt8Type>(span, out_bitmap, out_offset, set_on_null);
-      break;
-    case Type::INT8:
-      SetLogicalNullBits<Int8Type>(span, out_bitmap, out_offset, set_on_null);
-      break;
-    case Type::UINT16:
-      SetLogicalNullBits<UInt16Type>(span, out_bitmap, out_offset, set_on_null);
-      break;
-    case Type::INT16:
-      SetLogicalNullBits<Int16Type>(span, out_bitmap, out_offset, set_on_null);
-      break;
-    case Type::UINT32:
-      SetLogicalNullBits<UInt32Type>(span, out_bitmap, out_offset, set_on_null);
-      break;
-    case Type::INT32:
-      SetLogicalNullBits<Int32Type>(span, out_bitmap, out_offset, set_on_null);
-      break;
-    case Type::UINT64:
-      SetLogicalNullBits<UInt64Type>(span, out_bitmap, out_offset, set_on_null);
-      break;
-    default:
-      SetLogicalNullBits<Int64Type>(span, out_bitmap, out_offset, set_on_null);
-      break;
-  }
+  VisitIntegerType(*dict_array_type.index_type(), [&]<typename IndexType>(IndexType*) {
+    SetLogicalNullBits<IndexType>(span, out_bitmap, out_offset, set_on_null);
+  });
 }
 
 }  // namespace dict_util
