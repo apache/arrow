@@ -798,6 +798,26 @@ def test_read_column_duplicated_in_file(tempdir):
         read_table(path, columns=['a', 'b'])
 
 
+def test_write_feather_invalid_version_table():
+    table = pa.table({'a': [1, 2, 3]})
+    for bad_version in (0, 3):
+        with pytest.raises(ValueError, match="Version value should either be 1 or 2"):
+            write_feather(table, io.BytesIO(), version=bad_version)
+
+
+def test_write_feather_failure_preserves_existing_file(tempdir):
+    existing = str(tempdir / "existing.feather")
+    with open(existing, "wb") as f:
+        f.write(b"keep me")
+
+    with pytest.raises(TypeError):
+        write_feather("not a table", existing)
+
+    assert os.path.exists(existing)
+    with open(existing, "rb") as f:
+        assert f.read() == b"keep me"
+
+
 def test_read_column_with_generator(tempdir, version):
     table = pa.table([[1, 2, 3], [4, 5, 6], [7, 8, 9]], names=['a', 'b', 'c'])
     path = str(tempdir / "data.feather")
