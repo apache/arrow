@@ -3363,14 +3363,14 @@ Status S3FileSystem::CreateDir(const std::string& s, bool recursive) {
   } else {
     // Check parent dir exists
     if (path.has_parent()) {
-      S3Path parent_path = path.parent();
-      ARROW_ASSIGN_OR_RAISE(bool exists, impl_->IsNonEmptyDirectory(parent_path));
-      if (!exists) {
-        ARROW_ASSIGN_OR_RAISE(exists, impl_->IsEmptyDirectory(parent_path));
-      }
-      if (!exists) {
+      ARROW_ASSIGN_OR_RAISE(file_info, this->GetFileInfo(path.parent().full_path));
+      if (file_info.type() == FileType::NotFound) {
         return Status::IOError("Cannot create directory '", path.full_path,
                                "': parent directory does not exist");
+      }
+      if (file_info.type() != FileType::Directory) {
+        return Status::IOError("Cannot create directory '", path.full_path,
+                               "': parent is not a directory");
       }
     }
   }
