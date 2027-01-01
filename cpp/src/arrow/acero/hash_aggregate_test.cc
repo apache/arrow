@@ -1967,6 +1967,64 @@ TEST_P(GroupBy, MinOrMax) {
                     /*verbose=*/true);
 }
 
+TEST_P(GroupBy, MinMaxFirstLastMinCount) {
+  // Number of non-null values: 3 in groups 1 and 4, 2 in group 2, 0 in group 3
+  auto table = TableFromJSON(schema({field("argument", int32()), field("key", int64())}),
+                             {
+                                 "[[5, 1], [null, 1], [7, 2], [2, 4]]",
+                                 "[[9, 1], [null, 3], [8, 2], [6, 4]]",
+                                 "[[1, 1], [null, 3], [4, 4]]",
+                             });
+  auto min_count =
+      std::make_shared<ScalarAggregateOptions>(/*skip_nulls=*/true, /*min_count=*/3);
+  auto keep_nulls_min_count =
+      std::make_shared<ScalarAggregateOptions>(/*skip_nulls=*/false, /*min_count=*/3);
+  // At least one value is required even with min_count = 0, as in the scalar kernels
+  auto zero_min_count =
+      std::make_shared<ScalarAggregateOptions>(/*skip_nulls=*/true, /*min_count=*/0);
+
+  for (const auto& ty : {int32(), utf8()}) {
+    ASSERT_OK_AND_ASSIGN(Datum argument,
+                         compute::Cast(table->GetColumnByName("argument"), ty));
+
+    auto check = [&](const std::string& func,
+                     const std::shared_ptr<ScalarAggregateOptions>& options,
+                     bool use_threads, const std::string& expected_json) {
+      ARROW_SCOPED_TRACE("type = ", *ty, ", func = ", func,
+                         ", options = ", options->ToString(),
+                         ", use_threads = ", use_threads);
+      ASSERT_OK_AND_ASSIGN(Datum result,
+                           GroupByTest({argument}, {table->GetColumnByName("key")},
+                                       {{func, options}}, use_threads));
+      ValidateOutput(result);
+      SortBy({"key_0"}, &result);
+      ASSERT_OK_AND_ASSIGN(
+          Datum expected,
+          compute::Cast(
+              ArrayFromJSON(struct_({field("key_0", int64()), field(func, int32())}),
+                            expected_json),
+              struct_({field("key_0", int64()), field(func, ty)})));
+      AssertDatumsEqual(expected, result, /*verbose=*/true);
+    };
+
+    for (bool use_threads : {true, false}) {
+      check("hash_min", min_count, use_threads, "[[1, 1], [2, null], [3, null], [4, 2]]");
+      check("hash_max", min_count, use_threads, "[[1, 9], [2, null], [3, null], [4, 6]]");
+      check("hash_max", keep_nulls_min_count, use_threads,
+            "[[1, null], [2, null], [3, null], [4, 6]]");
+      check("hash_min", zero_min_count, use_threads,
+            "[[1, 1], [2, 7], [3, null], [4, 2]]");
+    }
+    // "first" and "last" are ordered aggregations, so they can't use threads
+    check("hash_first", min_count, /*use_threads=*/false,
+          "[[1, 5], [2, null], [3, null], [4, 2]]");
+    check("hash_last", keep_nulls_min_count, /*use_threads=*/false,
+          "[[1, 1], [2, null], [3, null], [4, 4]]");
+    check("hash_last", zero_min_count, /*use_threads=*/false,
+          "[[1, 1], [2, 8], [3, null], [4, 4]]");
+  }
+}
+
 TEST_P(GroupBy, MinMaxScalar) {
   BatchesWithSchema input;
   input.batches = {
