@@ -498,9 +498,11 @@ cdef class ChunkedArray(_PandasConvertible):
         cdef:
             PyObject* out
             PandasOptions c_options
-            object values
 
         c_options.to_numpy = True
+        # Decoding dictionaries makes sure null indices are handled the same
+        # way as Array.to_numpy.
+        c_options.decode_dictionaries = True
 
         with nogil:
             check_status(
@@ -512,14 +514,7 @@ cdef class ChunkedArray(_PandasConvertible):
                 )
             )
 
-        # wrap_array_output uses pandas to convert to Categorical, here
-        # always convert to numpy array
-        values = PyObject_to_object(out)
-
-        if isinstance(values, dict):
-            values = np.take(values['dictionary'], values['indices'])
-
-        return values
+        return PyObject_to_object(out)
 
     def __array__(self, dtype=None, copy=None):
         self._assert_cpu()

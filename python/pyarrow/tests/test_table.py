@@ -143,6 +143,69 @@ def test_chunked_array_to_numpy():
     assert np.array_equal(arr1, arr2)
 
 
+@pytest.mark.numpy
+@pytest.mark.parametrize(
+    "dictionary, indices",
+    [
+        (pa.array([10, 20]), pa.array([0, None, 1])),
+        (pa.array([20, 10]), pa.array([1, None, 0])),
+        (pa.array([1.5, 2.5]), pa.array([0, None, 1])),
+        (pa.array(["a", "b"]), pa.array([0, None, 1])),
+        (pa.array(["b", "a"]), pa.array([1, None, 0])),
+        (pa.array([True, False]), pa.array([0, None, 1])),
+        (pa.array([1, 2], type=pa.timestamp('ns')),
+         pa.array([0, None, 1])),
+    ],
+)
+def test_chunked_array_dictionary_to_numpy_with_nulls(dictionary, indices):
+    # GH-56237: null dictionary indices must not become the last dictionary
+    # value when converting a ChunkedArray to NumPy.
+    arr = pa.DictionaryArray.from_arrays(indices, dictionary)
+    expected = arr.to_numpy(zero_copy_only=False)
+
+    for chunked in (
+        pa.chunked_array([arr]),
+        pa.chunked_array([arr.slice(0, 2), arr.slice(2)]),
+        pa.chunked_array([arr.slice(0, 0), arr, arr.slice(0, 0)]),
+    ):
+        result = chunked.to_numpy()
+        np.testing.assert_array_equal(result, expected)
+        np.testing.assert_array_equal(np.asarray(chunked), expected)
+        assert result.dtype == expected.dtype
+
+
+@pytest.mark.numpy
+def test_chunked_array_dictionary_to_numpy_all_nulls():
+    # GH-56237
+    dictionary = pa.array([10, 20])
+    arr = pa.DictionaryArray.from_arrays(
+        pa.array([None, None, None], type=pa.int32()),
+        dictionary,
+    )
+    expected = arr.to_numpy(zero_copy_only=False)
+
+    chunked = pa.chunked_array([
+        arr.slice(0, 1),
+        arr.slice(1, 1),
+        arr.slice(2, 1),
+    ])
+    result = chunked.to_numpy()
+    np.testing.assert_array_equal(result, expected)
+    assert np.all(np.isnan(result))
+    assert result.dtype == expected.dtype
+
+
+@pytest.mark.numpy
+def test_chunked_array_dictionary_to_numpy_no_nulls():
+    arr = pa.DictionaryArray.from_arrays(
+        pa.array([0, 1, 0]),
+        pa.array([10, 20]),
+    )
+    expected = arr.to_numpy(zero_copy_only=False)
+    chunked = pa.chunked_array([arr.slice(0, 2), arr.slice(2)])
+    np.testing.assert_array_equal(chunked.to_numpy(), expected)
+
+
 def test_chunked_array_mismatch_types():
     msg = "chunks must all be same type"
     with pytest.raises(TypeError, match=msg):
