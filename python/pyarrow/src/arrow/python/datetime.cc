@@ -471,12 +471,12 @@ Result<PyObject*> StringToTzinfo(const std::string& tz, bool prefer_zoneinfo) {
     OwnedRef zero(PyLong_FromLong(static_cast<int>(0)));
 
     // call datetime.timedelta to get correct offset object for datetime.timezone
-    auto offset =
-        PyObject_CallFunctionObjArgs(class_timedelta.obj(), zero.obj(), zero.obj(),
-                                     zero.obj(), zero.obj(), total_minutes.obj(), NULL);
+    OwnedRef offset(PyObject_CallFunctionObjArgs(class_timedelta.obj(), zero.obj(),
+                                                 zero.obj(), zero.obj(), zero.obj(),
+                                                 total_minutes.obj(), NULL));
     RETURN_IF_PYERROR();
     // call datetime.timezone
-    auto tzinfo = PyObject_CallFunctionObjArgs(class_timezone.obj(), offset, NULL);
+    auto tzinfo = PyObject_CallFunctionObjArgs(class_timezone.obj(), offset.obj(), NULL);
     RETURN_IF_PYERROR();
     return tzinfo;
   }
