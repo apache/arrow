@@ -22,6 +22,8 @@
 #include "parquet/api/schema.h"  // IWYU pragma: keep
 #include "parquet/api/writer.h"  // IWYU pragma: keep
 
+#include "parquet/row_selection.h"  // IWYU pragma: keep
+
 TEST(TestPublicAPI, DoesNotIncludeThrift) {
 #ifdef _THRIFT_THRIFT_H_
   FAIL() << "Thrift headers should not be in the public API";

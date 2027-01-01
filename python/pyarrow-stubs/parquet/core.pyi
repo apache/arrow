@@ -140,6 +140,9 @@ class ParquetFile:
         columns: Iterable[str] | None = None,
         use_threads: bool = True,
         use_pandas_metadata: bool = False,
+        *,
+        row_offset: int = 0,
+        row_count: int | None = None,
     ) -> Table: ...
     def read_row_groups(
         self,
