@@ -2100,6 +2100,7 @@ cdef extern from "arrow/csv/api.h" namespace "arrow::csv" nogil:
         c_bool auto_dict_encode
         int32_t auto_dict_max_cardinality
         unsigned char decimal_point
+        unsigned char thousands_sep
 
         vector[c_string] include_columns
         c_bool include_missing_columns

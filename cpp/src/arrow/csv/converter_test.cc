@@ -430,6 +430,18 @@ TEST(FloatingPointConversion, CustomDecimalPoint) {
   AssertConversionError(float32(), {"1.5\n"}, {0}, options);
 }
 
+TEST(NumericConversion, ThousandsSeparator) {
+  auto options = ConvertOptions::Defaults();
+  options.thousands_sep = '_';
+  AssertConversion<Int64Type, int64_t>(int64(), {"-1_234_567\n"}, {{-1234567}},
+                                       {{true}}, options);
+  AssertConversion<DoubleType, double>(float64(), {"1_234.5e2\n"}, {{123450.}},
+                                       {{true}}, options);
+  for (auto value : {"12_34\n", "1__234\n", "1.2_345\n", "1e1_234\n"}) {
+    AssertConversionError(float64(), {value}, {0}, options);
+  }
+}
+
 TEST(BooleanConversion, Basics) {
   // XXX we may want to accept more bool-like values
   AssertConversion<BooleanType, bool>(boolean(), {"true,false\n", "1,0\n"},

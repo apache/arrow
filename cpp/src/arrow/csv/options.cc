@@ -78,7 +78,14 @@ ConvertOptions ConvertOptions::Defaults() {
   return options;
 }
 
-Status ConvertOptions::Validate() const { return Status::OK(); }
+Status ConvertOptions::Validate() const {
+  if (thousands_sep && (thousands_sep == decimal_point ||
+                        std::string_view("0123456789+-eE").find(thousands_sep) !=
+                            std::string_view::npos)) {
+    return Status::Invalid("Invalid thousands separator");
+  }
+  return Status::OK();
+}
 
 ReadOptions ReadOptions::Defaults() { return ReadOptions(); }
 

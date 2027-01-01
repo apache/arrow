@@ -683,6 +683,9 @@ cdef class ConvertOptions(_Weakrefable):
     decimal_point : 1-character string, optional (default '.')
         The character used as decimal point in floating-point and decimal
         data.
+    thousands_sep : 1-character string, optional (default None)
+        Separator for groups of three digits in the integer part of integer
+        and floating-point values. Quote fields if this is the CSV delimiter.
     strings_can_be_null : bool, optional (default False)
         Whether string / binary columns can have null values.
         If true, then strings in null_values are considered null for
@@ -908,6 +911,7 @@ cdef class ConvertOptions(_Weakrefable):
 
     def __init__(self, *, check_utf8=None, column_types=None, default_column_type=None, null_values=None,
                  true_values=None, false_values=None, decimal_point=None,
+                 thousands_sep=None,
                  strings_can_be_null=None, quoted_strings_can_be_null=None,
                  include_columns=None, include_missing_columns=None,
                  auto_dict_encode=None, auto_dict_max_cardinality=None,
@@ -926,6 +930,7 @@ cdef class ConvertOptions(_Weakrefable):
             self.false_values = false_values
         if decimal_point is not None:
             self.decimal_point = decimal_point
+        self.thousands_sep = thousands_sep
         if strings_can_be_null is not None:
             self.strings_can_be_null = strings_can_be_null
         if quoted_strings_can_be_null is not None:
@@ -1064,6 +1069,16 @@ cdef class ConvertOptions(_Weakrefable):
         """
         return chr(deref(self.options).decimal_point)
 
+    @property
+    def thousands_sep(self):
+        """Digit grouping character, or None when grouping is disabled."""
+        value = deref(self.options).thousands_sep
+        return chr(value) if value else None
+
+    @thousands_sep.setter
+    def thousands_sep(self, value):
+        deref(self.options).thousands_sep = 0 if value is None else _single_char(value)
+
     @decimal_point.setter
     def decimal_point(self, value):
         deref(self.options).decimal_point = _single_char(value)
@@ -1189,6 +1204,7 @@ cdef class ConvertOptions(_Weakrefable):
             self.true_values == other.true_values and
             self.false_values == other.false_values and
             self.decimal_point == other.decimal_point and
+            self.thousands_sep == other.thousands_sep and
             self.timestamp_parsers == other.timestamp_parsers and
             self.strings_can_be_null == other.strings_can_be_null and
             self.quoted_strings_can_be_null ==
@@ -1206,15 +1222,18 @@ cdef class ConvertOptions(_Weakrefable):
                 self.decimal_point, self.timestamp_parsers,
                 self.strings_can_be_null, self.quoted_strings_can_be_null,
                 self.auto_dict_encode, self.auto_dict_max_cardinality,
-                self.include_columns, self.include_missing_columns)
+                self.include_columns, self.include_missing_columns,
+                self.thousands_sep)
 
     def __setstate__(self, state):
+        if len(state) == 14:
+            state = (*state, None)
         (self.check_utf8, self.column_types, self.default_column_type,
          self.null_values, self.true_values, self.false_values,
          self.decimal_point, self.timestamp_parsers, self.strings_can_be_null,
          self.quoted_strings_can_be_null, self.auto_dict_encode,
          self.auto_dict_max_cardinality, self.include_columns,
-         self.include_missing_columns) = state
+         self.include_missing_columns, self.thousands_sep) = state
 
     def __eq__(self, other):
         try:
@@ -1231,6 +1250,7 @@ cdef class ConvertOptions(_Weakrefable):
     true_values={self.true_values},
     false_values={self.false_values},
     decimal_point={self.decimal_point!r},
+    thousands_sep={self.thousands_sep!r},
     strings_can_be_null={self.strings_can_be_null},
     quoted_strings_can_be_null={self.quoted_strings_can_be_null},
     include_columns={self.include_columns},

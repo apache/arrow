@@ -217,6 +217,34 @@ static arrow::internal::StringConverter<T> MakeStringConverter(
   }
 }
 
+// Only strip separators from correctly grouped digits before a fraction or exponent.
+bool UngroupDigits(std::string_view input, char sep, std::string* output) {
+  size_t start = !input.empty() && (input.front() == '-' || input.front() == '+');
+  size_t i = start;
+  output->assign(input.substr(0, start));
+  bool grouped = false;
+  while (i < input.size()) {
+    const char ch = input[i];
+    if (ch == sep) {
+      if (i == start || i - start > 3 || (grouped && i - start != 3)) {
+        return false;
+      }
+      grouped = true;
+      start = i + 1;
+    } else if (ch >= '0' && ch <= '9') {
+      output->push_back(ch);
+    } else {
+      break;
+    }
+    ++i;
+  }
+  if ((grouped && i - start != 3) || input.find(sep, i) != std::string_view::npos) {
+    return false;
+  }
+  output->append(input.substr(i));
+  return true;
+}
+
 template <typename T>
 struct NumericValueDecoder : public ValueDecoder {
   using value_type = typename T::c_type;
@@ -230,6 +258,17 @@ struct NumericValueDecoder : public ValueDecoder {
   Status Decode(const uint8_t* data, uint32_t size, bool quoted, value_type* out) {
     // XXX should quoted values be allowed at all?
     TrimWhiteSpace(&data, &size);
+    if constexpr (is_integer_type<T>::value || is_floating_type<T>::value) {
+      if (options_.thousands_sep && std::memchr(data, options_.thousands_sep, size)) {
+        std::string_view input(reinterpret_cast<const char*>(data), size);
+        if (!UngroupDigits(input, options_.thousands_sep, &ungrouped_) ||
+            !string_converter_.Convert(concrete_type_, ungrouped_.data(),
+                                       ungrouped_.size(), out)) {
+          return GenericConversionError(type_, data, size);
+        }
+        return Status::OK();
+      }
+    }
     if (ARROW_PREDICT_FALSE(!string_converter_.Convert(
             concrete_type_, reinterpret_cast<const char*>(data), size, out))) {
       return GenericConversionError(type_, data, size);
@@ -238,6 +277,7 @@ struct NumericValueDecoder : public ValueDecoder {
   }
 
  protected:
+  std::string ungrouped_;
   const T& concrete_type_;
   arrow::internal::StringConverter<T> string_converter_;
 };
