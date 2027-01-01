@@ -31,6 +31,7 @@
 #include "arrow/dataset/parquet_encryption_config.h"
 #include "arrow/dataset/scanner.h"
 #include "arrow/dataset/test_util_internal.h"
+#include "arrow/extension/opaque.h"
 #include "arrow/io/interfaces.h"
 #include "arrow/io/memory.h"
 #include "arrow/io/test_common.h"
@@ -1075,6 +1076,31 @@ TEST_P(TestParquetFileFormatScan, PredicatePushdownRowGroupFragmentsUsingDuratio
 
   auto expr = equal(field_ref("t"), literal(::arrow::DurationScalar(1, TimeUnit::NANO)));
   CountRowGroupsInFragment(fragment, {0}, expr);
+}
+
+TEST_P(TestParquetFileFormatScan, PredicatePushdownOnExtensionStorage) {
+  // GH-48023
+  auto type = extension::opaque(int64(), "period", "example");
+  auto column = std::make_shared<ChunkedArray>(ArrayVector{
+      ExtensionType::WrapArray(type, ArrayFromJSON(int64(), "[1]")),
+      ExtensionType::WrapArray(type, ArrayFromJSON(int64(), "[2, null, 3]")),
+      ExtensionType::WrapArray(type, ArrayFromJSON(int64(), "[null]")),
+  });
+  auto table = Table::Make(schema({field("t", type)}), {column});
+  ASSERT_OK(table->ValidateFull());
+  TableBatchReader reader(*table);
+  ASSERT_OK_AND_ASSIGN(
+      auto buffer,
+      ParquetFormatHelper::Write(
+          &reader, ArrowWriterProperties::Builder().store_schema()->build()));
+  SetSchema(table->schema()->fields());
+  ASSERT_OK_AND_ASSIGN(auto fragment, format_->MakeFragment(FileSource(buffer)));
+
+  auto storage =
+      compute::call("cast", {field_ref("t")}, compute::CastOptions::Safe(int64()));
+  ExpectRowGroupsRead(fragment, equal(storage, literal<int64_t>(2)), {0, 1});
+  ExpectRowGroupsRead(fragment, greater(std::move(storage), literal<int64_t>(10)),
+                      {0, 1});
 }
 
 TEST_P(TestParquetFileFormatScan,
