@@ -554,6 +554,7 @@ class RleBitPackedDecoder {
     return std::visit([](const auto& dec) { return dec.remaining(); }, decoder_);
   }
 
+ protected:
   /// Process data in the current run and subsequent ones.
   ///
   /// `func` is called as `func(decoder, run_batch_size)` where `decoder` are
@@ -564,6 +565,7 @@ class RleBitPackedDecoder {
   template <typename Callable>
   rle_size_t ProcessValues(Callable&& func, rle_size_t batch_size);
 
+ private:
   /// Utility methods for retrieving spaced values.
   template <typename Converter>
   [[nodiscard]] rle_size_t GetSpaced(Converter converter,

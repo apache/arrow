@@ -18,6 +18,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <type_traits>
 
@@ -92,6 +93,42 @@ using SpreadBufferUint = std::conditional_t<
                        std::conditional_t<(kSpreadBytes <= sizeof(uint32_t)),
                                           uint_fast32_t, uint_fast64_t>>>;
 
+template <typename Uint>
+constexpr auto kOneBitLookupTable = [] {
+  std::array<std::array<Uint, 8>, 256> table{};
+  for (size_t byte = 0; byte < table.size(); ++byte) {
+    for (uint8_t bit = 0; bit < 8; ++bit) {
+      table[byte][bit] = bit_util::GetBitFromByte(static_cast<uint8_t>(byte), bit);
+    }
+  }
+  return table;
+}();
+
+// A one-bit prolog fits in the first byte. The epilog starts at a byte boundary
+// and can include whole bytes when the batch is too small for the kernel.
+template <bool kIsProlog, typename Uint>
+ARROW_FORCE_INLINE void unpack_one_bit(const uint8_t* in, Uint* out, int count,
+                                       int bit_offset) {
+  if constexpr (!kIsProlog) {
+    for (int i = 0; i < count / 8; ++i) {
+      std::memcpy(out, kOneBitLookupTable<Uint>[*in++].data(), 8 * sizeof(*out));
+      out += 8;
+    }
+  }
+  if (const int tail = count % 8; tail > 0) {
+    // A variable-length memcpy may result in a function call for at most 7 values.
+    const auto& values = kOneBitLookupTable<Uint>[*in];
+    for (int i = 0; i < tail; ++i) {
+      out[i] = values[bit_offset + i];
+    }
+  }
+}
+
+template <typename Uint>
+ARROW_NOINLINE void unpack_one_bit_epilog(const uint8_t* in, Uint* out, int count) {
+  unpack_one_bit<false>(in, out, count, 0);
+}
+
 /// Unpack integers.
 /// This function works for all input batch sizes but is not the fastest.
 /// In prolog mode, instead of unpacking all required element, the function will
@@ -104,6 +141,29 @@ ARROW_FORCE_INLINE int unpack_exact(const uint8_t* in, const uint8_t* in_end, Ui
   // For the epilog we adapt the max spread since better alignment give shorter spreads
   ARROW_DCHECK(kIsProlog || bit_offset == 0);
   ARROW_DCHECK(bit_offset >= 0 && bit_offset < 8);
+  // Limit each lookup table to 4 KiB. Tables for uint32_t and uint64_t would
+  // occupy 8 KiB and 16 KiB, respectively.
+  if constexpr (kPackedBitWidth == 1 && sizeof(Uint) <= sizeof(uint16_t)) {
+    if constexpr (kIsProlog) {
+      if (bit_offset == 0) {
+        return 0;
+      }
+      batch_size = std::min(8 - bit_offset, batch_size);
+    } else if (batch_size == 0) {
+      return 0;
+    }
+    if constexpr (sizeof(Uint) == 1 && !kIsProlog) {
+      // A SIMD register holds twice as many byte-sized values as uint16_t values,
+      // so byte-sized outputs need fewer vector instructions per batch. Inlining
+      // the scalar epilog can then lower the fraction of vector instructions enough
+      // for Clang to stop inlining unpack_width into unpack_jump.
+      unpack_one_bit_epilog(in, out, batch_size);
+    } else {
+      unpack_one_bit<kIsProlog>(in, out, batch_size, bit_offset);
+    }
+    return batch_size;
+  }
+
   constexpr int kMaxSpreadBytes = kIsProlog ? PackedMaxSpreadBytes(kPackedBitWidth)
                                             : PackedMaxSpreadBytes(kPackedBitWidth, 0);
   using buffer_uint = SpreadBufferUint<kMaxSpreadBytes>;
