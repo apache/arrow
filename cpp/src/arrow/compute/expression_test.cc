@@ -18,6 +18,7 @@
 #include "arrow/compute/expression.h"
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -36,6 +37,7 @@
 #include "arrow/memory_pool.h"
 #include "arrow/testing/gtest_util.h"
 #include "arrow/testing/matchers.h"
+#include "arrow/util/float16.h"
 
 using testing::Eq;
 using testing::HasSubstr;
@@ -1795,6 +1797,16 @@ void ExpectSimplifiedEvaluatesEqually(Expression filter, const Expression& guara
 TEST(Expression, SingleComparisonGuarantees) {
   auto i32 = field_ref("i32");
 
+  // An unsafe unsigned to signed cast of the same width may wrap, so it is not
+  // stripped: u32 = 4294967221 casts to -75.
+  Simplify{
+      equal(call("cast", {field_ref("u32")}, CastOptions::Unsafe(int32())), literal(-75))}
+      .WithGuarantee(greater_equal(field_ref("u32"), literal(1)))
+      .ExpectUnchanged();
+  Simplify{equal(cast(field_ref("u32"), int32()), literal(-75))}
+      .WithGuarantee(greater_equal(field_ref("u32"), literal(1)))
+      .Expect(false);
+
   // i32 is guaranteed equal to 3, so the projection can just materialize that constant
   // and need not incur IO
   Simplify{project({add(i32, literal(1))}, {"i32 + 1"})}
@@ -2140,9 +2152,14 @@ TEST(Expression, SimplifyWithNullableRangeGuarantee) {
       .WithGuarantee(greater_equal(f32, literal(0.0F)))
       .ExpectUnchanged();
   // ... unless the field cannot be NaN
-  Simplify{call("is_in", {i32}, SetLookupOptions{ArrayFromJSON(float64(), "[NaN, 20]")})}
+  Simplify{call("is_in", {cast(i32, float64())},
+                SetLookupOptions{ArrayFromJSON(float64(), "[NaN, 20]")})}
       .WithGuarantee(range)
       .Expect(false);
+  // ... whereas an uncastable float64 value set on an int32 field is left alone
+  Simplify{call("is_in", {i32}, SetLookupOptions{ArrayFromJSON(float64(), "[NaN, 20]")})}
+      .WithGuarantee(range)
+      .ExpectUnchanged();
 
   // A null bound says nothing
   Simplify{greater(i32, literal(10))}
@@ -2163,10 +2180,8 @@ TEST(Expression, SimplifyWithNullableRangeGuarantee) {
       .WithGuarantee(or_(range, is_null(u32)))
       .ExpectUnchanged();
 
-  // The bounds of a nullable range are only used where no types need to be
-  // reconciled: the field has the type of the bounds (as the statistics of a column
-  // have unless it is read as another type than it is stored as), and the call is on
-  // the field itself.
+  // Nullable ranges are also restated across order-compatible bound types and
+  // order-preserving casts.
   auto i64 = field_ref("i64");
   auto int64_10 = literal<int64_t>(10);
   auto int32_range = and_(greater_equal(i64, literal(1)), less_equal(i64, literal(5)));
@@ -2175,13 +2190,12 @@ TEST(Expression, SimplifyWithNullableRangeGuarantee) {
   // ... int32 bounds on an int64 field
   Simplify{greater(i64, int64_10)}
       .WithGuarantee(or_(int32_range, is_null(i64)))
-      .ExpectUnchanged();
+      .Expect(not_(true_unless_null(i64)));
   // ... an int32 field which is cast to compare it
   Simplify{greater(cast(i32, int64()), int64_10)}
       .WithGuarantee(nullable_range)
-      .ExpectUnchanged();
-  // A small int64 value set on an int32 field skips SimplifyIsIn under a nullable range,
-  // but still reaches range evaluation when it safely casts to int32.
+      .Expect(not_(true_unless_null(i32)));
+  // A small int64 value set on an int32 field simplifies when it safely casts to int32.
   Simplify{is_in_int64_set}.WithGuarantee(nullable_range).Expect(false);
   Simplify{call("is_in", {i32}, SetLookupOptions{ArrayFromJSON(int64(), "[0, 10]")})}
       .WithGuarantee(nullable_range)
@@ -2194,6 +2208,199 @@ TEST(Expression, SimplifyWithNullableRangeGuarantee) {
   Simplify{greater(i64, int64_10)}
       .WithGuarantee(or_(less_equal(i64, literal(5)), is_null(i64)))
       .Expect(not_(true_unless_null(i64)));
+}
+
+TEST(Expression, SimplifyWithBoundOfAnotherType) {
+  // A file may store a column as another type than the dataset reads it as. The
+  // guarantee derived from the file's statistics is bound to the file's schema, the
+  // filter to the dataset's schema, and the two only share the name of the column.
+  // See also PredicatePushdownColumnReadAsAnotherType in file_parquet_test.cc.
+  auto x = field_ref("x");
+
+  auto expect = [](const std::shared_ptr<DataType>& stored_as, Expression guarantee,
+                   const std::shared_ptr<DataType>& read_as, Expression filter,
+                   std::optional<Expression> expected = std::nullopt) {
+    auto stored_schema = schema({field("x", stored_as)});
+    auto read_schema = schema({field("x", read_as)});
+    ASSERT_OK_AND_ASSIGN(guarantee, guarantee.Bind(*stored_schema));
+    ASSERT_OK_AND_ASSIGN(filter, filter.Bind(*read_schema));
+    ASSERT_OK_AND_ASSIGN(auto simplified, SimplifyWithGuarantee(filter, guarantee));
+    if (expected) {
+      ASSERT_OK_AND_ASSIGN(auto bound_expected, expected->Bind(*read_schema));
+      EXPECT_EQ(simplified, bound_expected);
+    } else {
+      EXPECT_EQ(simplified, filter);
+    }
+  };
+  auto between = [&](auto lo, auto hi) {
+    return and_(greater_equal(x, literal(lo)), less_equal(x, literal(hi)));
+  };
+  auto is_in_i64 = [&](std::string json) {
+    return call("is_in", {x}, SetLookupOptions{ArrayFromJSON(int64(), std::move(json))});
+  };
+  auto int64_5 = literal<int64_t>(5);
+
+  // 1. Exact conversion: int32 stored, read as int64 (both non-null and nullable)
+  auto int32_range = between(1, 3);
+  expect(int32(), int32_range, int64(), equal(x, int64_5), literal(false));
+  expect(int32(), or_(int32_range, is_null(x)), int64(), greater(x, int64_5),
+         not_(true_unless_null(x)));
+  expect(int32(), or_(int32_range, is_null(x)), int64(),
+         is_in_i64(make_range_json(10, 70)), literal(false));
+
+  // 2. Rounding float conversion: float64 stored, read as float32.
+  // 0.2 rounds up to 0.2f, and nextafter(0.5, 0.0) < 0.5 rounds up to 0.5f, so strict
+  // bounds must be weakened even when the bound itself round trips.
+  auto rounded_range = between(0.1, 0.2);
+  expect(float64(), rounded_range, float32(), equal(x, literal(0.2F)));
+  expect(float64(), rounded_range, float32(), equal(x, literal(0.1F)));
+  expect(float64(), rounded_range, float32(), greater(x, literal(0.2F)), literal(false));
+  expect(float64(), or_(rounded_range, is_null(x)), float32(), greater(x, literal(0.2F)),
+         not_(true_unless_null(x)));
+  expect(float64(), less(x, literal(0.2)), float32(), equal(x, literal(0.2F)));
+  expect(float64(), less(x, literal(0.5)), float32(), equal(x, literal(0.5F)));
+  expect(float64(), greater(x, literal(0.1)), float32(), equal(x, literal(0.1F)));
+  expect(float64(), greater(x, literal(0.5)), float32(), equal(x, literal(0.5F)));
+
+  // 3. Statistics which a safe cast rejects are ignored: 9.5 is not an int64.
+  auto rejected_range = between(9.5, 10.5);
+  expect(float64(), rejected_range, int64(), equal(x, int64_5));
+  expect(float64(), rejected_range, int64(), is_in_i64("[5, 9]"));
+
+  // 4. Statistics of a type ordered differently are ignored even though they cast
+  // safely: "10" <= x <= "9" as strings says nothing about integer order.
+  auto string_range = between("10", "9");
+  expect(utf8(), string_range, int64(), equal(x, int64_5));
+  expect(utf8(), string_range, int64(), greater(x, literal<int64_t>(50)));
+  expect(utf8(), string_range, int64(), is_in_i64("[5, 9]"));
+}
+
+TEST(Expression, SimplifyIsInValueSetOfAnotherType) {
+  // The kernel matches the argument against the value set cast to the argument's
+  // type, so small value sets are filtered as cast, and narrowed as they were given.
+  auto i32 = field_ref("i32");
+  auto f32 = field_ref("f32");
+  auto f64 = field_ref("f64");
+  auto is_in = [](Expression arg, std::shared_ptr<Array> value_set) {
+    return call("is_in", {std::move(arg)}, SetLookupOptions{std::move(value_set)});
+  };
+
+  // 51.00000001 is matched as 51f, which a row with f64 = 51.00000001 casts to
+  auto f64_as_f32 = cast(f64, float32());
+  auto f64_set = [](std::string json) { return ArrayFromJSON(float64(), json); };
+  Simplify{is_in(f64_as_f32, f64_set("[51.00000001]"))}
+      .WithGuarantee(less_equal(f64, literal(51.00000001)))
+      .ExpectUnchanged();
+  Simplify{is_in(f64_as_f32, f64_set("[51.00000001]"))}
+      .WithGuarantee(less_equal(f64, literal(50.5)))
+      .Expect(false);
+  Simplify{is_in(f64_as_f32, f64_set("[50, 51.00000001]"))}
+      .WithGuarantee(less_equal(f64, literal(50.5)))
+      .Expect(is_in(f64_as_f32, f64_set("[50]")));
+
+  // There are no comparisons between half floats and other floating point types,
+  // but a half float value set is matched as float32
+  auto half_float_set = [](std::vector<float> values) {
+    HalfFloatBuilder builder;
+    for (float value : values) {
+      ARROW_EXPECT_OK(builder.Append(util::Float16::FromFloat(value).bits()));
+    }
+    auto array = builder.Finish().ValueOrDie();
+    ARROW_EXPECT_OK(array->ValidateFull());
+    return array;
+  };
+  auto f32_range =
+      and_(greater_equal(f32, literal(0.0F)), less_equal(f32, literal(10.0F)));
+  Simplify{is_in(f32, half_float_set({5.0F, 20.0F}))}.WithGuarantee(f32_range).Expect(
+      is_in(f32, half_float_set({5.0F})));
+  Simplify{is_in(f32, half_float_set({20.0F, 30.0F}))}.WithGuarantee(f32_range).Expect(
+      false);
+  // ... and a NaN in it matches NaN, which statistics cannot bound
+  Simplify{is_in(f32, half_float_set({std::nanf(""), 20.0F}))}
+      .WithGuarantee(f32_range)
+      .ExpectUnchanged();
+
+  // If the value set cannot be cast to the argument's type the kernel casts the
+  // argument instead, and the call is left alone
+  Simplify{is_in(i32, ArrayFromJSON(int64(), "[1, 3000000000]"))}
+      .WithGuarantee(greater(i32, literal(5)))
+      .ExpectUnchanged();
+}
+
+TEST(Expression, SimplifyComparisonThroughNonInjectiveCast) {
+  auto i32 = field_ref("i32");
+  auto i64 = field_ref("i64");
+  auto f32 = field_ref("f32");
+  auto f64 = field_ref("f64");
+  auto f64_as_f32 = cast(f64, float32());
+  auto i64_as_f64 = call("cast", {i64}, CastOptions::Unsafe(float64()));
+  auto is_in_f32 = [&](std::string json_array) {
+    return call(
+        "is_in", {f64_as_f32},
+        SetLookupOptions{ArrayFromJSON(float32(), json_array), SetLookupOptions::MATCH});
+  };
+
+  struct Case {
+    Expression filter;
+    Expression guarantee;
+    std::optional<Expression> expected;  // nullopt: unchanged
+  };
+  for (const auto& c : std::vector<Case>{
+           // Casts which are not injective only bound the cast field inclusively:
+           // f64 = 51.00000001 satisfies f64 > 51 and casts to 51f.
+           {equal(f64_as_f32, literal(51.0F)), greater(f64, literal(51.0)), {}},
+           {less_equal(f64_as_f32, literal(51.0F)), greater(f64, literal(51.0)), {}},
+           {greater(f64_as_f32, literal(51.0F)), greater(f64, literal(51.0)), {}},
+           {less(f64_as_f32, literal(51.0F)), greater(f64, literal(51.0)),
+            literal(false)},
+           {greater_equal(f64_as_f32, literal(51.0F)), greater(f64, literal(51.0)),
+            literal(true)},
+           {greater(f64_as_f32, literal(51.0F)), greater(f64, literal(51.5)),
+            literal(true)},
+           // The bound of the guarantee is rounded through the cast before being
+           // compared: f64 = 50.99999999 satisfies f64 <= 50.99999999 and casts to 51f.
+           {equal(f64_as_f32, literal(51.0F)), less_equal(f64, literal(50.99999999)), {}},
+           {less_equal(f64_as_f32, literal(51.0F)),
+            greater_equal(f64, literal(51.00000001)),
+            {}},
+           {equal(f64_as_f32, literal(51.0F)), less_equal(f64, literal(50.5)),
+            literal(false)},
+           // Small is_in value sets are filtered the same way
+           {is_in_f32("[50, 51]"), greater(f64, literal(51.0)), is_in_f32("[51]")},
+           {is_in_f32("[51]"), greater(f64, literal(51.0)), {}},
+           {is_in_f32("[51]"), less_equal(f64, literal(50.99999999)), {}},
+           {is_in_f32("[51]"), greater(f64, literal(51.5)), literal(false)},
+           // Nor is int64 to float64: 2^53 + 1 casts to 2^53 (when truncation is
+           // allowed; a safe cast rejects bounds outside [-2^53, 2^53], ignoring them)
+           {equal(i64_as_f64, literal(9007199254740992.0)),
+            greater(i64, literal<int64_t>(9007199254740992)),
+            {}},
+           {equal(i64_as_f64, literal(9007199254740992.0)),
+            greater_equal(i64, literal<int64_t>(9007199254740994)), literal(false)},
+           {equal(cast(i64, float64()), literal(9007199254740992.0)),
+            greater_equal(i64, literal<int64_t>(9007199254740994)),
+            {}},
+           {greater(cast(i32, float32()), literal(5.0F)), greater(i32, literal(5)), {}},
+           // Widening casts are injective, so strict bounds stay strict
+           {greater(cast(i32, int64()), literal<int64_t>(5)), greater(i32, literal(5)),
+            literal(true)},
+           {greater(cast(i32, float64()), literal(5.0)), greater(i32, literal(5)),
+            literal(true)},
+           {greater(cast(f32, float64()), literal(5.0)), greater(f32, literal(5.0F)),
+            literal(true)},
+       }) {
+    auto expect = Simplify{c.filter}.WithGuarantee(c.guarantee);
+    c.expected ? expect.Expect(*c.expected) : expect.ExpectUnchanged();
+  }
+
+  // Execution equivalence through rounding and wrapping casts
+  ExpectSimplifiedEvaluatesEqually(
+      is_in_f32("[51]"), less_equal(f64, literal(50.99999999)),
+      R"([{"f64": 50.0}, {"f64": 50.99999999}, {"f64": null}])");
+  ExpectSimplifiedEvaluatesEqually(
+      equal(call("cast", {field_ref("u32")}, CastOptions::Unsafe(int32())), literal(-75)),
+      greater_equal(field_ref("u32"), literal(1)),
+      R"([{"u32": 1}, {"u32": 4294967221}])");
 }
 
 TEST(Expression, SimplifyIsIn) {
@@ -2414,15 +2621,29 @@ TEST(Expression, SimplifyIsInLargeValueSet) {
        or_(and_(in_gap, greater_equal(u32, u32_literal(51))), is_null(u32)), kUnchanged},
       // The kernel casts the value set to the field's type when the call is bound
       {i64, int32(), range, greater(i64, literal<int64_t>(100)), kFalse},
-      // Bounds of another type than the field's are ignored, the others are used
-      {i64, int32(), range, greater(i64, literal(100)), kUnchanged},
+      // Bounds of an order-compatible type are converted, others are ignored
+      {i64, int32(), range, greater(i64, literal(100)), kFalse},
+      {i64, int64(), concat_json("[5]", make_range_json(1000, 1059)),
+       and_(greater_equal(i64, literal(9.0)), less_equal(i64, literal(10.0))), kFalse},
+      {field_ref("ts_s"), timestamp(TimeUnit::SECOND), range,
+       greater_equal(field_ref("ts_s"), literal(std::make_shared<Date32Scalar>(1))),
+       kFalse},
       {i64, int64(), range,
        and_(greater_equal(i64, literal("10")), less_equal(i64, literal("9"))),
        kUnchanged},
       {i64, int64(), range,
        and_(greater(i64, literal<int64_t>(100)), less(i64, literal(200))), kFalse},
-      // The call must be applied to the field itself, not to a cast of it
-      {cast(i32, int32()), int32(), range, greater(i32, literal(100)), kUnchanged},
+      // Order-preserving casts are stripped and bounds restated through them
+      {cast(i32, int32()), int32(), range, greater(i32, literal(100)), kFalse},
+      {cast(f64, float32()), float32(), make_range_json(1, 51),
+       and_(greater(f64, literal(50.0)), less(f64, literal(51.0))), kUnchanged},
+      {cast(f64, float32()), float32(), make_range_json(1, 51),
+       and_(greater(f64, literal(50.25)), less(f64, literal(50.75))), kFalse},
+      // An unsafe unsigned-to-signed cast of the same width may wrap
+      {call("cast", {u32}, CastOptions::Unsafe(int32())), int32(),
+       make_range_json(-100, -50), greater_equal(u32, literal(1)), kUnchanged},
+      {cast(u32, int32()), int32(), make_range_json(-100, -50),
+       greater_equal(u32, literal(1)), kFalse},
       // Unsorted value sets with duplicates are sorted
       {u32, int64(), unsorted,
        and_(greater(u32, u32_literal(50)), less(u32, u32_literal(51))), kFalse},
