@@ -2349,6 +2349,15 @@ def write_to_dataset(table, root_path, partition_cols=None,
     return
 
 
+def _differs_only_in_parquet_schema(schema, collected_schema):
+    if schema.equals(collected_schema):
+        return False
+    try:
+        return schema.to_arrow_schema().equals(collected_schema.to_arrow_schema())
+    except pa.ArrowException:
+        return False
+
+
 def write_metadata(schema, where, metadata_collector=None, filesystem=None,
                    **kwargs):
     """
@@ -2361,7 +2370,11 @@ def write_metadata(schema, where, metadata_collector=None, filesystem=None,
     schema : pyarrow.Schema
     where : string or pyarrow.NativeFile
     metadata_collector : list
-        where to collect metadata information.
+        where to collect metadata information. If `schema` gives a
+        different Parquet schema than the first FileMetaData in it, but
+        both convert to the same Arrow schema, the written file keeps the
+        Parquet schema and the file-level metadata (key-value metadata,
+        format version and created_by) of that first FileMetaData.
     filesystem : FileSystem, default None
         If nothing passed, will be inferred from `where` if path-like, else
         `where` is already a file-like object so no filesystem is needed.
@@ -2412,7 +2425,12 @@ def write_metadata(schema, where, metadata_collector=None, filesystem=None,
         if hasattr(where, "seek"):
             where.seek(cursor_position)  # file-like, set cursor back.
 
-        for m in metadata_collector:
+        for i, m in enumerate(metadata_collector):
+            # Converting a Parquet schema to Arrow and back can lose
+            # information, so keep the first collected schema as is.
+            if i == 0 and _differs_only_in_parquet_schema(metadata.schema,
+                                                          m.schema):
+                metadata = m._copy_without_row_groups()
             metadata.append_row_groups(m)
         if filesystem is not None:
             with filesystem.open_output_stream(where) as f:

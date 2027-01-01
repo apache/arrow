@@ -588,6 +588,56 @@ def test_write_metadata(tempdir):
         )
 
 
+@pytest.mark.filterwarnings("ignore:Parquet format:FutureWarning")
+def test_write_metadata_collector_keeps_writer_options(tempdir):
+    schema = pa.schema([("a", "int64")], metadata={"key": "value"})
+    path = tempdir / "data.parquet"
+    pq.write_table(pa.table({"a": [1, 2]}), path)
+    out = tempdir / "_metadata"
+
+    pq.write_metadata(schema, out, metadata_collector=[pq.read_metadata(path)],
+                      version="1.0")
+
+    metadata = pq.read_metadata(out)
+    assert metadata.num_row_groups == 1
+    assert metadata.format_version == "1.0"
+    assert metadata.metadata[b"key"] == b"value"
+
+
+# GH-56474
+@pytest.mark.filterwarnings("ignore:Parquet format:FutureWarning")
+def test_write_metadata_keeps_collected_parquet_schema(tempdir):
+    # Without the stored Arrow schema, a UUID column is read as
+    # fixed_size_binary, which is written without the UUID logical type.
+    schema = pa.schema([("u", pa.uuid())])
+    collector = []
+    for i in range(2):
+        path = tempdir / f"part-{i}.parquet"
+        table = pa.table([pa.array([bytes([i]) * 16], pa.uuid())], schema=schema)
+        pq.write_table(table, path, store_schema=False)
+        metadata = pq.read_metadata(path)
+        metadata.set_file_path(path.name)
+        collector.append(metadata)
+    before = [m.to_dict() for m in collector]
+    supplied = collector[0].schema.to_arrow_schema().with_metadata(
+        {"supplied": "value"})
+    out = tempdir / "_metadata"
+
+    pq.write_metadata(supplied, out, metadata_collector=collector,
+                      version="1.0")
+
+    metadata = pq.read_metadata(out)
+    assert metadata.schema.equals(collector[0].schema)
+    assert str(metadata.schema.column(0).logical_type) == "UUID"
+    # File-level metadata comes from the first collected file.
+    assert metadata.metadata == collector[0].metadata
+    assert metadata.format_version == collector[0].format_version
+    assert metadata.created_by == collector[0].created_by
+    assert [metadata.row_group(i).column(0).file_path for i in range(2)] == [
+        "part-0.parquet", "part-1.parquet"]
+    assert [m.to_dict() for m in collector] == before
+
+
 def test_table_large_metadata():
     # ARROW-8694
     my_schema = pa.schema([pa.field('f0', 'double')],

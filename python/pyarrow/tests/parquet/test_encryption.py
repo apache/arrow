@@ -866,6 +866,24 @@ def test_encrypted_parquet_read_table(tempdir, data_table, basic_encryption_conf
     assert data_table.equals(result_table)
 
 
+# GH-56474
+def test_write_metadata_plaintext_footer_collected(tempdir):
+    # Without the stored Arrow schema, a UUID column is read as
+    # fixed_size_binary, which is written without the UUID logical type.
+    path = tempdir / "data.parquet"
+    table = pa.table({"u": pa.array([b"\x00" * 16], pa.uuid())})
+    enc_props = pe.create_encryption_properties(
+        footer_key=DIRECT_KEY_128, plaintext_footer=True)
+    pq.write_table(table, path, store_schema=False,
+                   encryption_properties=enc_props)
+    dec_props = pe.create_decryption_properties(footer_key=DIRECT_KEY_128)
+    collected = pq.read_metadata(path, decryption_properties=dec_props)
+
+    with pytest.raises(ValueError, match="plaintext footer"):
+        pq.write_metadata(collected.schema.to_arrow_schema(),
+                          tempdir / "_metadata", metadata_collector=[collected])
+
+
 class TestDirectKeyEncryption:
     """Tests for create_encryption_properties / create_decryption_properties."""
 
