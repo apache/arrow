@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -421,13 +422,169 @@ TEST(Cast, IntToFloating) {
                             "[-9223372036854775808, -9223372036854775807, 0,"
                             "  9223372036854775806,  9223372036854775807]");
   CheckCastFails(i64s, CastOptions::Safe(float64()));
+  EXPECT_RAISES_WITH_MESSAGE_THAT(
+      Invalid,
+      testing::AllOf(testing::HasSubstr("-9223372036854775807"),
+                     testing::HasSubstr("double")),
+      Cast(i64s, CastOptions::Safe(float64())));
 
   // Masking those values with nulls makes this safe
   CheckCast(MaskArrayWithNullsAt(i64s, {0, 1, 3, 4}),
             ArrayFromJSON(float64(), "[null, null, 0, null, null]"));
 
+  auto masked = MaskArrayWithNullsAt(i64s, {1, 3, 4});
+  std::shared_ptr<Array> expected;
+  ArrayFromVector<DoubleType>({true, false, true, false, false},
+                              std::vector<double>{-0x1p63, 0, 0, 0, 0}, &expected);
+  ASSERT_OK(masked->ValidateFull());
+  ASSERT_OK(expected->ValidateFull());
+  CheckCast(masked, expected);
+
   CheckCastFails(ArrayFromJSON(uint64(), "[9007199254740992, 9007199254740993]"),
                  CastOptions::Safe(float64()));
+}
+
+template <typename InType, typename OutType, typename InT = typename InType::c_type>
+static void CheckIntToFloatingBoundaries(const std::vector<InT>& exact,
+                                         const std::vector<InT>& inexact) {
+  using OutT = typename OutType::c_type;
+  auto to_type = TypeTraits<OutType>::type_singleton();
+  SCOPED_TRACE(TypeTraits<InType>::type_singleton()->ToString() + " to " +
+               to_type->ToString());
+
+  std::vector<OutT> expected_values;
+  expected_values.reserve(exact.size());
+  for (const InT val : exact) {
+    expected_values.push_back(static_cast<OutT>(val));
+  }
+  std::shared_ptr<Array> input, expected;
+  ArrayFromVector<InType>(exact, &input);
+  ArrayFromVector<OutType>(expected_values, &expected);
+  ASSERT_OK(input->ValidateFull());
+  ASSERT_OK(expected->ValidateFull());
+  CheckCast(input, expected);
+
+  ArrayFromVector<InType>(inexact, &input);
+  ASSERT_OK(input->ValidateFull());
+  const auto options = CastOptions::Safe(to_type);
+  for (int64_t i = 0; i < input->length(); ++i) {
+    CheckCastFails(input->Slice(i, 1), options);
+  }
+}
+
+TEST(Cast, IntToFloatingExactBoundaries) {
+  constexpr int32_t kInt32Min = std::numeric_limits<int32_t>::min();
+  constexpr int32_t kInt32Max = std::numeric_limits<int32_t>::max();
+  constexpr uint32_t kUInt32Max = std::numeric_limits<uint32_t>::max();
+  constexpr int64_t kInt64Min = std::numeric_limits<int64_t>::min();
+  constexpr int64_t kInt64Max = std::numeric_limits<int64_t>::max();
+  constexpr uint64_t kUInt64Max = std::numeric_limits<uint64_t>::max();
+  constexpr int32_t kTwo24 = int32_t{1} << 24;
+  constexpr int64_t kTwo53 = int64_t{1} << 53;
+  constexpr int64_t kTwo54 = int64_t{1} << 54;
+  constexpr uint64_t kTwo63 = uint64_t{1} << 63;
+
+  CheckIntToFloatingBoundaries<Int32Type, FloatType>(
+      {kInt32Min, kInt32Min + 128, -kTwo24 - 2, -kTwo24, 0, kTwo24, kTwo24 + 2,
+       kInt32Max - 127},
+      {kInt32Min + 1, kInt32Min + 127, -kTwo24 - 1, kTwo24 + 1, kInt32Max - 126,
+       kInt32Max - 63, kInt32Max});
+  CheckIntToFloatingBoundaries<UInt32Type, FloatType>(
+      {0, kTwo24, kTwo24 + 2, uint32_t{1} << 31, kUInt32Max - 255},
+      {kTwo24 + 1, kUInt32Max - 254, kUInt32Max - 127, kUInt32Max});
+
+  constexpr int64_t kInt64FloatStep = int64_t{1} << 39;
+  constexpr uint64_t kUInt64FloatStep = uint64_t{1} << 40;
+  CheckIntToFloatingBoundaries<Int64Type, FloatType>(
+      {kInt64Min, kInt64Min + kInt64FloatStep, -kTwo24 - 2, 0, kTwo24 + 2, kTwo53,
+       kInt64Max - (kInt64FloatStep - 1)},
+      {kInt64Min + 1, -kTwo24 - 1, kTwo24 + 1, kInt64Max - (kInt64FloatStep - 2),
+       kInt64Max - (kInt64FloatStep / 2 - 1), kInt64Max});
+  CheckIntToFloatingBoundaries<UInt64Type, FloatType>(
+      {0, kTwo24 + 2, kTwo53, kTwo63, kUInt64Max - (kUInt64FloatStep - 1)},
+      {kTwo24 + 1, kUInt64Max - (kUInt64FloatStep - 2),
+       kUInt64Max - (kUInt64FloatStep / 2 - 1), kUInt64Max});
+
+  CheckIntToFloatingBoundaries<Int64Type, DoubleType>(
+      {kInt64Min, kInt64Min + 1024, -kTwo53 - 2, -kTwo53, 0, kTwo53, kTwo53 + 2, kTwo54,
+       int64_t{1} << 62, kInt64Max - 1023},
+      {kInt64Min + 1, kInt64Min + 1023, -kTwo53 - 1, kTwo53 + 1, kInt64Max - 1022,
+       kInt64Max - 511, kInt64Max - 1, kInt64Max});
+  CheckIntToFloatingBoundaries<UInt64Type, DoubleType>(
+      {0, kTwo53, kTwo53 + 2, kTwo63, kUInt64Max - 2047},
+      {kTwo53 + 1, kTwo63 + 1, kUInt64Max - 2046, kUInt64Max - 1023, kUInt64Max});
+}
+
+TEST(Cast, IntToFloatingSlicedValidity) {
+  constexpr int kOffset = 65;
+  constexpr int kWordSize = 64;
+  constexpr int kLength = 3 * kWordSize + 2;
+  constexpr int64_t kTwo53 = int64_t{1} << 53;
+
+  std::vector<int64_t> values(kOffset + kLength + 1, kTwo53 + 2);
+  values[kOffset - 1] = kTwo53 + 1;
+  values.back() = kTwo53 + 1;
+  // The slice starts with a partial-null word, followed by all-null and all-valid words.
+  std::vector<int> null_indices{kOffset};
+  for (int i = kWordSize; i < 2 * kWordSize; ++i) {
+    null_indices.push_back(kOffset + i);
+  }
+  std::vector<bool> valid(kLength, true);
+  for (int index : null_indices) {
+    values[index] = kTwo53 + 1;
+    valid[index - kOffset] = false;
+  }
+  std::shared_ptr<Array> input;
+  ArrayFromVector<Int64Type>(values, &input);
+  ASSERT_OK(input->ValidateFull());
+
+  auto masked = MaskArrayWithNullsAt(input, null_indices);
+  auto slice = masked->Slice(kOffset, kLength);
+  ASSERT_OK(slice->ValidateFull());
+  slice->data()->SetNullCount(kUnknownNullCount);
+
+  std::shared_ptr<Array> expected;
+  ArrayFromVector<DoubleType>(valid, std::vector<double>(kLength, 0x1.0000000000001p53),
+                              &expected);
+  ASSERT_OK(expected->ValidateFull());
+  CheckCast(slice, expected);
+
+  const auto options = CastOptions::Safe(float64());
+  CheckCastFails(masked->Slice(kOffset - 1, kLength), options);
+  CheckCastFails(masked->Slice(kOffset, kLength + 1), options);
+}
+
+TEST(Cast, IntToFloatingUnsafeExtremes) {
+  const auto signed32_max = ArrayFromJSON(int32(), "[2147483647]");
+  const auto unsigned32_max = ArrayFromJSON(uint32(), "[4294967295]");
+  const auto signed_max = ArrayFromJSON(int64(), "[9223372036854775807]");
+  const auto unsigned_max = ArrayFromJSON(uint64(), "[18446744073709551615]");
+  ASSERT_OK(signed32_max->ValidateFull());
+  ASSERT_OK(unsigned32_max->ValidateFull());
+  ASSERT_OK(signed_max->ValidateFull());
+  ASSERT_OK(unsigned_max->ValidateFull());
+
+  std::shared_ptr<Array> expected;
+  auto options = CastOptions::Safe();
+  options.allow_float_truncate = true;
+  ArrayFromVector<FloatType>(std::vector<float>{0x1p31f}, &expected);
+  ASSERT_OK(expected->ValidateFull());
+  CheckCast(signed32_max, expected, options);
+  ArrayFromVector<FloatType>(std::vector<float>{0x1p32f}, &expected);
+  ASSERT_OK(expected->ValidateFull());
+  CheckCast(unsigned32_max, expected, options);
+  ArrayFromVector<FloatType>(std::vector<float>{0x1p63f}, &expected);
+  ASSERT_OK(expected->ValidateFull());
+  CheckCast(signed_max, expected, options);
+  ArrayFromVector<FloatType>(std::vector<float>{0x1p64f}, &expected);
+  ASSERT_OK(expected->ValidateFull());
+  CheckCast(unsigned_max, expected, options);
+  ArrayFromVector<DoubleType>(std::vector<double>{0x1p63}, &expected);
+  ASSERT_OK(expected->ValidateFull());
+  CheckCast(signed_max, expected, options);
+  ArrayFromVector<DoubleType>(std::vector<double>{0x1p64}, &expected);
+  ASSERT_OK(expected->ValidateFull());
+  CheckCast(unsigned_max, expected, options);
 }
 
 TEST(Cast, Decimal32ToInt) {
