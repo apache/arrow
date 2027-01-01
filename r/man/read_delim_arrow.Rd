@@ -101,7 +101,7 @@ open.
 
 To be recognised as literal data, the input must be wrapped with \code{I()}.}
 
-\item{delim}{Single character used to separate fields within a record.}
+\item{delim}{String used to separate fields within a record.}
 
 \item{quote}{Single character used to quote strings.}
 

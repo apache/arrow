@@ -88,7 +88,7 @@
 #' open.
 #'
 #' To be recognised as literal data, the input must be wrapped with `I()`.
-#' @param delim Single character used to separate fields within a record.
+#' @param delim String used to separate fields within a record.
 #' @param quote Single character used to quote strings.
 #' @param escape_double Does the file escape quotes by doubling them?
 #' i.e. If this option is `TRUE`, the value `""""` represents
@@ -739,6 +739,9 @@ csv_parse_options <- function(
   newlines_in_values = FALSE,
   ignore_empty_lines = TRUE
 ) {
+  assert_that(is.character(delimiter), length(delimiter) == 1L, !is.na(delimiter), nzchar(delimiter))
+  delimiter <- enc2utf8(delimiter)
+
   csv___ParseOptions__initialize(
     list(
       delimiter = delimiter,

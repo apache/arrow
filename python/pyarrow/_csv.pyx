@@ -39,6 +39,10 @@ from pyarrow.lib cimport (check_status, Field, MemoryPool, Schema,
 from pyarrow.lib import frombytes, tobytes, SignalStopHandler
 
 
+cdef extern from "arrow/csv/options.h" namespace "arrow::csv::internal" nogil:
+    cpp_string_view GetDelimiter(const CCSVParseOptions& options)
+
+
 cdef unsigned char _single_char(s) except 0:
     val = ord(s)
     if val == 0 or val > 127:
@@ -355,8 +359,8 @@ cdef class ParseOptions(_Weakrefable):
 
     Parameters
     ----------
-    delimiter : 1-character string, optional (default ',')
-        The character delimiting individual cells in the CSV data.
+    delimiter : str, optional (default ',')
+        The non-empty string delimiting individual cells in the CSV data.
     quote_char : 1-character string or False, optional (default '"')
         The character used optionally for quoting CSV values
         (False if quoting is not allowed).
@@ -456,13 +460,15 @@ cdef class ParseOptions(_Weakrefable):
     @property
     def delimiter(self):
         """
-        The character delimiting individual cells in the CSV data.
+        The non-empty string delimiting individual cells in the CSV data.
         """
-        return chr(deref(self.options).delimiter)
+        return frombytes(to_string(GetDelimiter(deref(self.options))))
 
     @delimiter.setter
-    def delimiter(self, value):
-        deref(self.options).delimiter = _single_char(value)
+    def delimiter(self, str value not None):
+        if not value:
+            raise ValueError("Delimiter must be non-empty")
+        deref(self.options).delimiter_string = tobytes(value)
 
     @property
     def quote_char(self):

@@ -3573,6 +3573,13 @@ def test_csv_format_options(tempdir, dataset_reader):
     assert result.equals(
         pa.table({'foo': pa.array(['skipped', 'col0', 'foo', 'bar'])}))
 
+    path = tempdir / 'delimited.csv'
+    path.write_text('a||b\n1||2\n', encoding='utf8')
+    csv_format = ds.CsvFileFormat(pa.csv.ParseOptions(delimiter='||'))
+    assert csv_format.parse_options.delimiter == '||'
+    dataset = ds.dataset(path, format=csv_format)
+    assert dataset_reader.to_table(dataset).to_pydict() == {'a': [1], 'b': [2]}
+
 
 def test_csv_format_options_generate_columns(tempdir, dataset_reader):
     path = str(tempdir / 'test.csv')

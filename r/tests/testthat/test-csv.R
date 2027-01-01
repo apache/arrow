@@ -58,6 +58,10 @@ test_that("read_delim_arrow parsing options: delim", {
   tab2 <- read_delim_arrow(tf, delim = "\t")
   expect_equal(tab1, tab2)
   expect_equal(tbl, tab1)
+
+  expected <- tibble(a = 1L, b = 2L)
+  expect_equal(read_delim_arrow(I("a||b\n1||2"), delim = "||"), expected)
+  expect_equal(read_delim_arrow(I("a\u2603b\n1\u26032"), delim = "\u2603"), expected)
 })
 
 test_that("read_delim_arrow parsing options: quote", {

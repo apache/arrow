@@ -349,21 +349,27 @@ TEST(BlockParser, DelimiterPrefix) {
   AssertColumnsEq(parser, {{"a"}, {"b|"}});
 }
 
-TEST(BlockParser, SingleCharacterDelimiterString) {
+TEST(BlockParser, SingleCharacterDelimiter) {
   auto options = ParseOptions::Defaults();
-  options.delimiter = ',';
-  options.delimiter_string = "|";
+  ARROW_SUPPRESS_DEPRECATION_WARNING
+  options.delimiter = ';';
+  ARROW_UNSUPPRESS_DEPRECATION_WARNING
 
+  BlockParser legacy_parser(options);
+  AssertParseFinal(legacy_parser, "a;b\n");
+  AssertColumnsEq(legacy_parser, {{"a"}, {"b"}});
+
+  options.delimiter_string = "|";
   BlockParser parser(options);
-  AssertParseFinal(parser, "a|b\n");
-  AssertColumnsEq(parser, {{"a"}, {"b"}});
+  AssertParseFinal(parser, "a;b|c\n");
+  AssertColumnsEq(parser, {{"a;b"}, {"c"}});
 }
 
 TEST(BlockParser, PadShortRows) {
   for (const std::string delimiter : {",", "||"}) {
     ARROW_SCOPED_TRACE("delimiter = ", delimiter);
     auto options = ParseOptions::Defaults();
-    options.delimiter_string = delimiter == "," ? "" : delimiter;
+    options.delimiter_string = delimiter;
     const std::string short_row = "1" + delimiter + "2\n";
 
     options.pad_short_rows = true;
@@ -405,7 +411,7 @@ TEST(BlockParser, IgnoreExtraColumns) {
   for (const std::string delimiter : {",", "||"}) {
     ARROW_SCOPED_TRACE("delimiter = ", delimiter);
     auto options = ParseOptions::Defaults();
-    options.delimiter_string = delimiter == "," ? "" : delimiter;
+    options.delimiter_string = delimiter;
     options.ignore_extra_columns = true;
     const std::string wide_row =
         "a" + delimiter + "b" + delimiter + "\"extra" + delimiter + "field\"";
@@ -432,7 +438,7 @@ TEST(BlockParser, PadAndIgnore) {
   for (const std::string delimiter : {",", "||"}) {
     ARROW_SCOPED_TRACE("delimiter = ", delimiter);
     auto options = ParseOptions::Defaults();
-    options.delimiter_string = delimiter == "," ? "" : delimiter;
+    options.delimiter_string = delimiter;
     options.pad_short_rows = true;
     options.ignore_extra_columns = true;
 
