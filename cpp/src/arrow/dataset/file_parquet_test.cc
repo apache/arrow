@@ -48,6 +48,7 @@
 #include "arrow/util/logging_internal.h"
 #include "arrow/util/range.h"
 
+#include "parquet/arrow/schema.h"
 #include "parquet/arrow/writer.h"
 #include "parquet/file_reader.h"
 #include "parquet/metadata.h"
@@ -513,6 +514,47 @@ TEST_F(TestParquetFileFormat, CachedMetadata) {
   ASSERT_FINISHES_OK(CollectAsyncGenerator(std::move(generator)));
   ASSERT_EQ(tracked_input->bytes_read(), bytes_read_first_time);
   ASSERT_NE(nullptr, pq_fragment->metadata());
+}
+
+// GH-46340
+TEST_F(TestParquetFileFormat, FragmentsReleaseAggregateMetadata) {
+  // Supply the metadata directly so we can observe its lifetime after Finish().
+  struct Factory : ParquetDatasetFactory {
+    Factory(std::shared_ptr<ParquetFileFormat> format,
+            std::shared_ptr<parquet::FileMetaData> metadata,
+            std::shared_ptr<parquet::arrow::SchemaManifest> manifest)
+        : ParquetDatasetFactory(
+              std::make_shared<fs::internal::MockFileSystem>(fs::kNoTime),
+              std::move(format), std::move(metadata), std::move(manifest),
+              ArithmeticDatasetFixture::schema(), "/", {},
+              {{"/a.parquet", {0, 1}}, {"/b.parquet", {2}}}) {}
+  };
+
+  auto reader = ArithmeticDatasetFixture::GetRecordBatchReader(3);
+  ASSERT_OK_AND_ASSIGN(auto buffer, ParquetFormatHelper::Write(reader.get()));
+  auto metadata = parquet::ReadMetaData(std::make_shared<io::BufferReader>(buffer));
+  std::weak_ptr<parquet::FileMetaData> aggregate = metadata;
+  auto manifest = std::make_shared<parquet::arrow::SchemaManifest>();
+  ASSERT_OK(parquet::arrow::SchemaManifest::Make(
+      metadata->schema(), metadata->key_value_metadata(),
+      parquet::ArrowReaderProperties(), manifest.get()));
+  ASSERT_OK_AND_ASSIGN(
+      auto dataset,
+      Factory(format_, std::move(metadata), std::move(manifest)).Finish(FinishOptions{}));
+  ASSERT_TRUE(aggregate.expired());
+
+  ASSERT_OK_AND_ASSIGN(auto fragment_it, dataset->GetFragments());
+  ASSERT_OK_AND_ASSIGN(auto fragments, fragment_it.ToVector());
+  ASSERT_EQ(fragments.size(), 2);
+
+  // Only the second row group in /a.parquet contains i64 == 2.
+  auto fragment = checked_pointer_cast<ParquetFileFragment>(fragments[0]);
+  ASSERT_OK_AND_ASSIGN(auto predicate,
+                       equal(field_ref("i64"), literal(2)).Bind(*dataset->schema()));
+  ASSERT_OK_AND_ASSIGN(auto selected, fragment->SplitByRowGroup(predicate));
+  ASSERT_EQ(selected.size(), 1);
+  EXPECT_EQ(checked_pointer_cast<ParquetFileFragment>(selected[0])->row_groups(),
+            std::vector<int>{1});
 }
 
 TEST_F(TestParquetFileFormat, MultithreadedScan) {
