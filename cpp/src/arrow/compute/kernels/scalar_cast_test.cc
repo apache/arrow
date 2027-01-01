@@ -15,9 +15,11 @@
 // specific language governing permissions and limitations
 // under the License.
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -405,6 +407,72 @@ TEST(Cast, FloatingToFloating) {
                 ArrayFromJSON(to, "[1.0, 0.0, -1.0, 5.0]"));
     }
   }
+}
+
+TEST(Cast, FloatingToFloatingTruncation) {
+  auto double_values = ArrayFromJSON(float64(), "[0.0, 16777216.0, 16777217.0, null]");
+  CheckCast(double_values->Slice(1, 1), ArrayFromJSON(float32(), "[16777216.0]"));
+  CheckCast(double_values->Slice(3), ArrayFromJSON(float32(), "[null]"));
+  CheckCastFails(double_values->Slice(2, 1), CastOptions::Safe(float32()));
+  CheckCastFails(double_values, CastOptions::Safe(float32()));
+  ASSERT_RAISES(Invalid, Cast(Datum(16777217.0), CastOptions::Safe(float32())));
+  auto null_overflow =
+      MaskArrayWithNullsAt(ArrayFromJSON(float64(), "[1e100, 1.0]"), {0});
+  CheckCast(null_overflow, ArrayFromJSON(float32(), "[null, 1.0]"),
+            CastOptions::Safe(float32()));
+
+  auto options = CastOptions::Safe(float32());
+  options.allow_float_truncate = true;
+  CheckCast(double_values,
+            ArrayFromJSON(float32(), "[0.0, 16777216.0, 16777216.0, null]"), options);
+
+  ASSERT_OK_AND_ASSIGN(
+      auto non_finite_values,
+      Cast(ArrayFromJSON(float64(), "[NaN, Inf, -Inf]"), CastOptions::Safe(float32())));
+  auto non_finite_float_array = non_finite_values.make_array();
+  const auto& non_finite_float_values =
+      checked_cast<const FloatArray&>(*non_finite_float_array);
+  ASSERT_TRUE(std::isnan(non_finite_float_values.Value(0)));
+  ASSERT_EQ(std::numeric_limits<float>::infinity(), non_finite_float_values.Value(1));
+  ASSERT_EQ(-std::numeric_limits<float>::infinity(), non_finite_float_values.Value(2));
+  CheckCast(ArrayFromJSON(float64(), "[3.4028234663852886e38]"),
+            ArrayFromJSON(float32(), "[3.4028234663852886e38]"),
+            CastOptions::Safe(float32()));
+  CheckCast(ArrayFromJSON(float64(), "[1.5, -0.0]"),
+            ArrayFromJSON(float32(), "[1.5, -0.0]"));
+  CheckCast(ArrayFromJSON(float64(), "[1.5, -0.0]"),
+            ArrayFromJSON(float16(), "[1.5, -0.0]"));
+  CheckCast(ArrayFromJSON(float32(), "[1.5, -0.0]"),
+            ArrayFromJSON(float16(), "[1.5, -0.0]"));
+
+  ASSERT_OK_AND_ASSIGN(
+      auto float16_negative_zero,
+      Cast(ArrayFromJSON(float32(), "[-0.0]"), CastOptions::Safe(float16())));
+  ASSERT_TRUE(Float16::FromBits(
+                  checked_cast<const HalfFloatArray&>(*float16_negative_zero.make_array())
+                      .Value(0))
+                  .signbit());
+  ASSERT_OK_AND_ASSIGN(
+      auto float32_negative_zero,
+      Cast(ArrayFromJSON(float64(), "[-0.0]"), CastOptions::Safe(float32())));
+  ASSERT_TRUE(std::signbit(
+      checked_cast<const FloatArray&>(*float32_negative_zero.make_array()).Value(0)));
+
+  CheckCastFails(ArrayFromJSON(float64(), "[1e100]"), CastOptions::Safe(float32()));
+  ASSERT_RAISES(Invalid, Cast(Datum(1e100), CastOptions::Safe(float32())));
+  CheckCast(ArrayFromJSON(float64(), "[1.401298464324817e-45]"),
+            ArrayFromJSON(float32(), "[1.401298464324817e-45]"),
+            CastOptions::Safe(float32()));
+  CheckCastFails(ArrayFromJSON(float64(), "[1e-300]"), CastOptions::Safe(float32()));
+  CheckCastFails(ArrayFromJSON(float32(), "[1.0001]"), CastOptions::Safe(float16()));
+  CheckCastFails(ArrayFromJSON(float64(), "[1.0001]"), CastOptions::Safe(float16()));
+  CheckCast(ArrayFromJSON(float32(), "[1.5, 5.960464477539063e-8]"),
+            ArrayFromJSON(float16(), "[1.5, 5.960464477539063e-8]"),
+            CastOptions::Safe(float16()));
+  CheckCastFails(ArrayFromJSON(float32(), "[2.98023223876953125e-8]"),
+                 CastOptions::Safe(float16()));
+  CheckCastFails(ArrayFromJSON(float32(), "[3.402823466e38]"),
+                 CastOptions::Safe(float16()));
 }
 
 TEST(Cast, IntToFloating) {

@@ -17,6 +17,9 @@
 
 // Implementation of casting to integer, floating point, or decimal types
 
+#include <cmath>
+#include <limits>
+
 #include "arrow/array/builder_primitive.h"
 #include "arrow/compute/kernels/common_internal.h"
 #include "arrow/compute/kernels/scalar_cast_internal.h"
@@ -53,9 +56,117 @@ Status CastIntegerToInteger(KernelContext* ctx, const ExecSpan& batch, ExecResul
   return Status::OK();
 }
 
-Status CastFloatingToFloating(KernelContext*, const ExecSpan& batch, ExecResult* out) {
+template <typename FloatType>
+double FloatingPointValue(typename FloatType::c_type value) {
+  return static_cast<double>(value);
+}
+
+template <>
+double FloatingPointValue<HalfFloatType>(uint16_t value) {
+  return Float16::FromBits(value).ToFloat();
+}
+
+Status CastDoubleToFloatSafe(const ExecValue& input, ArraySpan* output) {
+  const double* values = input.array.GetValues<double>(1);
+  float* out_values = output->GetValues<float>(1);
+  const uint8_t* bitmap = input.array.buffers[0].data;
+  const double max_float = std::numeric_limits<float>::max();
+  const double min_positive_float = std::numeric_limits<float>::denorm_min();
+  for (int64_t i = 0; i < input.array.length; ++i) {
+    if (bitmap != nullptr && !bit_util::GetBit(bitmap, input.array.offset + i)) {
+      out_values[i] = 0;
+      continue;
+    }
+
+    const double value = values[i];
+    if (std::isfinite(value) && (value < -max_float || value > max_float ||
+                                 (value != 0 && std::abs(value) < min_positive_float))) {
+      return Status::Invalid("Float value ", value, " was truncated converting to ",
+                             *output->type);
+    }
+
+    out_values[i] = static_cast<float>(value);
+    const double converted_value = static_cast<double>(out_values[i]);
+    if (value != converted_value && !(std::isnan(value) && std::isnan(converted_value))) {
+      return Status::Invalid("Float value ", value, " was truncated converting to ",
+                             *output->type);
+    }
+  }
+  return Status::OK();
+}
+
+template <typename InType, typename OutType>
+Status CheckFloatingToFloatingTruncation(const ArraySpan& input,
+                                         const ArraySpan& output) {
+  const auto* in_data = input.GetValues<typename InType::c_type>(1);
+  const auto* out_data = output.GetValues<typename OutType::c_type>(1);
+  const uint8_t* bitmap = input.buffers[0].data;
+
+  for (int64_t i = 0; i < input.length; ++i) {
+    if (bitmap != nullptr && !bit_util::GetBit(bitmap, input.offset + i)) {
+      continue;
+    }
+
+    const double in_value = FloatingPointValue<InType>(in_data[i]);
+    const double out_value = FloatingPointValue<OutType>(out_data[i]);
+    if (in_value != out_value && !(std::isnan(in_value) && std::isnan(out_value))) {
+      return Status::Invalid("Float value ", in_value, " was truncated converting to ",
+                             *output.type);
+    }
+  }
+  return Status::OK();
+}
+
+template <typename InType>
+Status CheckFloatingToFloatingTruncationImpl(const ArraySpan& input,
+                                             const ArraySpan& output) {
+  switch (output.type->id()) {
+    case Type::HALF_FLOAT:
+      return CheckFloatingToFloatingTruncation<InType, HalfFloatType>(input, output);
+    case Type::FLOAT:
+      return CheckFloatingToFloatingTruncation<InType, FloatType>(input, output);
+    case Type::DOUBLE:
+      return CheckFloatingToFloatingTruncation<InType, DoubleType>(input, output);
+    default:
+      break;
+  }
+  DCHECK(false);
+  return Status::OK();
+}
+
+Status CheckFloatingToFloatingTruncation(const ExecValue& input,
+                                         const ExecResult& output) {
+  switch (input.type()->id()) {
+    case Type::HALF_FLOAT:
+      return CheckFloatingToFloatingTruncationImpl<HalfFloatType>(input.array,
+                                                                  *output.array_span());
+    case Type::FLOAT:
+      return CheckFloatingToFloatingTruncationImpl<FloatType>(input.array,
+                                                              *output.array_span());
+    case Type::DOUBLE:
+      return CheckFloatingToFloatingTruncationImpl<DoubleType>(input.array,
+                                                               *output.array_span());
+    default:
+      break;
+  }
+  DCHECK(false);
+  return Status::OK();
+}
+
+Status CastFloatingToFloating(KernelContext* ctx, const ExecSpan& batch,
+                              ExecResult* out) {
+  const auto& options = checked_cast<const CastState*>(ctx->state())->options;
+  const bool check_truncation = !options.allow_float_truncate &&
+                                out->type()->byte_width() < batch[0].type()->byte_width();
+  if (check_truncation && batch[0].type()->id() == Type::DOUBLE &&
+      out->type()->id() == Type::FLOAT) {
+    return CastDoubleToFloatSafe(batch[0], out->array_span_mutable());
+  }
   CastNumberToNumberUnsafe(batch[0].type()->id(), out->type()->id(), batch[0].array,
                            out->array_span_mutable());
+  if (check_truncation) {
+    RETURN_NOT_OK(CheckFloatingToFloatingTruncation(batch[0], *out));
+  }
   return Status::OK();
 }
 
