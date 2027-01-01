@@ -189,7 +189,8 @@ class Gather : public GatherBaseCRTP<Gather<kValueWidthInBits, IndexCType, kWith
       const int64_t scaled_factor = kValueWidth * factor_;
       memcpy(out_ + position * scaled_factor, src_ + idx_[position] * scaled_factor,
              scaled_factor);
-    } else {
+    } else if constexpr (kValueWidth > 0) {
+      // src_ may be null when kValueWidth is 0, so nothing is copied in that case.
       memcpy(out_ + FixedWidthByteOffset(position, kValueWidth),
              src_ + FixedWidthByteOffset(idx_[position], kValueWidth), kValueWidth);
     }
@@ -224,7 +225,8 @@ class Gather : public GatherBaseCRTP<Gather<kValueWidthInBits, IndexCType, kWith
         out_(out),
         factor_(factor) {
     assert(zero_src_offset == 0);
-    assert(src && idx && out);
+    assert((src || src_length == 0 || kValueWidthInBits == 0) &&
+           (idx || idx_length == 0) && out);
     assert((kWithFactor || factor == 1) &&
            "When kWithFactor is false, the factor is assumed to be 1 at compile time");
   }
@@ -272,7 +274,7 @@ class Gather</*kValueWidthInBits=*/1, IndexCType, /*kWithFactor=*/false>
         idx_length_(idx_length),
         idx_(idx),
         out_(out) {
-    assert(src && idx && out);
+    assert((src || src_length == 0) && (idx || idx_length == 0) && out);
     assert(factor == 1 &&
            "factor != 1 is not supported when Gather is used to gather bits/booleans");
   }

@@ -1574,6 +1574,29 @@ TEST_F(TestTakeKernel, TakeXCCEmptyIndices) {
   CheckTakeXCC(chunked_values, {"[]"}, expected);
 }
 
+// GH-45338
+TEST_F(TestTakeKernel, NullDataBuffers) {
+  for (const auto& type : {int32(), boolean()}) {
+    ARROW_SCOPED_TRACE("type = ", *type);
+    auto empty_values = MakeArray(ArrayData::Make(type, 0, {nullptr, nullptr}, 0));
+    auto empty_indices = MakeArray(ArrayData::Make(int32(), 0, {nullptr, nullptr}, 0));
+    ASSERT_OK(empty_values->ValidateFull());
+    ASSERT_OK(empty_indices->ValidateFull());
+    DoCheckTakeXA(empty_values, empty_indices, ArrayFromJSON(type, "[]"));
+    DoCheckTakeXA(empty_values, ArrayFromJSON(int32(), "[null]"),
+                  ArrayFromJSON(type, "[null]"));
+    DoCheckTakeXA(ArrayFromJSON(type, "[null]"), empty_indices,
+                  ArrayFromJSON(type, "[]"));
+    ASSERT_RAISES(IndexError, TakeAAA(*empty_values, *ArrayFromJSON(int32(), "[0]")));
+  }
+  auto type = fixed_size_list(int32(), 0);
+  auto empty_child = ArrayData::Make(int32(), 0, {nullptr, nullptr}, 0);
+  auto values = MakeArray(ArrayData::Make(type, 3, {nullptr}, {empty_child}, 0));
+  ASSERT_OK(values->ValidateFull());
+  DoCheckTakeXA(values, ArrayFromJSON(int32(), "[2, 0, null]"),
+                ArrayFromJSON(type, "[[], [], null]"));
+}
+
 TEST_F(TestTakeKernel, DefaultOptions) {
   auto indices = ArrayFromJSON(int8(), "[null, 2, 0, 3]");
   auto values = ArrayFromJSON(int8(), "[7, 8, 9, null]");
