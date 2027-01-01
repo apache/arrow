@@ -7,15 +7,15 @@ fsspec==2026.9.0
 # NumPy's annotations change between releases, which changes the results of
 # the type checkers.
 numpy==2.4.6
-mypy==2.4.1
-pandas-stubs==3.1.0.261029
+mypy==2.5.0
+pandas-stubs==3.1.2.261202
 pyright==1.1.414
 # The scipy extra installs the matching scipy, which the type stub tests import.
 scipy-stubs[scipy]==1.17.1.5
-ty==1.0.0
-types-cffi==2.1.0.20261122
-types-psutil==7.2.2.20261122
-types-python-dateutil==2.9.0.20261122
+ty==1.5.0
+types-cffi==2.1.0.20261220
+types-psutil==7.2.2.20261223
+types-python-dateutil==2.9.0.20261223
 types-requests==2.33.0.20261030
 # Annotated dependencies of the type stub tests, usually installed already.
 pytest
