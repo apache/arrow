@@ -488,6 +488,23 @@ TEST(Metadata, TestAddKeyValueMetadata) {
   EXPECT_FALSE(read_kv_meta->Contains("test_key_4"));
 }
 
+// GH-56250
+TEST(Metadata, LegacyDecimalStatistics) {
+  std::string path =
+      std::string(parquet::test::get_data_dir()) + "/fixed_length_decimal_legacy.parquet";
+  auto reader = ParquetFileReader::OpenFile(path, false);
+  auto metadata = reader->metadata();
+
+  ASSERT_EQ(24, metadata->num_rows());
+  ASSERT_EQ(1, metadata->num_row_groups());
+
+  auto column = metadata->RowGroup(0)->ColumnChunk(0);
+  ASSERT_EQ(Type::FIXED_LEN_BYTE_ARRAY, column->type());
+
+  auto statistics = column->statistics();
+  EXPECT_TRUE(statistics == nullptr || !statistics->HasMinMax());
+}
+
 TEST(Metadata, TestHasBloomFilter) {
   std::string dir_string(parquet::test::get_data_dir());
   std::string path = dir_string + "/data_index_bloom_encoding_stats.parquet";
@@ -622,7 +639,7 @@ TEST(ApplicationVersion, Basics) {
   ASSERT_FALSE(version1.HasCorrectStatistics(Type::INT96, stats, SortOrder::UNKNOWN));
   ASSERT_TRUE(version.HasCorrectStatistics(Type::INT32, stats, SortOrder::SIGNED));
   ASSERT_FALSE(version.HasCorrectStatistics(Type::BYTE_ARRAY, stats, SortOrder::SIGNED));
-  ASSERT_TRUE(version1.HasCorrectStatistics(Type::BYTE_ARRAY, stats, SortOrder::SIGNED));
+  ASSERT_FALSE(version1.HasCorrectStatistics(Type::BYTE_ARRAY, stats, SortOrder::SIGNED));
   ASSERT_FALSE(
       version1.HasCorrectStatistics(Type::BYTE_ARRAY, stats, SortOrder::UNSIGNED));
   ASSERT_TRUE(version3.HasCorrectStatistics(Type::FIXED_LEN_BYTE_ARRAY, stats,
@@ -648,6 +665,31 @@ TEST(ApplicationVersion, Basics) {
   stats_int.set_max(std::string(reinterpret_cast<const char*>(&int_min), 4));
   ASSERT_TRUE(
       version1.HasCorrectStatistics(Type::BYTE_ARRAY, stats_int, SortOrder::UNSIGNED));
+}
+
+// GH-56250
+TEST(ApplicationVersion, LegacyBinaryStatistics) {
+  ApplicationVersion legacy("parquet-mr version 1.8.2");
+  ApplicationVersion fixed("parquet-mr version 1.10.0");
+
+  EncodedStatistics stats;
+  stats.set_min(std::string("\x00\xc8", 2)).set_max(std::string("\x00\x64", 2));
+
+  for (auto type : {Type::BYTE_ARRAY, Type::FIXED_LEN_BYTE_ARRAY}) {
+    EXPECT_FALSE(legacy.HasCorrectStatistics(type, stats, SortOrder::SIGNED));
+  }
+
+  stats.set_min(std::string("\x00\x64", 2)).set_max(std::string("\x00\xc8", 2));
+
+  for (auto type : {Type::BYTE_ARRAY, Type::FIXED_LEN_BYTE_ARRAY}) {
+    EXPECT_TRUE(fixed.HasCorrectStatistics(type, stats, SortOrder::SIGNED));
+  }
+
+  stats.set_max(stats.min());
+
+  for (auto type : {Type::BYTE_ARRAY, Type::FIXED_LEN_BYTE_ARRAY}) {
+    EXPECT_TRUE(legacy.HasCorrectStatistics(type, stats, SortOrder::SIGNED));
+  }
 }
 
 TEST(ApplicationVersion, Empty) {
