@@ -186,9 +186,12 @@ class ARROW_EXPORT MemoryMappedFile : public ReadWriteFileInterface {
   // zero copy method
   Result<int64_t> ReadAt(int64_t position, int64_t nbytes, void* out) override;
 
-  // Synchronous ReadAsync override
+  // Synchronous ReadAsync overrides
   Future<std::shared_ptr<Buffer>> ReadAsync(const IOContext&, int64_t position,
                                             int64_t nbytes) override;
+  Future<std::shared_ptr<Buffer>> ReadAsync(const IOContext&, int64_t position,
+                                            int64_t nbytes,
+                                            bool allow_short_read) override;
 
   Status WillNeed(const std::vector<ReadRange>& ranges) override;
 

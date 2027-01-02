@@ -20,6 +20,8 @@
 #include "arrow/array.h"
 #include "arrow/scalar.h"
 
+// TODO GH-55888: Support Decimal 32/64/256 result columns in data fetching
+
 namespace arrow::flight::sql::odbc {
 
 template <typename ARROW_ARRAY, CDataType TARGET_TYPE>

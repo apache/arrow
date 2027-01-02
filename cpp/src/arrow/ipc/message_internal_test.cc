@@ -20,15 +20,12 @@
 #include <memory>
 #include <sstream>
 
-#include <flatbuffers/flatbuffers.h>
-
 #include <gtest/gtest.h>
-
-#include "generated/Message_generated.h"
 
 #include "arrow/buffer.h"
 #include "arrow/io/memory.h"
 #include "arrow/ipc/dictionary.h"
+#include "arrow/ipc/flatbuffers_internal.h"
 #include "arrow/ipc/message.h"
 #include "arrow/ipc/metadata_internal.h"
 #include "arrow/ipc/options.h"
@@ -38,6 +35,8 @@
 #include "arrow/status.h"
 #include "arrow/testing/gtest_util.h"
 #include "arrow/util/key_value_metadata.h"
+
+#include "generated/Message_generated.h"
 
 namespace arrow::ipc::internal {
 
@@ -391,7 +390,7 @@ TEST_F(MessageDecodingTest, ReadMessage3) {
     io::BufferReader reader(stream_buf);
     return ReadMessage(/*offset=*/padding_size,
                        static_cast<int32_t>(sample_message.metadata_bytes->size()),
-                       &reader, /*fields_loader=*/{});
+                       sample_message.body_bytes->size(), &reader);
   };
   padding_size = 0;
   for (const auto& params : message_params()) {
@@ -427,7 +426,8 @@ TEST_F(MessageDecodingTest, ReadMessage4) {
     io::BufferReader reader(stream_buf);
     return ReadMessage(/*offset=*/padding_size,
                        static_cast<int32_t>(sample_message.metadata_bytes->size()),
-                       &reader, fields_loader);
+                       sample_message.body_bytes->size(), &reader, default_memory_pool(),
+                       fields_loader);
   };
   padding_size = 0;
   for (const auto& params : message_params()) {

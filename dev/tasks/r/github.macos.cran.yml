@@ -23,6 +23,11 @@ jobs:
   macos-cran:
     name: "macOS {{ '${{ matrix.config }}' }}"
     runs-on: macOS-latest
+    env:
+      # The version of cmake that get-libarrow.R downloads (brew's cmake is
+      # uninstalled below). This matches the cmake on CRAN's M1mac check
+      # machine, see https://www.stats.ox.ac.uk/pub/bdr/M1mac/README.txt
+      CMAKE_VERSION: "4.5.2"
     strategy:
       fail-fast: false
       matrix:

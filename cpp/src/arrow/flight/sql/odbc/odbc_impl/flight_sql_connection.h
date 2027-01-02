@@ -52,7 +52,13 @@ class FlightSqlConnection : public Connection {
   void PopulateMetadataSettings(const Connection::ConnPropertyMap& conn_property_map);
 
  public:
+  /// \brief Known DSN keys supported by ODBC.
   static const std::vector<std::string_view> ALL_KEYS;
+  /// \brief Keys that have a dedicated field in the Windows DSN configuration dialog.
+  ///
+  /// A subset of ALL_KEYS.
+  /// New key that gets a field in the Windows DSN UI must be added to DSN_DIALOG_KEYS.
+  static const std::vector<std::string_view> DSN_DIALOG_KEYS;
   static constexpr std::string_view DSN = "dsn";
   static constexpr std::string_view DRIVER = "driver";
   static constexpr std::string_view HOST = "host";
@@ -71,6 +77,7 @@ class FlightSqlConnection : public Connection {
   static constexpr std::string_view STRING_COLUMN_LENGTH = "StringColumnLength";
   static constexpr std::string_view USE_WIDE_CHAR = "UseWideChar";
   static constexpr std::string_view CHUNK_BUFFER_CAPACITY = "ChunkBufferCapacity";
+  static constexpr std::string_view USE_MACOS_ENCODING = "UseMacOSEncoding";
 
   explicit FlightSqlConnection(OdbcVersion odbc_version,
                                const std::string& driver_version = "0.9.0.0");
@@ -114,6 +121,8 @@ class FlightSqlConnection : public Connection {
   std::optional<int32_t> GetStringColumnLength(const ConnPropertyMap& conn_property_map);
 
   bool GetUseWideChar(const ConnPropertyMap& conn_property_map);
+
+  bool GetUseMacOSEncoding(const ConnPropertyMap& conn_property_map);
 
   size_t GetChunkBufferCapacity(const ConnPropertyMap& conn_property_map);
 };

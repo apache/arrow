@@ -19,6 +19,7 @@
 
 #include "arrow/testing/gtest_util.h"
 
+#include "arrow/flight/sql/odbc/odbc_impl/exceptions.h"
 #include "arrow/flight/sql/odbc/odbc_impl/flight_sql_stream_chunk_buffer.h"
 #include "arrow/flight/sql/odbc/odbc_impl/json_converter.h"
 #include "arrow/flight/test_flight_server.h"
@@ -127,5 +128,56 @@ TEST_F(FlightStreamChunkBufferTest, TestMultipleEndpointsInt) {
   // Verify 5 batches of data is returned by each of the two endpoints.
   // In total 10 batches should be returned.
   ASSERT_EQ(10, num_chunks);
+}
+
+TEST_F(FlightStreamChunkBufferTest, TestReuseConnectionLocation) {
+  ASSERT_OK_AND_ASSIGN(auto client,
+                       arrow::flight::FlightClient::Connect(server_location1));
+  FlightSqlClient server1_client(std::move(client));
+
+  FlightEndpoint endpoint(
+      {Ticket{"ticket-ints-1"}, {Location::ReuseConnection()}, std::nullopt, {}});
+  FlightDescriptor descr{FlightDescriptor::PATH, "", {"examples", "ints"}};
+  auto info_ptr = std::make_shared<FlightInfo>(arrow::flight::MakeFlightInfo(
+      *arrow::flight::ExampleIntSchema(), descr, {endpoint}, 1000, 100000, false, ""));
+
+  FlightStreamChunkBuffer chunk_buffer(server1_client, FlightClientOptions::Defaults(),
+                                       FlightCallOptions(), info_ptr);
+
+  FlightStreamChunk current_chunk;
+  int num_chunks = 0;
+  while (chunk_buffer.GetNext(&current_chunk)) {
+    num_chunks++;
+  }
+
+  ASSERT_EQ(5, num_chunks);
+}
+
+TEST_F(FlightStreamChunkBufferTest, TestCancelDuringFetch) {
+  ASSERT_OK_AND_ASSIGN(auto client,
+                       arrow::flight::FlightClient::Connect(server_location1));
+  FlightSqlClient server1_client(std::move(client));
+
+  FlightEndpoint endpoint(
+      {Ticket{"ticket-ints-1"}, {Location::ReuseConnection()}, std::nullopt, {}});
+  FlightDescriptor descr{FlightDescriptor::PATH, "", {"examples", "ints"}};
+  auto info_ptr = std::make_shared<FlightInfo>(arrow::flight::MakeFlightInfo(
+      *arrow::flight::ExampleIntSchema(), descr, {endpoint}, 1000, 100000, false, ""));
+
+  FlightStreamChunkBuffer chunk_buffer(server1_client, FlightClientOptions::Defaults(),
+                                       FlightCallOptions(), info_ptr);
+  FlightStreamChunk chunk;
+
+  // FetchGuard marks the fetch active without ever blocking in GetNext(). Cancel()
+  // must still take effect here, not only while GetNext() itself is blocked.
+  FlightStreamChunkBuffer::FetchGuard fetch_guard(chunk_buffer);
+  chunk_buffer.Cancel();
+
+  try {
+    chunk_buffer.GetNext(&chunk);
+    FAIL() << "Expected GetNext() to throw after Cancel()";
+  } catch (const DriverException& e) {
+    EXPECT_EQ("HY008", e.GetSqlState());
+  }
 }
 }  // namespace arrow::flight::sql::odbc

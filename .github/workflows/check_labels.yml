@@ -36,7 +36,7 @@ permissions:
 jobs:
   check-labels:
     name: Check labels
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     outputs:
       ci-extra-labels: ${{ steps.check.outputs.ci-extra-labels }}

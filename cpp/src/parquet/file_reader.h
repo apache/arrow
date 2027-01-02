@@ -64,8 +64,8 @@ class PARQUET_EXPORT RowGroupReader {
 
   // EXPERIMENTAL: Construct a RecordReader for the indicated column of the row group.
   // Ownership is shared with the RowGroupReader.
-  std::shared_ptr<internal::RecordReader> RecordReader(int i,
-                                                       bool read_dictionary = false);
+  std::shared_ptr<internal::RecordReader> RecordReader(
+      int i, bool read_dictionary = false, bool allow_levels_optimization = false);
 
   // Construct a ColumnReader, trying to enable exposed encoding.
   //
@@ -200,6 +200,11 @@ class PARQUET_EXPORT ParquetFileReader {
                  const std::vector<int>& column_indices,
                  const ::arrow::io::IOContext& ctx,
                  const ::arrow::io::CacheOptions& options);
+
+  /// \brief Release cached bytes (from PreBuffer()) ending at or before
+  /// `end_offset`. Call once those row groups are decoded; later reads of evicted
+  /// ranges fall back to the source file. No-op if PreBuffer() was not called.
+  void EvictPreBufferedDataBefore(int64_t end_offset);
 
   /// Retrieve the list of byte ranges that would need to be read to retrieve
   /// the data for the specified row groups and column indices.

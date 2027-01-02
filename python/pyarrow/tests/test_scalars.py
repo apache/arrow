@@ -69,6 +69,10 @@ import pyarrow.compute as pc
      pa.Time32Scalar),
     (datetime.datetime.now().time(), None, pa.Time64Scalar),
     (datetime.timedelta(days=1), None, pa.DurationScalar),
+    (pa.Month([1]), None,
+     pa.MonthIntervalScalar),
+    (pa.DayTime([1, -10]), None,
+     pa.DayTimeIntervalScalar),
     (pa.MonthDayNano([1, -1, -10100]), None,
      pa.MonthDayNanoIntervalScalar),
     ({'a': 1, 'b': [1, 2]}, None, pa.StructScalar),
@@ -87,12 +91,16 @@ def test_basics(value, ty, klass, pickle_module):
     assert s.is_valid is True
     assert s != None  # noqa: E711
 
+    # test non-null pickle roundtrip
+    restored = pickle_module.loads(pickle_module.dumps(s))
+    assert s.equals(restored)
+
     s = pa.scalar(None, type=s.type)
     assert s.is_valid is False
     assert s.as_py() is None
     assert s != pa.scalar(value, type=ty)
 
-    # test pickle roundtrip
+    # test null pickle roundtrip
     restored = pickle_module.loads(pickle_module.dumps(s))
     assert s.equals(restored)
 
@@ -527,6 +535,29 @@ def test_duration_nanos_nopandas():
     arr = pa.array([946684800000000001], type=pa.duration('ns'))
     with pytest.raises(ValueError):
         arr[0].as_py()
+
+
+def test_day_time_and_month_interval():
+    single = pa.Month([4])
+    arr = pa.array([single, None])
+    assert isinstance(arr[0].as_py(), pa.Month)
+    assert arr[0].as_py() == single
+    assert arr[0].as_py().months == 4
+    assert arr[0].value == arr[0].as_py()
+    assert arr[1].as_py(maps_as_pydicts="strict") is None
+    assert arr[1].value is None
+    assert repr(arr[1]) == "<pyarrow.MonthIntervalScalar: None>"
+
+    double = pa.DayTime([125, 5400000])
+    arr = pa.array([double, None])
+    assert isinstance(arr[0].as_py(), pa.DayTime)
+    assert arr[0].as_py() == double
+    assert arr[0].as_py().days == 125
+    assert arr[0].as_py().milliseconds == 5400000
+    assert arr[0].value == arr[0].as_py()
+    assert arr[1].as_py(maps_as_pydicts="strict") is None
+    assert arr[1].value is None
+    assert repr(arr[1]) == "<pyarrow.DayTimeIntervalScalar: None>"
 
 
 def test_month_day_nano_interval():

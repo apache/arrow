@@ -32,6 +32,7 @@
 #include "arrow/buffer.h"
 #include "arrow/stl_iterator.h"
 #include "arrow/type.h"
+#include "arrow/util/binary_view_util.h"
 #include "arrow/util/checked_cast.h"
 #include "arrow/util/macros.h"
 #include "arrow/util/visibility.h"
@@ -227,7 +228,11 @@ class ARROW_EXPORT BinaryViewArray : public FlatArray {
                   int64_t null_count = kUnknownNullCount, int64_t offset = 0);
 
   // For API compatibility with BinaryArray etc.
-  std::string_view GetView(int64_t i) const;
+  std::string_view GetView(int64_t i) const {
+    const std::shared_ptr<Buffer>* data_buffers = data_->buffers.data() + 2;
+    return util::FromBinaryView(raw_values_[i], data_buffers);
+  }
+
   std::string GetString(int64_t i) const { return std::string{GetView(i)}; }
 
   const auto& values() const { return data_->buffers[1]; }

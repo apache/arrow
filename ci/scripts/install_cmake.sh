@@ -72,7 +72,7 @@ case ${platform} in
     url+="${arch}.zip"
     archive_name=$(basename "${url}")
     curl -L -o "${archive_name}" "${url}"
-    unzip "${archive_name}"
+    "$(cygpath --sysdir)/tar.exe" -xf "${archive_name}"
     base_name=$(basename "${archive_name}" .zip)
     cp -a "${base_name}"/* "${prefix}"
     rm -rf "${base_name}" "${archive_name}"

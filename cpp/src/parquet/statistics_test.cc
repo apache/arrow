@@ -234,12 +234,15 @@ TEST(Comparison, SignedLittleEndianFLBA12TimestampMinMax) {
   std::vector<FLBA> vals = {FLBA(plus_five.data()), FLBA(large_pos.data()),
                             FLBA(plus_one.data())};
 
-  auto min_max = comparator->GetMinMax(vals.data(), vals.size());
-  // min == plus_one and max == large_pos.
-  EXPECT_FALSE(comparator->Compare(min_max.first, FLBA(plus_one.data())));
-  EXPECT_FALSE(comparator->Compare(FLBA(plus_one.data()), min_max.first));
-  EXPECT_FALSE(comparator->Compare(min_max.second, FLBA(large_pos.data())));
-  EXPECT_FALSE(comparator->Compare(FLBA(large_pos.data()), min_max.second));
+  std::shared_ptr<::arrow::Array> array;
+  ::arrow::ArrayFromVector<::arrow::FixedSizeBinaryType, const uint8_t*>(
+      ::arrow::fixed_size_binary(12),
+      {plus_five.data(), large_pos.data(), plus_one.data()}, &array);
+  for (const auto& [min, max] :
+       {comparator->GetMinMax(vals.data(), vals.size()), comparator->GetMinMax(*array)}) {
+    EXPECT_EQ(std::memcmp(min.ptr, plus_one.data(), 12), 0);
+    EXPECT_EQ(std::memcmp(max.ptr, large_pos.data(), 12), 0);
+  }
 }
 
 TEST(Comparison, UnsignedFLBA) {
@@ -1694,6 +1697,15 @@ void TestFloatStatistics<Float16LogicalType>::TestNaNs() {
   auto all_nans = prepare_values(all_nans_f16);
   auto some_nans = prepare_values(some_nans_f16);
   auto other_nans = prepare_values(other_nans_f16);
+
+  std::shared_ptr<::arrow::Array> array;
+  ::arrow::ArrayFromVector<::arrow::FixedSizeBinaryType, const uint8_t*>(
+      ::arrow::fixed_size_binary(2), {nan_f16.bytes(), max.ptr, min.ptr}, &array);
+  auto stats = MakeStatistics<FLBAType>(&descr);
+  stats->Update(*array);
+  ASSERT_TRUE(stats->HasMinMax());
+  this->CheckEq(stats->min(), min);
+  this->CheckEq(stats->max(), max);
 
   uint8_t valid_bitmap = 0x7F;  // 0b01111111
   // NaNs excluded
