@@ -17,6 +17,7 @@
 
 # cython: language_level = 3
 
+import operator
 import sys
 
 from cpython.object cimport Py_LT, Py_EQ, Py_GT, Py_LE, Py_NE, Py_GE
@@ -1289,10 +1290,14 @@ class SliceOptions(_SliceOptions):
     """
 
     def __init__(self, start, stop=None, step=1):
+        start = operator.index(start)
+        step = operator.index(step)
         if stop is None:
             stop = sys.maxsize
             if step < 0:
                 stop = -stop
+        else:
+            stop = operator.index(stop)
         self._set_options(start, stop, step)
 
 
