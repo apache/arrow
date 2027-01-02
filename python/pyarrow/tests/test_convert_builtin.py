@@ -950,6 +950,43 @@ def test_sequence_date():
     assert arr[3].as_py() == datetime.date(2040, 2, 26)
 
 
+@pytest.mark.numpy
+@parametrize_with_sequence_types
+@pytest.mark.parametrize('type', [None, pa.date32()])
+@pytest.mark.parametrize('from_pandas', [False, True])
+def test_sequence_numpy_date(seq, type, from_pandas):
+    # GH-40580
+    data = [np.datetime64('NaT', 'D'), np.datetime64('2024-01-01', 'D'),
+            None, np.datetime64('1969-12-31', 'D')]
+    arr = pa.array(seq(data), type=type, from_pandas=from_pandas)
+    expected = pa.array([None, datetime.date(2024, 1, 1),
+                         None, datetime.date(1969, 12, 31)])
+    assert arr.equals(expected)
+
+
+@pytest.mark.numpy
+@pytest.mark.parametrize('value', [-2**31, 2**31 - 1])
+def test_sequence_numpy_date_bounds(value):
+    arr = pa.array([np.datetime64(value, 'D')])
+    assert arr.type == pa.date32()
+    assert arr.cast(pa.int32()).to_pylist() == [value]
+
+
+@pytest.mark.numpy
+@pytest.mark.parametrize('value', [-2**31 - 1, 2**31])
+def test_sequence_numpy_date_overflow(value):
+    with pytest.raises(pa.ArrowInvalid, match='Integer too large for date32'):
+        pa.array([np.datetime64(value, 'D')])
+
+
+@pytest.mark.numpy
+@pytest.mark.parametrize('unit', ['2D', 's'])
+def test_sequence_numpy_date_unit(unit):
+    with pytest.raises(pa.ArrowNotImplementedError,
+                       match=r'Expected np.datetime64\[D\]'):
+        pa.array([np.datetime64(1, unit)], type=pa.date32())
+
+
 @pytest.mark.parametrize('input',
                          [(pa.date32(), [10957, None]),
                           (pa.date64(), [10957 * 86400000, None])])
