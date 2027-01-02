@@ -201,7 +201,7 @@ class _PyArrowDataFrame:
             # In case when the size of the chunk is such that the resulting
             # list is one less chunk then n_chunks -> append an empty chunk
             if len(batches) == n_chunks - 1:
-                batches.append(pa.record_batch([[]], schema=self._df.schema))
+                batches.append(batches[0].slice(0, 0))
         # yields the chunks that the data is stored as
         else:
             if isinstance(self._df, pa.Table):
