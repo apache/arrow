@@ -960,15 +960,34 @@ std::optional<std::pair<FieldRef, Datum>> ExtractOneFieldValue(
   return std::nullopt;
 }
 
+bool IsFloatingPointZero(const Datum& value) {
+  if (!value.is_scalar() || !value.scalar()->is_valid) return false;
+
+  switch (value.type()->id()) {
+    case Type::HALF_FLOAT:
+      return util::Float16::FromBits(value.scalar_as<HalfFloatScalar>().value).is_zero();
+    case Type::FLOAT:
+      return value.scalar_as<FloatScalar>().value == 0.0F;
+    case Type::DOUBLE:
+      return value.scalar_as<DoubleScalar>().value == 0.0;
+    default:
+      return false;
+  }
+}
+
 // Conjunction members which are represented in known_values are erased from
 // conjunction_members
 Status ExtractKnownFieldValues(std::vector<Expression>* conjunction_members,
-                               KnownFieldValues* known_values) {
+                               KnownFieldValues* known_values,
+                               bool allow_floating_point_zero) {
   // filter out consumed conjunction members, leaving only unconsumed
   *conjunction_members = arrow::internal::FilterVector(
       std::move(*conjunction_members),
-      [known_values](const Expression& guarantee) -> bool {
+      [known_values, allow_floating_point_zero](const Expression& guarantee) -> bool {
         if (auto known_value = ExtractOneFieldValue(guarantee)) {
+          if (!allow_floating_point_zero && IsFloatingPointZero(known_value->second)) {
+            return true;
+          }
           known_values->map.insert(std::move(*known_value));
           return false;
         }
@@ -984,7 +1003,8 @@ Result<KnownFieldValues> ExtractKnownFieldValues(
     const Expression& guaranteed_true_predicate) {
   KnownFieldValues known_values;
   auto conjunction_members = GuaranteeConjunctionMembers(guaranteed_true_predicate);
-  RETURN_NOT_OK(ExtractKnownFieldValues(&conjunction_members, &known_values));
+  RETURN_NOT_OK(ExtractKnownFieldValues(&conjunction_members, &known_values,
+                                        /*allow_floating_point_zero=*/true));
   return known_values;
 }
 
@@ -1609,7 +1629,10 @@ Result<Expression> SimplifyWithGuarantee(Expression expr,
   KnownFieldValues known_values;
   auto conjunction_members = GuaranteeConjunctionMembers(guaranteed_true_predicate);
 
-  RETURN_NOT_OK(ExtractKnownFieldValues(&conjunction_members, &known_values));
+  // Equality with a floating-point zero constrains comparisons but cannot establish
+  // which sign to substitute into arithmetic or casts.
+  RETURN_NOT_OK(ExtractKnownFieldValues(&conjunction_members, &known_values,
+                                        /*allow_floating_point_zero=*/false));
 
   // Apply nullable ranges after other guarantees so a sub-expression they fold to a
   // constant (e.g. `f64 > cast(is_in(i32, ...), float64)` -> `f64 > 0.0`) is not then
