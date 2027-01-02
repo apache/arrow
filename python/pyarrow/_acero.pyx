@@ -44,6 +44,9 @@ cdef class ExecNodeOptions(_Weakrefable):
     """
     __slots__ = ()  # avoid mistakingly creating attributes
 
+    def __init__(self):
+        self.init(make_shared[CExecNodeOptions]())
+
     cdef void init(self, const shared_ptr[CExecNodeOptions]& sp):
         self.wrapped = sp
 
@@ -557,16 +560,23 @@ cdef class Declaration(_Weakrefable):
     cdef inline CDeclaration unwrap(self) nogil:
         return self.decl
 
-    def __init__(self, factory_name, ExecNodeOptions options, inputs=None):
+    def __init__(self, factory_name, ExecNodeOptions options not None, inputs=None):
         cdef:
             c_string c_factory_name
             CDeclaration c_decl
             vector[CDeclaration.Input] c_inputs
 
+        if options.unwrap().get() == NULL:
+            raise TypeError("Invalid ExecNodeOptions: options is not initialized")
+
         c_factory_name = tobytes(factory_name)
 
         if inputs is not None:
             for ipt in inputs:
+                if not isinstance(ipt, Declaration):
+                    raise TypeError(
+                        f"Expected Declaration in inputs, got {type(ipt).__name__}"
+                    )
                 c_inputs.push_back(
                     CDeclaration.Input((<Declaration>ipt).unwrap())
                 )
@@ -596,6 +606,10 @@ cdef class Declaration(_Weakrefable):
             CDeclaration c_decl
 
         for decl in decls:
+            if not isinstance(decl, Declaration):
+                raise TypeError(
+                    f"Expected Declaration, got {type(decl).__name__}"
+                )
             c_decls.push_back((<Declaration> decl).unwrap())
 
         c_decl = CDeclaration.Sequence(c_decls)

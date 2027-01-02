@@ -1820,5 +1820,28 @@ TEST(ExecPlanExecution, UnalignedInput) {
   ASSERT_LT(initial_bytes_allocated, default_memory_pool()->total_bytes_allocated());
 }
 
+TEST(ExecPlanExecution, InvalidDeclarationOptions) {
+  auto table = TableFromJSON(schema({field("a", int32())}), {"[[1], [2], [3]]"});
+  Declaration source("table_source", TableSourceNodeOptions(table));
+
+  Declaration null_opts("filter", {source}, std::shared_ptr<ExecNodeOptions>(nullptr));
+  ASSERT_THAT(DeclarationToStatus(null_opts), Raises(StatusCode::Invalid));
+  ASSERT_THAT(DeclarationToString(null_opts), Raises(StatusCode::Invalid));
+
+  Declaration base_opts("filter", {source}, ExecNodeOptions{});
+  ASSERT_THAT(DeclarationToStatus(base_opts), Raises(StatusCode::Invalid));
+  ASSERT_THAT(DeclarationToString(base_opts), Raises(StatusCode::Invalid));
+
+  Declaration wrong_filter("filter", {source},
+                           ProjectNodeOptions(std::vector<Expression>{field_ref("a")}));
+  ASSERT_THAT(DeclarationToStatus(wrong_filter), Raises(StatusCode::Invalid));
+  ASSERT_THAT(DeclarationToString(wrong_filter), Raises(StatusCode::Invalid));
+
+  Declaration wrong_project("project", {source},
+                            FilterNodeOptions(greater(field_ref("a"), literal(1))));
+  ASSERT_THAT(DeclarationToStatus(wrong_project), Raises(StatusCode::Invalid));
+  ASSERT_THAT(DeclarationToString(wrong_project), Raises(StatusCode::Invalid));
+}
+
 }  // namespace acero
 }  // namespace arrow

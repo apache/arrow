@@ -51,9 +51,11 @@ class ProjectNode : public MapNode {
                                 const ExecNodeOptions& options) {
     RETURN_NOT_OK(ValidateExecNodeInputs(plan, inputs, 1, "ProjectNode"));
 
-    const auto& project_options = checked_cast<const ProjectNodeOptions&>(options);
-    auto exprs = project_options.expressions;
-    auto names = project_options.names;
+    ARROW_ASSIGN_OR_RAISE(
+        const auto* project_options,
+        ValidateExecNodeOptions<ProjectNodeOptions>(options, "ProjectNode"));
+    auto exprs = project_options->expressions;
+    auto names = project_options->names;
 
     if (names.size() == 0) {
       names.resize(exprs.size());

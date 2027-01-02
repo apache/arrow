@@ -47,6 +47,16 @@ ARROW_ACERO_EXPORT
 Status ValidateExecNodeInputs(ExecPlan* plan, const std::vector<ExecNode*>& inputs,
                               int expected_num_inputs, const char* kind_name);
 
+template <typename OptionsType>
+Result<const OptionsType*> ValidateExecNodeOptions(const ExecNodeOptions& options,
+                                                   const char* kind_name) {
+  const auto* typed_options = dynamic_cast<const OptionsType*>(&options);
+  if (typed_options == nullptr) {
+    return Status::Invalid("Invalid options type for ", kind_name);
+  }
+  return typed_options;
+}
+
 ARROW_ACERO_EXPORT
 Result<std::shared_ptr<Table>> TableFromExecBatches(
     const std::shared_ptr<Schema>& schema, const std::vector<ExecBatch>& exec_batches);

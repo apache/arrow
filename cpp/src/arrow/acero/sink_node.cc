@@ -148,7 +148,9 @@ class SinkNode : public ExecNode,
                                 const ExecNodeOptions& options) {
     RETURN_NOT_OK(ValidateExecNodeInputs(plan, inputs, 1, "SinkNode"));
 
-    const auto& sink_options = checked_cast<const SinkNodeOptions&>(options);
+    ARROW_ASSIGN_OR_RAISE(const auto* sink_options_ptr,
+                          ValidateExecNodeOptions<SinkNodeOptions>(options, "SinkNode"));
+    const auto& sink_options = *sink_options_ptr;
     RETURN_NOT_OK(ValidateOptions(sink_options));
     return plan->EmplaceNode<SinkNode>(plan, std::move(inputs), sink_options.generator,
                                        sink_options.schema, sink_options.backpressure,
@@ -311,7 +313,10 @@ class ConsumingSinkNode : public ExecNode,
                                 const ExecNodeOptions& options) {
     RETURN_NOT_OK(ValidateExecNodeInputs(plan, inputs, 1, "SinkNode"));
 
-    const auto& sink_options = checked_cast<const ConsumingSinkNodeOptions&>(options);
+    ARROW_ASSIGN_OR_RAISE(
+        const auto* sink_options_ptr,
+        ValidateExecNodeOptions<ConsumingSinkNodeOptions>(options, "ConsumingSinkNode"));
+    const auto& sink_options = *sink_options_ptr;
     if (!sink_options.consumer) {
       return Status::Invalid("A SinkNodeConsumer is required");
     }
@@ -424,7 +429,10 @@ static Result<ExecNode*> MakeTableConsumingSinkNode(ExecPlan* plan,
                                                     std::vector<ExecNode*> inputs,
                                                     const ExecNodeOptions& options) {
   RETURN_NOT_OK(ValidateExecNodeInputs(plan, inputs, 1, "TableConsumingSinkNode"));
-  const auto& sink_options = checked_cast<const TableSinkNodeOptions&>(options);
+  ARROW_ASSIGN_OR_RAISE(
+      const auto* sink_options_ptr,
+      ValidateExecNodeOptions<TableSinkNodeOptions>(options, "TableConsumingSinkNode"));
+  const auto& sink_options = *sink_options_ptr;
   MemoryPool* pool = plan->query_context()->memory_pool();
   auto tb_consumer =
       std::make_shared<TableSinkNodeConsumer>(sink_options.output_table, pool);
@@ -451,7 +459,10 @@ struct OrderBySinkNode final : public SinkNode {
                                     const ExecNodeOptions& options) {
     RETURN_NOT_OK(ValidateExecNodeInputs(plan, inputs, 1, "OrderBySinkNode"));
 
-    const auto& sink_options = checked_cast<const OrderBySinkNodeOptions&>(options);
+    ARROW_ASSIGN_OR_RAISE(
+        const auto* sink_options_ptr,
+        ValidateExecNodeOptions<OrderBySinkNodeOptions>(options, "OrderBySinkNode"));
+    const auto& sink_options = *sink_options_ptr;
     if (sink_options.backpressure.should_apply_backpressure()) {
       return Status::Invalid("Backpressure cannot be applied to an OrderBySinkNode");
     }
@@ -483,7 +494,10 @@ struct OrderBySinkNode final : public SinkNode {
                                        const ExecNodeOptions& options) {
     RETURN_NOT_OK(ValidateExecNodeInputs(plan, inputs, 1, "OrderBySinkNode"));
 
-    const auto& sink_options = checked_cast<const SelectKSinkNodeOptions&>(options);
+    ARROW_ASSIGN_OR_RAISE(
+        const auto* sink_options_ptr,
+        ValidateExecNodeOptions<SelectKSinkNodeOptions>(options, "SelectKSinkNode"));
+    const auto& sink_options = *sink_options_ptr;
     if (sink_options.backpressure.should_apply_backpressure()) {
       return Status::Invalid("Backpressure cannot be applied to an OrderBySinkNode");
     }

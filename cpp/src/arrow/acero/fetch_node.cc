@@ -88,10 +88,12 @@ class FetchNode : public ExecNode, public TracedNode, util::SequencingQueue::Pro
                                 const ExecNodeOptions& options) {
     RETURN_NOT_OK(ValidateExecNodeInputs(plan, inputs, 1, "FetchNode"));
 
-    const auto& fetch_options = checked_cast<const FetchNodeOptions&>(options);
+    ARROW_ASSIGN_OR_RAISE(
+        const auto* fetch_options,
+        ValidateExecNodeOptions<FetchNodeOptions>(options, "FetchNode"));
 
-    int64_t offset = fetch_options.offset;
-    int64_t count = fetch_options.count;
+    int64_t offset = fetch_options->offset;
+    int64_t count = fetch_options->count;
 
     if (offset < 0) {
       return Status::Invalid("`offset` must be non-negative");

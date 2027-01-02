@@ -254,10 +254,11 @@ void RegisterAggregateNode(ExecFactoryRegistry* registry) {
       "aggregate",
       [](ExecPlan* plan, std::vector<ExecNode*> inputs,
          const ExecNodeOptions& options) -> Result<ExecNode*> {
-        const auto& aggregate_options =
-            checked_cast<const AggregateNodeOptions&>(options);
+        ARROW_ASSIGN_OR_RAISE(
+            const auto* aggregate_options,
+            ValidateExecNodeOptions<AggregateNodeOptions>(options, "AggregateNode"));
 
-        if (aggregate_options.keys.empty()) {
+        if (aggregate_options->keys.empty()) {
           return aggregate::ScalarAggregateNode::Make(plan, std::move(inputs), options);
         }
         return aggregate::GroupByNode::Make(plan, std::move(inputs), options);

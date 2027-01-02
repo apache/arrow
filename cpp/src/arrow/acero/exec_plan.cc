@@ -583,6 +583,11 @@ Result<ExecNode*> Declaration::AddToPlan(ExecPlan* plan,
                           std::get<Declaration>(input).AddToPlan(plan, registry));
   }
 
+  if (!this->options) {
+    return Status::Invalid("Declaration for '", this->factory_name,
+                           "' has null ExecNodeOptions");
+  }
+
   ARROW_ASSIGN_OR_RAISE(
       auto node, MakeExecNode(this->factory_name, plan, std::move(inputs), *this->options,
                               registry));

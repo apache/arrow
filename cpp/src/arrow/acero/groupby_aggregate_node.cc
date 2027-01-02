@@ -182,10 +182,12 @@ Result<ExecNode*> GroupByNode::Make(ExecPlan* plan, std::vector<ExecNode*> input
   RETURN_NOT_OK(ValidateExecNodeInputs(plan, inputs, 1, "GroupByNode"));
 
   auto input = inputs[0];
-  const auto& aggregate_options = checked_cast<const AggregateNodeOptions&>(options);
-  const auto& keys = aggregate_options.keys;
-  const auto& segment_keys = aggregate_options.segment_keys;
-  auto aggs = aggregate_options.aggregates;
+  ARROW_ASSIGN_OR_RAISE(
+      const auto* aggregate_options,
+      ValidateExecNodeOptions<AggregateNodeOptions>(options, "GroupByNode"));
+  const auto& keys = aggregate_options->keys;
+  const auto& segment_keys = aggregate_options->segment_keys;
+  auto aggs = aggregate_options->aggregates;
   bool is_cpu_parallel = plan->query_context()->executor()->GetCapacity() > 1;
 
   const auto& input_schema = input->output_schema();

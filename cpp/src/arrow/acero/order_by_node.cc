@@ -54,15 +54,17 @@ class OrderByNode : public ExecNode, public TracedNode {
                                 const ExecNodeOptions& options) {
     RETURN_NOT_OK(ValidateExecNodeInputs(plan, inputs, 1, "FetchNode"));
 
-    const auto& order_options = checked_cast<const OrderByNodeOptions&>(options);
+    ARROW_ASSIGN_OR_RAISE(
+        const auto* order_options,
+        ValidateExecNodeOptions<OrderByNodeOptions>(options, "OrderByNode"));
 
-    if (order_options.ordering.is_implicit() || order_options.ordering.is_unordered()) {
+    if (order_options->ordering.is_implicit() || order_options->ordering.is_unordered()) {
       return Status::Invalid("`ordering` must be an explicit non-empty ordering");
     }
 
     std::shared_ptr<Schema> output_schema = inputs[0]->output_schema();
     return plan->EmplaceNode<OrderByNode>(
-        plan, std::move(inputs), std::move(output_schema), order_options.ordering);
+        plan, std::move(inputs), std::move(output_schema), order_options->ordering);
   }
 
   const char* kind_name() const override { return "OrderByNode"; }
