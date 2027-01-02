@@ -175,15 +175,22 @@ def test_dataframe(use_batch):
 
 
 @pytest.mark.parametrize("use_batch", [False, True])
-@pytest.mark.parametrize(["size", "n_chunks"], [(10, 3), (12, 3), (12, 5)])
-def test_df_get_chunks(use_batch, size, n_chunks):
-    table = pa.table({"x": list(range(size))})
+@pytest.mark.parametrize("num_columns", [1, 2])
+@pytest.mark.parametrize(["size", "n_chunks"], [(4, 3), (10, 3), (12, 3), (12, 5)])
+def test_df_get_chunks(use_batch, num_columns, size, n_chunks):
+    table = pa.table({"x": list(range(size)), "y": ["value"] * size})
+    table = table.select(table.column_names[:num_columns])
     if use_batch:
         table = table.to_batches()[0]
     df = table.__dataframe__()
     chunks = list(df.get_chunks(n_chunks))
     assert len(chunks) == n_chunks
     assert sum(chunk.num_rows() for chunk in chunks) == size
+    for chunk in chunks:
+        assert list(chunk.column_names()) == table.column_names
+        assert [col.dtype for col in chunk.get_columns()] == [
+            col.dtype for col in df.get_columns()
+        ]
 
 
 @pytest.mark.parametrize("use_batch", [False, True])
