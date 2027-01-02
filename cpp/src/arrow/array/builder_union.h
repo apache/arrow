@@ -67,6 +67,8 @@ class ARROW_EXPORT BasicUnionBuilder : public ArrayBuilder {
   int64_t length() const override { return types_builder_.length(); }
 
  protected:
+  std::shared_ptr<DataType> MakeType(FieldVector child_fields) const;
+
   BasicUnionBuilder(MemoryPool* pool, int64_t alignment,
                     const std::vector<std::shared_ptr<ArrayBuilder>>& children,
                     const std::shared_ptr<DataType>& type);

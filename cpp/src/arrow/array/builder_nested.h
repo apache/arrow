@@ -350,7 +350,9 @@ class BaseListBuilder : public VarLengthListLikeBuilder<TYPE> {
     std::shared_ptr<ArrayData> items;
     ARROW_RETURN_NOT_OK(this->value_builder_->FinishInternal(&items));
 
-    *out = ArrayData::Make(this->type(), this->length_,
+    // Don't use type(): finishing value_builder_ may have reset its type (GH-55640)
+    auto type = std::make_shared<TYPE>(this->value_field_->WithType(items->type));
+    *out = ArrayData::Make(std::move(type), this->length_,
                            {std::move(null_bitmap), std::move(offsets)},
                            {std::move(items)}, this->null_count_);
     this->Reset();
@@ -458,7 +460,9 @@ class BaseListViewBuilder : public VarLengthListLikeBuilder<TYPE> {
     std::shared_ptr<ArrayData> items;
     ARROW_RETURN_NOT_OK(this->value_builder_->FinishInternal(&items));
 
-    *out = ArrayData::Make(this->type(), this->length_,
+    // Don't use type(): finishing value_builder_ may have reset its type (GH-55640)
+    auto type = std::make_shared<TYPE>(this->value_field_->WithType(items->type));
+    *out = ArrayData::Make(std::move(type), this->length_,
                            {std::move(null_bitmap), std::move(offsets), std::move(sizes)},
                            {std::move(items)}, this->null_count_);
     this->Reset();
@@ -607,14 +611,7 @@ class ARROW_EXPORT MapBuilder : public ArrayBuilder {
   ArrayBuilder* value_builder() const { return list_builder_->value_builder(); }
 
   std::shared_ptr<DataType> type() const override {
-    // Key and Item builder may update types, but they don't contain the field names,
-    // so we need to reconstruct the type. (See ARROW-13735.)
-    return std::make_shared<MapType>(
-        field(entries_name_,
-              struct_({field(key_name_, key_builder_->type(), false),
-                       field(item_name_, item_builder_->type(), item_nullable_)}),
-              false),
-        keys_sorted_);
+    return MakeType(key_builder_->type(), item_builder_->type());
   }
 
   Status ValidateOverflow(int64_t new_elements) {
@@ -622,6 +619,18 @@ class ARROW_EXPORT MapBuilder : public ArrayBuilder {
   }
 
  protected:
+  // Key and Item builder may update types, but they don't contain the field names,
+  // so we need to reconstruct the type. (See ARROW-13735.)
+  std::shared_ptr<DataType> MakeType(std::shared_ptr<DataType> key_type,
+                                     std::shared_ptr<DataType> item_type) const {
+    return std::make_shared<MapType>(
+        field(entries_name_,
+              struct_({field(key_name_, std::move(key_type), false),
+                       field(item_name_, std::move(item_type), item_nullable_)}),
+              false),
+        keys_sorted_);
+  }
+
   inline Status AdjustStructBuilderLength();
 
  protected:
