@@ -287,6 +287,40 @@ def test_pre_buffer(pre_buffer):
     assert pf.read().num_rows == N
 
 
+@pytest.mark.threading
+def test_cache_options():
+    # GH-39530
+    class TrackingFile(io.BytesIO):
+        num_reads = 0
+
+        def read(self, *args):
+            self.num_reads += 1
+            return super().read(*args)
+
+    table = pa.table({name: range(1000) for name in "abcd"})
+    buf = io.BytesIO()
+    pq.write_table(table, buf)
+
+    def count_reads(**kwargs):
+        source = TrackingFile(buf.getvalue())
+        with pq.ParquetFile(source, **kwargs) as pf:
+            source.num_reads = 0  # ignore reads of the file footer
+            assert pf.read() == table
+        return source.num_reads
+
+    # By default, the adjacent column chunks are coalesced into a single read
+    assert count_reads() == 1
+    # Forbid coalescing, so that each column chunk is read separately
+    cache_options = pa.CacheOptions(hole_size_limit=0, range_size_limit=1)
+    assert count_reads(cache_options=cache_options) == table.num_columns
+    # Cache options are only used when pre-buffering
+    assert (count_reads(cache_options=cache_options, pre_buffer=False)
+            == count_reads(pre_buffer=False))
+
+    with pytest.raises(TypeError):
+        pq.ParquetFile(buf, cache_options="invalid")
+
+
 def test_parquet_file_explicitly_closed(tempdir):
     """
     Unopened files should be closed explicitly after use,

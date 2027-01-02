@@ -561,6 +561,7 @@ def test_read_options():
     assert options.ensure_native_endian is True
     assert options.ensure_alignment == pa.ipc.Alignment.Any
     assert options.included_fields == []
+    assert options.pre_buffer_cache_options == pa.CacheOptions()
 
     options.ensure_native_endian = False
     assert options.ensure_native_endian is False
@@ -579,14 +580,23 @@ def test_read_options():
     with pytest.raises(TypeError):
         options.included_fields = None
 
+    cache_options = pa.CacheOptions(hole_size_limit=1024, lazy=False)
+    options.pre_buffer_cache_options = cache_options
+    assert options.pre_buffer_cache_options == cache_options
+
+    with pytest.raises(TypeError):
+        options.pre_buffer_cache_options = None
+
     options = pa.ipc.IpcReadOptions(
         use_threads=False, ensure_native_endian=False,
-        ensure_alignment=pa.ipc.Alignment.DataTypeSpecific, included_fields=[1]
+        ensure_alignment=pa.ipc.Alignment.DataTypeSpecific, included_fields=[1],
+        pre_buffer_cache_options=cache_options
     )
     assert options.use_threads is False
     assert options.ensure_native_endian is False
     assert options.ensure_alignment == pa.ipc.Alignment.DataTypeSpecific
     assert options.included_fields == [1]
+    assert options.pre_buffer_cache_options == cache_options
 
 
 def test_read_options_included_fields(stream_fixture):
@@ -1436,6 +1446,7 @@ def read_options_args(request):
             "ensure_alignment": pa.ipc.Alignment.Any,
             "use_threads": True,
             "included_fields": None,
+            "pre_buffer_cache_options": None,
         }
     elif request.param == "all":
         return {
@@ -1443,6 +1454,7 @@ def read_options_args(request):
             "ensure_alignment": pa.ipc.Alignment.DataTypeSpecific,
             "use_threads": False,
             "included_fields": [1, 2, 3],
+            "pre_buffer_cache_options": pa.CacheOptions(hole_size_limit=1024),
         }
     else:
         return {}

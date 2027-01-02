@@ -32,6 +32,7 @@ from pyarrow._stubs_typing import (
 )
 from pyarrow.lib import (
     Buffer,
+    CacheOptions,
     Codec,
     DictionaryMemo,
     KeyValueMetadata,
@@ -76,6 +77,7 @@ class IpcReadOptions(_Weakrefable):
     use_threads: bool
     ensure_alignment: Alignment
     included_fields: list[int]
+    pre_buffer_cache_options: CacheOptions
 
     def __init__(
         self,
@@ -84,6 +86,7 @@ class IpcReadOptions(_Weakrefable):
         use_threads: bool = True,
         ensure_alignment: Alignment = ...,
         included_fields: list[int] | None = None,
+        pre_buffer_cache_options: CacheOptions | None = None,
     ) -> None: ...
 
 class IpcWriteOptions(_Weakrefable):

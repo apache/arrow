@@ -26,6 +26,7 @@ from pyarrow._stubs_typing import (
     Source,
 )
 from pyarrow.lib import (
+    CacheOptions,
     ChunkedArray,
     DataType,
     LargeListType,
@@ -409,6 +410,7 @@ class ParquetReader(_Weakrefable):
         list_type: type[ListType | LargeListType] | None = None,
         buffer_size: int = 0,
         pre_buffer: bool = True,
+        cache_options: CacheOptions | None = None,
         coerce_int96_timestamp_unit: str | None = None,
         decryption_properties: FileDecryptionProperties | None = None,
         thrift_string_size_limit: int | None = None,

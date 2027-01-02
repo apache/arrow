@@ -2360,6 +2360,13 @@ cdef class CacheOptions(_Weakrefable):
     def prefetch_limit(self, prefetch_limit):
         self.wrapped.prefetch_limit = prefetch_limit
 
+    def __repr__(self):
+        return (f"<pyarrow.CacheOptions "
+                f"hole_size_limit={self.hole_size_limit} "
+                f"range_size_limit={self.range_size_limit} "
+                f"lazy={self.lazy} "
+                f"prefetch_limit={self.prefetch_limit}>")
+
     def __eq__(self, CacheOptions other):
         try:
             return self.unwrap().Equals(other.unwrap())
