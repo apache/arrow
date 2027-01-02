@@ -219,6 +219,32 @@ void TestStraddling(TableReaderFactory reader_factory) {
   internal::GetCpuThreadPool()->WaitForIdle();
 }
 
+void TestStraddlingCRLF(TableReaderFactory reader_factory) {
+  // GH-51368: when a CRLF straddles two blocks, the LF must be skipped if the CRLF is
+  // a line ending, and preserved if it is part of a quoted value.
+  constexpr std::string_view kData =
+      "aaaa,bbbb\r\n1,\"x\r\ny\"\r\n2,\"z\r\"\r\n3,\"\r\n\"\r\n4,w\r\n";
+  constexpr int kMinBlockSize = 10;
+
+  auto expected =
+      TableFromJSON(schema({field("aaaa", int64()), field("bbbb", utf8())}),
+                    {R"([[1, "x\r\ny"], [2, "z\r"], [3, "\r\n"], [4, "w"]])"});
+  auto parse_options = ParseOptions::Defaults();
+  parse_options.newlines_in_values = true;
+  // Make sure that a line ending's LF isn't parsed as an additional empty line
+  parse_options.ignore_empty_lines = false;
+
+  // The smallest block size splits the header's CRLF
+  for (int block_size = kMinBlockSize; block_size <= static_cast<int>(kData.size());
+       ++block_size) {
+    ARROW_SCOPED_TRACE("block_size = ", block_size);
+    auto input = std::make_shared<io::BufferReader>(std::make_shared<Buffer>(kData));
+    ASSERT_OK_AND_ASSIGN(auto reader, reader_factory(input, parse_options, block_size));
+    ASSERT_FINISHES_OK_AND_ASSIGN(auto table, reader->ReadAsync());
+    AssertTablesEqual(*expected, *table, /*same_chunk_layout=*/false);
+  }
+}
+
 void StressTableReader(TableReaderFactory reader_factory) {
 #ifdef ARROW_VALGRIND
   const int NTASKS = 10;
@@ -342,6 +368,7 @@ TableReaderFactory MakeSerialFactory() {
 TEST(SerialReaderTests, Empty) { TestEmptyTable(MakeSerialFactory()); }
 TEST(SerialReaderTests, HeaderOnly) { TestHeaderOnly(MakeSerialFactory()); }
 TEST(SerialReaderTests, Straddling) { TestStraddling(MakeSerialFactory()); }
+TEST(SerialReaderTests, StraddlingCRLF) { TestStraddlingCRLF(MakeSerialFactory()); }
 TEST(SerialReaderTests, Stress) { StressTableReader(MakeSerialFactory()); }
 TEST(SerialReaderTests, StressInvalid) { StressInvalidTableReader(MakeSerialFactory()); }
 TEST(SerialReaderTests, NestedParallelism) {
@@ -381,6 +408,10 @@ TEST(AsyncReaderTests, HeaderOnly) {
 TEST(AsyncReaderTests, Straddling) {
   ASSERT_OK_AND_ASSIGN(auto table_factory, MakeAsyncFactory());
   TestStraddling(table_factory);
+}
+TEST(AsyncReaderTests, StraddlingCRLF) {
+  ASSERT_OK_AND_ASSIGN(auto table_factory, MakeAsyncFactory());
+  TestStraddlingCRLF(table_factory);
 }
 TEST(AsyncReaderTests, Stress) {
   ASSERT_OK_AND_ASSIGN(auto table_factory, MakeAsyncFactory());
@@ -432,6 +463,7 @@ TEST(StreamingReaderTests, HeaderOnly) {
   TestHeaderOnlyStreaming(table_factory);
 }
 TEST(StreamingReaderTests, Straddling) { TestStraddling(MakeStreamingFactory()); }
+TEST(StreamingReaderTests, StraddlingCRLF) { TestStraddlingCRLF(MakeStreamingFactory()); }
 TEST(StreamingReaderTests, Stress) { StressTableReader(MakeStreamingFactory()); }
 TEST(StreamingReaderTests, StressInvalid) {
   StressInvalidTableReader(MakeStreamingFactory());
@@ -448,6 +480,65 @@ TEST(StreamingReaderTests, InvalidRowsSkippedAsync) {
     GTEST_SKIP() << "Test requires at least 2 threads";
   }
   TestInvalidRowsSkipped(MakeStreamingFactory(), /*async=*/true);
+}
+
+void TestLineEndingsAtBlockBoundaries(TableReaderFactory reader_factory) {
+  auto parse_options = ParseOptions::Defaults();
+  parse_options.ignore_empty_lines = false;
+  parse_options.newlines_in_values = true;
+  auto check = [&](const std::string& data, int32_t block_size,
+                   const std::shared_ptr<Table>& expected) {
+    SCOPED_TRACE(data);
+    auto input = std::make_shared<io::BufferReader>(std::make_shared<Buffer>(data));
+    ASSERT_OK_AND_ASSIGN(auto reader, reader_factory(input, parse_options, block_size));
+    ASSERT_FINISHES_OK_AND_ASSIGN(auto table, reader->ReadAsync());
+    AssertTablesEqual(*expected, *table, /*same_chunk_layout=*/false);
+  };
+
+  auto expected = TableFromJSON(schema({field("a", int64()), field("b", utf8())}),
+                                {R"([[1, "x"], [2, "y"], [333, "z"]])"});
+  std::vector<std::string> cases = {"a,b\n1,x\n2,y\n333,z\r"};
+  for (const auto& newline :
+       {std::string("\r"), std::string("\n"), std::string("\r\n")}) {
+    auto data =
+        std::string("a,b") + newline + "1,x" + newline + "2,y" + newline + "333,z";
+    cases.push_back(data);
+    cases.push_back(data + newline);
+  }
+  for (const auto& data : cases) {
+    check(data, 8, expected);
+  }
+
+  const std::vector<std::pair<std::string, std::string>> embedded = {
+      {"\r", R"([[1, "x\ry"], [2, "z"]])"},
+      {"\n", R"([[1, "x\ny"], [2, "z"]])"},
+      {"\r\n", R"([[1, "x\r\ny"], [2, "z"]])"}};
+  for (const auto& newline :
+       {std::string("\r"), std::string("\n"), std::string("\r\n")}) {
+    for (const auto& [inner, json] : embedded) {
+      auto quoted_expected =
+          TableFromJSON(schema({field("a", int64()), field("b", utf8())}), {json});
+      auto data =
+          std::string("a,b") + newline + "1,\"x" + inner + "y\"" + newline + "2,z";
+      check(data, 10, quoted_expected);
+      check(data + newline, 10, quoted_expected);
+    }
+  }
+
+  auto header_expected =
+      TableFromJSON(schema({field("a", int64()), field("b", int64())}), {R"([[1, 2]])"});
+  check("a,b\r1,2\r", 4, header_expected);
+}
+
+TEST(SerialReaderTests, LineEndingsAtBlockBoundaries) {
+  TestLineEndingsAtBlockBoundaries(MakeSerialFactory());
+}
+TEST(AsyncReaderTests, LineEndingsAtBlockBoundaries) {
+  ASSERT_OK_AND_ASSIGN(auto table_factory, MakeAsyncFactory());
+  TestLineEndingsAtBlockBoundaries(table_factory);
+}
+TEST(StreamingReaderTests, LineEndingsAtBlockBoundaries) {
+  TestLineEndingsAtBlockBoundaries(MakeStreamingFactory());
 }
 
 TEST(StreamingReaderTests, BytesRead) {

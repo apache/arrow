@@ -89,7 +89,7 @@ struct ConversionSchema {
   std::vector<Column> columns;
 };
 
-// An iterator of Buffers that makes sure there is no straddling CRLF sequence.
+// An iterator of Buffers that skips the UTF-8 BOM at the start of the stream, if any.
 class CSVBufferIterator {
  public:
   static Iterator<std::shared_ptr<Buffer>> Make(
@@ -120,12 +120,6 @@ class CSVBufferIterator {
       first_buffer_ = false;
     }
 
-    if (trailing_cr_ && buf->data()[offset] == '\n') {
-      // Skip '\r\n' line separator that started at the end of previous buffer
-      ++offset;
-    }
-
-    trailing_cr_ = (buf->data()[buf->size() - 1] == '\r');
     buf = SliceBuffer(std::move(buf), offset);
     if (buf->size() == 0) {
       // EOF
@@ -137,8 +131,6 @@ class CSVBufferIterator {
 
  protected:
   bool first_buffer_ = true;
-  // Whether there was a trailing CR at the end of last received buffer
-  bool trailing_cr_ = false;
 };
 
 struct CSVBlock {
@@ -171,19 +163,39 @@ namespace {
 class BlockReader {
  public:
   BlockReader(std::unique_ptr<Chunker> chunker, std::shared_ptr<Buffer> first_buffer,
-              int64_t skip_rows)
+              int64_t skip_rows, bool trailing_cr)
       : chunker_(std::move(chunker)),
         partial_(std::make_shared<Buffer>("")),
         buffer_(std::move(first_buffer)),
-        skip_rows_(skip_rows) {}
+        skip_rows_(skip_rows),
+        trailing_cr_(trailing_cr) {}
 
  protected:
+  // If a CRLF line ending straddles the previous block and `buffer_`, skip its LF.
+  // Return the number of bytes skipped.
+  //
+  // A CR at the end of the previous block is a line ending if and only if it
+  // completed a row, i.e. `partial_` is empty.  Otherwise it is part of a quoted or
+  // escaped value and the LF must be preserved (GH-51368).
+  int64_t SkipStraddlingLF() {
+    if (buffer_->size() == 0) {
+      return 0;
+    }
+    const bool skip_lf =
+        trailing_cr_ && partial_->size() == 0 && buffer_->data()[0] == '\n';
+    trailing_cr_ = (buffer_->data()[buffer_->size() - 1] == '\r');
+    if (skip_lf) {
+      buffer_ = SliceBuffer(std::move(buffer_), 1);
+    }
+    return skip_lf;
+  }
+
   std::unique_ptr<Chunker> chunker_;
   std::shared_ptr<Buffer> partial_, buffer_;
   int64_t skip_rows_;
   int64_t block_index_ = 0;
   // Whether there was a trailing CR at the end of last received buffer
-  bool trailing_cr_ = false;
+  bool trailing_cr_;
 };
 
 // An object that reads delimited CSV blocks for serial use.
@@ -195,9 +207,9 @@ class SerialBlockReader : public BlockReader {
 
   static Iterator<CSVBlock> MakeIterator(
       Iterator<std::shared_ptr<Buffer>> buffer_iterator, std::unique_ptr<Chunker> chunker,
-      std::shared_ptr<Buffer> first_buffer, int64_t skip_rows) {
-    auto block_reader =
-        std::make_shared<SerialBlockReader>(std::move(chunker), first_buffer, skip_rows);
+      std::shared_ptr<Buffer> first_buffer, int64_t skip_rows, bool trailing_cr) {
+    auto block_reader = std::make_shared<SerialBlockReader>(
+        std::move(chunker), first_buffer, skip_rows, trailing_cr);
     // Wrap shared pointer in callable
     Transformer<std::shared_ptr<Buffer>, CSVBlock> block_reader_fn =
         [block_reader](std::shared_ptr<Buffer> buf) {
@@ -209,9 +221,9 @@ class SerialBlockReader : public BlockReader {
   static AsyncGenerator<CSVBlock> MakeAsyncIterator(
       AsyncGenerator<std::shared_ptr<Buffer>> buffer_generator,
       std::unique_ptr<Chunker> chunker, std::shared_ptr<Buffer> first_buffer,
-      int64_t skip_rows) {
-    auto block_reader =
-        std::make_shared<SerialBlockReader>(std::move(chunker), first_buffer, skip_rows);
+      int64_t skip_rows, bool trailing_cr) {
+    auto block_reader = std::make_shared<SerialBlockReader>(
+        std::move(chunker), first_buffer, skip_rows, trailing_cr);
     // Wrap shared pointer in callable
     Transformer<std::shared_ptr<Buffer>, CSVBlock> block_reader_fn =
         [block_reader](std::shared_ptr<Buffer> next) {
@@ -226,7 +238,12 @@ class SerialBlockReader : public BlockReader {
     }
 
     bool is_final = (next_buffer == nullptr);
-    int64_t bytes_skipped = 0;
+    int64_t bytes_skipped = SkipStraddlingLF();
+    if (bytes_skipped > 0 && buffer_->size() == 0) {
+      // The LF was the entire block
+      buffer_ = std::move(next_buffer);
+      return TransformSkip();
+    }
 
     if (skip_rows_) {
       bytes_skipped += partial_->size();
@@ -284,9 +301,9 @@ class ThreadedBlockReader : public BlockReader {
   static AsyncGenerator<CSVBlock> MakeAsyncIterator(
       AsyncGenerator<std::shared_ptr<Buffer>> buffer_generator,
       std::unique_ptr<Chunker> chunker, std::shared_ptr<Buffer> first_buffer,
-      int64_t skip_rows) {
-    auto block_reader = std::make_shared<ThreadedBlockReader>(std::move(chunker),
-                                                              first_buffer, skip_rows);
+      int64_t skip_rows, bool trailing_cr) {
+    auto block_reader = std::make_shared<ThreadedBlockReader>(
+        std::move(chunker), first_buffer, skip_rows, trailing_cr);
     // Wrap shared pointer in callable
     Transformer<std::shared_ptr<Buffer>, CSVBlock> block_reader_fn =
         [block_reader](std::shared_ptr<Buffer> next) { return (*block_reader)(next); };
@@ -300,14 +317,19 @@ class ThreadedBlockReader : public BlockReader {
     }
 
     bool is_final = (next_buffer == nullptr);
+    int64_t bytes_skipped = SkipStraddlingLF();
+    if (bytes_skipped > 0 && buffer_->size() == 0) {
+      // The LF was the entire block
+      buffer_ = std::move(next_buffer);
+      return TransformSkip();
+    }
 
     auto current_partial = std::move(partial_);
     auto current_buffer = std::move(buffer_);
-    int64_t bytes_skipped = 0;
 
     if (skip_rows_) {
       auto orig_size = current_buffer->size();
-      bytes_skipped = current_partial->size();
+      bytes_skipped += current_partial->size();
       RETURN_NOT_OK(chunker_->ProcessSkip(current_partial, current_buffer, is_final,
                                           &skip_rows_, &current_buffer));
       bytes_skipped += orig_size - current_buffer->size();
@@ -647,6 +669,7 @@ class ReaderMixin {
 
     auto bytes_consumed = data - buf->data();
     *rest = SliceBuffer(buf, bytes_consumed);
+    header_trailing_cr_ = (data == data_end && data[-1] == '\r');
 
     int32_t num_csv_cols = static_cast<int32_t>(column_names_.size());
     DCHECK_GT(num_csv_cols, 0);
@@ -753,6 +776,8 @@ class ReaderMixin {
 
   std::optional<BlockParsingOperator> parsing_operator_;
 
+  // Whether the header took up the entire first block and ended with a CR
+  bool header_trailing_cr_ = false;
   // Column names in the CSV file
   std::vector<std::string> column_names_;
   ConversionSchema conversion_schema_;
@@ -901,7 +926,7 @@ class StreamingReaderImpl : public ReaderMixin,
 
     auto block_gen = SerialBlockReader::MakeAsyncIterator(
         std::move(buffer_generator), MakeChunker(parse_options_), std::move(after_header),
-        read_options_.skip_rows_after_names);
+        read_options_.skip_rows_after_names, header_trailing_cr_);
     auto parsed_block_gen = MakeMappedGenerator(std::move(block_gen), *parsing_operator_);
     auto rb_gen = MakeMappedGenerator(std::move(parsed_block_gen), std::move(decoder_op));
 
@@ -997,7 +1022,7 @@ class SerialTableReader : public BaseTableReader {
 
     auto block_iterator = SerialBlockReader::MakeIterator(
         std::move(buffer_iterator_), MakeChunker(parse_options_), std::move(first_buffer),
-        read_options_.skip_rows_after_names);
+        read_options_.skip_rows_after_names, header_trailing_cr_);
     while (true) {
       RETURN_NOT_OK(io_context_.stop_token().Poll());
 
@@ -1064,7 +1089,7 @@ class AsyncThreadedTableReader
     return ProcessFirstBuffer().Then([self](const std::shared_ptr<Buffer>& first_buffer) {
       auto block_generator = ThreadedBlockReader::MakeAsyncIterator(
           self->buffer_generator_, MakeChunker(self->parse_options_), first_buffer,
-          self->read_options_.skip_rows_after_names);
+          self->read_options_.skip_rows_after_names, self->header_trailing_cr_);
 
       std::function<Status(CSVBlock)> block_visitor =
           [self](CSVBlock maybe_block) -> Status {
@@ -1188,7 +1213,7 @@ class CSVRowCounter : public ReaderMixin,
           RETURN_NOT_OK(self->ProcessHeader(first_buffer, &first_buffer));
           self->block_generator_ = SerialBlockReader::MakeAsyncIterator(
               buffer_generator, MakeChunker(self->parse_options_),
-              std::move(first_buffer), 0);
+              std::move(first_buffer), /*skip_rows=*/0, self->header_trailing_cr_);
           return Status::OK();
         });
   }
