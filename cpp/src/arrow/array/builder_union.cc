@@ -36,11 +36,15 @@ Status BasicUnionBuilder::FinishInternal(std::shared_ptr<ArrayData>* out) {
   RETURN_NOT_OK(types_builder_.Finish(&types));
 
   std::vector<std::shared_ptr<ArrayData>> child_data(children_.size());
+  // Don't use type(): finishing the child builders may reset their types (GH-55640)
+  std::vector<std::shared_ptr<Field>> child_fields(children_.size());
   for (size_t i = 0; i < children_.size(); ++i) {
     RETURN_NOT_OK(children_[i]->FinishInternal(&child_data[i]));
+    child_fields[i] = child_fields_[i]->WithType(child_data[i]->type);
   }
 
-  *out = ArrayData::Make(type(), length, {nullptr, types}, /*null_count=*/0);
+  *out = ArrayData::Make(MakeType(std::move(child_fields)), length, {nullptr, types},
+                         /*null_count=*/0);
   (*out)->child_data = std::move(child_data);
   return Status::OK();
 }
@@ -115,6 +119,10 @@ std::shared_ptr<DataType> BasicUnionBuilder::type() const {
   for (size_t i = 0; i < child_fields.size(); ++i) {
     child_fields[i] = child_fields_[i]->WithType(children_[i]->type());
   }
+  return MakeType(std::move(child_fields));
+}
+
+std::shared_ptr<DataType> BasicUnionBuilder::MakeType(FieldVector child_fields) const {
   return mode_ == UnionMode::SPARSE ? sparse_union(std::move(child_fields), type_codes_)
                                     : dense_union(std::move(child_fields), type_codes_);
 }

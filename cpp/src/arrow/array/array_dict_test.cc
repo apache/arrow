@@ -17,9 +17,11 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <ostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -1485,6 +1487,50 @@ TEST(TestDictionary, ListOfDictionary) {
   auto actual_dict =
       checked_cast<const DictionaryArray&>(*list_array->values()).dictionary();
   ASSERT_ARRAYS_EQUAL(*expected_dict, *actual_dict);
+}
+
+TEST(TestDictionary, NestedBuildersWithPromotedIndices) {
+  // GH-55640: a nested builder's type must reflect the index type that its descendant
+  // DictionaryBuilder was promoted to, even though finishing it resets the latter.
+  auto dict = [](const std::shared_ptr<DataType>& index_type) {
+    return dictionary(index_type, utf8());
+  };
+  using MakeType = std::function<std::shared_ptr<DataType>(std::shared_ptr<DataType>)>;
+  // The nested type to test, and its JSON representation of the value "$"
+  const std::vector<std::pair<MakeType, std::string>> cases = {
+      {[&](auto index) { return list(list(dict(index))); }, R"([["$"]])"},
+      {[&](auto index) { return large_list(list(dict(index))); }, R"([["$"]])"},
+      {[&](auto index) { return list_view(list(dict(index))); }, R"([["$"]])"},
+      {[&](auto index) { return large_list_view(list(dict(index))); }, R"([["$"]])"},
+      {[&](auto index) { return fixed_size_list(list(dict(index)), 1); }, R"([["$"]])"},
+      {[&](auto index) { return map(utf8(), dict(index)); }, R"([["k", "$"]])"},
+      {[&](auto index) { return struct_({field("f", list(dict(index)))}); },
+       R"({"f": ["$"]})"},
+      {[&](auto index) { return sparse_union({field("f", list(dict(index)))}); },
+       R"([0, ["$"]])"},
+      {[&](auto index) { return dense_union({field("f", list(dict(index)))}); },
+       R"([0, ["$"]])"},
+  };
+
+  for (const auto& [make_type, row] : cases) {
+    // More distinct values than int8 indices can represent
+    std::string json = "[";
+    for (int i = 0; i < 200; ++i) {
+      if (i > 0) json += ", ";
+      json += std::string(row).replace(row.find('$'), 1, std::to_string(i));
+    }
+    json += "]";
+    auto expected = ArrayFromJSON(make_type(int16()), json);
+    ARROW_SCOPED_TRACE("type = ", *expected->type());
+
+    std::unique_ptr<ArrayBuilder> builder;
+    ASSERT_OK(MakeBuilder(default_memory_pool(), make_type(int8()), &builder));
+    ASSERT_OK(builder->AppendArraySlice(*expected->data(), 0, expected->length()));
+    ASSERT_OK_AND_ASSIGN(auto actual, builder->Finish());
+    ASSERT_OK(actual->ValidateFull());
+    AssertTypeEqual(expected->type(), actual->type());
+    AssertArraysEqual(*expected, *actual);
+  }
 }
 
 TEST(TestDictionary, CanCompareIndices) {

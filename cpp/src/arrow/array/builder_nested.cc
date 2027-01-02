@@ -104,7 +104,9 @@ Status MapBuilder::FinishInternal(std::shared_ptr<ArrayData>* out) {
       << "keys and items builders don't have the same size in MapBuilder";
   RETURN_NOT_OK(AdjustStructBuilderLength());
   RETURN_NOT_OK(list_builder_->FinishInternal(out));
-  (*out)->type = type();
+  // Don't use type(): finishing the child builders may have reset their types (GH-55640)
+  const auto& entries = (*out)->child_data[0];
+  (*out)->type = MakeType(entries->child_data[0]->type, entries->child_data[1]->type);
   ArrayBuilder::Reset();
   return Status::OK();
 }
@@ -263,7 +265,10 @@ Status FixedSizeListBuilder::FinishInternal(std::shared_ptr<ArrayData>* out) {
 
   std::shared_ptr<Buffer> null_bitmap;
   RETURN_NOT_OK(null_bitmap_builder_.Finish(&null_bitmap));
-  *out = ArrayData::Make(type(), length_, {null_bitmap}, {std::move(items)}, null_count_);
+  // Don't use type(): finishing value_builder_ may have reset its type (GH-55640)
+  auto type = fixed_size_list(value_field_->WithType(items->type), list_size_);
+  *out = ArrayData::Make(std::move(type), length_, {null_bitmap}, {std::move(items)},
+                         null_count_);
   Reset();
   return Status::OK();
 }
@@ -289,15 +294,18 @@ Status StructBuilder::FinishInternal(std::shared_ptr<ArrayData>* out) {
   RETURN_NOT_OK(null_bitmap_builder_.Finish(&null_bitmap));
 
   std::vector<std::shared_ptr<ArrayData>> child_data(children_.size());
+  // Don't use type(): finishing the child builders may reset their types (GH-55640)
+  std::vector<std::shared_ptr<Field>> fields(children_.size());
   for (size_t i = 0; i < children_.size(); ++i) {
     if (length_ == 0) {
       // Try to make sure the child buffers are initialized
       RETURN_NOT_OK(children_[i]->Resize(0));
     }
     RETURN_NOT_OK(children_[i]->FinishInternal(&child_data[i]));
+    fields[i] = type_->field(static_cast<int>(i))->WithType(child_data[i]->type);
   }
 
-  *out = ArrayData::Make(type(), length_, {null_bitmap}, null_count_);
+  *out = ArrayData::Make(struct_(std::move(fields)), length_, {null_bitmap}, null_count_);
   (*out)->child_data = std::move(child_data);
 
   capacity_ = length_ = null_count_ = 0;
