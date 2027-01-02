@@ -18,9 +18,14 @@
 // #include <cmath>
 // #include <string>
 
+#include <memory>
+#include <vector>
+
 #include <gtest/gtest.h>
 
 #include "arrow/array/array_base.h"
+#include "arrow/array/array_nested.h"
+#include "arrow/array/builder_primitive.h"
 #include "arrow/array/data.h"
 #include "arrow/testing/gtest_util.h"
 #include "arrow/type.h"
@@ -209,6 +214,57 @@ TEST_F(TestFixedWidth, MeasureWidthInBits) {
 
   ASSERT_EQ(FixedWidthInBits(*fsl(0, varlen)), -1);
   ASSERT_EQ(FixedWidthInBits(*fsl(2, varlen)), -1);
+}
+
+// GH-56338: the offset of every level of nesting must be scaled by the number of
+// values of *that* level only.
+TEST_F(TestFixedWidth, OffsetPointerOfSlicedNestedFixedSizeList) {
+  Int64Builder builder;
+  for (int64_t i = 0; i < 100; ++i) {
+    ASSERT_OK(builder.Append(i));
+  }
+  ASSERT_OK_AND_ASSIGN(auto leaf, builder.Finish());
+  const auto* leaf_data = leaf->data()->GetValues<int64_t>(1);
+
+  struct Case {
+    std::vector<int32_t> list_sizes;  // outermost list first
+    // Slice offset of the array nested in i lists, the leaf values array last.
+    std::vector<int64_t> offsets;
+    int64_t expected_leaf_index;
+  };
+  const std::vector<Case> cases = {
+      {{3, 2}, {0, 0, 0}, 0},
+      {{3, 2}, {2, 0, 0}, 2 * 3 * 2},
+      {{2, 5}, {1, 0, 0}, 1 * 2 * 5},
+      {{3, 2}, {0, 1, 0}, 1 * 2},
+      {{3, 2}, {0, 0, 1}, 1},
+      {{3, 2}, {2, 1, 1}, (2 * 3 + 1) * 2 + 1},
+      {{2, 3, 2}, {1, 0, 0, 0}, 1 * 2 * 3 * 2},
+      {{2, 3, 2}, {0, 1, 0, 0}, 1 * 3 * 2},
+      {{2, 3, 2}, {0, 0, 1, 0}, 1 * 2},
+      {{2, 3, 2}, {1, 2, 3, 4}, (((1 * 2 + 2) * 3) + 3) * 2 + 4},
+  };
+  for (const auto& test_case : cases) {
+    ARROW_SCOPED_TRACE("list_sizes = ", ::testing::PrintToString(test_case.list_sizes),
+                       ", offsets = ", ::testing::PrintToString(test_case.offsets));
+    const size_t depth = test_case.list_sizes.size();
+    std::shared_ptr<Array> array = leaf->Slice(test_case.offsets[depth]);
+    for (size_t level = depth; level-- > 0;) {
+      const int32_t list_size = test_case.list_sizes[level];
+      // The length of the values must be a multiple of the list size
+      array = array->Slice(0, array->length() / list_size * list_size);
+      ASSERT_OK_AND_ASSIGN(array, FixedSizeListArray::FromArrays(array, list_size));
+      array = array->Slice(test_case.offsets[level]);
+    }
+    ArraySpan span{*array->data()};
+    ASSERT_TRUE(IsFixedWidthLike(span));
+    const auto* expected_ptr =
+        reinterpret_cast<const uint8_t*>(leaf_data + test_case.expected_leaf_index);
+    ASSERT_EQ(OffsetPointerOfFixedByteWidthValues(span), expected_ptr);
+    auto [bit_offset, values] = OffsetPointerOfFixedBitWidthValues(span);
+    ASSERT_EQ(bit_offset, 0);
+    ASSERT_EQ(values, expected_ptr);
+  }
 }
 
 }  // namespace arrow::util
