@@ -23,6 +23,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 #include "parquet/platform.h"
@@ -38,6 +39,14 @@ class BinaryArray;
 namespace parquet {
 
 class ColumnDescriptor;
+
+namespace internal {
+template <typename DType>
+struct DictValuesView;
+
+// Keep this limit a multiple of 64 since the stack bitmap holds whole words.
+constexpr int kMaxDictionaryEntriesForBounds = 4096;
+}  // namespace internal
 
 // ----------------------------------------------------------------------
 // Value comparator interfaces
@@ -364,6 +373,11 @@ class TypedStatistics : public Statistics {
   /// elsewhere (e.g. when updating a dictionary where the counts are taken from
   /// the indices and not the values)
   virtual void Update(const ::arrow::Array& values, bool update_counts = true) = 0;
+
+  /// Update unsigned min/max from the referenced dictionary values without changing
+  /// counts.
+  void UpdateMinMax(const internal::DictValuesView<DType>& values)
+    requires std::is_same_v<DType, ByteArrayType>;
 
   /// \brief Set min and max values to particular values
   virtual void SetMinMax(const T& min, const T& max) = 0;

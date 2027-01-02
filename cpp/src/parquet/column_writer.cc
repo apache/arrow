@@ -22,6 +22,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -54,6 +55,7 @@
 #include "parquet/chunker_internal.h"
 #include "parquet/column_page.h"
 #include "parquet/encoding.h"
+#include "parquet/encoding_internal.h"
 #include "parquet/encryption/encryption_internal.h"
 #include "parquet/encryption/internal_file_encryptor.h"
 #include "parquet/level_comparison_internal.h"
@@ -786,7 +788,7 @@ class ColumnWriterImpl {
   int64_t Close();
 
  protected:
-  virtual std::shared_ptr<Buffer> GetValuesBuffer() = 0;
+  virtual std::shared_ptr<Buffer> FlushPageValues() = 0;
 
   // Serializes Dictionary Page if enabled
   virtual void WriteDictionaryPage() = 0;
@@ -971,7 +973,7 @@ void ColumnWriterImpl::AddDataPage() {
   int64_t definition_levels_rle_size = 0;
   int64_t repetition_levels_rle_size = 0;
 
-  std::shared_ptr<Buffer> values = GetValuesBuffer();
+  std::shared_ptr<Buffer> values = FlushPageValues();
   bool is_v1_data_page = properties_->data_page_version() == ParquetDataPageVersion::V1;
 
   if (descr_->max_definition_level() > 0) {
@@ -1533,7 +1535,14 @@ class TypedColumnWriterImpl : public ColumnWriterImpl,
   }
 
  protected:
-  std::shared_ptr<Buffer> GetValuesBuffer() override {
+  std::shared_ptr<Buffer> FlushPageValues() override {
+    if constexpr (std::is_same_v<ParquetType, ByteArrayType>) {
+      if (defer_page_min_max_) {
+        // FlushValues clears the page's indices but retains the dictionary.
+        page_statistics_->UpdateMinMax(current_dict_encoder_->buffered_values());
+        defer_page_min_max_ = false;
+      }
+    }
     return current_encoder_->FlushValues();
   }
 
@@ -1686,6 +1695,7 @@ class TypedColumnWriterImpl : public ColumnWriterImpl,
   // to virtual inheritance.
   ValueEncoderType* current_value_encoder_;
   DictEncoder<ParquetType>* current_dict_encoder_;
+  bool defer_page_min_max_ = false;
   std::shared_ptr<TypedStats> page_statistics_;
   std::shared_ptr<TypedStats> chunk_statistics_;
   std::unique_ptr<SizeStatistics> page_size_statistics_;
@@ -2003,7 +2013,7 @@ Status TypedColumnWriterImpl<ParquetType>::WriteArrowDictionary(
     return WriteDense();
   }
 
-  auto dict_encoder = dynamic_cast<DictEncoder<ParquetType>*>(current_encoder_.get());
+  auto* dict_encoder = current_dict_encoder_;
   const auto& data = checked_cast<const ::arrow::DictionaryArray&>(array);
   std::shared_ptr<::arrow::Array> dictionary = data.dictionary();
   std::shared_ptr<::arrow::Array> indices = data.indices();
@@ -2575,7 +2585,17 @@ Status TypedColumnWriterImpl<ParquetType>::WriteArrowBinary(const int16_t* def_l
     // Null values in ancestors count as nulls.
     const int64_t non_null = data_slice->length() - data_slice->null_count();
     if (page_statistics_ != nullptr) {
-      page_statistics_->Update(*data_slice, /*update_counts=*/false);
+      if constexpr (std::is_same_v<ParquetType, ByteArrayType>) {
+        if (!defer_page_min_max_ && current_dict_encoder_ && non_null > 0 &&
+            descr_->sort_order() == SortOrder::UNSIGNED &&
+            current_dict_encoder_->num_entries() <=
+                internal::kMaxDictionaryEntriesForBounds) {
+          defer_page_min_max_ = true;
+        }
+      }
+      if (!defer_page_min_max_) {
+        page_statistics_->Update(*data_slice, /*update_counts=*/false);
+      }
       page_statistics_->IncrementNullCount(batch_size - non_null);
       page_statistics_->IncrementNumValues(non_null);
     }
