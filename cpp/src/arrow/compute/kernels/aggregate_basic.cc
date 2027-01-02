@@ -1184,11 +1184,13 @@ void RegisterScalarAggregateBasic(FunctionRegistry* registry) {
   // index
   func = std::make_shared<ScalarAggregateFunction>("index", Arity::Unary(), index_doc);
   AddBasicAggKernels(IndexInit::Init, BaseBinaryTypes(), int64(), func.get());
-  AddBasicAggKernels(IndexInit::Init, PrimitiveTypes(), int64(), func.get());
+  AddBasicAggKernels(IndexInit::Init, BinaryViewTypes(), int64(), func.get());
+  AddBasicAggKernels(IndexInit::Init, NumericTypes(), int64(), func.get());
   AddBasicAggKernels(IndexInit::Init, TemporalTypes(), int64(), func.get());
-  AddBasicAggKernels(IndexInit::Init,
-                     {fixed_size_binary(1), decimal128(1, 0), decimal256(1, 0), null()},
-                     int64(), func.get());
+  AddBasicAggKernels(
+      IndexInit::Init,
+      {boolean(), fixed_size_binary(1), decimal128(1, 0), decimal256(1, 0), null()},
+      int64(), func.get());
   DCHECK_OK(registry->AddFunction(std::move(func)));
 }
 
