@@ -303,6 +303,40 @@ TEST(StructArray, FlattenOfSlice) {
   ASSERT_OK(arr->ValidateFull());
 }
 
+// GH-55958
+TEST(StructArray, FlattenChildWithoutValidityBitmap) {
+  ASSERT_OK_AND_ASSIGN(auto ree,
+                       RunEndEncodedArray::Make(4, ArrayFromJSON(int32(), "[2, 4]"),
+                                                ArrayFromJSON(int64(), "[10, 20]")));
+  ASSERT_OK_AND_ASSIGN(
+      auto sparse_union_arr,
+      SparseUnionArray::Make(*ArrayFromJSON(int8(), "[0, 0, 0, 0]"),
+                             {ArrayFromJSON(int64(), "[10, 20, 30, 40]")}));
+  auto dense_union_arr = ArrayFromJSON(dense_union({field("a", int64())}),
+                                       "[[0, 10], [0, 20], [0, 30], [0, 40]]");
+  std::shared_ptr<Buffer> null_bitmap;
+  BitmapFromVector<bool>({true, true, false, true}, &null_bitmap);
+
+  for (const auto& child : ArrayVector{ree, sparse_union_arr, dense_union_arr}) {
+    ARROW_SCOPED_TRACE(child->type()->ToString());
+    auto type = struct_({field("f", child->type())});
+
+    auto struct_arr = std::make_shared<StructArray>(type, 4, ArrayVector{child});
+    ASSERT_OK_AND_ASSIGN(auto flattened, struct_arr->GetFlattenedField(0));
+    ASSERT_OK(flattened->ValidateFull());
+    AssertArraysEqual(*child, *flattened, /*verbose=*/true);
+
+    // The slice excludes the null row
+    struct_arr = std::make_shared<StructArray>(type, 4, ArrayVector{child}, null_bitmap);
+    auto slice = internal::checked_pointer_cast<StructArray>(struct_arr->Slice(0, 2));
+    ASSERT_OK_AND_ASSIGN(flattened, slice->GetFlattenedField(0));
+    ASSERT_OK(flattened->ValidateFull());
+    AssertArraysEqual(*child->Slice(0, 2), *flattened, /*verbose=*/true);
+
+    ASSERT_RAISES(NotImplemented, struct_arr->GetFlattenedField(0));
+  }
+}
+
 TEST(StructArray, CanReferenceFieldByName) {
   auto a = ArrayFromJSON(int8(), "[4, 5]");
   auto b = ArrayFromJSON(int16(), "[6, 7]");
