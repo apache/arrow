@@ -49,6 +49,7 @@ from pyarrow._parquet import (
 from pyarrow._stubs_typing import FilterTuple, KeyValueMetadataInput, Sink, Source
 from pyarrow.fs import _SupportedFileSystem
 from pyarrow.lib import (
+    CacheOptions,
     DataType,
     LargeListType,
     ListType,
@@ -111,6 +112,7 @@ class ParquetFile:
         memory_map: bool = False,
         buffer_size: int = 0,
         pre_buffer: bool = True,
+        cache_options: CacheOptions | None = None,
         coerce_int96_timestamp_unit: str | None = None,
         decryption_properties: FileDecryptionProperties | None = None,
         thrift_string_size_limit: int | None = None,

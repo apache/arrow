@@ -91,7 +91,8 @@ def test_parquet_and_dataset(tmp_path: Path) -> None:
         pq.ParquetDataset([pa.OSFile(str(path))])  # type: ignore[arg-type]
         pq.ParquetDataset([path.open("rb")])  # type: ignore[arg-type]
 
-    pf = pq.ParquetFile(path.name, filesystem=uri, list_type=pa.ListType)
+    pf = pq.ParquetFile(path.name, filesystem=uri, list_type=pa.ListType,
+                        cache_options=pa.CacheOptions())
     check(assert_type(pf.metadata, pq.FileMetaData), pq.FileMetaData)
     check(assert_type(pf.common_metadata, pq.FileMetaData | None), type(None))
     check(assert_type(pf.reader.column_paths[0], list[str]), list)

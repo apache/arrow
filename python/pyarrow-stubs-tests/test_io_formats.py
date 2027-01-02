@@ -177,6 +177,8 @@ def test_ipc() -> None:
 
     read_opts = ipc.IpcReadOptions(included_fields=[0])
     check(assert_type(read_opts.included_fields, list[int]), list)
+    check(assert_type(read_opts.pre_buffer_cache_options, pa.CacheOptions),
+          pa.CacheOptions)
     with ipc.open_stream(buf, options=read_opts) as reader:
         check(assert_type(reader.schema, pa.Schema), pa.Schema)
         table = reader.read_all()

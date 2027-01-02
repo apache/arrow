@@ -151,7 +151,8 @@ cdef class IpcReadOptions(_Weakrefable):
         If non-empty, the values are the indices of fields to read on
         the top-level schema
     pre_buffer_cache_options : pyarrow.CacheOptions, optional
-        Cache options used when pre-buffering is requested.
+        Cache options used when pre-buffering IPC file metadata. If None,
+        the default values of :class:`pyarrow.CacheOptions` are used.
     """
     __slots__ = ()
 
@@ -207,7 +208,7 @@ cdef class IpcReadOptions(_Weakrefable):
         return CacheOptions.wrap(self.c_options.pre_buffer_cache_options)
 
     @pre_buffer_cache_options.setter
-    def pre_buffer_cache_options(self, CacheOptions value):
+    def pre_buffer_cache_options(self, CacheOptions value not None):
         self.c_options.pre_buffer_cache_options = value.unwrap()
 
     def __repr__(self):
