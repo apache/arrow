@@ -496,8 +496,7 @@ cdef class ChunkedArray(_PandasConvertible):
         Return a NumPy view or copy of this array.
 
         A single chunk may be returned as a zero-copy, read-only view.
-        Multiple chunks or null values require a copy. This method does not
-        provide an option to force a copy.
+        This method does not provide an option to force a copy.
 
         Parameters
         ----------
