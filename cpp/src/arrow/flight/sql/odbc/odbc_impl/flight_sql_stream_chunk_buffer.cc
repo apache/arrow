@@ -33,8 +33,8 @@ FlightStreamChunkBuffer::FlightStreamChunkBuffer(
     arrow::Result<std::unique_ptr<FlightStreamReader>> result;
     std::shared_ptr<FlightSqlClient> temp_flight_sql_client;
     auto endpoint_locations = endpoint.locations;
-    if (endpoint_locations.empty()) {
-      // list of Locations needs to be empty to proceed
+    if (endpoint_locations.empty() ||
+        endpoint_locations[0].scheme() == Location::ReuseConnection().scheme()) {
       result = flight_sql_client.DoGet(call_options, ticket);
     } else {
       // If it is non-empty, the driver should create a FlightSqlClient to connect to one
@@ -58,6 +58,11 @@ FlightStreamChunkBuffer::FlightStreamChunkBuffer(
     util::ThrowIfNotOK(result.status());
     std::shared_ptr<FlightStreamReader> stream_reader_ptr(std::move(result.ValueOrDie()));
 
+    {
+      std::lock_guard<std::mutex> guard(readers_mutex_);
+      stream_readers_.push_back(stream_reader_ptr);
+    }
+
     BlockingQueue<std::pair<Result<FlightStreamChunk>,
                             std::shared_ptr<FlightSqlClient>>>::Supplier supplier = [=]()
         -> std::optional<
@@ -67,8 +72,8 @@ FlightStreamChunkBuffer::FlightStreamChunkBuffer(
       bool is_not_empty = result.ok() && (result.ValueOrDie().data != nullptr);
 
       // If result is valid, save the temp Flight SQL Client for future stream reader
-      // call. temp_flight_sql_client is intentionally null if the list of endpoint
-      // Locations is empty.
+      // call. temp_flight_sql_client is intentionally null if the endpoint is read
+      // from the original connection.
       // After all data is fetched from reader, the temp client is closed.
       if (is_not_ok || is_not_empty) {
         return std::make_optional(
@@ -82,15 +87,24 @@ FlightStreamChunkBuffer::FlightStreamChunkBuffer(
 }
 
 bool FlightStreamChunkBuffer::GetNext(FlightStreamChunk* chunk) {
+  // fetch_in_progress_ is set by the caller's FetchGuard for the whole fetch
+  // operation, which may span several GetNext() calls; this call itself does not
+  // own that flag.
   std::pair<Result<FlightStreamChunk>, std::shared_ptr<FlightSqlClient>>
       closeable_endpoint_stream_pair;
   if (!queue_.Pop(&closeable_endpoint_stream_pair)) {
+    if (cancelled_) {
+      throw DriverException("Query was canceled", "HY008");
+    }
     return false;
   }
 
   Result<FlightStreamChunk> result = closeable_endpoint_stream_pair.first;
   if (!result.status().ok()) {
     Close();
+    if (cancelled_) {
+      throw DriverException("Query was canceled", "HY008");
+    }
     throw DriverException(result.status().message());
   }
   *chunk = std::move(result.ValueOrDie());
@@ -98,6 +112,22 @@ bool FlightStreamChunkBuffer::GetNext(FlightStreamChunk* chunk) {
 }
 
 void FlightStreamChunkBuffer::Close() { queue_.Close(); }
+
+void FlightStreamChunkBuffer::Cancel() {
+  std::lock_guard<std::mutex> guard(readers_mutex_);
+  // Per ODBC 3.5, SQLCancel has no effect when no processing is active: only
+  // interrupt a GetNext() that is actually blocked waiting for a chunk, and
+  // otherwise leave the producers and any already-buffered rows alone.
+  if (!fetch_in_progress_) {
+    return;
+  }
+
+  cancelled_ = true;
+  for (const auto& reader : stream_readers_) {
+    reader->Cancel();
+  }
+  queue_.Close();
+}
 
 FlightStreamChunkBuffer::~FlightStreamChunkBuffer() { Close(); }
 

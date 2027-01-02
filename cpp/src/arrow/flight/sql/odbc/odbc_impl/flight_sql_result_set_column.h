@@ -35,17 +35,18 @@ class FlightSqlResultSetColumn {
 
  public:
   FlightSqlResultSetColumn() = default;
-  explicit FlightSqlResultSetColumn(bool use_wide_char);
+  explicit FlightSqlResultSetColumn(const MetadataSettings* metadata_settings);
 
   ColumnBinding binding;
-  bool use_wide_char;
+  const MetadataSettings* metadata_settings = nullptr;
   bool is_bound;
 
   inline Accessor* GetAccessorForBinding() { return cached_accessor_.get(); }
 
   inline Accessor* GetAccessorForGetData(CDataType target_type) {
     if (target_type == CDataType_DEFAULT) {
-      target_type = util::ConvertArrowTypeToC(original_array_->type_id(), use_wide_char);
+      target_type = util::ConvertArrowTypeToC(original_array_->type_id(),
+                                              metadata_settings->use_wide_char);
     }
 
     if (cached_accessor_ && cached_accessor_->target_type_ == target_type) {

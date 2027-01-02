@@ -22,6 +22,7 @@ import gc
 import itertools
 import json
 import os
+import pickle
 import pathlib
 import signal
 import struct
@@ -1452,6 +1453,24 @@ def test_flight_generator_stream_of_batches():
         assert result.equals(data)
 
 
+@pytest.mark.parametrize("data_type", ["table", "reader"])
+def test_flight_generator_stream_dictionary_deltas(data_type):
+    # GH-43779
+    table = simple_dicts_table()
+    options = pa.ipc.IpcWriteOptions(emit_dictionary_deltas=True)
+
+    class DeltaFlightServer(FlightServerBase):
+        def do_get(self, context, ticket):
+            data = table if data_type == "table" else table.to_reader()
+            return flight.GeneratorStream(table.schema, [data], options=options)
+
+    with DeltaFlightServer() as server, \
+            FlightClient(("localhost", server.port)) as client:
+        reader = client.do_get(flight.Ticket(b""))
+        assert reader.read_all().equals(table)
+        assert reader.stats.num_dictionary_deltas > 0
+
+
 def test_flight_generator_stream_of_batches_with_dict():
     """
     Try downloading a flight of RecordBatches with dictionaries
@@ -1730,7 +1749,12 @@ def test_authenticate_basic_token_with_client_middleware():
         client.close()
 
 
-def test_arbitrary_headers_in_flight_call_options():
+# GH-35288
+@pytest.mark.parametrize("headers", [
+    [('test-header-1', 'value1'), ('test-header-2', 'value2')],
+    [(b'test-header-1', b'value1'), (b'test-header-2', b'value2')],
+])
+def test_arbitrary_headers_in_flight_call_options(headers):
     """Test passing multiple arbitrary headers to the middleware."""
     with ArbitraryHeadersFlightServer(
         auth_handler=no_op_auth_handler,
@@ -1742,11 +1766,7 @@ def test_arbitrary_headers_in_flight_call_options():
         token_pair = client.authenticate_basic_token(b'test', b'password')
         assert token_pair[0] == b'authorization'
         assert token_pair[1] == b'Bearer token1234'
-        options = flight.FlightCallOptions(headers=[
-            token_pair,
-            (b'test-header-1', b'value1'),
-            (b'test-header-2', b'value2')
-        ])
+        options = flight.FlightCallOptions(headers=[token_pair, *headers])
         result = list(client.do_action(flight.Action(
             "test-action", b""), options=options))
         assert result[0].body.to_pybytes() == b'value1'
@@ -2057,6 +2077,60 @@ def test_roundtrip_types():
         b'endpoint app metadata'
     )
     assert endpoint == flight.FlightEndpoint.deserialize(endpoint.serialize())
+
+
+def test_pickle_flight_types():
+    """Flight value types should round-trip through pickle (GH-35150)."""
+    action = flight.Action("action1", b"action1-body")
+    assert action == pickle.loads(pickle.dumps(action))
+
+    ticket = flight.Ticket("foo")
+    assert ticket == pickle.loads(pickle.dumps(ticket))
+
+    result = flight.Result(b"result1")
+    assert result == pickle.loads(pickle.dumps(result))
+
+    basic_auth = flight.BasicAuth("username1", "password1")
+    assert basic_auth == pickle.loads(pickle.dumps(basic_auth))
+
+    schema_result = flight.SchemaResult(pa.schema([('a', pa.int32())]))
+    assert schema_result == pickle.loads(pickle.dumps(schema_result))
+
+    desc = flight.FlightDescriptor.for_command("test")
+    assert desc == pickle.loads(pickle.dumps(desc))
+
+    desc = flight.FlightDescriptor.for_path("a", "b", "test.arrow")
+    assert desc == pickle.loads(pickle.dumps(desc))
+
+    location = flight.Location.for_grpc_tcp('localhost', 5005)
+    assert location == pickle.loads(pickle.dumps(location))
+
+    endpoint = flight.FlightEndpoint(
+        ticket,
+        ['grpc://test', location],
+        pa.scalar("2023-04-05T12:34:56").cast(pa.timestamp("s")),
+        b'endpoint app metadata'
+    )
+    assert endpoint == pickle.loads(pickle.dumps(endpoint))
+
+    info = flight.FlightInfo(
+        pa.schema([('a', pa.int32())]),
+        desc,
+        [
+            flight.FlightEndpoint(b'', ['grpc://test']),
+            flight.FlightEndpoint(
+                b'',
+                [location],
+                pa.scalar("2023-04-05T12:34:56.789012345").cast(pa.timestamp("ns")),
+                b'endpoint app metadata'
+            ),
+        ],
+        1,
+        42,
+        True,
+        b'test app metadata'
+    )
+    assert info == pickle.loads(pickle.dumps(info))
 
 
 def test_roundtrip_errors():

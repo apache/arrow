@@ -465,8 +465,8 @@ TEST_F(TestPrimitiveReader, TestReadValuesMissingWithDictionary) {
   pages_.push_back(dict_page);
   pages_.push_back(data_page);
   InitReader(&descr);
-  auto reader = static_cast<ByteArrayReader*>(reader_.get());
-  const ByteArray* dict = nullptr;
+  auto reader = static_cast<Int32Reader*>(reader_.get());
+  const int32_t* dict = nullptr;
   int32_t dict_len = 0;
   int64_t indices_read = 0;
   int32_t indices[batch_size];
@@ -616,8 +616,8 @@ TEST_F(TestPrimitiveReader, TestNonDictionaryEncodedPagesWithExposeEncoding) {
   pages_.push_back(data_page);
   InitReader(&descr);
 
-  auto reader = static_cast<ByteArrayReader*>(reader_.get());
-  const ByteArray* dict = nullptr;
+  auto reader = static_cast<Int32Reader*>(reader_.get());
+  const int32_t* dict = nullptr;
   int32_t dict_len = 0;
   int64_t indices_read = 0;
   auto indices = std::make_unique<int32_t[]>(value_size);

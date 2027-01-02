@@ -17,5 +17,5 @@
   under the License.
 -->
 
-The files in this directory are vendored from xxHash git tag v0.8.3
+The files in this directory are vendored from xxHash git tag v0.8.4
 (https://github.com/Cyan4973/xxHash).

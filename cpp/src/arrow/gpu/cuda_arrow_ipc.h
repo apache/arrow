@@ -21,25 +21,13 @@
 #include <memory>
 
 #include "arrow/buffer.h"
+#include "arrow/ipc/type_fwd.h"
 #include "arrow/type_fwd.h"
 
 #include "arrow/gpu/cuda_memory.h"
 #include "arrow/gpu/visibility.h"
 
-namespace arrow {
-
-class MemoryPool;
-class RecordBatch;
-class Schema;
-
-namespace ipc {
-
-class Message;
-class DictionaryMemo;
-
-}  // namespace ipc
-
-namespace cuda {
+namespace arrow::cuda {
 
 /// \defgroup cuda-ipc-functions Functions for CUDA IPC
 ///
@@ -68,5 +56,4 @@ Result<std::shared_ptr<RecordBatch>> ReadRecordBatch(
 
 /// @}
 
-}  // namespace cuda
-}  // namespace arrow
+}  // namespace arrow::cuda

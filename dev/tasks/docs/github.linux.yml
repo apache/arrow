@@ -31,8 +31,6 @@ jobs:
 
       - name: Execute Docker Build
         shell: bash
-        env:
-          ARROW_JAVA_SKIP_GIT_PLUGIN: true
         run: |
           mkdir -p build
           archery docker run \

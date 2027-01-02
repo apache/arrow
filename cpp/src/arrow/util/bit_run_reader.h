@@ -220,7 +220,7 @@ class BaseSetBitRunReader {
         // Get LSBs from last byte
         ++bitmap_;
         current_num_bits_ =
-            std::min(static_cast<int32_t>(length), static_cast<int32_t>(end_bit_offset));
+            static_cast<int32_t>(std::min<int64_t>(length, end_bit_offset));
         current_word_ = LoadPartialWord(8 - end_bit_offset, current_num_bits_);
       }
     } else {
@@ -229,7 +229,7 @@ class BaseSetBitRunReader {
       if (length > 0 && bit_offset) {
         // Get MSBs from first byte
         current_num_bits_ =
-            std::min(static_cast<int32_t>(length), static_cast<int32_t>(8 - bit_offset));
+            static_cast<int32_t>(std::min<int64_t>(length, 8 - bit_offset));
         current_word_ = LoadPartialWord(bit_offset, current_num_bits_);
       }
     }

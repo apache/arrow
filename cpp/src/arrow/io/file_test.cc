@@ -41,6 +41,7 @@
 #include "arrow/io/test_common.h"
 #include "arrow/memory_pool.h"
 #include "arrow/status.h"
+#include "arrow/testing/executor_util.h"
 #include "arrow/testing/gtest_util.h"
 #include "arrow/testing/util.h"
 #include "arrow/util/config.h"
@@ -724,6 +725,23 @@ TEST_F(TestMemoryMappedFile, ReadAsync) {
 
   AssertBufferEqual(*buf1, Buffer(buffer.data() + 1, 1000));
   AssertBufferEqual(*buf2, Buffer(buffer.data() + 3, 4));
+
+  // GH-56400: the allow_short_read overload must not go through the executor either
+  DelayedExecutor executor;
+  IOContext io_context(&executor);
+  auto fut3 = mmap->ReadAsync(io_context, 1000, 24, /*allow_short_read=*/false);
+  auto fut4 = mmap->ReadAsync(io_context, 1000, 100, /*allow_short_read=*/true);
+  auto fut5 = mmap->ReadAsync(io_context, 1000, 100, /*allow_short_read=*/false);
+  ASSERT_TRUE(executor.captured_tasks.empty());
+  ASSERT_EQ(fut3.state(), FutureState::SUCCESS);
+  ASSERT_EQ(fut4.state(), FutureState::SUCCESS);
+  ASSERT_EQ(fut5.state(), FutureState::FAILURE);
+  ASSERT_OK_AND_ASSIGN(auto buf3, fut3.result());
+  ASSERT_OK_AND_ASSIGN(auto buf4, fut4.result());
+  ASSERT_RAISES(IOError, fut5.result());
+
+  AssertBufferEqual(*buf3, Buffer(buffer.data() + 1000, 24));
+  AssertBufferEqual(*buf4, Buffer(buffer.data() + 1000, 24));
 }
 
 TEST_F(TestMemoryMappedFile, WillNeed) {

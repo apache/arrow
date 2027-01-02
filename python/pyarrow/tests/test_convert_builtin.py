@@ -27,7 +27,7 @@ import pytest
 try:
     import numpy as np
 except ImportError:
-    np = None
+    np = None  # type: ignore[assignment]
 
 from pyarrow.pandas_compat import _pandas_api  # noqa
 import pyarrow as pa
@@ -2384,6 +2384,7 @@ def test_auto_chunking_list_of_binary():
     assert arr.chunk(1).to_pylist() == [['x' * 1024]] * 2
 
 
+@pytest.mark.numpy
 @pytest.mark.large_memory
 def test_auto_chunking_list_like():
     item = np.ones((2**28,), dtype='uint8')
@@ -2452,6 +2453,7 @@ def test_nested_auto_chunking(ty, char):
     }
 
 
+@pytest.mark.numpy
 @pytest.mark.large_memory
 def test_array_from_pylist_data_overflow():
     # Regression test for ARROW-12983
@@ -2474,6 +2476,7 @@ def test_array_from_pylist_data_overflow():
     assert len(arr.chunks) > 1
 
 
+@pytest.mark.numpy
 @pytest.mark.slow
 @pytest.mark.large_memory
 def test_array_from_pylist_offset_overflow():
@@ -2533,6 +2536,16 @@ def test_array_from_pylist_offset_overflow():
         [None, datetime.datetime(2014, 1, 1)],
         [None, pa.scalar(datetime.datetime(2014, 1, 1))],
         pa.timestamp('us')
+    ),
+    (
+        [pa.Month([10])],
+        [pa.scalar(pa.Month([10]))],
+        pa.month_interval()
+    ),
+    (
+        [pa.DayTime([1, -100])],
+        [pa.scalar(pa.DayTime([1, -100]))],
+        pa.day_time_interval()
     ),
     (
         [pa.MonthDayNano([1, -1, -10100])],
