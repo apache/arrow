@@ -15,7 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-// Non-public Thrift schema serialization utilities
+// Non-public schema utilities
 
 #pragma once
 
@@ -51,6 +51,18 @@ std::unique_ptr<Node> Unflatten(std::span<const format::SchemaElement> schema,
 
 PARQUET_EXPORT
 void SchemaToThrift(const GroupNode* schema, std::vector<format::SchemaElement>* out);
+
+PARQUET_EXPORT
+bool IsFloatingPointType(const ColumnDescriptor& descr);
+
+inline bool CanComputeMinMax(const ColumnDescriptor& descr) {
+  if (descr.column_order().get_order() == ColumnOrder::UNDEFINED) {
+    // The writer defaults to TYPE_DEFINED_ORDER for schemas without column_orders.
+    // Only legacy min/max require signed comparison.
+    return descr.sort_order() != SortOrder::UNKNOWN;
+  }
+  return descr.can_use_min_max();
+}
 
 }  // namespace schema
 }  // namespace parquet

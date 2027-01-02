@@ -23,6 +23,7 @@
 #include <cstring>
 
 #include "arrow/util/key_value_metadata.h"
+#include "parquet/column_writer.h"
 #include "parquet/exception.h"
 #include "parquet/file_reader.h"
 #include "parquet/file_writer.h"
@@ -387,6 +388,26 @@ TEST(Metadata, MissingColumnOrderUsesLegacyMinMax) {
 
   auto metadata = ParseMetadata(SerializeMetadata(thrift_metadata));
   AssertColumnChunkMinMax(*metadata, ColumnOrder::UNDEFINED, kLegacyMin, kLegacyMax);
+}
+
+TEST(Metadata, ReuseSchemaForWriting) {
+  auto thrift_metadata = SingleInt32MetadataWithStats();
+  thrift_metadata.column_orders.clear();
+  thrift_metadata.__isset.column_orders = false;
+  thrift_metadata.schema.back().__set_converted_type(format::ConvertedType::UINT_32);
+  auto input = ParseMetadata(SerializeMetadata(thrift_metadata));
+
+  auto root = std::static_pointer_cast<schema::GroupNode>(input->schema()->schema_root());
+  auto writer = ParquetFileWriter::Open(CreateOutputStream(), root);
+  auto column = static_cast<Int32Writer*>(writer->AppendRowGroup()->NextColumn());
+  const int32_t values[] = {-1, 1};  // -1 represents UINT32_MAX.
+  column->WriteBatch(2, nullptr, nullptr, values);
+  writer->Close();
+
+  const auto output = writer->metadata();
+  AssertColumnChunkMinMax(*output, ColumnOrder::TYPE_DEFINED_ORDER, 1, -1);
+  EXPECT_TRUE(output->RowGroup(0)->ColumnChunk(0)->GetColumnIndexLocation().has_value());
+  AssertColumnChunkHasNoMinMax(*input, ColumnOrder::UNDEFINED);
 }
 
 TEST(Metadata, TestV1Version) {

@@ -26,11 +26,13 @@
 
 #include "arrow/compute/cast.h"
 #include "arrow/compute/exec.h"
+#include "arrow/compute/range_evaluation_internal.h"
 #include "arrow/dataset/dataset_internal.h"
 #include "arrow/dataset/parquet_encryption_config.h"
 #include "arrow/dataset/scanner.h"
 #include "arrow/filesystem/path_util.h"
 #include "arrow/table.h"
+#include "arrow/type_traits.h"
 #include "arrow/util/checked_cast.h"
 #include "arrow/util/future.h"
 #include "arrow/util/iterator.h"
@@ -134,19 +136,6 @@ Result<std::shared_ptr<SchemaManifest>> GetSchemaManifest(
   RETURN_NOT_OK(SchemaManifest::Make(metadata.schema(), key_value_metadata, properties,
                                      manifest.get()));
   return manifest;
-}
-
-bool IsNan(const Scalar& value) {
-  if (value.is_valid) {
-    if (value.type->id() == Type::FLOAT) {
-      const FloatScalar& float_scalar = checked_cast<const FloatScalar&>(value);
-      return std::isnan(float_scalar.value);
-    } else if (value.type->id() == Type::DOUBLE) {
-      const DoubleScalar& double_scalar = checked_cast<const DoubleScalar&>(value);
-      return std::isnan(double_scalar.value);
-    }
-  }
-  return false;
 }
 
 std::optional<compute::Expression> ColumnChunkStatisticsAsExpression(
@@ -355,13 +344,35 @@ std::optional<compute::Expression> ParquetFileFragment::EvaluateStatisticsAsExpr
     const parquet::Statistics& statistics) {
   auto field_expr = compute::field_ref(field_ref);
 
-  bool may_have_null = !statistics.HasNullCount() || statistics.null_count() > 0;
   // Optimize for corner case where all values are nulls
   if (statistics.num_values() == 0) {
     // If there are no non-null values, column `field_ref` in the fragment
     // might be empty or all values are nulls. In this case, we also return
     // a null expression.
     return is_null(std::move(field_expr));
+  }
+
+  auto with_null = [&](compute::Expression expression) {
+    if (!statistics.HasNullCount() || statistics.null_count() != 0) {
+      return compute::or_(std::move(expression), is_null(field_expr));
+    }
+    return expression;
+  };
+  auto is_nan_expression = [&] { return compute::call("is_nan", {field_expr}); };
+
+  const bool is_floating_point = is_floating(field.type()->id());
+  const auto nan_count = statistics.nan_count();
+  if (is_floating_point && nan_count == statistics.num_values()) {
+    return with_null(is_nan_expression());
+  }
+
+  if (field.type()->id() == Type::HALF_FLOAT) {
+    // TODO: Arrow compute has no HALF_FLOAT scalar comparison kernels, so numeric
+    // statistics expressions cannot be bound. GH-46858 tracks the scalar
+    // representation, while GH-50512 explains why HALF_FLOAT cannot simply be
+    // added to NumericTypes(). Statistics pruning is optional, so skip it instead
+    // of returning NotImplemented and failing the scan.
+    return std::nullopt;
   }
 
   std::shared_ptr<Scalar> min, max;
@@ -375,39 +386,40 @@ std::optional<compute::Expression> ParquetFileFragment::EvaluateStatisticsAsExpr
     min = maybe_min.MoveValueUnsafe().scalar();
     max = maybe_max.MoveValueUnsafe().scalar();
 
-    if (min->Equals(*max)) {
-      auto single_value = compute::equal(field_expr, compute::literal(std::move(min)));
-
-      if (!may_have_null) {
-        return single_value;
-      }
-      return compute::or_(std::move(single_value), is_null(std::move(field_expr)));
+    // Equal floating-point bounds can cover both signed zeros. Replacing the
+    // field with either zero would change the result of is_in.
+    if (!is_floating_point && min->Equals(*max)) {
+      return with_null(compute::equal(field_expr, compute::literal(std::move(min))));
     }
 
-    auto lower_bound = compute::greater_equal(field_expr, compute::literal(min));
-    auto upper_bound = compute::less_equal(field_expr, compute::literal(max));
-    compute::Expression in_range;
-
-    // Since the minimum & maximum values are NaN, useful statistics
-    // cannot be extracted for checking the presence of a value within
-    // range
-    if (IsNan(*min) && IsNan(*max)) {
+    const bool min_is_nan = compute::internal::IsNaNScalar(*min);
+    const bool max_is_nan = compute::internal::IsNaNScalar(*max);
+    if (min_is_nan && max_is_nan) {
       return std::nullopt;
     }
 
-    // If either minimum or maximum is NaN, it should be ignored for the
-    // range computation
-    if (IsNan(*min)) {
-      in_range = std::move(upper_bound);
-    } else if (IsNan(*max)) {
-      in_range = std::move(lower_bound);
-    } else {
-      in_range = compute::and_(std::move(lower_bound), std::move(upper_bound));
+    const bool may_have_nan =
+        is_floating_point && (!nan_count.has_value() || *nan_count != 0);
+    if (min_is_nan || max_is_nan) {
+      // Legacy statistics can have only one usable bound. Keep NaNs explicit
+      // since the simplifier's NaN guard requires a two-sided range.
+      auto bound = min_is_nan ? compute::less_equal(field_expr, compute::literal(max))
+                              : compute::greater_equal(field_expr, compute::literal(min));
+      if (may_have_nan) {
+        bound = compute::or_(std::move(bound), is_nan_expression());
+      }
+      return with_null(std::move(bound));
     }
-    if (may_have_null) {
-      return compute::or_(std::move(in_range), compute::is_null(std::move(field_expr)));
+
+    auto in_range = compute::and_(
+        compute::greater_equal(field_expr, compute::literal(std::move(min))),
+        compute::less_equal(field_expr, compute::literal(std::move(max))));
+    if (may_have_nan) {
+      // SimplifyWithGuarantee can extract both bounds from a range OR is_null(x).
+      // Allowing nulls here is conservative even when null_count is zero.
+      return compute::or_(std::move(in_range), is_null(field_expr, /*nan_is_null=*/true));
     }
-    return in_range;
+    return with_null(std::move(in_range));
   }
   return std::nullopt;
 }

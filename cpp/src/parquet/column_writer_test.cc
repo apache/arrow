@@ -1028,6 +1028,19 @@ TEST_F(TestByteArrayValuesWriter, CheckDefaultStats) {
   ASSERT_TRUE(this->metadata_is_stats_set());
 }
 
+TEST_F(TestValuesWriterInt32Type, LegacyStatisticsWithUndefinedColumnOrder) {
+  this->schema_.updateColumnOrders({ColumnOrder::undefined_});
+
+  auto writer = this->BuildWriter();
+  const int32_t values[] = {1, 2, 3};
+  writer->WriteBatch(3, nullptr, nullptr, values);
+  writer->Close();
+
+  auto stats = this->metadata_stats();
+  ASSERT_NE(nullptr, stats);
+  EXPECT_TRUE(stats->HasMinMax());
+}
+
 // Test for https://github.com/apache/arrow/issues/47027.
 // When writing a repeated column with page indexes enabled
 // and batches that are aligned with list boundaries,

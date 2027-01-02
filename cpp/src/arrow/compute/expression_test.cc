@@ -123,6 +123,10 @@ TEST(ExpressionUtils, Comparison) {
   EXPECT_THAT(cmp_name(one, null), ResultWith(Eq("na")));
   EXPECT_THAT(cmp_name(null, one), ResultWith(Eq("na")));
 
+  Datum nan(std::numeric_limits<double>::quiet_NaN());
+  EXPECT_THAT(cmp_name(nan, one), ResultWith(Eq("na")));
+  EXPECT_THAT(cmp_name(one, nan), ResultWith(Eq("na")));
+
   // strings and ints are not comparable without explicit casts
   EXPECT_THAT(cmp_name(str, one), RaisesNotImpl);
   EXPECT_THAT(cmp_name(one, str), RaisesNotImpl);
@@ -1944,6 +1948,13 @@ TEST(Expression, SimplifyImpureFunctionCall) {
 }
 
 TEST(Expression, SimplifyWithGuarantee) {
+  // A numeric upper bound cannot imply that x < NaN.
+  auto f64 = field_ref("f64");
+  auto nan = literal(std::numeric_limits<double>::quiet_NaN());
+  Simplify{not_(less(f64, nan))}
+      .WithGuarantee(less_equal(f64, literal(2.0)))
+      .ExpectUnchanged();
+
   // drop both members of a conjunctive filter
   Simplify{
       and_(equal(field_ref("i32"), literal(2)), equal(field_ref("f32"), literal(3.5F)))}

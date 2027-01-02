@@ -21,6 +21,7 @@
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -44,6 +45,7 @@
 #include "arrow/testing/util.h"
 #include "arrow/type.h"
 #include "arrow/type_fwd.h"
+#include "arrow/util/float16.h"
 #include "arrow/util/io_util.h"
 #include "arrow/util/logging_internal.h"
 #include "arrow/util/range.h"
@@ -932,7 +934,10 @@ TEST_P(TestParquetFileFormatScan, PredicatePushdownRowGroupFragmentsLargeIsIn) {
 TEST_P(TestParquetFileFormatScan, PredicatePushdownNullableFloatRangeWithNaN) {
   SetSchema({field("x", float64())});
   auto batch = RecordBatchFromJSON(opts_->dataset_schema, "[[1], [2], [NaN], [null]]");
-  ASSERT_OK_AND_ASSIGN(auto reader, RecordBatchReader::Make({batch}));
+  ASSERT_OK(batch->ValidateFull());
+  // The second row group has a NaN but no nulls. The third has only numbers.
+  ASSERT_OK_AND_ASSIGN(auto reader, RecordBatchReader::Make(
+                                        {batch, batch->Slice(0, 3), batch->Slice(0, 2)}));
   ASSERT_OK_AND_ASSIGN(auto fragment,
                        format_->MakeFragment(*GetFileSource(reader.get())));
 
@@ -940,10 +945,28 @@ TEST_P(TestParquetFileFormatScan, PredicatePushdownNullableFloatRangeWithNaN) {
   // evaluates for NaN. No row is greater than 100, NaN included.
   auto x = field_ref("x");
   ExpectRowGroupsRead(fragment, greater(x, literal(100.0)), {});
-  // The NaN row matches the first filter; every non-null row matches the second.
-  ExpectRowGroupsRead(fragment, not_(greater(x, literal(0.0))), {0});
+  // Only NaNs match the first filter; every non-null row matches the second.
+  ExpectRowGroupsRead(fragment, not_(greater(x, literal(0.0))), {0, 1});
   auto nan = literal(std::numeric_limits<double>::quiet_NaN());
-  ExpectRowGroupsRead(fragment, not_(less(x, nan)), {0});
+  ExpectRowGroupsRead(fragment, not_(less(x, nan)), {0, 1, 2});
+}
+
+TEST_P(TestParquetFileFormatScan, PredicatePushdownSignedZeros) {
+  SetSchema({field("x", float64())});
+  auto batch = RecordBatchFromJSON(opts_->dataset_schema, "[[-0.0], [0.0]]");
+  ASSERT_OK(batch->ValidateFull());
+  ASSERT_OK_AND_ASSIGN(auto reader, RecordBatchReader::Make({batch}));
+  ASSERT_OK_AND_ASSIGN(auto fragment,
+                       format_->MakeFragment(*GetFileSource(reader.get())));
+
+  // is_in distinguishes the two zeros even though the bounds compare equal.
+  auto set = ArrayFromJSON(float64(), "[0.0]");
+  ASSERT_OK(set->ValidateFull());
+  SetFilter(call("is_in", {field_ref("x")}, compute::SetLookupOptions{set}));
+
+  auto batches = IteratorToVector(Batches(fragment));
+  ASSERT_EQ(1U, batches.size());
+  AssertBatchesEqual(*batch->Slice(1, 1), *batches[0]);
 }
 
 TEST_P(TestParquetFileFormatScan, PredicatePushdownColumnReadAsAnotherType) {
@@ -1151,7 +1174,7 @@ TEST(TestParquetStatistics, NullMax) {
   auto statistics = reader->RowGroup(0)->metadata()->ColumnChunk(0)->statistics();
   auto stat_expression =
       ParquetFileFragment::EvaluateStatisticsAsExpression(*field, *statistics);
-  EXPECT_EQ(stat_expression->ToString(), "(x >= 1)");
+  EXPECT_EQ(stat_expression->ToString(), "((x >= 1) or is_nan(x))");
 }
 
 TEST(TestParquetStatistics, NoNullCount) {
@@ -1202,6 +1225,73 @@ TEST(TestParquetStatistics, NoNullCount) {
     ASSERT_TRUE(stat_expression.has_value());
     EXPECT_EQ(stat_expression->ToString(), "is_null(x, {nan_is_null=false})");
   }
+}
+
+TEST(TestParquetStatistics, NaNCount) {
+  auto field = ::arrow::field("x", float64());
+  auto dataset_schema = ::arrow::schema({field});
+  auto node = ::parquet::schema::Double("x", ::parquet::Repetition::REQUIRED);
+  ::parquet::ColumnDescriptor descr(node, 0, 0);
+  auto encode = [](double value) {
+    return std::string(reinterpret_cast<const char*>(&value), sizeof(value));
+  };
+  ::parquet::EncodedStatistics encoded_stats;
+  encoded_stats.set_min(encode(1)).set_max(encode(100)).set_null_count(0);
+
+  constexpr int64_t kNumValues = 10;
+  auto check = [&](std::optional<int64_t> nan_count, const char* expected) {
+    encoded_stats.nan_count = nan_count;
+    auto stats = ::parquet::Statistics::Make(&descr, &encoded_stats, kNumValues);
+    auto expression = ParquetFileFragment::EvaluateStatisticsAsExpression(*field, *stats);
+    ASSERT_TRUE(expression.has_value());
+    EXPECT_EQ(expected, expression->ToString());
+    ASSERT_OK(expression->Bind(*dataset_schema));
+  };
+
+  constexpr auto kMayHaveNaN =
+      "(((x >= 1) and (x <= 100)) or is_null(x, {nan_is_null=true}))";
+  check(std::nullopt, kMayHaveNaN);
+  check(0, "((x >= 1) and (x <= 100))");
+  check(2, kMayHaveNaN);
+
+  encoded_stats.ClearMinMax();
+  check(kNumValues, "is_nan(x)");
+}
+
+TEST(TestParquetStatistics, HalfFloatNaNCount) {
+  auto field = ::arrow::field("x", float16());
+  auto parquet_node = ::parquet::schema::PrimitiveNode::Make(
+      "x", ::parquet::Repetition::REQUIRED, ::parquet::LogicalType::Float16(),
+      ::parquet::Type::FIXED_LEN_BYTE_ARRAY, 2);
+  ::parquet::ColumnDescriptor descr(parquet_node, 0, 0);
+  auto encode = [](util::Float16 value) {
+    const auto bytes = value.ToLittleEndian();
+    return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+  };
+
+  ::parquet::EncodedStatistics encoded_stats;
+  encoded_stats.set_min(encode(util::Float16(-1.0f)))
+      .set_max(encode(util::Float16(1.0f)))
+      .set_null_count(0)
+      .set_nan_count(1);
+  auto stats = ::parquet::Statistics::Make(&descr, &encoded_stats, 3);
+  auto expression = ParquetFileFragment::EvaluateStatisticsAsExpression(*field, *stats);
+  ASSERT_FALSE(expression.has_value());
+
+  encoded_stats.ClearMinMax();
+  encoded_stats.set_nan_count(3);
+  stats = ::parquet::Statistics::Make(&descr, &encoded_stats, 3);
+  expression = ParquetFileFragment::EvaluateStatisticsAsExpression(*field, *stats);
+  ASSERT_TRUE(expression.has_value());
+  EXPECT_EQ("is_nan(x)", expression->ToString());
+  ASSERT_OK(expression->Bind(*::arrow::schema({field})));
+
+  encoded_stats.set_null_count(1);
+  stats = ::parquet::Statistics::Make(&descr, &encoded_stats, 3);
+  expression = ParquetFileFragment::EvaluateStatisticsAsExpression(*field, *stats);
+  ASSERT_TRUE(expression.has_value());
+  EXPECT_EQ("(is_nan(x) or is_null(x, {nan_is_null=false}))", expression->ToString());
+  ASSERT_OK(expression->Bind(*::arrow::schema({field})));
 }
 
 TEST_F(TestParquetFileFormat, MultithreadedScanRegression) {

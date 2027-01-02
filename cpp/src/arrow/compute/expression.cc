@@ -1429,7 +1429,9 @@ struct Inequality {
     // RHS of the guarantee. N.B. Comparison::type is a bitmask
     ARROW_ASSIGN_OR_RAISE(const Comparison::type cmp_rhs_bound,
                           Comparison::Execute(*rhs, guarantee.bound));
-    DCHECK_NE(cmp_rhs_bound, Comparison::NA);
+    if (cmp_rhs_bound == Comparison::NA) {
+      return expr;
+    }
 
     if (cmp_rhs_bound == Comparison::EQUAL) {
       // RHS of filter is equal to RHS of guarantee

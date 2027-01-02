@@ -535,7 +535,10 @@ class PARQUET_EXPORT FileMetaDataBuilder {
   // Set locations of all column chunks of a specific index kind.
   void SetIndexLocations(IndexKind kind, const IndexLocations& locations);
 
-  // Complete the Thrift structure
+  /// Complete the Thrift structure. UNDEFINED column orders are recorded as
+  /// TYPE_DEFINED_ORDER without modifying the input schema.
+  ///
+  /// \throws ParquetException if any column order is UNKNOWN.
   std::unique_ptr<FileMetaData> Finish(
       const std::shared_ptr<const KeyValueMetadata>& key_value_metadata = NULLPTR);
 
